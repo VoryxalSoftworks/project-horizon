@@ -245,7 +245,10 @@ OTHER_COLUMNS: Mapping[str, tuple[str, ...]] = {
     "inventory.segmentation_settings": ("service_levels",),
     "notifications.notices": ("kind", "scope"),
     "notifications.preferences": ("kind",),
-    "planning.adjustments": ("operation", "scope", "demand_type", "reason", "status", "error_code"),
+    "planning.adjustments": (
+        *("operation", "scope", "demand_type", "reason", "status", "error_code"),
+        *("rule", "basis"),
+    ),
     "planning.expired_plans": ("scope",),
     "planning.grid_load_failures": ("code",),
     "planning.grid_loads": ("kind", "bucket", "demand_types"),
@@ -277,6 +280,7 @@ CLICKHOUSE_COLUMNS: Mapping[str, tuple[str, ...]] = {
     "forecast_series": ("source", *_SERIES),
     "forecast_series_by_code": ("source", *_SERIES),
     "hierarchy_members": ("member_code", "nodes"),
+    "history_series_by_code": _SERIES,
     "inventory_balance_snapshots": ("bucket",),
     "inventory_balances": ("source", "item_code", "location_code"),
     "inventory_policies": (

@@ -5,13 +5,26 @@ put together from fixed pieces."""
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable, Mapping
+import math
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from uuid import UUID
 
 from horizon.core.clickhouse import Row, Value
 from horizon.core.clickhouse_loads import COLUMNS
-from horizon.modules.planning.domain.edits import ROUNDING, Basis, Change, Effect, Progress, Span, Totals
+from horizon.modules.planning.domain.edits import (
+    ROUNDING,
+    ZERO,
+    Basis,
+    Change,
+    Effect,
+    Operation,
+    Progress,
+    Rule,
+    Span,
+    Totals,
+)
+from horizon.modules.planning.domain.errors import GridNotReady
 from horizon.modules.planning.domain.grid import Hierarchy
 from horizon.modules.planning.infrastructure.grid_reads import Applied, added_parts, condition
 
@@ -34,6 +47,7 @@ class Numbers:
     periods: int  # the run's
     progress: Progress
     forecast_table: str  # the run's (`RunPeriods.forecast_table`)
+    history: bool = False  # whether what its series sold is loaded
 
 
 @dataclass(frozen=True, slots=True)
@@ -123,17 +137,67 @@ def _rows(
 # forecast, and each other, but for what rounding leaves.
 _FORECAST = "statistical > {zero:Float64}"
 _SELLS = "current > greatest({zero:Float64}, {rounding:Float64} * size)"
+_SOLD = "weight > 0"  # and whether it has a part in what is shared by weight
 
 
-async def read_totals(ask: Ask, numbers: Numbers, change: Change, span: Span, part: Slice) -> Totals:
-    """Those of the slice. The periods of a row are added up first, so that the store holds three numbers per series."""
+def _weights(numbers: Numbers, change: Change, part: Slice, params: dict[str, Value]) -> str:
+    """The weight of each series of the slice that has a history: what it sold in the periods before the plan that the
+    edit names, or in all that are loaded. Returns that are more than the sales weigh nothing."""
+    scope = _scope(change, numbers.hierarchies, params) + part.where(params)
+    params["looked"] = change.reference_periods or 0
+    sold = "arraySum(if({looked:UInt32} = 0, sold, arraySlice(sold, -toInt32({looked:UInt32}))))"
+    return (
+        f"SELECT series_id, if({sold} > {ZERO!r}, {sold}, 0.) AS weight FROM history_series_by_code "  # noqa: S608
+        f"WHERE run_id = {{run:UUID}}{scope}"
+    )
+
+
+async def read_scope(
+    ask: Ask, numbers: Numbers, change: Change, span: Span, slices: Sequence[Slice]
+) -> tuple[list[Totals], Sequence[float]]:
+    """What `effect` needs to know of the scope: its totals, by slice, and its shape over the periods. Raises
+    GridNotReady when that takes a history that is not loaded."""
+    history = change.rule is Rule.REFERENCE
+    totals = [await read_totals(ask, numbers, change, span, part, history=history) for part in slices]
+    whole = Totals.of(totals)
+    if change.rule is Rule.PROPORTIONAL and change.operation is not Operation.SCALE and whole.series and whole.at_zero:
+        totals = [await read_totals(ask, numbers, change, span, part, history=True) for part in slices]
+    if change.rule not in (Rule.EQUAL, Rule.REFERENCE) or whole.at_zero:
+        return totals, [0.0] * span.length
+    return totals, await _shape(ask, numbers, change, span, slices, whole)
+
+
+async def _shape(
+    ask: Ask, numbers: Numbers, change: Change, span: Span, slices: Sequence[Slice], whole: Totals
+) -> Sequence[float]:
+    """What the scope has in each period of the edit: of the plan or, where that is zero, of the forecast."""
+    values = "now" if whole.current > ZERO else "was"
+    found = []
+    for part in slices:
+        rows, params = _rows(numbers, change, span, part, "series_id", "arrayWithConstant({length:UInt32}, 0.)", "{}")
+        (row,) = await ask(f"SELECT sumForEach({values}) AS shape FROM ({rows})", params)  # noqa: S608 - fixed pieces
+        found.append([float(one) for one in row["shape"]])  # type: ignore[attr-defined]
+    return [math.fsum(period) for period in zip(*(one for one in found if one), strict=True)]
+
+
+async def read_totals(
+    ask: Ask, numbers: Numbers, change: Change, span: Span, part: Slice, *, history: bool = False
+) -> Totals:
+    """Those of the slice. The periods of a row are added up first, so that the store holds a few numbers per series.
+    With `history`, also what the series sold."""
+    if history and not numbers.history:
+        raise GridNotReady("the edit is shared by what the series sold, which is not loaded yet", retry_after=3)
     rows, params = _rows(numbers, change, span, part, "series_id", "0.", "arraySum({})")
+    joined, sold = "", ""
+    if history:
+        joined = f" ANY LEFT JOIN ({_weights(numbers, change, part, params)}) AS past USING (series_id)"
+        sold = f", sum(weight) AS sold_total, countIf({_SOLD}) AS sellers, countIf({_SOLD} AND {_SELLS}) AS both"
     (row,) = await ask(
         f"SELECT count() AS series, sumIf(current, {_SELLS}) AS current_total, "  # noqa: S608
         f"sum(statistical) AS statistical_total, countIf({_SELLS}) AS selling, "
-        f"countIf({_FORECAST}) AS forecast FROM ("
+        f"countIf({_FORECAST}) AS forecast{sold} FROM ("
         f"SELECT series_id, sum(was) AS statistical, sum(now) AS current, sum(size) AS size "
-        f"FROM ({rows}) GROUP BY series_id)",
+        f"FROM ({rows}) GROUP BY series_id) AS plan{joined}",
         params,
     )
     return Totals(
@@ -142,6 +206,9 @@ async def read_totals(ask: Ask, numbers: Numbers, change: Change, span: Span, pa
         float(str(row["statistical_total"])),
         int(str(row["selling"])),
         int(str(row["forecast"])),
+        float(str(row.get("sold_total", 0))),
+        int(str(row.get("sellers", 0))),
+        int(str(row.get("both", 0))),
     )
 
 
@@ -149,7 +216,73 @@ def added_rows(
     numbers: Numbers, change: Change, span: Span, found: Effect, part: Slice
 ) -> tuple[str, dict[str, Value]]:
     """The query for the rows that the edit adds in the slice: for each series it changes, the amount for every period
-    of the run, zero outside its own. It changes those that `read_totals` counts, by the same sums."""
+    of the run, zero outside its own."""
+    if change.rule is None:
+        return _added_without_a_rule(numbers, change, span, found, part)
+    params: dict[str, Value] = {
+        "run": numbers.run_id,
+        "zero": numbers.progress.zero,
+        "rounding": ROUNDING,
+        "first": span.skipped + 1,
+        "length": span.length,
+        "before": span.skipped,
+        "after": numbers.periods - span.skipped - span.length,
+        "shares": list(found.shares),
+    }
+    scope = _scope(change, numbers.hierarchies, params) + part.where(params)
+    # A series is added up in one order, or its last bits would not be the same each time: the forecast, whose rows of
+    # a series have different periods, then the fold, then the edits after it by `seq`.
+    edits = "".join(
+        f" UNION ALL SELECT series_id, {COLUMNS}, seq AS place, "  # noqa: S608 - fixed pieces
+        f"arraySlice(added, {{first:UInt32}}, {{length:UInt32}}) AS amounts FROM {table} WHERE {of}{scope}"
+        for table, of in added_parts(Applied(numbers.version_id, numbers.progress), params)
+    )
+    rows = (
+        f"SELECT series_id, {COLUMNS}, toUInt32(0) AS place, "  # noqa: S608
+        f"arraySlice(forecast, {{first:UInt32}}, {{length:UInt32}}) AS amounts FROM {numbers.forecast_table} "
+        f"WHERE run_id = {{run:UUID}}{scope}{edits}"
+    )
+    weighed = "1. AS weight"
+    joined = ""
+    match found.basis:
+        case Basis.CONSENSUS:
+            changed, amount = _SELLS, "arrayMap(value -> value * {shares:Array(Float64)}[1] - value, plan_values)"
+        case Basis.STATISTICAL:
+            changed = _FORECAST
+            amount = (
+                "arrayMap((value, own) -> own * {shares:Array(Float64)}[1] - value, plan_values, "
+                f"{_in_order('arrayFilter(one -> one.1 = 0, parts)')})"
+            )
+        case Basis.HISTORY | Basis.EQUAL:
+            if found.basis is Basis.HISTORY:
+                joined = f" ANY LEFT JOIN ({_weights(numbers, change, part, params)}) AS past USING (series_id)"
+                weighed = "past.weight AS weight"
+            gets = f"({_SOLD} AND arrayExists(share -> share > 0, {{shares:Array(Float64)}}))"
+            changed = f"({gets} OR {_SELLS})" if change.replaces else gets
+            taken = " - value" if change.replaces else ""
+            amount = f"arrayMap((share, value) -> weight * share{taken}, {{shares:Array(Float64)}}, plan_values)"
+    sql = (
+        f"SELECT series_id, {COLUMNS}, arrayConcat(arrayWithConstant({{before:UInt32}}, 0.), {amount}, "  # noqa: S608
+        f"arrayWithConstant({{after:UInt32}}, 0.)) AS added FROM (SELECT plan.*, {weighed} FROM ("
+        f"SELECT series_id, {COLUMNS}, arraySort(one -> one.1, groupArray((place, amounts))) AS parts, "
+        f"{_in_order('parts')} AS plan_values, arraySum(plan_values) AS current, "
+        "arraySum(arrayMap(one -> arraySum(arrayMap(value -> abs(value), one.2)), parts)) AS size, "
+        "arraySum(arrayMap(one -> if(one.1 = 0, arraySum(one.2), 0.), parts)) AS statistical "
+        f"FROM ({rows}) GROUP BY series_id, {COLUMNS}) AS plan{joined}) WHERE {changed}"
+    )
+    return sql, params
+
+
+def _in_order(parts: str) -> str:
+    """The arrays of these pairs of a place and an array, in their order, added up by period."""
+    return f"arrayReduce('sumForEach', arrayMap(one -> one.2, {parts}))"
+
+
+def _added_without_a_rule(
+    numbers: Numbers, change: Change, span: Span, found: Effect, part: Slice
+) -> tuple[str, dict[str, Value]]:
+    """`added_rows` for an edit from before there were rules (issue #107): the query that made its rows, so that a
+    replay gives them back as it did then."""
     none = "arrayWithConstant({length:UInt32}, 0.)"
     rows, params = _rows(numbers, change, span, part, f"series_id, {COLUMNS}", none, "{}")
     basis, changed = ("now", _SELLS) if found.basis is Basis.CONSENSUS else ("was", _FORECAST)
@@ -176,14 +309,16 @@ def undone_rows(version_id: UUID, seq: int, part: Slice) -> tuple[str, dict[str,
 
 
 def folded_rows(version_id: UUID, done: Progress, part: Slice) -> tuple[str, dict[str, Value]]:
-    """The query for a fold in the slice: what the edits up to `done` add, one row per series."""
+    """The query for a fold in the slice: what the edits up to `done` add, one row per series, each added up in the
+    order of the edits."""
     params: dict[str, Value] = {}
     items = part.where(params)
     parts = " UNION ALL ".join(
-        f"SELECT series_id, {COLUMNS}, added AS amounts FROM {table} WHERE {of}{items}"  # noqa: S608
+        f"SELECT series_id, {COLUMNS}, seq AS place, added AS amounts FROM {table} WHERE {of}{items}"  # noqa: S608
         for table, of in added_parts(Applied(version_id, done), params)
     )
-    sql = f"SELECT series_id, {COLUMNS}, sumForEach(amounts) AS added FROM ({parts}) GROUP BY series_id, {COLUMNS}"  # noqa: S608
+    in_order = _in_order("arraySort(one -> one.1, groupArray((place, amounts)))")
+    sql = f"SELECT series_id, {COLUMNS}, {in_order} AS added FROM ({parts}) GROUP BY series_id, {COLUMNS}"  # noqa: S608
     return sql, params
 
 
@@ -203,3 +338,13 @@ async def count_added(ask: Ask, table: str, version_id: UUID, seq: int, part: Sl
         params,
     )
     return int(str(row["n"]))
+
+
+async def sum_added(ask: Ask, version_id: UUID, seq: int) -> float:
+    """What all the rows of an edit add."""
+    (row,) = await ask(
+        "SELECT sum(arraySum(added)) AS added FROM plan_edits_all "
+        "WHERE plan_version_id = {version:UUID} AND seq = {seq:UInt32}",
+        {"version": version_id, "seq": seq},
+    )
+    return float(str(row["added"]))

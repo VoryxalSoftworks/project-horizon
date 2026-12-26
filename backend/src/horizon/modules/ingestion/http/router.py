@@ -10,7 +10,8 @@
   could not act on them, and the rows of a demand snapshot are the validated data itself. The routes log nothing
   of their own.
 - A Bridge Agent is created by a tenant admin (`POST /v1/agents`), which answers its one-time enrolment code once
-  (#34, ADR-0022). The agent spends the code at the ingestion gateway, never here.
+  (#34, ADR-0022). The agent spends the code at the ingestion gateway, never here. Any role lists the tenant's agents
+  and a tenant admin revokes one (#329); no answer carries a hash.
 """
 
 from __future__ import annotations
@@ -45,7 +46,7 @@ from horizon.core.permissions import Permission
 from horizon.modules.audit.api import Caller
 from horizon.modules.ingestion.application import agents, quality, readiness, serving, snapshots
 from horizon.modules.ingestion.application import uploads as service
-from horizon.modules.ingestion.domain.agents import InvalidAgent
+from horizon.modules.ingestion.domain.agents import AgentInfo, AgentNotFound, AgentStatus, InvalidAgent
 from horizon.modules.ingestion.domain.errors import (
     AlreadyIngested,
     BatchNotFound,
@@ -90,7 +91,7 @@ class _Model(BaseModel):
 
 class UploadRequest(_Model):
     filename: Name = Field(description="The file's name, for the tenant's own reference; never a storage key")
-    content_type: Name = Field(description="text/csv or the XLSX media type")
+    content_type: Name = Field(description="text/csv, or the media type of XLSX or Parquet")
     size: int = Field(gt=0, description="Exact size in bytes; the URL accepts this size only")
 
 
@@ -106,6 +107,31 @@ class NewAgentOut(_Model):
     status: str
     enrolment_code: str = Field(description="Give it to `horizon-agent enrol`. Shown once; it works once")
     expires_at: datetime = Field(description="The code stops working after this")
+
+
+class AgentOut(_Model):
+    id: UUID
+    name: str
+    status: AgentStatus = Field(
+        description="pending until its enrolment code is used, then active; revoked is final. A pending agent whose "
+        "code expired stays pending"
+    )
+    version: str | None = Field(description="Of the agent's program, as it last reported it")
+    last_seen_at: datetime | None = Field(description="Its last heartbeat, to the minute; null before the first")
+    certificate_expires_at: datetime | None = Field(
+        description="When its current certificate ends. The agent asks for the next one before that"
+    )
+
+    @classmethod
+    def of(cls, agent: AgentInfo) -> AgentOut:
+        return cls(
+            id=agent.id,
+            name=agent.name,
+            status=agent.status,
+            version=agent.version,
+            last_seen_at=agent.last_seen_at,
+            certificate_expires_at=agent.certificate_expires_at,
+        )
 
 
 class UploadTicketOut(_Model):
@@ -485,6 +511,32 @@ async def create_agent(body: AgentIn, identity: Identity, actor: Caller, databas
     )
     headers = {"Cache-Control": "no-store"}
     return JSONResponse(out.model_dump(mode="json"), status_code=201, headers=headers)
+
+
+@router.get("/agents", dependencies=[Depends(require_permission(Permission.DATA_READ))])
+@raises()
+async def list_agents(
+    identity: Identity, database: Database, page: Annotated[PageParams, Depends(page_params)]
+) -> CursorPage[AgentOut]:
+    """The tenant's Bridge Agents, the newest first, revoked ones included."""
+    found, cursor = await agents.list_agents(database, identity.tenant, page)
+    return CursorPage(items=[AgentOut.of(agent) for agent in found], next_cursor=cursor)
+
+
+@router.post(
+    "/agents/{agent_id}:revoke",
+    dependencies=[
+        Depends(require_permission(Permission.CONNECTORS_MANAGE)),
+        Depends(not_idempotent("safe to repeat: an agent is revoked once")),
+    ],
+)
+@audited("agent.revoked")
+@raises(AgentNotFound)
+async def revoke_agent(agent_id: UUID, identity: Identity, actor: Caller, database: Database) -> AgentOut:
+    """End a Bridge Agent. From its next request on, its certificate and any unused enrolment code are refused. It is
+    final: create a new agent to bring the server back. Data it already sent stays, and a batch that was accepted
+    finishes. Revoking it again changes nothing."""
+    return AgentOut.of(await agents.revoke_agent(database, identity.tenant, agent_id, actor=actor))
 
 
 @router.post(

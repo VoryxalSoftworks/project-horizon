@@ -4,6 +4,7 @@ certificate, and rotates it. Run `make up` first, then `pytest -m integration`."
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from typing import Any
 
@@ -119,7 +120,7 @@ def test_wrong_expired_revoked_and_other_tenants_codes_are_refused_alike(
                 text("UPDATE ingestion.agents SET enrolment_expires_at = now() - interval '1 second' WHERE id = :id"),
                 {"id": expired.agent.id},
             )
-        async with runtime(INGEST) as (work, _):
+        async with runtime(API) as (work, _):
             await ingestion.revoke_agent(work, acme, revoked.agent.id, actor=TENANT_ADMIN)
         codes = [
             str(expired.code),
@@ -166,11 +167,26 @@ def test_a_rotated_certificate_takes_over_on_its_first_use(
     signing(agent_ca, scenario)
 
 
+def test_first_uses_of_a_rotated_certificate_at_once_all_work(
+    migrated: str, tenants: list[TenantContext], agent_ca: TestCA
+) -> None:
+    async def scenario(gateway: Gateway) -> None:
+        acme = await new_tenant(tenants, "acme")
+        new, first = await enrolled(gateway, acme)
+        second = await rotated(gateway, first)
+
+        assert await asyncio.gather(*(heartbeat(gateway, second) for _ in range(4))) == [204] * 4
+
+        assert (await actions(acme, new.agent.id)).count("agent.certificate_rotated") == 1
+
+    signing(agent_ca, scenario)
+
+
 def test_a_revoked_agent_cannot_rotate(migrated: str, tenants: list[TenantContext], agent_ca: TestCA) -> None:
     async def scenario(gateway: Gateway) -> None:
         acme = await new_tenant(tenants, "acme")
         new, certificate = await enrolled(gateway, acme)
-        async with runtime(INGEST) as (work, _):
+        async with runtime(API) as (work, _):
             await ingestion.revoke_agent(work, acme, new.agent.id, actor=TENANT_ADMIN)
         answer = await gateway.http.post(
             "/agent/v1/certificate", json={"csr": signing_request()[1]}, headers=gateway.as_agent(certificate)

@@ -73,7 +73,7 @@ class _Model(BaseModel):
 
 class UploadRequest(_Model):
     filename: Name
-    content_type: Name = Field(description="text/csv or the XLSX media type")
+    content_type: Name = Field(description="text/csv, or the media type of XLSX or Parquet")
     size: int = Field(gt=0, description="Exact size in bytes; the URL accepts this size only")
 
 

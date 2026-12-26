@@ -868,6 +868,21 @@ acceptance = [
 ]
 prereqs = ["p1-adjustments"]
 
+# #497
+[[issue]]
+key = "p1-disaggregation-screen"
+milestone = "m1-planning"
+area = "frontend"
+title = "frontend: choose how an edit is shared between series"
+outcome = "A planner chooses how an edit is shared between series, by what they have, equally or by recent sales, and sees the rule of each edit. Second part of #107, whose API it uses."
+acceptance = [
+  "The edit dialog offers the three rules, with the proportional one chosen, and the window of recent sales",
+  "The preview says how many series leave zero and how many go to zero, and which fallback was used",
+  "The list of edits shows the rule of each one",
+  "Works by keyboard",
+]
+prereqs = ["p1-disaggregation"]
+
 [[issue]]
 key = "p1-locks-comments"
 milestone = "m1-planning"

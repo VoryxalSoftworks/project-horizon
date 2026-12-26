@@ -23,12 +23,14 @@ from horizon.modules.planning.application import grid
 from horizon.modules.planning.application.grid import StartLoad, ready
 from horizon.modules.planning.domain.demand_types import DemandType
 from horizon.modules.planning.domain.edits import (
+    YEAR,
     Change,
     Edit,
     EditStatus,
     Effect,
     Lines,
     Operation,
+    Rule,
     Totals,
     built_on,
     effect,
@@ -40,6 +42,7 @@ from horizon.modules.planning.domain.errors import (
     AdjustmentNotFound,
     AdjustmentsPending,
     AdjustmentStale,
+    GridNotReady,
     InvalidAdjustment,
     PlanVersionNotFound,
     PlanVersionWrongState,
@@ -59,6 +62,8 @@ class Asked:
     first: date | None  # None: from the plan's first period, or to its last
     last: date | None
     demand_type: DemandType | None
+    rule: Rule = Rule.PROPORTIONAL
+    reference_periods: int | None = None  # None, for the rule `reference`: all of the last year
 
 
 @dataclass(frozen=True, slots=True)
@@ -69,6 +74,7 @@ class Measured:
     hierarchies: dict[Hierarchy, UUID]
     change: Change
     totals: Totals
+    shape: Sequence[float]  # what the scope has in each period, for the rules that share between series
     seq: int
 
 
@@ -97,18 +103,32 @@ async def measure(
     first, last = (
         step(plan.run.first, place, plan.run.bucket) for place in (places.skipped, places.skipped + places.length - 1)
     )
-    change = Change(asked.operation, asked.value, asked.scope, first, last, plan.query.demand_type)
+    year, looked = YEAR[plan.run.bucket], asked.reference_periods
+    if looked is not None and looked > year:
+        raise InvalidAdjustment(f"the history of a plan has its last year: at most {year} periods")
+    if asked.rule is Rule.REFERENCE and looked is None:
+        looked = year
+    change = Change(asked.operation, asked.value, asked.scope, first, last, plan.query.demand_type, asked.rule, looked)
     numbers = edit_reads.Numbers(
-        version_id, plan.run_id, plan.versions, plan.run.periods, plan.progress, plan.run.forecast_table
+        version_id,
+        plan.run_id,
+        plan.versions,
+        plan.run.periods,
+        plan.progress,
+        plan.run.forecast_table,
+        plan.run.history,
     )
     slices = await edit_reads.read_slices(ask, numbers, change)
-    totals = Totals.of([await edit_reads.read_totals(ask, numbers, change, places, part) for part in slices])
-    return Measured(version_id, plan.versions, change, totals, plan.progress.seq)
+    try:
+        totals, shape = await edit_reads.read_scope(ask, numbers, change, places, slices)
+    except GridNotReady:  # a plan loaded before there were histories, or whose own did not load
+        await grid.ask_for_load(context, version_id, plan.since_failure, start_load)
+    return Measured(version_id, plan.versions, change, Totals.of(totals), shape, plan.progress.seq)
 
 
 async def preview(unit_of_work: UnitOfWork, context: TenantContext, measured: Measured) -> Preview:
     """What the edit would do now. Raises NothingToSpread or InvalidAdjustment."""
-    found = effect(measured.change, measured.totals)
+    found = effect(measured.change, measured.totals, measured.shape)
     async with unit_of_work.transaction(context) as connection:
         others = await _overlapping(connection, measured.version_id, measured.hierarchies, measured.change, after=0)
     return Preview(measured, found, tuple(reversed(others)))
@@ -137,7 +157,7 @@ async def add_edit_in(
             seq=measured.seq,
             edits=unseen,
         )
-    effect(change, measured.totals)
+    effect(change, measured.totals, measured.shape)
     edit = await adjustments_table.insert_edit(
         connection,
         context.tenant_id,
@@ -183,7 +203,7 @@ async def undo_edit_in(
         connection,
         context.tenant_id,
         version_id,
-        replace(edit.change, operation=Operation.UNDO, value=0 - edit.delta),
+        replace(edit.change, operation=Operation.UNDO, value=0 - edit.delta, rule=None, reference_periods=None),
         id_=uuid7(),
         seq=last + 1,
         base_seq=last,
@@ -204,6 +224,8 @@ async def _record(
         "seq": edit.seq,
         "operation": edit.change.operation.value,
     }
+    if edit.change.rule is not None:
+        details["rule"] = edit.change.rule.value
     if edit.undoes is not None:
         details["undoes"] = edit.undoes
     target = ("plan_version", version.id)
@@ -223,9 +245,9 @@ async def list_edits(
 async def list_carried(
     unit_of_work: UnitOfWork, context: TenantContext, version_id: UUID, threshold: float, page: PageParams
 ) -> tuple[list[tuple[Edit, float]], str | None]:
-    """One page of the report on the edits that the version took from the one it was made from: those that failed, and
-    those that add an amount that differs by more than `threshold` of what they added there, each with that amount.
-    Raises AdjustmentsPending while one of them is being applied."""
+    """One page of the report on the edits that the version took from the one it was made from: those that failed, those
+    that were shared by something else than there, and those that add an amount that differs by more than `threshold` of
+    what they added there, each with that amount. Raises AdjustmentsPending while one of them is being applied."""
     async with unit_of_work.transaction(context) as connection:
         version = await versions_table.get_version(connection, version_id)
         if version is None:

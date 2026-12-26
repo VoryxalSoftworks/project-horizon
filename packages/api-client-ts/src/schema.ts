@@ -11,7 +11,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /**
+         * List Agents
+         * @description The tenant's Bridge Agents, the newest first, revoked ones included.
+         */
+        get: operations["list_agents_v1_agents_get"];
         put?: never;
         /**
          * Create Agent
@@ -19,6 +23,28 @@ export interface paths {
          *     sends data for the whole tenant.
          */
         post: operations["create_agent_v1_agents_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/agents/{agent_id}:revoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Revoke Agent
+         * @description End a Bridge Agent. From its next request on, its certificate and any unused enrolment code are refused. It is
+         *     final: create a new agent to bring the server back. Data it already sent stays, and a batch that was accepted
+         *     finishes. Revoking it again changes nothing.
+         */
+        post: operations["revoke_agent_v1_agents__agent_id__revoke_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1368,8 +1394,9 @@ export interface paths {
         /**
          * List Carried Adjustments
          * @description Of the edits that the version took from the one it was made from, those to look at, in order: the ones that could
-         *     not be applied (`failed`), and the ones whose effect, `delta`, changed by more than `threshold`. Empty for a version
-         *     that was not made from another. `409 adjustments_pending` until all of them are applied.
+         *     not be applied (`failed`), those shared by something else than there (`basis`), and those whose effect, `delta`,
+         *     changed by more than `threshold`. Empty for a version that was not made from another. `409 adjustments_pending`
+         *     until all of them are applied.
          */
         get: operations["list_carried_adjustments_v1_plan_versions__plan_version_id__carried_adjustments_get"];
         put?: never;
@@ -2026,6 +2053,16 @@ export interface components {
             /** @description Needed when the plan's series are of several demand types */
             demand_type?: components["schemas"]["DemandType"] | null;
             /**
+             * @description How the edit is shared between the series of the scope. `proportional`: by what each has in the plan or, when that is all zero, in the forecast, then in the last year's history, then equally; a series at zero stays there while others are not. `equal`: the same for each, also for those at zero. `reference`: by what each sold in the last periods before the plan. The last two keep the scope's shape over time and take a `set_total`, or a `delta` that is not below zero
+             * @default proportional
+             */
+            rule: components["schemas"]["Rule"];
+            /**
+             * Reference Periods
+             * @description Of the rule `reference`: how many of the plan's own periods, right before its first one, to look at. At most a year of them, 52 weeks or 12 months, which is what it is when left out
+             */
+            reference_periods?: number | null;
+            /**
              * Base Seq
              * @description The `seq` of the numbers that its author saw
              */
@@ -2079,6 +2116,15 @@ export interface components {
              */
             last: string;
             demand_type: components["schemas"]["DemandType"] | null;
+            /** @description How it is shared between the series of the scope; null for an undo */
+            rule: components["schemas"]["Rule"] | null;
+            /**
+             * Reference Periods
+             * @description Of the rule `reference`: the periods before the plan it looks at
+             */
+            reference_periods: number | null;
+            /** @description What it was shared by, once applied: `consensus`, the plan's own values, `statistical`, the forecast's, `history`, what each series sold, or `equal`. Null for an undo, and for an edit made before there were rules */
+            basis: components["schemas"]["Basis"] | null;
             /** Reason */
             reason: string;
             /** Created By */
@@ -2114,6 +2160,38 @@ export interface components {
              */
             name: string;
         };
+        /** AgentOut */
+        AgentOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Name */
+            name: string;
+            /** @description pending until its enrolment code is used, then active; revoked is final. A pending agent whose code expired stays pending */
+            status: components["schemas"]["AgentStatus"];
+            /**
+             * Version
+             * @description Of the agent's program, as it last reported it
+             */
+            version: string | null;
+            /**
+             * Last Seen At
+             * @description Its last heartbeat, to the minute; null before the first
+             */
+            last_seen_at: string | null;
+            /**
+             * Certificate Expires At
+             * @description When its current certificate ends. The agent asks for the next one before that
+             */
+            certificate_expires_at: string | null;
+        };
+        /**
+         * AgentStatus
+         * @enum {string}
+         */
+        AgentStatus: "pending" | "active" | "revoked";
         /** ApiKeyIn */
         ApiKeyIn: {
             /**
@@ -2244,9 +2322,10 @@ export interface components {
         };
         /**
          * Basis
+         * @description What an edit was shared by.
          * @enum {string}
          */
-        Basis: "consensus" | "statistical";
+        Basis: "consensus" | "statistical" | "history" | "equal";
         /** BatchOut */
         BatchOut: {
             /**
@@ -2351,6 +2430,15 @@ export interface components {
              */
             last: string;
             demand_type: components["schemas"]["DemandType"] | null;
+            /** @description How it is shared between the series of the scope; null for an undo */
+            rule: components["schemas"]["Rule"] | null;
+            /**
+             * Reference Periods
+             * @description Of the rule `reference`: the periods before the plan it looks at
+             */
+            reference_periods: number | null;
+            /** @description What it was shared by, once applied: `consensus`, the plan's own values, `statistical`, the forecast's, `history`, what each series sold, or `equal`. Null for an undo, and for an edit made before there were rules */
+            basis: components["schemas"]["Basis"] | null;
             /** Reason */
             reason: string;
             /** Created By */
@@ -2549,6 +2637,15 @@ export interface components {
              */
             last: string;
             demand_type: components["schemas"]["DemandType"] | null;
+            /** @description How it is shared between the series of the scope; null for an undo */
+            rule: components["schemas"]["Rule"] | null;
+            /**
+             * Reference Periods
+             * @description Of the rule `reference`: the periods before the plan it looks at
+             */
+            reference_periods: number | null;
+            /** @description What it was shared by, once applied: `consensus`, the plan's own values, `statistical`, the forecast's, `history`, what each series sold, or `equal`. Null for an undo, and for an edit made before there were rules */
+            basis: components["schemas"]["Basis"] | null;
             /** Reason */
             reason: string;
             /** Created By */
@@ -2593,6 +2690,13 @@ export interface components {
         CursorPage_AdjustmentOut_: {
             /** Items */
             items: components["schemas"]["AdjustmentOut"][];
+            /** Next Cursor */
+            next_cursor: string | null;
+        };
+        /** CursorPage[AgentOut] */
+        CursorPage_AgentOut_: {
+            /** Items */
+            items: components["schemas"]["AgentOut"][];
             /** Next Cursor */
             next_cursor: string | null;
         };
@@ -4841,6 +4945,16 @@ export interface components {
             last?: string | null;
             /** @description Needed when the plan's series are of several demand types */
             demand_type?: components["schemas"]["DemandType"] | null;
+            /**
+             * @description How the edit is shared between the series of the scope. `proportional`: by what each has in the plan or, when that is all zero, in the forecast, then in the last year's history, then equally; a series at zero stays there while others are not. `equal`: the same for each, also for those at zero. `reference`: by what each sold in the last periods before the plan. The last two keep the scope's shape over time and take a `set_total`, or a `delta` that is not below zero
+             * @default proportional
+             */
+            rule: components["schemas"]["Rule"];
+            /**
+             * Reference Periods
+             * @description Of the rule `reference`: how many of the plan's own periods, right before its first one, to look at. At most a year of them, 52 weeks or 12 months, which is what it is when left out
+             */
+            reference_periods?: number | null;
         };
         /** PreviewOut */
         PreviewOut: {
@@ -4861,7 +4975,7 @@ export interface components {
              * @description What it adds up to in the forecast, without edits
              */
             statistical: number;
-            /** @description The values whose proportions the edit keeps: the plan's own or, when they are all zero, the statistical forecast's */
+            /** @description What the edit is shared by: `consensus`, the plan's own values, `statistical`, the forecast's, `history`, what each series sold before the plan, or `equal` */
             basis: components["schemas"]["Basis"];
             /**
              * Series
@@ -4872,9 +4986,19 @@ export interface components {
             series_changed: number;
             /**
              * Series At Zero
-             * @description Those that stay at zero: there is nothing to be proportional to
+             * @description Those that stay at zero: they have no part in the edit
              */
             series_at_zero: number;
+            /**
+             * Series From Zero
+             * @description Those at zero that get something
+             */
+            series_from_zero: number;
+            /**
+             * Series To Zero
+             * @description Those with something now that are left with nothing
+             */
+            series_to_zero: number;
             /**
              * Others
              * @description The edits of the same scope, the newest 20
@@ -4981,6 +5105,12 @@ export interface components {
              */
             roles: ("tenant-admin" | "planning-admin" | "demand-planner" | "supply-planner" | "contributor" | "approver" | "viewer")[];
         };
+        /**
+         * Rule
+         * @description How an edit is shared between the series of its scope.
+         * @enum {string}
+         */
+        Rule: "proportional" | "equal" | "reference";
         /** @enum {string} */
         RunExportKind: "forecast" | "holdout";
         /** RunOut */
@@ -5644,7 +5774,7 @@ export interface components {
             filename: string;
             /**
              * Content Type
-             * @description text/csv or the XLSX media type
+             * @description text/csv, or the media type of XLSX or Parquet
              */
             content_type: string;
             /**
@@ -5815,6 +5945,125 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    list_agents_v1_agents_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CursorPage_AgentOut_"];
+                };
+            };
+            /** @description Invalid cursor */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "invalid_cursor";
+                    };
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "unauthenticated";
+                    };
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "forbidden";
+                    };
+                };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "request_too_large";
+                    };
+                };
+            };
+            /** @description Request validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "validation_failed";
+                    };
+                };
+            };
+            /** @description Too many requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "rate_limited";
+                    };
+                };
+            };
+            /** @description Tenant context missing */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "tenant_context_missing";
+                    };
+                };
+            };
+            /** @description Identity provider unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "identity_unavailable";
+                    };
+                };
+            };
+        };
+    };
     create_agent_v1_agents_post: {
         parameters: {
             query?: never;
@@ -5882,6 +6131,124 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
                         code?: "invalid_agent" | "validation_failed";
+                    };
+                };
+            };
+            /** @description Too many requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "rate_limited";
+                    };
+                };
+            };
+            /** @description Tenant context missing */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "tenant_context_missing";
+                    };
+                };
+            };
+            /** @description Identity provider unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "identity_unavailable";
+                    };
+                };
+            };
+        };
+    };
+    revoke_agent_v1_agents__agent_id__revoke_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agent_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentOut"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "unauthenticated";
+                    };
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "forbidden";
+                    };
+                };
+            };
+            /** @description Agent not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "agent_not_found";
+                    };
+                };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "request_too_large";
+                    };
+                };
+            };
+            /** @description Request validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "validation_failed";
                     };
                 };
             };

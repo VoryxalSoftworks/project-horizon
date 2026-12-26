@@ -39,7 +39,8 @@ One API serves our own web app, customer integrations and partners. **The web ap
 ├── /hierarchies, /hierarchies/{hierarchy}/versions (GET, POST)
 │   └── /{v}, /{v}/nodes, /{v}/leaves
 ├── /connectors, /connectors/{id}/runs
-├── /agents                         (POST, tenant admins: a Bridge Agent and its one-time enrolment code)
+├── /agents                         (GET list; POST, tenant admins: a Bridge Agent and its one-time enrolment code)
+│   └── /{id}:revoke                (POST, tenant admins)
 ├── /datasets, /uploads, /uploads/{id}:complete, /uploads/{id}/mappings/{dataset}, /uploads/{id}:ingest
 ├── /batches/{id}, /batches/{id}/dq-report, /batches/{id}/dq-report/series
 ├── /demand-snapshots/{id}/rows, /inventory-snapshots
@@ -300,7 +301,7 @@ One Lua script checks and spends both buckets atomically with the server's clock
 
 ## 4. Bulk data endpoints
 
-The ingestion API is built for volume: file bytes never pass through the API. File uploads (CSV, XLSX; [data platform §2.3](02-data-platform.md#23-file-upload)) work like this:
+The ingestion API is built for volume: file bytes never pass through the API. File uploads (CSV, XLSX, Parquet; [data platform §2.3](02-data-platform.md#23-file-upload)) work like this:
 
 1. `POST /v1/uploads` with the file's name, content type and exact size → `201` with the upload id, a **pre-signed, write-once PUT URL** for that size and type, the headers to send and the expiry (15 minutes). It accepts `Idempotency-Key`; a replay returns the same URL, so after the expiry ask for a new upload.
 2. The client sends the file to the URL with one `PUT` (no API bottleneck).
@@ -382,13 +383,13 @@ It answers `409 grid_not_ready`, with `Retry-After`, while the version is loaded
 
 The edits of a plan version ([planning engine §3](05-planning-engine.md#3-event-sourced-adjustments), #431, #31) need `consensus.edit` and a draft; any role lists them:
 
-1. `POST /v1/plan-versions/{plan_version_id}/adjustments:preview` says what an edit would do, and changes nothing: the scope's total `before` and `after`, how many series change and how many stay at zero, the other edits of the same scope, and the `seq` that these numbers have.
-2. `POST …/adjustments` makes it: `operation` (`set_total`, `delta` or `scale`), `value`, `scope` (levels and codes, as the grid's filters; empty for the whole plan), `first` and `last`, `reason`, and `base_seq`, the `seq` its author saw. Send an `Idempotency-Key`. It answers `202` with the edit, `pending`, and `unseen`, the later edits of the same scope that it applies on top of.
+1. `POST /v1/plan-versions/{plan_version_id}/adjustments:preview` says what an edit would do, and changes nothing: the scope's total `before` and `after`, what it is shared by (`basis`), how many series change, stay at zero, leave it (`series_from_zero`) and go to it (`series_to_zero`), the other edits of the same scope, and the `seq` that these numbers have.
+2. `POST …/adjustments` makes it: `operation` (`set_total`, `delta` or `scale`), `value`, `scope` (levels and codes, as the grid's filters; empty for the whole plan), `first` and `last`, `rule` (`proportional`, the default, `equal` or `reference`, with its `reference_periods`: [planning engine §5.1](05-planning-engine.md#51-disaggregation)), `reason`, and `base_seq`, the `seq` its author saw. Send an `Idempotency-Key`. It answers `202` with the edit, `pending`, and `unseen`, the later edits of the same scope that it applies on top of.
 3. A `set_total` over such edits is `409 adjustment_stale`. The problem adds `current`, the scope's total after the edits up to `seq`, and `adjustments`, the later edits.
 4. `POST …/adjustments/{adjustment_id}:undo`, with a `reason`, takes an edit back: `202` with a new edit, `undo`, that names it in `undoes`. While later edits of the same scope stand on it, it is `409 adjustment_built_on`, whose problem adds them as `adjustments`; undo those first. While one is being applied, `409 adjustments_pending`.
 5. `GET …/adjustments` lists the edits, the newest first, with how each ended. `grid:query` answers `consensus` beside `values`, with the `seq` it has and whether later edits are `pending`.
 6. `POST /v1/plan-versions/{plan_version_id}:copy` (#433), with a `name`, makes a new draft with the edits of this version, in any state, and answers `201` with it. A `run_id` puts them on another run: the published one of the same scope, else `409 run_not_published` or `422 run_of_another_scope`. Send an `Idempotency-Key`. The edits are applied in the background, as above. `409 adjustments_pending` while this version has edits to apply.
-7. `GET …/carried-adjustments` reports on the edits of such a draft: those that failed, and those whose effect, `delta`, differs from `delta_before`, that of the earlier version, by more than `threshold` of it (0.1 by default). `409 adjustments_pending` until all of them are applied ([planning engine §5.4](05-planning-engine.md#54-replay-on-a-new-base)).
+7. `GET …/carried-adjustments` reports on the edits of such a draft: those that failed, those shared by another `basis` than in the earlier version, and those whose effect, `delta`, differs from `delta_before`, that of the earlier version, by more than `threshold` of it (0.1 by default). `409 adjustments_pending` until all of them are applied ([planning engine §5.4](05-planning-engine.md#54-replay-on-a-new-base)).
 
 Later: imports for agents and connectors with load modes (`full` / `incremental` / `append`) and multipart URLs for large files, and small pushes (≤ 10,000 rows) as JSON (`POST /v1/imports:inline`).
 

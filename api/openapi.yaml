@@ -2,7 +2,7 @@
 openapi: 3.1.0
 info:
   title: Horizon API
-  version: 0.19.0
+  version: 0.22.0
 paths:
   /v1/agents:
     post:
@@ -14,11 +14,11 @@ paths:
         sends data for the whole tenant.'
       operationId: create_agent_v1_agents_post
       requestBody:
+        required: true
         content:
           application/json:
             schema:
               $ref: '#/components/schemas/AgentIn'
-        required: true
       responses:
         '201':
           description: Successful Response
@@ -78,6 +78,279 @@ paths:
                       type: string
                       enum:
                       - invalid_agent
+                      - validation_failed
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+      security:
+      - bearerAuth: []
+      x-permission: connectors.manage
+    get:
+      tags:
+      - ingestion
+      summary: List Agents
+      description: The tenant's Bridge Agents, the newest first, revoked ones included.
+      operationId: list_agents_v1_agents_get
+      parameters:
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 1000
+          minimum: 1
+          default: 100
+          title: Limit
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            minLength: 1
+            maxLength: 1024
+          - type: 'null'
+          title: Cursor
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CursorPage_AgentOut_'
+        '400':
+          description: Invalid cursor
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - invalid_cursor
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - validation_failed
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+      security:
+      - bearerAuth: []
+      x-permission: data.read
+  /v1/agents/{agent_id}:revoke:
+    post:
+      tags:
+      - ingestion
+      summary: Revoke Agent
+      description: 'End a Bridge Agent. From its next request on, its certificate and any unused enrolment code are refused. It is
+
+        final: create a new agent to bring the server back. Data it already sent stays, and a batch that was accepted
+
+        finishes. Revoking it again changes nothing.'
+      operationId: revoke_agent_v1_agents__agent_id__revoke_post
+      parameters:
+      - name: agent_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Agent Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AgentOut'
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '404':
+          description: Agent not found
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - agent_not_found
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
                       - validation_failed
         '429':
           description: Too many requests
@@ -13317,9 +13590,11 @@ paths:
       summary: List Carried Adjustments
       description: 'Of the edits that the version took from the one it was made from, those to look at, in order: the ones that could
 
-        not be applied (`failed`), and the ones whose effect, `delta`, changed by more than `threshold`. Empty for a version
+        not be applied (`failed`), those shared by something else than there (`basis`), and those whose effect, `delta`,
 
-        that was not made from another. `409 adjustments_pending` until all of them are applied.'
+        changed by more than `threshold`. Empty for a version that was not made from another. `409 adjustments_pending`
+
+        until all of them are applied.'
       operationId: list_carried_adjustments_v1_plan_versions__plan_version_id__carried_adjustments_get
       parameters:
       - name: plan_version_id
@@ -17426,6 +17701,18 @@ components:
           - $ref: '#/components/schemas/DemandType'
           - type: 'null'
           description: Needed when the plan's series are of several demand types
+        rule:
+          $ref: '#/components/schemas/Rule'
+          description: 'How the edit is shared between the series of the scope. `proportional`: by what each has in the plan or, when that is all zero, in the forecast, then in the last year''s history, then equally; a series at zero stays there while others are not. `equal`: the same for each, also for those at zero. `reference`: by what each sold in the last periods before the plan. The last two keep the scope''s shape over time and take a `set_total`, or a `delta` that is not below zero'
+          default: proportional
+        reference_periods:
+          anyOf:
+          - type: integer
+            maximum: 365.0
+            minimum: 1.0
+          - type: 'null'
+          title: Reference Periods
+          description: 'Of the rule `reference`: how many of the plan''s own periods, right before its first one, to look at. At most a year of them, 52 weeks or 12 months, which is what it is when left out'
         base_seq:
           type: integer
           minimum: 0.0
@@ -17497,6 +17784,22 @@ components:
           anyOf:
           - $ref: '#/components/schemas/DemandType'
           - type: 'null'
+        rule:
+          anyOf:
+          - $ref: '#/components/schemas/Rule'
+          - type: 'null'
+          description: How it is shared between the series of the scope; null for an undo
+        reference_periods:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Reference Periods
+          description: 'Of the rule `reference`: the periods before the plan it looks at'
+        basis:
+          anyOf:
+          - $ref: '#/components/schemas/Basis'
+          - type: 'null'
+          description: 'What it was shared by, once applied: `consensus`, the plan''s own values, `statistical`, the forecast''s, `history`, what each series sold, or `equal`. Null for an undo, and for an edit made before there were rules'
         reason:
           type: string
           title: Reason
@@ -17542,6 +17845,9 @@ components:
       - first
       - last
       - demand_type
+      - rule
+      - reference_periods
+      - basis
       - reason
       - created_by
       - created_at
@@ -17563,6 +17869,55 @@ components:
       required:
       - name
       title: AgentIn
+    AgentOut:
+      properties:
+        id:
+          type: string
+          format: uuid
+          title: Id
+        name:
+          type: string
+          title: Name
+        status:
+          $ref: '#/components/schemas/AgentStatus'
+          description: pending until its enrolment code is used, then active; revoked is final. A pending agent whose code expired stays pending
+        version:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Version
+          description: Of the agent's program, as it last reported it
+        last_seen_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Last Seen At
+          description: Its last heartbeat, to the minute; null before the first
+        certificate_expires_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Certificate Expires At
+          description: When its current certificate ends. The agent asks for the next one before that
+      additionalProperties: false
+      type: object
+      required:
+      - id
+      - name
+      - status
+      - version
+      - last_seen_at
+      - certificate_expires_at
+      title: AgentOut
+    AgentStatus:
+      type: string
+      enum:
+      - pending
+      - active
+      - revoked
+      title: AgentStatus
     ApiKeyIn:
       properties:
         name:
@@ -17760,7 +18115,10 @@ components:
       enum:
       - consensus
       - statistical
+      - history
+      - equal
       title: Basis
+      description: What an edit was shared by.
     BatchOut:
       properties:
         id:
@@ -17901,6 +18259,22 @@ components:
           anyOf:
           - $ref: '#/components/schemas/DemandType'
           - type: 'null'
+        rule:
+          anyOf:
+          - $ref: '#/components/schemas/Rule'
+          - type: 'null'
+          description: How it is shared between the series of the scope; null for an undo
+        reference_periods:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Reference Periods
+          description: 'Of the rule `reference`: the periods before the plan it looks at'
+        basis:
+          anyOf:
+          - $ref: '#/components/schemas/Basis'
+          - type: 'null'
+          description: 'What it was shared by, once applied: `consensus`, the plan''s own values, `statistical`, the forecast''s, `history`, what each series sold, or `equal`. Null for an undo, and for an edit made before there were rules'
         reason:
           type: string
           title: Reason
@@ -17950,6 +18324,9 @@ components:
       - first
       - last
       - demand_type
+      - rule
+      - reference_periods
+      - basis
       - reason
       - created_by
       - created_at
@@ -18182,6 +18559,22 @@ components:
           anyOf:
           - $ref: '#/components/schemas/DemandType'
           - type: 'null'
+        rule:
+          anyOf:
+          - $ref: '#/components/schemas/Rule'
+          - type: 'null'
+          description: How it is shared between the series of the scope; null for an undo
+        reference_periods:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Reference Periods
+          description: 'Of the rule `reference`: the periods before the plan it looks at'
+        basis:
+          anyOf:
+          - $ref: '#/components/schemas/Basis'
+          - type: 'null'
+          description: 'What it was shared by, once applied: `consensus`, the plan''s own values, `statistical`, the forecast''s, `history`, what each series sold, or `equal`. Null for an undo, and for an edit made before there were rules'
         reason:
           type: string
           title: Reason
@@ -18233,6 +18626,9 @@ components:
       - first
       - last
       - demand_type
+      - rule
+      - reference_periods
+      - basis
       - reason
       - created_by
       - created_at
@@ -18270,6 +18666,23 @@ components:
       - items
       - next_cursor
       title: CursorPage[AdjustmentOut]
+    CursorPage_AgentOut_:
+      properties:
+        items:
+          items:
+            $ref: '#/components/schemas/AgentOut'
+          type: array
+          title: Items
+        next_cursor:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Next Cursor
+      type: object
+      required:
+      - items
+      - next_cursor
+      title: CursorPage[AgentOut]
     CursorPage_ApiKeyOut_:
       properties:
         items:
@@ -21992,6 +22405,18 @@ components:
           - $ref: '#/components/schemas/DemandType'
           - type: 'null'
           description: Needed when the plan's series are of several demand types
+        rule:
+          $ref: '#/components/schemas/Rule'
+          description: 'How the edit is shared between the series of the scope. `proportional`: by what each has in the plan or, when that is all zero, in the forecast, then in the last year''s history, then equally; a series at zero stays there while others are not. `equal`: the same for each, also for those at zero. `reference`: by what each sold in the last periods before the plan. The last two keep the scope''s shape over time and take a `set_total`, or a `delta` that is not below zero'
+          default: proportional
+        reference_periods:
+          anyOf:
+          - type: integer
+            maximum: 365.0
+            minimum: 1.0
+          - type: 'null'
+          title: Reference Periods
+          description: 'Of the rule `reference`: how many of the plan''s own periods, right before its first one, to look at. At most a year of them, 52 weeks or 12 months, which is what it is when left out'
       additionalProperties: false
       type: object
       required:
@@ -22018,7 +22443,7 @@ components:
           description: What it adds up to in the forecast, without edits
         basis:
           $ref: '#/components/schemas/Basis'
-          description: 'The values whose proportions the edit keeps: the plan''s own or, when they are all zero, the statistical forecast''s'
+          description: 'What the edit is shared by: `consensus`, the plan''s own values, `statistical`, the forecast''s, `history`, what each series sold before the plan, or `equal`'
         series:
           type: integer
           title: Series
@@ -22029,7 +22454,15 @@ components:
         series_at_zero:
           type: integer
           title: Series At Zero
-          description: 'Those that stay at zero: there is nothing to be proportional to'
+          description: 'Those that stay at zero: they have no part in the edit'
+        series_from_zero:
+          type: integer
+          title: Series From Zero
+          description: Those at zero that get something
+        series_to_zero:
+          type: integer
+          title: Series To Zero
+          description: Those with something now that are left with nothing
         others:
           items:
             $ref: '#/components/schemas/AdjustmentOut'
@@ -22047,6 +22480,8 @@ components:
       - series
       - series_changed
       - series_at_zero
+      - series_from_zero
+      - series_to_zero
       - others
       title: PreviewOut
     Problem:
@@ -22231,6 +22666,14 @@ components:
       required:
       - roles
       title: RolesIn
+    Rule:
+      type: string
+      enum:
+      - proportional
+      - equal
+      - reference
+      title: Rule
+      description: How an edit is shared between the series of its scope.
     RunExportKind:
       type: string
       enum:
@@ -23219,7 +23662,7 @@ components:
           maxLength: 255
           minLength: 1
           title: Content Type
-          description: text/csv or the XLSX media type
+          description: text/csv, or the media type of XLSX or Parquet
         size:
           type: integer
           exclusiveMinimum: 0.0

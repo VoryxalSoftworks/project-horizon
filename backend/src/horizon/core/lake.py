@@ -19,6 +19,7 @@ from collections.abc import AsyncGenerator, AsyncIterator, Collection, Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
 from enum import StrEnum
+from pathlib import Path
 from typing import IO
 from uuid import UUID
 
@@ -171,7 +172,7 @@ class TenantLake:
         included, so a reader always knows what it reads.
         """
         self._check(prefix.key)
-        _check_schema(prefix, table)
+        _check_schema(prefix, table.schema)
         if await self._storage.exists(prefix.key + MANIFEST):
             raise InvalidLakePath("a finished lake table is never rewritten")
         tags = {CLASS_TAG: prefix.data_class.value}
@@ -192,13 +193,34 @@ class TenantLake:
                     parts.append({"name": name, "rows": rows, "sha256": sha256})
             finally:
                 pending.cancel()
-            manifest = {"rows": table.num_rows, "parts": parts}
-            if prefix.dataset is not None:
-                manifest["contract"] = {"name": prefix.dataset, "version": CONTRACTS[prefix.dataset].version}
-            body = io.BytesIO(json.dumps(manifest).encode())
-            await self._storage.put(prefix.key + MANIFEST, body, tags=tags, content_type="application/json")
+            await self._write_manifest(prefix, table.num_rows, parts)
             span.set_attributes({"lake.parts": len(parts), "lake.rows": table.num_rows, "lake.bytes": written})
         return [file_key(prefix, str(part["name"])) for part in parts]
+
+    async def write_table_files(self, prefix: LakePrefix, files: Sequence[tuple[Path, int]]) -> None:
+        """Make a finished table of Parquet files on disk, each with its number of rows, in this order: for a table
+        too large to hold. The files must be in the dataset's canonical schema, as for `write_table`. One is in memory
+        at a time."""
+        self._check(prefix.key)
+        if await self._storage.exists(prefix.key + MANIFEST):
+            raise InvalidLakePath("a finished lake table is never rewritten")
+        parts: list[dict[str, object]] = []
+        for number, (path, rows) in enumerate(files):
+            data = await asyncio.to_thread(path.read_bytes)
+            _check_schema(prefix, await asyncio.to_thread(pq.read_schema, pa.BufferReader(data)))
+            name = f"part-{number:05d}.parquet"
+            tags = {CLASS_TAG: prefix.data_class.value}
+            await self._storage.put(file_key(prefix, name), io.BytesIO(data), tags=tags, content_type=PARQUET)
+            parts.append({"name": name, "rows": rows, "sha256": await asyncio.to_thread(_digest, memoryview(data))})
+        await self._write_manifest(prefix, sum(rows for _, rows in files), parts)
+
+    async def _write_manifest(self, prefix: LakePrefix, rows: int, parts: Sequence[dict[str, object]]) -> None:
+        manifest: dict[str, object] = {"rows": rows, "parts": parts}
+        if prefix.dataset is not None:
+            manifest["contract"] = {"name": prefix.dataset, "version": CONTRACTS[prefix.dataset].version}
+        body = io.BytesIO(json.dumps(manifest).encode())
+        tags = {CLASS_TAG: prefix.data_class.value}
+        await self._storage.put(prefix.key + MANIFEST, body, tags=tags, content_type="application/json")
 
     async def has_table(self, prefix: LakePrefix) -> bool:
         """Whether a finished table (one with its manifest) is under `prefix`: a retried job checks this
@@ -318,7 +340,7 @@ class TenantLake:
         twice, so a late attempt cannot replace a file that a list names. An empty table writes nothing.
         """
         self._check(prefix.key)
-        _check_schema(prefix, table)
+        _check_schema(prefix, table.schema)
         written: list[LakeFile] = []
         for number, start in enumerate(range(0, table.num_rows, PART_ROWS)):
             buffer, rows = await asyncio.to_thread(_encode, table, start)
@@ -389,6 +411,12 @@ class TenantLake:
         self._check(key)
         return bytes(await self._storage.get(key))
 
+    async def download_file(self, prefix: LakePrefix, name: str, path: Path) -> str:
+        """Write one file to `path`, for one too large to hold, and return its SHA-256."""
+        key = file_key(prefix, name)
+        self._check(key)
+        return await self._storage.download(key, path)
+
     async def list_keys(self, prefix: LakePrefix) -> list[str]:
         """Every key under `prefix`."""
         return await self._storage.list_keys(prefix.key)
@@ -417,10 +445,8 @@ class TenantLake:
             raise InvalidLakePath("a lake key left its tenant's prefix")
 
 
-def _check_schema(prefix: LakePrefix, table: pa.Table) -> None:
-    if prefix.dataset is not None and not table.schema.equals(
-        arrow_schema(CONTRACTS[prefix.dataset]), check_metadata=True
-    ):
+def _check_schema(prefix: LakePrefix, schema: pa.Schema) -> None:
+    if prefix.dataset is not None and not schema.equals(arrow_schema(CONTRACTS[prefix.dataset]), check_metadata=True):
         raise InvalidLakePath("the table is not in the canonical schema of the prefix's dataset")
 
 

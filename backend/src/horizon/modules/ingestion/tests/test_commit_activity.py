@@ -7,6 +7,7 @@ from typing import Any
 
 import pytest
 from temporalio.exceptions import ApplicationError
+from temporalio.testing import ActivityEnvironment
 
 from horizon.core.auditing import audited_actions
 from horizon.core.tenancy import TenantContext
@@ -29,7 +30,7 @@ def failure(error: Exception, monkeypatch: pytest.MonkeyPatch) -> BaseException:
     activities = uploads.IngestionActivities(None, None)  # type: ignore[arg-type]  # the commit is replaced
     argument = SimpleNamespace(batch_id=str(uuid.uuid4()))  # all the activity reads of its input
     with pytest.raises(Exception) as raised:  # noqa: PT011 - the type is what the tests assert
-        asyncio.run(activities.commit(argument))  # type: ignore[arg-type]
+        asyncio.run(ActivityEnvironment().run(activities.commit, argument))  # type: ignore[arg-type]
     return raised.value
 
 
@@ -67,5 +68,5 @@ def test_a_batch_the_catalog_refuses_ends_failed_without_a_retry(monkeypatch: py
     monkeypatch.setattr(uploads, "_actor", lambda: Actor.operator("test"))
     activities = uploads.IngestionActivities(None, None)  # type: ignore[arg-type]  # the commit is replaced
     argument = SimpleNamespace(batch_id=str(uuid.uuid4()))
-    assert asyncio.run(activities.commit(argument)) == "failed"  # type: ignore[arg-type]
+    assert asyncio.run(ActivityEnvironment().run(activities.commit, argument)) == "failed"  # type: ignore[arg-type]
     assert "batch.failed" in (audited_actions(uploads.IngestionActivities.commit) or ())
