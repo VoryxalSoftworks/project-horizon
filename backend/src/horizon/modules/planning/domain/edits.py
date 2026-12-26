@@ -26,7 +26,7 @@ from horizon.modules.planning.domain.grid import OUTSIDE, Bucket, Filter, Hierar
 # Less than this is zero: a value multiplied by 0 and added to again leaves the last bits of a sum behind.
 ZERO = 1e-9
 NOISE = 1e-15  # and so is less than this share of the largest edit: what is left of it once it is undone
-MAX_SERIES = 1_000_000  # that one edit changes: the most rows that a tenant's reader answers
+MAX_SERIES = 2_000_000  # that one edit changes: the design limit of a tenant (00-overview §8)
 FOLD_ROWS = 10_000  # fewer cost a read nothing
 LARGEST = 1e15  # above it, a float no longer tells one unit from the next
 
@@ -111,6 +111,17 @@ class Totals:
     statistical: float
     selling: int  # the series whose current values are not all zero
     forecast: int  # those whose statistical values are not
+
+    @classmethod
+    def of(cls, parts: Sequence[Totals]) -> Totals:
+        """Those of a scope, from those of its parts."""
+        return cls(
+            sum(one.series for one in parts),
+            math.fsum(one.current for one in parts),
+            math.fsum(one.statistical for one in parts),
+            sum(one.selling for one in parts),
+            sum(one.forecast for one in parts),
+        )
 
 
 @dataclass(frozen=True, slots=True)

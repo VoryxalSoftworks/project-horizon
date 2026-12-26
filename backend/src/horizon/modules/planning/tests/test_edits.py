@@ -29,6 +29,7 @@ from horizon.modules.planning.domain.edits import (
 )
 from horizon.modules.planning.domain.errors import InvalidAdjustment, NothingToSpread, PeriodsGone
 from horizon.modules.planning.domain.grid import OUTSIDE, Bucket, Filter, Hierarchy, Level
+from horizon.modules.planning.infrastructure.edit_reads import Slice, split
 
 JAN, FEB = date(2027, 1, 4), date(2027, 2, 1)
 # Item A is under brand B, in line L; item C under brand D, in line L too. N is under no node.
@@ -95,10 +96,23 @@ def test_an_edit_multiplies_what_is_there() -> None:
         effect(change(operation=Operation.DELTA, value=-201), totals)
 
 
-def test_an_edit_changes_a_million_series_at_most() -> None:
-    assert effect(change(), Totals(1_000_001, 1, 1, 1_000_000, 0)).changed == 1_000_000
-    with pytest.raises(InvalidAdjustment, match="1000000 series"):
-        effect(change(), Totals(1_000_001, 1, 1, 1_000_001, 0))
+def test_slices_cover_every_series_once() -> None:
+    assert split("A", "B", 200, 100) == [Slice("A", "B")]
+    parts = split("A", "A", 250, 100)
+    assert [(one.part, one.parts) for one in parts] == [(0, 3), (1, 3), (2, 3)]
+    assert len({one.name for one in (*parts, Slice("A", "A"), Slice("A", "B"))}) == 5
+
+
+def test_totals_are_those_of_their_parts() -> None:
+    parts = [Totals(3, 0.1, 1, 2, 3), Totals(4, 0.2, 2, 4, 1)]
+    assert Totals.of(parts) == Totals(7, 0.1 + 0.2, 3, 6, 4)
+    assert Totals.of([]) == Totals(0, 0, 0, 0, 0)
+
+
+def test_an_edit_may_change_the_design_limit() -> None:
+    assert effect(change(), Totals(2_000_001, 1, 1, 2_000_000, 0)).changed == 2_000_000
+    with pytest.raises(InvalidAdjustment, match="2000000 series"):
+        effect(change(), Totals(2_000_001, 1, 1, 2_000_001, 0))
 
 
 def test_a_scope_at_zero_starts_from_the_forecast() -> None:

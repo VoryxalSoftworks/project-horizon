@@ -27,6 +27,8 @@ from horizon.core.clickhouse import RETRYABLE, ClickHouse, ClickHouseError
 from horizon.core.db_roles import API, WORKER
 from horizon.modules.planning.application.apply_edits import apply_edits, replay_edits
 from horizon.modules.planning.domain import edits as rules
+from horizon.modules.planning.infrastructure import edit_reads
+from horizon.modules.planning.infrastructure.grid_reads import added_parts
 
 pytestmark = [pytest.mark.integration, pytest.mark.slow]
 
@@ -125,6 +127,16 @@ class Plan:
                 f"DELETE FROM {one} WHERE plan_version_id = {{version:UUID}} AND {where}",  # noqa: S608
                 {"version": uuid.UUID(self.id)},
             )
+
+    async def held(self) -> dict[tuple[str, int], int]:
+        """The rows that ClickHouse has of each edit and fold."""
+        s = self.grid.serving
+        found = {}
+        for table in ("plan_edits", "plan_folds"):
+            sql = f"SELECT seq, count() AS n FROM {table}_all WHERE plan_version_id = {{version:UUID}} GROUP BY seq"  # noqa: S608
+            for row in await s.clickhouse.query(s.admin, sql, {"version": uuid.UUID(self.id)}):
+                found[table, int(str(row["seq"]))] = int(str(row["n"]))
+        return found
 
     async def replay(self) -> None:
         g = self.grid
@@ -631,6 +643,186 @@ def test_what_cannot_be_undone(grid: Run) -> None:
         headers = g.api.caller(g.acme, (PLANNER,)) | {"If-Match": "*"}
         assert (await g.api.http.post(f"/v1/plan-versions/{plan.id}:submit", headers=headers)).status_code == 200
         refused(await plan.ask_undo(zeroed), 409, "plan_version_wrong_state")
+
+    grid(scenario)
+
+
+def cut(monkeypatch: pytest.MonkeyPatch, most: int) -> None:
+    """Slices of about `most` series."""
+    monkeypatch.setattr(edit_reads, "SLICE_CELLS", most * HORIZON)
+
+
+@pytest.mark.parametrize("most", [3, 20, 10**6])  # an item has 9 or 10 series: cut inside, two items each, one slice
+def test_an_edit_in_slices_is_the_same_edit(grid: Run, monkeypatch: pytest.MonkeyPatch, most: int) -> None:
+    cut(monkeypatch, most)
+    monkeypatch.setattr(rules, "FOLD_ROWS", 1)
+
+    async def scenario(g: Grid) -> None:
+        plan, inserted = await Plan.new(g), 0
+        real = ClickHouse.insert
+
+        async def counted(self: ClickHouse, *args: Any, **options: Any) -> None:  # noqa: ANN401
+            nonlocal inserted
+            inserted += 1
+            await real(self, *args, **options)
+
+        monkeypatch.setattr(ClickHouse, "insert", counted)
+        await plan.edit("scale", 1.5)
+        slices = {3: 32, 20: 5, 10**6: 1}[most]
+        assert slices // 2 <= inserted / 2 <= slices * 2, inserted  # the edit and its fold
+        await plan.check()
+        monkeypatch.setattr(ClickHouse, "insert", real)
+        await plan.edit("set_total", 9000, ("product", 2, ["PR2-1"]), first=WEEKS[1].isoformat())
+        await plan.edit("delta", 300, ("location", 1, ["L1"]), ("customer", 1, ["C0"]))
+        last = await plan.edit("scale", 0, ("product", 1, [UNPLACED]))
+        await plan.check()
+        await plan.undo(last)
+        await plan.edit("scale", 0, ("product", 1, ["I3"]))
+        await plan.from_forecast(700, ("product", 1, ["I3"]))
+        await plan.check()
+        assert len(await plan.folds()) >= 2
+
+    grid(scenario)
+
+
+def test_a_worker_that_stops_between_slices_adds_nothing_twice(grid: Run, monkeypatch: pytest.MonkeyPatch) -> None:
+    cut(monkeypatch, 20)
+    monkeypatch.setattr(rules, "FOLD_ROWS", 1)
+    real = ClickHouse.insert
+
+    async def scenario(g: Grid) -> None:
+        plan, stops = await Plan.new(g), 0
+
+        async def applied() -> None:
+            """Apply with a worker that stops after each of its inserts, whose answer it never gets."""
+            nonlocal stops
+
+            async def lost(self: ClickHouse, *args: Any, **options: Any) -> None:  # noqa: ANN401
+                await real(self, *args, **options)
+                raise ClickHouseError(-1, "ReadTimeout")
+
+            before, seq = await plan.everything(), await plan.seq()
+            monkeypatch.setattr(ClickHouse, "insert", lost)
+            for _ in range(200):
+                try:
+                    await plan.apply()
+                    break
+                except ClickHouseError:
+                    stops += 1
+                    now = await plan.seq()
+                    if now == seq and stops % 5 == 1:  # some of its rows are there, and no read has them
+                        assert same(await plan.everything(), before)
+            else:
+                raise AssertionError("it never ended")
+            monkeypatch.setattr(ClickHouse, "insert", real)
+
+        assert (await plan.post("scale", 1.5)).status_code == 202
+        await applied()
+        plan.expect("scale", 1.5)
+        await plan.check()
+        (edit,) = (await plan.ask("GET", "/adjustments")).json()["items"]
+        assert (await plan.ask_undo(edit)).status_code == 202
+        await applied()
+        plan.expect("scale", 1 / 1.5)
+        await plan.check()
+        assert await plan.folds() == [1, 2]
+        assert stops >= 4 * 4, stops  # two edits and two folds
+        rows = await plan.held()
+        assert rows == {("plan_edits", 1): len(series()), ("plan_edits", 2): len(series())} | {
+            ("plan_folds", 1): len(series()),
+            ("plan_folds", 2): len(series()),
+        }
+
+    grid(scenario)
+
+
+def test_a_slice_with_other_rows_fails_the_edit(grid: Run, monkeypatch: pytest.MonkeyPatch) -> None:
+    cut(monkeypatch, 20)
+    real = ClickHouse.insert
+
+    async def scenario(g: Grid) -> None:
+        plan = await Plan.new(g)
+        assert (await plan.post("scale", 2)).status_code == 202
+
+        async def twice(self: ClickHouse, who: Any, sql: str, body: Any, params: Any, settings: Any) -> None:  # noqa: ANN401
+            await real(self, who, sql, body, params, settings)
+            await real(self, who, sql, body, params, settings | {"insert_deduplication_token": str(uuid.uuid4())})
+
+        monkeypatch.setattr(ClickHouse, "insert", twice)
+        await plan.apply()
+        monkeypatch.setattr(ClickHouse, "insert", real)
+        (edit,) = (await plan.ask("GET", "/adjustments")).json()["items"]
+        assert (edit["status"], edit["error_code"]) == ("failed", "not_applied")
+        await plan.edit("scale", 3)
+        await plan.check()
+
+    grid(scenario)
+
+
+def test_two_workers_at_once_add_an_edit_once(grid: Run, monkeypatch: pytest.MonkeyPatch) -> None:
+    cut(monkeypatch, 20)
+    real = ClickHouse.insert
+
+    async def scenario(g: Grid) -> None:
+        plan, late = await Plan.new(g), []
+        assert (await plan.post("scale", 2)).status_code == 202
+
+        async def kept(self: ClickHouse, *args: Any, **options: Any) -> None:  # noqa: ANN401
+            late.append((self, args, options))
+            if len(late) == 4:
+                raise ClickHouseError(-1, "ReadTimeout")
+
+        monkeypatch.setattr(ClickHouse, "insert", kept)
+        with pytest.raises(ClickHouseError):
+            await plan.apply()
+        monkeypatch.setattr(ClickHouse, "insert", real)
+        await plan.apply()
+        plan.expect("scale", 2)
+        for client, args, options in late:  # it ends after the other worker recorded the edit
+            await real(client, *args, **options)
+        await plan.check()
+        assert (await plan.held())["plan_edits", 1] == len(series())
+
+    grid(scenario)
+
+
+def test_a_replay_reads_from_the_last_fold(grid: Run, monkeypatch: pytest.MonkeyPatch) -> None:
+    cut(monkeypatch, 20)
+    monkeypatch.setattr(rules, "FOLD_ROWS", 1)
+
+    async def scenario(g: Grid) -> None:
+        plan = await Plan.new(g)
+        for value in (1.1, 1.2, 1.3, 1.4, 1.5, 1.6):
+            await plan.edit("scale", value)
+        folds, before = await plan.folds(), await plan.everything()
+        assert folds == [1, 2, 3, 4, 5, 6]
+        await plan.lose("plan_edits")
+        await plan.lose("plan_folds")
+        read: list[tuple[int, int]] = []
+        real = added_parts
+
+        def seen(applied: Any, params: Any) -> Any:  # noqa: ANN401
+            read.append((applied.progress.folded, applied.progress.seq))
+            return real(applied, params)
+
+        monkeypatch.setattr(edit_reads, "added_parts", seen)
+        await plan.replay()
+        assert max(seq for _, seq in read) == 6
+        assert all(seq - folded <= 1 for folded, seq in read), read
+        assert await plan.held() == {
+            (table, seq): len(series()) for table in ("plan_edits", "plan_folds") for seq in folds
+        }
+        assert same(await plan.everything(), before)
+        # A slice of an edit and one of a fold are put back alone, and what is there is not worked out again.
+        await plan.lose("plan_edits", "seq = 4 AND item_code <= 'I0'")
+        await plan.lose("plan_folds", "seq = 6 AND item_code >= 'I7'")
+        read.clear()
+        await plan.replay()
+        assert {seq for _, seq in read} == {3, 6}
+        assert same(await plan.everything(), before)
+        read.clear()
+        await plan.replay()
+        assert not read
 
     grid(scenario)
 
