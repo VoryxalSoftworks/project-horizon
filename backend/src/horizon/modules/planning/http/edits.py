@@ -29,7 +29,7 @@ from horizon.modules.audit.api import Caller
 from horizon.modules.planning.application import edits as service
 from horizon.modules.planning.application.edits import Asked, Preview
 from horizon.modules.planning.domain.demand_types import DemandType
-from horizon.modules.planning.domain.edits import Basis, Edit, EditStatus, Operation
+from horizon.modules.planning.domain.edits import YEAR, Basis, Edit, EditStatus, Operation, Rule
 from horizon.modules.planning.domain.errors import (
     AdjustmentBuiltOn,
     AdjustmentNotFound,
@@ -100,10 +100,26 @@ class PreviewIn(_Model):
     demand_type: DemandType | None = Field(
         default=None, description="Needed when the plan's series are of several demand types"
     )
+    rule: Rule = Field(
+        default=Rule.PROPORTIONAL,
+        description="How the edit is shared between the series of the scope. `proportional`: by what each has in the "
+        "plan or, when that is all zero, in the forecast, then in the last year's history, then equally; a series at "
+        "zero stays there while others are not. `equal`: the same for each, also for those at zero. `reference`: by "
+        "what each sold in the last periods before the plan. The last two keep the scope's shape over time and take a "
+        "`set_total`, or a `delta` that is not below zero",
+    )
+    reference_periods: int | None = Field(
+        default=None,
+        ge=1,
+        le=max(YEAR.values()),
+        description="Of the rule `reference`: how many of the plan's own periods, right before its first one, to look "
+        "at. At most a year of them, 52 weeks or 12 months, which is what it is when left out",
+    )
 
     def asked(self) -> Asked:
         scope = tuple(one.filter() for one in self.scope)
-        return Asked(self.operation, self.value, scope, self.first, self.last, self.demand_type)
+        asked = (self.operation, self.value, scope, self.first, self.last, self.demand_type)
+        return Asked(*asked, self.rule, self.reference_periods)
 
 
 Reason = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500, pattern=r"^[^\x00]*$")]
@@ -138,6 +154,15 @@ class AdjustmentOut(_Model):
     first: date = Field(description="The start of its first period")
     last: date = Field(description="The start of its last period")
     demand_type: DemandType | None
+    rule: Rule | None = Field(description="How it is shared between the series of the scope; null for an undo")
+    reference_periods: int | None = Field(
+        description="Of the rule `reference`: the periods before the plan it looks at"
+    )
+    basis: Basis | None = Field(
+        description="What it was shared by, once applied: `consensus`, the plan's own values, `statistical`, the "
+        "forecast's, `history`, what each series sold, or `equal`. Null for an undo, and for an edit made before there "
+        "were rules"
+    )
     reason: str
     created_by: str
     created_at: datetime
@@ -169,6 +194,9 @@ class AdjustmentOut(_Model):
             first=change.first,
             last=change.last,
             demand_type=change.demand_type,
+            rule=change.rule or (None if change.operation is Operation.UNDO else Rule.PROPORTIONAL),
+            reference_periods=change.reference_periods,
+            basis=edit.basis,
             reason=edit.reason,
             created_by=edit.created_by,
             created_at=edit.created_at,
@@ -196,12 +224,14 @@ class PreviewOut(_Model):
     after: float
     statistical: float = Field(description="What it adds up to in the forecast, without edits")
     basis: Basis = Field(
-        description="The values whose proportions the edit keeps: the plan's own or, when they are all zero, the "
-        "statistical forecast's"
+        description="What the edit is shared by: `consensus`, the plan's own values, `statistical`, the forecast's, "
+        "`history`, what each series sold before the plan, or `equal`"
     )
     series: int = Field(description="In the scope")
     series_changed: int
-    series_at_zero: int = Field(description="Those that stay at zero: there is nothing to be proportional to")
+    series_at_zero: int = Field(description="Those that stay at zero: they have no part in the edit")
+    series_from_zero: int = Field(description="Those at zero that get something")
+    series_to_zero: int = Field(description="Those with something now that are left with nothing")
     others: list[AdjustmentOut] = Field(description=f"The edits of the same scope, the newest {LISTED}")
 
     @classmethod
@@ -216,6 +246,8 @@ class PreviewOut(_Model):
             series=totals.series,
             series_changed=effect.changed,
             series_at_zero=effect.at_zero,
+            series_from_zero=effect.from_zero,
+            series_to_zero=effect.to_zero,
             others=[AdjustmentOut.of(edit) for edit in found.others[:LISTED]],
         )
 
@@ -370,8 +402,9 @@ async def list_carried_adjustments(
     ] = 0.1,
 ) -> CursorPage[CarriedAdjustmentOut]:
     """Of the edits that the version took from the one it was made from, those to look at, in order: the ones that could
-    not be applied (`failed`), and the ones whose effect, `delta`, changed by more than `threshold`. Empty for a version
-    that was not made from another. `409 adjustments_pending` until all of them are applied."""
+    not be applied (`failed`), those shared by something else than there (`basis`), and those whose effect, `delta`,
+    changed by more than `threshold`. Empty for a version that was not made from another. `409 adjustments_pending`
+    until all of them are applied."""
     try:
         found, cursor = await service.list_carried(database, identity.tenant, plan_version_id, threshold, page)
     except AdjustmentsPending:  # their workflow may have been lost

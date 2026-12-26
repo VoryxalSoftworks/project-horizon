@@ -729,6 +729,8 @@
   "planning.edit.atZero": "Series que siguen en cero",
   "planning.edit.basis.consensus": "El nuevo total se reparte entre las series y los períodos en la proporción de los números de ahora.",
   "planning.edit.basis.statistical": "Los números de ahora son cero: el nuevo total se reparte en la proporción del pronóstico estadístico.",
+  "planning.edit.basis.history": "Los números de ahora y el pronóstico son cero: el nuevo total se reparte según lo que vendió cada serie en el último año.",
+  "planning.edit.basis.equal": "Las series no tienen números, pronóstico ni ventas en el último año: el nuevo total se reparte por igual entre todas.",
   "planning.edit.stale": "Estos números cambiaron mientras usted los revisaba, y no se guardó nada. Revise los valores actuales antes de confirmar.",
   "planning.edit.behind": "Estos números cambiaron después de que el plan se leyó en esta página. Revise los valores actuales antes de confirmar.",
   "planning.edit.meanwhile": "Ajustes hechos mientras tanto",

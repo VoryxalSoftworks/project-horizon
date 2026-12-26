@@ -11,6 +11,7 @@ from __future__ import annotations
 import io
 import logging
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import replace
 from functools import partial
 from uuid import UUID, uuid4
 
@@ -22,17 +23,18 @@ from horizon.core.errors import HorizonError
 from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
 from horizon.modules.planning.domain.edits import (
-    Basis,
     Edit,
     EditStatus,
+    Effect,
     Progress,
     Totals,
     check_periods,
     effect,
     needs_fold,
     span,
+    tolerance,
 )
-from horizon.modules.planning.domain.errors import DemandTypeRequired, PlanVersionNotFound
+from horizon.modules.planning.domain.errors import DemandTypeRequired, GridNotReady, PlanVersionNotFound
 from horizon.modules.planning.domain.grid import Hierarchy
 from horizon.modules.planning.infrastructure import adjustments_table, edit_reads, grid_loads_table, versions_table
 from horizon.modules.planning.infrastructure.edit_reads import Numbers, Slice
@@ -53,11 +55,13 @@ async def apply_edits(
     version_id: UUID,
     up_to: int,
     *,
+    history_later: bool = False,
     beat: Callable[[], None] = lambda: None,
 ) -> None:
     """Every pending edit up to `up_to`, in order. One that cannot be applied ends as `failed`, changes nothing, and
-    the next ones follow. Folds them as soon as there are many, so that an edit is never read over the rows of many
-    others that wait with it. Raises a ClickHouseError that asking again may not get."""
+    the next ones follow. With `history_later`, one that needs a history which is not loaded is no failure: it raises
+    GridNotReady, and waits with those after it. Folds the edits as soon as there are many, so that one is never read
+    over the rows of many others that wait with it. Raises a ClickHouseError that asking again may not get."""
     folds = True
     while True:
         async with unit_of_work.transaction(context) as connection:
@@ -71,13 +75,16 @@ async def apply_edits(
         except (ClickHouseError, HorizonError) as error:
             if isinstance(error, ClickHouseError) and error.code in RETRYABLE:
                 raise
+            if history_later and isinstance(error, GridNotReady):
+                raise
             refused = isinstance(error, HorizonError) and error.status == 422  # by the edits before it
             code = str(error.code) if refused else NOT_APPLIED
             if not refused:
                 extra = {"plan_version_id": str(version_id), "seq": edit.seq}
                 logger.error("an edit was not applied", extra=extra, exc_info=error)
             async with unit_of_work.transaction(context) as connection:
-                await adjustments_table.end_edit(connection, edit.id, EditStatus.FAILED, error_code=code)
+                nothing = {"basis": None, "shares": None}  # its rows, if any, never count
+                await adjustments_table.end_edit(connection, edit.id, EditStatus.FAILED, error_code=code, **nothing)
         else:
             async with unit_of_work.transaction(context) as connection:
                 await adjustments_table.end_edit(connection, edit.id, EditStatus.APPLIED, series=series, delta=delta)
@@ -139,8 +146,8 @@ async def _apply(
     folded: int | None = None,
     again: str = "",
 ) -> tuple[int, float]:
-    """The series the edit changed, and what it added in all. A replay names itself in `again`, and in `folded` the last
-    fold before the edit that it has put back."""
+    """Write the rows of the edit: the series it changed, and what it added in all. A replay names itself in `again`,
+    and in `folded` the last fold before the edit that it has put back."""
     async with unit_of_work.transaction(context) as connection:
         version = await versions_table.get_version(connection, edit.plan_version_id)
         if version is None:
@@ -164,7 +171,7 @@ async def _apply(
     if folded is None:
         folded = done.folded if done.folded < edit.seq else 0
     before = Progress(edit.seq - 1, failed, folded=folded, largest=largest)
-    numbers = Numbers(version.id, version.run_id, hierarchies, run.periods, before, run.forecast_table)
+    numbers = Numbers(version.id, version.run_id, hierarchies, run.periods, before, run.forecast_table, run.history)
     ask = partial(Serving(clickhouse, identities).query, context)
     keep = partial(_keep, clickhouse, identities, context, "plan_edits", version.id, edit.seq, again=again)
     if undone is not None:  # nothing that later edits changed is in it, so its rows are what there is to take away
@@ -184,11 +191,30 @@ async def _apply(
         check_periods(edit.change, made_in.bucket, run.first, run.periods, run.bucket)
     places = span(edit.change.first, edit.change.last, run.first, run.periods, run.bucket)
     slices = await edit_reads.read_slices(ask, numbers, edit.change)
-    totals = [await edit_reads.read_totals(ask, numbers, edit.change, places, part) for part in slices]
-    found = effect(edit.change, Totals.of(totals))
-    changed = [one.selling if found.basis is Basis.CONSENSUS else one.forecast for one in totals]
-    await keep(partial(edit_reads.added_rows, numbers, edit.change, places, found), slices, changed)
-    return found.changed, found.after - found.before
+    if edit.series is not None and edit.delta is not None and edit.basis is not None and edit.shares is not None:
+        # A replay. The scope is not added up again: the last bits of a sum are not the same each time.
+        found = Effect.recorded(edit.change, edit.basis, edit.shares, edit.series, edit.delta)
+        series, delta = edit.series, edit.delta
+        rows = partial(edit_reads.added_rows, numbers, edit.change, places, found)
+        changed = [await edit_reads.count_of(ask, *rows(part)) for part in slices]
+        if sum(changed) != edit.series:
+            raise ProjectionMismatch(f"plan version {version.id}, edit {edit.seq}: replayed on other series")
+    else:
+        parts, shape = await edit_reads.read_scope(ask, numbers, edit.change, places, slices)
+        found = effect(edit.change, Totals.of(parts), shape)
+        if edit.change.rule is not None:
+            async with unit_of_work.transaction(context) as connection:
+                basis, shares = await adjustments_table.keep_shares(connection, edit.id, found.basis, found.shares)
+            found = replace(found, basis=basis, shares=shares)
+        changed = [one.changed_by(edit.change, found.basis, found.shares) for one in parts]
+        series, delta = sum(changed), found.after - found.before
+        rows = partial(edit_reads.added_rows, numbers, edit.change, places, found)
+    await keep(rows, slices, changed)
+    if edit.change.rule is not None:
+        added = await edit_reads.sum_added(ask, version.id, edit.seq)
+        if abs(added - delta) > tolerance(found.before, found.after):
+            raise ProjectionMismatch(f"plan version {version.id}, edit {edit.seq}: its rows do not add up to its total")
+    return series, delta
 
 
 async def _try_fold(

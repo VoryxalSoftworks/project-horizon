@@ -26,6 +26,7 @@ from sqlalchemy import (
     or_,
     select,
     type_coerce,
+    update,
 )
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncConnection
@@ -45,6 +46,7 @@ grid_loads = Table(
     Column("bucket", Text),
     Column("demand_types", ARRAY(Text)),  # null: loaded before they were recorded
     Column("by_code", Boolean, nullable=False),
+    Column("history", BigInteger),  # the run's series with a last year in `history_series_by_code`; null: not loaded
     Column("loaded_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
 )
 grid_load_failures = Table(
@@ -65,6 +67,7 @@ class RunPeriods:
     bucket: Bucket
     demand_types: tuple[DemandType, ...]
     by_code: bool  # which of the two tables its forecast is in
+    history: bool = False  # whether what its series sold in the last year is loaded too
 
     @property
     def forecast_table(self) -> str:
@@ -82,7 +85,12 @@ async def get_run_periods(connection: AsyncConnection, run_id: UUID) -> RunPerio
     if row is None:
         return None
     return RunPeriods(
-        row.first_period, row.periods, Bucket(row.bucket), demand_types(row.demand_types) or (), row.by_code
+        row.first_period,
+        row.periods,
+        Bucket(row.bucket),
+        demand_types(row.demand_types) or (),
+        row.by_code,
+        row.history is not None,
     )
 
 
@@ -143,6 +151,15 @@ async def record_run(
             set_={"demand_types": types, "by_code": periods.by_code},
             where=or_(grid_loads.c.demand_types.is_(None), ~grid_loads.c.by_code & statement.excluded.by_code),
         )
+    )
+
+
+async def record_history(connection: AsyncConnection, run_id: UUID, series: int) -> None:
+    """The last year of a loaded run's series is there, and counted."""
+    await connection.execute(
+        update(grid_loads)
+        .where(grid_loads.c.kind == RUN, grid_loads.c.target_id == run_id, grid_loads.c.history.is_(None))
+        .values(history=series)
     )
 
 

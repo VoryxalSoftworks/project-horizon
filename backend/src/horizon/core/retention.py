@@ -178,6 +178,7 @@ CLICKHOUSE: Mapping[str, Retention] = {
     "forecast_series": _GRID_RUN,
     "forecast_series_by_code": _GRID_RUN,
     "hierarchy_members": _until_erased(RecordClass.DERIVED),
+    "history_series_by_code": _GRID_RUN,
     "inventory_balance_snapshots": _PROJECTION,
     "inventory_balances": _PROJECTION,
     "inventory_policies": _PROJECTION,

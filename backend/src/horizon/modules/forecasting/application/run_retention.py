@@ -38,6 +38,7 @@ TABLES = (
     "forecast_errors_by_code",
     "forecast_series",
     "forecast_series_by_code",
+    "history_series_by_code",
     "inventory_policies",
 )
 RUNS = "forecast_runs"  # the audit target type
