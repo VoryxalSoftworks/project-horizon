@@ -28,6 +28,8 @@ from horizon.modules.planning.infrastructure import expired_plans_table, version
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("local_lake")]
 
+PLAN_TABLES = ("plan_edits", "plan_edits_by_code", "plan_folds", "plan_folds_by_code")
+
 
 @pytest.mark.parametrize(
     ("plan", "years", "kept_for"),
@@ -279,7 +281,7 @@ def test_a_pass_of_the_plans_empties_clickhouse_and_is_audited(
         old, new = (version.id for version in made)
         admin, s = await connect_as(ADMIN, migrated), x.serving
         batch = await s.identities.batch(x.acme.tenant_id)
-        for table in ("plan_edits", "plan_folds"):
+        for table in PLAN_TABLES:
             columns = await s.clickhouse.query(
                 s.admin,
                 "SELECT name FROM system.columns WHERE database = currentDatabase() AND table = {t:String}",
@@ -318,7 +320,7 @@ def test_a_pass_of_the_plans_empties_clickhouse_and_is_audited(
                 )
 
             assert await expire() == ExpiredPlans(plans=1, waiting=0, pins=0)
-            for table in ("plan_edits", "plan_folds"):
+            for table in PLAN_TABLES:
                 left = f"SELECT count() AS n FROM {table} WHERE plan_version_id = {{v:UUID}}"  # noqa: S608
                 assert [await x.rows(left, {"v": one}) for one in (old, new)] == [0, 1]
             await admin.execute("UPDATE planning.expired_plans SET expired_at = expired_at - interval '8 days'")
@@ -331,7 +333,7 @@ def test_a_pass_of_the_plans_empties_clickhouse_and_is_audited(
             {"plans": 0, "waiting": 0, "pins": 0},
         ]
         assert await events(api, x, "plan_version.purged") == [
-            {"plans": 1, "clickhouse_rows": 2, "closed": 0},
+            {"plans": 1, "clickhouse_rows": 4, "closed": 0},
             {"plans": 0, "clickhouse_rows": 0, "closed": 1},
         ]
 

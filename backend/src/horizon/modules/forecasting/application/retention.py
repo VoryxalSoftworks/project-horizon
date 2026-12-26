@@ -97,7 +97,8 @@ async def prune_projections(
     await _delete(
         clickhouse, retention, "inventory_policies", "run_id IN {ids:Array(UUID)}", tenant, sorted(pruned_ids)
     )
-    await _delete(clickhouse, retention, "forecast_errors", "run_id IN {ids:Array(UUID)}", tenant, sorted(pruned_ids))
+    for errors in ("forecast_errors", "forecast_errors_by_code"):  # a run's are in one of them
+        await _delete(clickhouse, retention, errors, "run_id IN {ids:Array(UUID)}", tenant, sorted(pruned_ids))
     await _delete(clickhouse, retention, "forecast", "run_id IN {ids:Array(UUID)}", tenant, sorted(pruned_ids))
     await _delete(
         clickhouse, retention, "snapshot_files", "snapshot_id IN {ids:Array(UUID)}", tenant, dropped_snapshots

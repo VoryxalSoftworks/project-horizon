@@ -1,8 +1,9 @@
 """The grid's query in ClickHouse (issue #414, 02-data-platform §4.3). The SQL is put together from the fixed pieces
 below; codes, ids and the page travel as parameters, and the tenant's reader sees its own rows only.
 
-It reads one row per series of the run, whatever the level, and the members of the hierarchies it needs. The errors
-that the ranges of the rows come from (issue #418) have a row per series too, in `forecast_errors`."""
+It reads one row per series, and the members of the hierarchies it needs. The errors that the ranges of the rows come
+from (issue #418) have a row per series too. A run whose series are ordered by code (issue #476) is not read whole when
+the query is inside a product node, which the store sees by itself, or for a page of SKUs, which ends with its last."""
 
 from __future__ import annotations
 
@@ -15,7 +16,7 @@ from horizon.core.clickhouse_loads import COLUMNS
 from horizon.core.http.serving import query_serving
 from horizon.core.tenancy import TenantContext
 from horizon.modules.planning.domain.edits import Progress
-from horizon.modules.planning.domain.grid import OUTSIDE, Columns, Filter, GridQuery, Hierarchy
+from horizon.modules.planning.domain.grid import OUTSIDE, Columns, Filter, GridQuery, Hierarchy, Level
 
 type Bounds = tuple[float, float]  # the low one and the high one
 
@@ -25,6 +26,13 @@ _MEMBER = {
     Hierarchy.CUSTOMER: "customer_code",
     Hierarchy.CHANNEL: "channel_code",
 }
+
+
+@dataclass(frozen=True, slots=True)
+class Run:
+    id: UUID
+    forecast_table: str  # the one it is in
+    by_code: bool  # whether that one is ordered by code
 
 
 @dataclass(frozen=True, slots=True)
@@ -60,21 +68,21 @@ def added_parts(applied: Applied, params: dict[str, Value]) -> list[tuple[str, s
     params |= {"version": applied.version_id, "folded": done.folded, "seq": done.seq, "failed": after}
     of_version = "plan_version_id = {version:UUID} AND "
     later = "seq > {folded:UInt32} AND seq <= {seq:UInt32} AND seq NOT IN {failed:Array(UInt32)}"
-    parts = [("plan_edits", of_version + later)]
+    parts = [("plan_edits_all", of_version + later)]
     if done.folded:
-        parts.append(("plan_folds", of_version + "seq = {folded:UInt32}"))
+        parts.append(("plan_folds_all", of_version + "seq = {folded:UInt32}"))
     return parts
 
 
 def compiled(
-    query: GridQuery, run_id: UUID, versions: Mapping[Hierarchy, UUID], after: str | None, limit: int, shown: Columns
+    query: GridQuery, run: Run, versions: Mapping[Hierarchy, UUID], after: str | None, limit: int, shown: Columns
 ) -> tuple[str, dict[str, Value]]:
     """The query and its parameters. Rows come by code, those under no node last; `after` is the last code of the page
     before. The sums are cut to the periods shown, and not the array of each series: that took longer than the sums."""
     values = (
         "countIf(first_lag = 1) AS series, arraySlice(sumForEach(forecast), {first:UInt32}, {length:UInt32}) AS total"
     )
-    sql, params = _by_row(values, "forecast_series", query, run_id, versions, after, limit)
+    sql, params = _by_row(values, run.forecast_table, query, run, versions, after, limit)
     return sql, params | {"first": shown.skipped + 1, "length": shown.length}
 
 
@@ -82,13 +90,15 @@ def _by_row(
     values: str,
     table: str | Applied,
     query: GridQuery,
-    run_id: UUID,
+    run: Run,
     versions: Mapping[Hierarchy, UUID],
     after: str | None,
     limit: int,
 ) -> tuple[str, dict[str, Value]]:
     """`values` of a table of the run with a row per series, or of the plan version's edits, by the rows of the query:
-    the same rows whatever the table."""
+    the same rows whatever the table. For a page of SKUs of a run ordered by code, the forecast is grouped in that order
+    and read up to the last SKU of the page. The other tables are read for the SKUs of the page only, which are chosen
+    first."""
     params: dict[str, Value] = {"limit": limit}
     member = _MEMBER[query.shown.hierarchy]
     code, joined = member, ""
@@ -100,16 +110,27 @@ def _by_row(
             "WHERE hierarchy_version_id = {shown_version:UUID}) AS members ON members.member_code = " + member
         )
         params |= {"shown_level": query.shown.level - 1, "shown_version": versions[query.shown.hierarchy]}
+    page_of_skus = run.by_code and query.shown == Level(Hierarchy.PRODUCT, 1) and after != OUTSIDE
     where = []
     if query.demand_type is not None:
         where.append("demand_type = {demand_type:String}")
         params["demand_type"] = query.demand_type.value
     for place, one in enumerate(query.conditions):
         where.append(condition(one, versions, f"c{place}", params))
+    if page_of_skus and after is not None:
+        where.append("item_code > {after:String}")  # a range of the table's order, which the pair below is not
+        params["after"], after = after, None
+    of_run = "run_id = {run:UUID}"
+    if page_of_skus and table != run.forecast_table:
+        params["run"] = run.id
+        where.append(
+            f"item_code IN (SELECT item_code FROM {run.forecast_table} WHERE {' AND '.join((of_run, *where))} "  # noqa: S608 - fixed pieces
+            f"GROUP BY item_code ORDER BY item_code LIMIT {{limit:UInt32}})"
+        )
     if isinstance(table, str):
         source = table
-        params["run"] = run_id
-        where.insert(0, "run_id = {run:UUID}")
+        params["run"] = run.id
+        where.insert(0, of_run)
     else:  # the conditions inside, so that each table reads only what passes them
         parts = [
             f"SELECT {COLUMNS}, added FROM {name} WHERE {' AND '.join((of, *where))}"  # noqa: S608 - fixed pieces
@@ -119,10 +140,17 @@ def _by_row(
     if after is not None:
         where.append(f"({code} = '', {code}) > ({{after_last:UInt8}}, {{after:String}})")
         params |= {"after_last": int(after == OUTSIDE), "after": after}
+    order, settings = "code = '', code", ""
+    if page_of_skus:
+        # Both the sums and the choice of the SKUs stop once they have the page: later when a filter leaves few series.
+        # ClickHouse takes the setting from the end of the query only: inside the choice it does nothing.
+        settings = " SETTINGS optimize_aggregation_in_order = 1"
+        if table == run.forecast_table:
+            order = "code"  # every series has an item
     sql = (
         f"SELECT {code} AS code, {values} "  # noqa: S608 - fixed pieces
         f"FROM {source}{joined} {'WHERE ' if where else ''}{' AND '.join(where)} "
-        "GROUP BY code ORDER BY code = '', code LIMIT {limit:UInt32}"
+        f"GROUP BY code ORDER BY {order} LIMIT {{limit:UInt32}}{settings}"
     )
     return sql, params
 
@@ -144,13 +172,13 @@ async def read_rows(
     serving: Serving,
     context: TenantContext,
     query: GridQuery,
-    run_id: UUID,
+    run: Run,
     versions: Mapping[Hierarchy, UUID],
     after: str | None,
     limit: int,
     shown: Columns,
 ) -> list[Summed]:
-    sql, params = compiled(query, run_id, versions, after, limit, shown)
+    sql, params = compiled(query, run, versions, after, limit, shown)
     return [
         Summed(str(row["code"]), int(str(row["series"])), _floats(row["total"]))
         for row in await query_serving(serving, context, sql, params)
@@ -161,7 +189,7 @@ async def read_added(
     serving: Serving,
     context: TenantContext,
     query: GridQuery,
-    run_id: UUID,
+    run: Run,
     versions: Mapping[Hierarchy, UUID],
     after: str | None,
     limit: int,
@@ -173,7 +201,7 @@ async def read_added(
     if not applied.progress.seq:
         return {}
     values = "arraySlice(sumForEach(added), {first:UInt32}, {length:UInt32}) AS total"
-    sql, params = _by_row(values, applied, query, run_id, versions, after, limit)
+    sql, params = _by_row(values, applied, query, run, versions, after, limit)
     params |= {"first": shown.skipped + 1, "length": shown.length}
     return {str(row["code"]): _floats(row["total"]) for row in await query_serving(serving, context, sql, params)}
 
@@ -182,7 +210,7 @@ async def read_errors(
     serving: Serving,
     context: TenantContext,
     query: GridQuery,
-    run_id: UUID,
+    run: Run,
     versions: Mapping[Hierarchy, UUID],
     after: str | None,
     limit: int,
@@ -192,7 +220,7 @@ async def read_errors(
         "countIf(arrayExists(one -> isNotNull(one), errors)) AS measured, "
         "toString(any(series_id)) AS one_series, sumForEach(errors) AS sums"
     )
-    sql, params = _by_row(values, "forecast_errors", query, run_id, versions, after, limit)
+    sql, params = _by_row(values, "forecast_errors_all", query, run, versions, after, limit)
     return [
         Missed(str(row["code"]), int(str(row["measured"])), str(row["one_series"]), _sums(row["sums"]))
         for row in await query_serving(serving, context, sql, params)

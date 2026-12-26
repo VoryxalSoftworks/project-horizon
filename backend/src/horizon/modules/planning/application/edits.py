@@ -98,7 +98,9 @@ async def measure(
         step(plan.run.first, place, plan.run.bucket) for place in (places.skipped, places.skipped + places.length - 1)
     )
     change = Change(asked.operation, asked.value, asked.scope, first, last, plan.query.demand_type)
-    numbers = edit_reads.Numbers(version_id, plan.run_id, plan.versions, plan.run.periods, plan.progress)
+    numbers = edit_reads.Numbers(
+        version_id, plan.run_id, plan.versions, plan.run.periods, plan.progress, plan.run.forecast_table
+    )
     totals = await edit_reads.read_totals(ask, numbers, change, places)
     return Measured(version_id, plan.versions, change, totals, plan.progress.seq)
 

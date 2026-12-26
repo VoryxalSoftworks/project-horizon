@@ -26,6 +26,7 @@ class Numbers:
     hierarchies: Mapping[Hierarchy, UUID]
     periods: int  # the run's
     progress: Progress
+    forecast_table: str  # the run's (`RunPeriods.forecast_table`)
 
 
 def _by_series(numbers: Numbers, change: Change, span: Span) -> tuple[str, dict[str, Value]]:
@@ -51,7 +52,7 @@ def _by_series(numbers: Numbers, change: Change, span: Span) -> tuple[str, dict[
     )
     sql = (
         f"SELECT series_id, {COLUMNS}, sumForEach(was) AS was, sumForEach(now) AS now FROM ("  # noqa: S608 - fixed pieces
-        f"SELECT series_id, {COLUMNS}, {forecast} AS was, was AS now FROM forecast_series "
+        f"SELECT series_id, {COLUMNS}, {forecast} AS was, was AS now FROM {numbers.forecast_table} "
         f"WHERE run_id = {{run:UUID}}{scope}{edits}) GROUP BY series_id, {COLUMNS}"
     )
     return sql, params
@@ -96,7 +97,7 @@ def added_rows(numbers: Numbers, change: Change, span: Span, found: Effect) -> t
 def undone_rows(version_id: UUID, seq: int) -> tuple[str, dict[str, Value]]:
     """The query for the rows of an undo: what the edit `seq` added, taken away."""
     sql = (
-        f"SELECT series_id, {COLUMNS}, arrayMap(value -> 0 - value, added) AS added FROM plan_edits "  # noqa: S608
+        f"SELECT series_id, {COLUMNS}, arrayMap(value -> 0 - value, added) AS added FROM plan_edits_all "  # noqa: S608
         "WHERE plan_version_id = {version:UUID} AND seq = {seq:UInt32}"
     )
     return sql, {"version": version_id, "seq": seq}
@@ -122,7 +123,7 @@ async def count_of(ask: Ask, sql: str, params: Mapping[str, Value]) -> int:
 async def count_added(ask: Ask, table: str, version_id: UUID, seq: int) -> int:
     """The rows of an edit in `plan_edits`, or of a fold in `plan_folds`."""
     (row,) = await ask(
-        f"SELECT count() AS n FROM {table} WHERE plan_version_id = {{version:UUID}} AND seq = {{seq:UInt32}}",  # noqa: S608
+        f"SELECT count() AS n FROM {table}_all WHERE plan_version_id = {{version:UUID}} AND seq = {{seq:UInt32}}",  # noqa: S608
         {"version": version_id, "seq": seq},
     )
     return int(str(row["n"]))

@@ -147,7 +147,9 @@ def test_retention_drops_replaced_runs_and_only_the_history_no_kept_run_uses(
     async def scenario(x: Loading, api: UnitOfWork) -> None:
         old = await x.completed_run()
         await store(x.storage, x.acme, old, policy("A"))
+        x.serving.clickhouse.by_code = False  # as a run loaded before the errors were ordered by code
         await x.project(old)
+        x.serving.clickhouse.by_code = True
         await published(x, old)
         later = await committed(x.acme, b"sku,week,qty\nA," + str(week(0)).encode() + b",99\n")  # rewrites a month
         new = await x.completed_run(later)
@@ -156,6 +158,9 @@ def test_retention_drops_replaced_runs_and_only_the_history_no_kept_run_uses(
         await published(x, new)
         now = datetime.now(UTC)
 
+        errors = "SELECT count() AS n FROM {} WHERE run_id = {{r:UUID}}"
+        for table, run_id in (("forecast_errors", old), ("forecast_errors_by_code", new)):
+            assert await x.rows(errors.format(table), {"r": run_id}) > 0, table
         assert await prune(x, now) == Pruned(0, 0, 0)  # within the grace: nothing goes
         done = await prune(x, now + LATER)
         again = await prune(x, now + LATER)
@@ -166,8 +171,8 @@ def test_retention_drops_replaced_runs_and_only_the_history_no_kept_run_uses(
         assert again == Pruned(0, 0, 0)
         assert await forecast_rows(x, old) == 0
         assert await forecast_rows(x, new) == await lake_rows(x.storage, x.acme, new)
-        assert await x.rows("SELECT count() AS n FROM forecast_errors WHERE run_id = {r:UUID}", {"r": old}) == 0
-        assert await x.rows("SELECT count() AS n FROM forecast_errors WHERE run_id = {r:UUID}", {"r": new}) == 3
+        assert await x.rows("SELECT count() AS n FROM forecast_errors_all WHERE run_id = {r:UUID}", {"r": old}) == 0
+        assert await x.rows("SELECT count() AS n FROM forecast_errors_all WHERE run_id = {r:UUID}", {"r": new}) == 3
         assert [await x.rows(COUNT, {"r": run_id}) for run_id in (old, new)] == [0, 2]
         assert (
             await x.rows("SELECT count() AS n FROM snapshot_files WHERE snapshot_id = {s:UUID}", {"s": x.snapshot.id})

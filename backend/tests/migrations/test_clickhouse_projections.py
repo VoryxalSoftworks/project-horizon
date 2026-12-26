@@ -172,7 +172,12 @@ def test_every_tenant_table_has_the_row_policy_and_refuses_other_tenants(clickho
         tables = await s.clickhouse.query(
             s.admin,
             "SELECT name, create_table_query AS ddl FROM system.tables WHERE database = {db:String} "
-            "AND name != 'schema_migrations'",
+            "AND name != 'schema_migrations' AND engine != 'Merge'",
+            {"db": clickhouse_database},
+        )
+        merged = await s.clickhouse.query(  # each reads tables below, under their policies
+            s.admin,
+            "SELECT name, engine_full FROM system.tables WHERE database = {db:String} AND engine = 'Merge'",
             {"db": clickhouse_database},
         )
         policies = await s.clickhouse.query(
@@ -199,13 +204,21 @@ def test_every_tenant_table_has_the_row_policy_and_refuses_other_tenants(clickho
         assert {str(row["name"]) for row in tables} == {
             "forecast",
             "forecast_errors",
+            "forecast_errors_by_code",
             "forecast_series",
+            "forecast_series_by_code",
             "hierarchy_members",
             "inventory_policies",
             "plan_edits",
+            "plan_edits_by_code",
             "plan_folds",
+            "plan_folds_by_code",
             "demand_history",
             "snapshot_files",
+        }
+        assert {str(row["name"]): str(row["engine_full"]) for row in merged} == {
+            f"{name}_all": f"Merge('{clickhouse_database}', '^{name}(_by_code)?$')"
+            for name in ("forecast_errors", "plan_edits", "plan_folds")
         }
         for row in tables:
             name = str(row["name"])
@@ -350,7 +363,7 @@ def test_loading_a_run_twice_gives_its_rows_once(
         )
 
         assert first == again
-        errors = await x.rows("SELECT count() AS n FROM forecast_errors WHERE run_id = {r:UUID}", {"r": run_id})
+        errors = await x.rows("SELECT count() AS n FROM forecast_errors_all WHERE run_id = {r:UUID}", {"r": run_id})
         assert errors == 3  # one row per series
         assert forecast == first.forecast_rows == await lake_rows(x.storage, x.acme, run_id)
         assert history_ == first.history_rows == x.snapshot.rows

@@ -231,6 +231,9 @@ class Settings(BaseSettings):
     ch_admin_password: SecretStr | None = None
     ch_timeout_seconds: float = Field(default=30.0, gt=0, le=600)
     ch_max_connections: int = Field(default=32, gt=0, le=1_000)
+    # New rows of the grid's tables go to those ordered by code (02-data-platform §4.3). Off only while a cell that has
+    # plans gets the first version that reads them.
+    series_by_code: bool = True
 
     # Envelope encryption (horizon.core.platform.key_service). None: not configured.
     key_service: KeyServiceName | None = None

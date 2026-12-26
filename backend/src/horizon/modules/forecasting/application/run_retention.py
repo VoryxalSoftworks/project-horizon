@@ -32,7 +32,14 @@ from horizon.modules.forecasting.domain.run_retention import (
 from horizon.modules.forecasting.infrastructure import expired_runs_table
 from horizon.modules.forecasting.infrastructure.expired_runs_table import PastRun
 
-TABLES = ("forecast", "forecast_errors", "forecast_series", "inventory_policies")
+TABLES = (
+    "forecast",
+    "forecast_errors",
+    "forecast_errors_by_code",
+    "forecast_series",
+    "forecast_series_by_code",
+    "inventory_policies",
+)
 RUNS = "forecast_runs"  # the audit target type
 
 

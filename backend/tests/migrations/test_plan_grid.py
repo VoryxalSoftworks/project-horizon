@@ -385,7 +385,7 @@ def test_a_query_reads_one_row_per_series(grid: Run) -> None:
             "ORDER BY event_time_microseconds DESC LIMIT 1",
             {"db": s.clickhouse.database},
         )
-        rows = await s.count(g.acme.tenant_id, "SELECT count() AS n FROM forecast_series")
+        rows = await s.count(g.acme.tenant_id, "SELECT count() AS n FROM forecast_series_by_code")
         members = len(MEMBERS["product"]) + len(MEMBERS["location"])
         assert int(str(last["read_rows"])) <= rows + 2 * members
         assert len(series()) <= rows < len(series()) + 10  # a few cut by the end of a part
@@ -415,7 +415,7 @@ def test_a_plan_keeps_the_tree_it_was_made_with(grid: Run) -> None:
 def test_a_repeated_load_adds_nothing(grid: Run, monkeypatch: pytest.MonkeyPatch) -> None:
     async def scenario(g: Grid) -> None:
         async def held() -> list[int]:
-            tables = ("forecast_series", "hierarchy_members")
+            tables = ("forecast_series_by_code", "hierarchy_members")
             return [await g.serving.count(g.acme.tenant_id, f"SELECT count() AS n FROM {name}") for name in tables]  # noqa: S608
 
         before = await held()
@@ -570,7 +570,7 @@ def test_a_run_loaded_before_the_types_is_loaded_again_once(grid: Run) -> None:
         version = await g.plan(await g.run(demand_types=TYPES))
         async with g.worker():
             await prepared(version)
-            count = "SELECT count() AS n FROM forecast_series"
+            count = "SELECT count() AS n FROM forecast_series_by_code"
             before = await g.serving.count(g.acme.tenant_id, count)
             await g.admin.execute("UPDATE planning.grid_loads SET demand_types = NULL")
             waiting = await g.query([("product", 8)], version)

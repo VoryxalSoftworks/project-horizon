@@ -67,6 +67,10 @@ class Ready:
     demand_type: DemandType | None  # of every number of the answer
     query: GridQuery  # what to read: it names the type when the run has several
 
+    @property
+    def source(self) -> grid_reads.Run:
+        return grid_reads.Run(self.run_id, self.run.forecast_table, self.run.by_code)
+
 
 async def query_grid(
     unit_of_work: UnitOfWork,
@@ -83,7 +87,7 @@ async def query_grid(
     plan = await ready(unit_of_work, context, version_id, query, start_load)
     shown = columns(query, plan.run.first, plan.run.periods, plan.run.bucket)
     digest, after = _place(version_id, query, page)
-    asked = (serving, context, plan.query, plan.run_id, plan.versions, after, page.limit + 1, shown)
+    asked = (serving, context, plan.query, plan.source, plan.versions, after, page.limit + 1, shown)
     found, added = await asyncio.gather(
         grid_reads.read_rows(*asked),
         grid_reads.read_added(*asked, grid_reads.Applied(version_id, plan.progress)),
@@ -128,7 +132,7 @@ async def query_ranges(
     digest, after = _place(version_id, query, page)
     if not has_ranges(query, plan.run.bucket):
         return RangePage(plan.demand_type, NoRanges.WEEKS_ONLY)
-    asked = (serving, context, plan.query, plan.run_id, plan.versions, after, page.limit + 1)
+    asked = (serving, context, plan.query, plan.source, plan.versions, after, page.limit + 1)
     found, missed = await asyncio.gather(grid_reads.read_rows(*asked, shown), grid_reads.read_errors(*asked))
     if found and not missed:
         return RangePage(plan.demand_type, NoRanges.RUN_WITHOUT_ERRORS)

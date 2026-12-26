@@ -89,7 +89,7 @@ def test_groups_made_after_the_run_have_a_range(
             found = await r.serving.clickhouse.query(
                 reader,
                 "SELECT transform(item_code, {codes:Array(String)}, {nodes:Array(String)}, '') AS node, "
-                "sumForEach(errors) AS sums FROM forecast_errors WHERE run_id = {run:UUID} GROUP BY node",
+                "sumForEach(errors) AS sums FROM forecast_errors_all WHERE run_id = {run:UUID} GROUP BY node",
                 {"run": run_id, "codes": list(tree), "nodes": list(tree.values())},
             )
             assert {row["node"] for row in found} == set(tree.values())

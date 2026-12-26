@@ -85,7 +85,7 @@ async def files(x: Loading, run_id: uuid.UUID) -> int:
 
 
 async def errors(x: Loading, run_id: uuid.UUID) -> int:
-    return await x.rows("SELECT count() AS n FROM forecast_errors WHERE run_id = {r:UUID}", {"r": run_id})
+    return await x.rows("SELECT count() AS n FROM forecast_errors_all WHERE run_id = {r:UUID}", {"r": run_id})
 
 
 async def closed(x: Loading) -> list[bool]:
@@ -107,9 +107,16 @@ def test_a_run_past_400_days_that_nothing_holds_is_deleted(
         await s.clickhouse.execute(
             await s.identities.batch(globex.tenant_id), SPIKE, {"tenant": globex.tenant_id, "run": old}
         )
+        series = ("forecast_series", "forecast_series_by_code")  # as a run that was loaded again by code
+        for table in series:
+            await s.clickhouse.execute(
+                await s.identities.batch(x.acme.tenant_id),
+                f"INSERT INTO {table} (tenant_id, run_id) SELECT {{t:UUID}}, {{r:UUID}}",  # noqa: S608
+                {"t": x.acme.tenant_id, "r": old},
+            )
         await aged(old, migrated)
         await aged(kept, migrated, days=399)
-        stored, rows = await files(x, old), await forecast_rows(x, old) + await errors(x, old)
+        stored, rows = await files(x, old), await forecast_rows(x, old) + await errors(x, old) + len(series)
         kept_files, kept_rows = await files(x, kept), await forecast_rows(x, kept)
         assert stored and rows and kept_files and kept_rows
 
@@ -118,6 +125,9 @@ def test_a_run_past_400_days_that_nothing_holds_is_deleted(
         assert done == Expired(1, 0)
         assert (await files(x, old), await forecast_rows(x, old), await errors(x, old)) == (0, 0, 0)
         assert (await files(x, kept), await forecast_rows(x, kept)) == (kept_files, kept_rows)
+        for table in series:
+            left = f"SELECT count() AS n FROM {table} WHERE run_id = {{r:UUID}}"  # noqa: S608
+            assert await x.rows(left, {"r": old}) == 0, table
         assert await forecast_rows(x, old, globex) == 1  # another tenant's rows of the same id
         with pytest.raises(forecasting.RunNotFound):
             await forecasting.get_run(x.work, x.acme, old)

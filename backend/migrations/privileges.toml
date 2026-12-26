@@ -181,6 +181,7 @@
 "planning.grid_load_failures(code)" = ["UPDATE"]
 "planning.grid_load_failures(failed_at)" = ["UPDATE"]
 "planning.grid_loads" = ["INSERT", "SELECT"]
+"planning.grid_loads(by_code)" = ["UPDATE"]
 "planning.grid_loads(demand_types)" = ["UPDATE"]
 "planning.plan_versions" = ["SELECT"]
 "planning.plan_version_hierarchies" = ["SELECT"]

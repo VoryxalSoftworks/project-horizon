@@ -1,6 +1,6 @@
-"""`planning.grid_loads` (migrations 8d3f6b2e9a71 and 3f9c1d7a5e28): the runs and hierarchy versions the grid has in
-ClickHouse; and `planning.grid_load_failures`: the loads that failed for good. Every function runs inside a tenant
-transaction."""
+"""`planning.grid_loads` (migrations 8d3f6b2e9a71, 3f9c1d7a5e28 and 4c7e2a9d5b13): the runs and hierarchy
+versions the grid has in ClickHouse; and `planning.grid_load_failures`: the loads that failed for good. Every function
+runs inside a tenant transaction."""
 
 from __future__ import annotations
 
@@ -12,6 +12,7 @@ from uuid import UUID
 from sqlalchemy import (
     ARRAY,
     BigInteger,
+    Boolean,
     Column,
     Date,
     DateTime,
@@ -22,6 +23,7 @@ from sqlalchemy import (
     Text,
     Uuid,
     func,
+    or_,
     select,
     type_coerce,
 )
@@ -42,6 +44,7 @@ grid_loads = Table(
     Column("periods", Integer),
     Column("bucket", Text),
     Column("demand_types", ARRAY(Text)),  # null: loaded before they were recorded
+    Column("by_code", Boolean, nullable=False),
     Column("loaded_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
 )
 grid_load_failures = Table(
@@ -61,6 +64,12 @@ class RunPeriods:
     periods: int
     bucket: Bucket
     demand_types: tuple[DemandType, ...]
+    by_code: bool  # which of the two tables its forecast is in
+
+    @property
+    def forecast_table(self) -> str:
+        """The table with the run's forecast, one row per series: ordered by code, or by a hash of the codes."""
+        return "forecast_series_by_code" if self.by_code else "forecast_series"
 
 
 async def get_run_periods(connection: AsyncConnection, run_id: UUID) -> RunPeriods | None:
@@ -72,7 +81,9 @@ async def get_run_periods(connection: AsyncConnection, run_id: UUID) -> RunPerio
     row = (await connection.execute(query)).one_or_none()
     if row is None:
         return None
-    return RunPeriods(row.first_period, row.periods, Bucket(row.bucket), demand_types(row.demand_types) or ())
+    return RunPeriods(
+        row.first_period, row.periods, Bucket(row.bucket), demand_types(row.demand_types) or (), row.by_code
+    )
 
 
 async def loaded_series(connection: AsyncConnection, run_id: UUID) -> int | None:
@@ -112,7 +123,8 @@ async def record_failure(connection: AsyncConnection, tenant_id: UUID, plan_vers
 async def record_run(
     connection: AsyncConnection, tenant_id: UUID, run_id: UUID, series: int, periods: RunPeriods
 ) -> None:
-    """Once per run; one loaded before its demand types were recorded gets them."""
+    """Once per run; one loaded before its demand types were recorded gets them, and one loaded again by code is read
+    there from now on."""
     types = [one.value for one in periods.demand_types]
     statement = insert(grid_loads).values(
         tenant_id=tenant_id,
@@ -123,12 +135,13 @@ async def record_run(
         periods=periods.periods,
         bucket=periods.bucket.value,
         demand_types=types,
+        by_code=periods.by_code,
     )
     await connection.execute(
         statement.on_conflict_do_update(
             index_elements=["tenant_id", "kind", "target_id"],
-            set_={"demand_types": types},
-            where=grid_loads.c.demand_types.is_(None),
+            set_={"demand_types": types, "by_code": periods.by_code},
+            where=or_(grid_loads.c.demand_types.is_(None), ~grid_loads.c.by_code & statement.excluded.by_code),
         )
     )
 

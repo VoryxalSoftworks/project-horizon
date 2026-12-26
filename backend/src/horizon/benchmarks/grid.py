@@ -200,8 +200,9 @@ async def _prepare(name: str, tenant: uuid.UUID, version: uuid.UUID, edited: uui
         "INSERT INTO planning.adjustment_folds (tenant_id, plan_version_id, seq, series) "  # noqa: S608
         f"VALUES ('{tenant}', '{edited}', {FOLDED}, {SERIES})",
         "INSERT INTO planning.grid_loads "  # noqa: S608
-        "(tenant_id, kind, target_id, rows, first_period, periods, bucket, demand_types) "
-        f"VALUES ('{tenant}', 'run', '{run_id}', {SERIES}, '2026-01-05', {PERIODS}, 'week', '{{order,shipment}}')",
+        "(tenant_id, kind, target_id, rows, first_period, periods, bucket, demand_types, by_code) "
+        f"VALUES ('{tenant}', 'run', '{run_id}', {SERIES}, '2026-01-05', {PERIODS}, 'week', "
+        "'{order,shipment}', true)",
         "INSERT INTO catalog.items (tenant_id, id, item_code, description, uom, lifecycle_status) "  # noqa: S608
         f"SELECT '{tenant}', gen_random_uuid(), 'P1-' || lpad(n::text, 5, '0'), 'Item ' || n, 'UN', 'active' "
         f"FROM generate_series(0, {ITEMS - 1}) n",
@@ -252,18 +253,18 @@ async def _prepare(name: str, tenant: uuid.UUID, version: uuid.UUID, edited: uui
         keys = f"{own}, {{run:UUID}}, toDate('2026-01-01'), 'benchmark', {series}"
         added = f"arrayMap(lag -> (cityHash64(number, lag, seq) % 10000) / 10000, range({PERIODS}))"
         for rows in (
-            f"forecast_series SELECT {keys}, 1, toDate('2026-01-05'), {PERIODS}, "
+            f"forecast_series_by_code SELECT {keys}, 1, toDate('2026-01-05'), {PERIODS}, "
             f"arrayMap(lag -> 50 + (cityHash64(number, lag) % 10000) / 100, range({PERIODS}))",
-            f"forecast_errors SELECT {keys}, "
+            f"forecast_errors_by_code SELECT {keys}, "
             f"arrayMap(one -> toFloat32((cityHash64(number, one, 3) % 10000) / 100 - 50), range({ERRORS}))",
         ):
             await clickhouse.execute(batch, f"INSERT INTO {rows} FROM numbers({SERIES})", {"run": run_id})
         # Each small edit is of consecutive series: of that many items, in one place.
         whole, small = f"numbers({SERIES})", f"numbers({EDITS * EDITED})"
         for table, seq, rows in (
-            *(("plan_edits", f"{seq}", whole) for seq in range(1, FOLDED + 1)),
-            ("plan_folds", f"{FOLDED}", whole),
-            ("plan_edits", f"{FOLDED + 1} + intDiv(number, {EDITED})", small),
+            *(("plan_edits_by_code", f"{seq}", whole) for seq in range(1, FOLDED + 1)),
+            ("plan_folds_by_code", f"{FOLDED}", whole),
+            ("plan_edits_by_code", f"{FOLDED + 1} + intDiv(number, {EDITED})", small),
         ):
             await clickhouse.execute(
                 batch,

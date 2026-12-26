@@ -26,7 +26,7 @@ from horizon.modules.planning.domain.plan_retention import (
 from horizon.modules.planning.infrastructure import expired_plans_table
 from horizon.modules.planning.infrastructure.expired_plans_table import PastPlan
 
-TABLES = ("plan_edits", "plan_folds")
+TABLES = ("plan_edits", "plan_edits_by_code", "plan_folds", "plan_folds_by_code")
 PLANS = "plan_versions"  # the audit target type
 
 
