@@ -1,0 +1,36 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "FindTheBucket",
+      "Effect": "Allow",
+      "Action": ["s3:GetBucketLocation"],
+      "Resource": ["arn:aws:s3:::${bucket}"]
+    },
+    {
+      "Sid": "ListTenantPrefixes",
+      "Effect": "Allow",
+      "Action": ["s3:ListBucket", "s3:ListBucketVersions"],
+      "Resource": ["arn:aws:s3:::${bucket}"],
+      "Condition": {"StringLike": {"s3:prefix": ["tenant=*/*"]}}
+    },
+    {
+      "Sid": "ListUnfinishedUploads",
+      "Effect": "Allow",
+      "Action": ["s3:ListBucketMultipartUploads"],
+      "Resource": ["arn:aws:s3:::${bucket}"]
+    },
+    {
+      "Sid": "DeleteTenantObjects",
+      "Effect": "Allow",
+      "Action": ["s3:DeleteObject"],
+      "Resource": ["arn:aws:s3:::${bucket}/tenant=*/*"]
+    },
+    {
+      "Sid": "KeepOldVersions",
+      "Effect": "Deny",
+      "Action": ["s3:DeleteObjectVersion"],
+      "Resource": ["arn:aws:s3:::${bucket}/*"]
+    }
+  ]
+}

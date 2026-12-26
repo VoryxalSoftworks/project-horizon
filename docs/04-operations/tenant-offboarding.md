@@ -2,9 +2,9 @@
 
 | | |
 |---|---|
-| **Status** | Accepted. Erasure is not built yet ([#462](https://github.com/VoryxalSoftworks/project-horizon/issues/462)) |
-| **Last reviewed** | 2026-12-25 |
-| **Related** | [ADR-0026](../02-adr/0026-close-a-tenant-before-erasing-it.md) · [Security §8](../01-architecture/08-multi-tenancy-and-security.md#8-lgpd-and-privacy) · [Data lifecycle](../01-architecture/02-data-platform.md#6-data-lifecycle-and-retention) |
+| **Status** | Accepted |
+| **Last reviewed** | 2026-12-26 |
+| **Related** | [ADR-0026](../02-adr/0026-close-a-tenant-before-erasing-it.md) · [ADR-0028](../02-adr/0028-erase-a-closed-tenant.md) · [Security §8](../01-architecture/08-multi-tenancy-and-security.md#8-lgpd-and-privacy) · [Data lifecycle](../01-architecture/02-data-platform.md#6-data-lifecycle-and-retention) |
 
 ---
 
@@ -13,8 +13,9 @@
 | Day | What happens | Can it be undone? |
 |---|---|---|
 | 0 (contract end) | `tenant-close`: access ends, nothing is deleted | Yes, with `tenant-reopen` |
-| 14 or later | Erasure may start (#462) | No, once it starts |
-| By 30 | Certificate of deletion | — |
+| 14 or later | `tenant-erase` (§5) | No, once it starts |
+| The day after | `tenant-erase` again, to look | — |
+| About 23, by 30 | `tenant-certify` (§6) | — |
 
 ## 2. Before closing
 
@@ -46,7 +47,60 @@ python -m horizon.entrypoints.admin tenant-reopen --tenant <id> --slug <slug>
 
 Users can sign in again, and keys, agents and schedules work as before. A schedule that missed starts makes one. Mails and webhooks kept meanwhile are sent. A later closing waits 14 days again.
 
-## 5. When a command fails
+## 5. Erase
+
+**There is no way back.** Choose a quiet hour: ClickHouse rewrites files that hold other tenants' rows too.
+
+1. Look first. It changes nothing:
+
+   ```bash
+   python -m horizon.entrypoints.admin tenant-erase-preview --tenant <id>
+   ```
+
+   It prints the tenant, its closing with the closing's id, what each store holds, and a line `refused:` for every reason not to erase. A second person reads it and compares it with the customer's request.
+2. Solve what it refuses:
+
+   | Refused | Do |
+   |---|---|
+   | The waiting period, a hold | Wait, or ask whoever made the hold |
+   | The organization is enabled | A closing stopped half-way: run `tenant-close` again. Then check in the audit log what its users did since |
+   | An identity provider is linked | Delete it in Keycloak's console: the job may not |
+   | A user left the tenant before and still has an account | Answer with `user-delete` ([data subject requests](data-subject-requests.md)), or invite them where they belong |
+   | A user of another tenant would be deleted with the membership | They came in through the identity provider: a realm administrator makes the membership a normal one |
+   | A workflow is open | Let it finish, or end it in Temporal |
+   | A store could not be checked | Fix it. In a realm older than #462, give `horizon-provisioner` the role `view-identity-providers` |
+
+3. Silence `AuditSealMissing` and `AuditCheckMissing` for this tenant's id for 8 days: its daily audit ends here.
+4. Erase, with the closing's id from the preview:
+
+   ```bash
+   python -m horizon.entrypoints.admin tenant-erase --tenant <id> --slug <slug> --reference <request id> --closing <closing id>
+   ```
+
+   The job needs the settings of every store: the database role `offboard_rt`, the ClickHouse administrator, the lake policy `offboard`, Keycloak's provisioning client and Temporal. Without one it does not start.
+5. **The next day, run the same command again.** It looks for what was written meanwhile. Something found now costs a day; found at the certificate, it costs a week. Then seal the log: `audit-seal --tenant <id>`.
+
+## 6. Certify
+
+At least 7 days after something was last found, and once the lake's lifecycle has removed the old versions (about 9 days):
+
+```bash
+python -m horizon.entrypoints.admin tenant-certify --tenant <id> --slug <slug> --reference <request id> --output certificado.txt
+```
+
+It looks in every store again. If nothing is left, it locks the certificate in the audit bucket (`HORIZON_AUDIT_BUCKET`, policy `certificate`) and writes the customer's text in Portuguese. The same command writes the text again later.
+
+It refuses while no rule clears the addresses and browsers of the audit log after 6 months ([#498](https://github.com/VoryxalSoftworks/project-horizon/issues/498)).
+
+Then:
+
+1. Send the text to the contact of the request.
+2. The next day, `audit-seal --tenant <id>` and `audit-check --tenant <id> --from <day of the closing>`: the certificate's own event is sealed too.
+3. A person schedules the deletion of the tenant's key, with the longest window ([security §6](../01-architecture/08-multi-tenancy-and-security.md#6-encryption-and-key-management)).
+
+What stays, and why, is in [security §8](../01-architecture/08-multi-tenancy-and-security.md#8-lgpd-and-privacy). Nobody has to delete it: the scheduler does, 5 years later.
+
+## 7. When a command fails
 
 | Message | Meaning | Do |
 |---|---|---|
@@ -54,5 +108,17 @@ Users can sign in again, and keys, agents and schedules work as before. A schedu
 | `identity_provider_unavailable`, `identity provider: …` | If it came after the change in the database, keys and schedules are already in the new state and the users are not | Run the same command again: it completes, and keeps the date |
 | `closing_changed` | Another command ran at the same time | Run again the one that should hold |
 | `tenant_not_closed` | There is nothing to reopen | Check the id |
+| `erasure_refused` | Too early, on hold, the wrong closing, or something is in the way. The message says which | Solve it, and run the same command again |
+| `tenant_erased` | A command would write for a tenant that is being erased, or was | Nothing: take the tenant off your list |
+| Anything else, from `tenant-erase` | A store failed. The tenant stays closed, and part of its data may be gone | Run the same command again: it goes on from there |
 
-Closings and reopenings are in the tenant's audit log, as `tenant.closed` and `tenant.reopened`.
+The tenant's audit log has each step: `tenant.closed`, `tenant.reopened`, `tenant.erasure_begun`, `tenant.erased` (one each time something was found, with counts) and `tenant.erasure_certified`.
+
+## 8. After a restore from a backup
+
+**Before the restore**, list what the restored database will not know: the tenants erased since the moment it goes back to. Their certificates are in the audit bucket (`audit/tenant=<id>/certificate-*.json`), but a tenant that was erased and not certified yet has none. For those, take the ids from the database about to be replaced (`tenant.erasure_begun` in the audit log, tenant by tenant) or, when it is lost, from the requests and the logs of the operator jobs since that moment.
+
+Then, before users come back, for each tenant of the list that the restored database has:
+
+1. Run `tenant-close` if it is active. A database from before the closing makes a new waiting period of 14 days, and the tenant stays closed meanwhile.
+2. Run `tenant-erase`, and `tenant-certify` a week later. A certificate that was issued before stays true for the day it was issued: keep the new one with it.

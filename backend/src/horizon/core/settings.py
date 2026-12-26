@@ -36,7 +36,7 @@ from uuid import UUID
 from pydantic import Field, SecretStr, ValidationError, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-from horizon.core.db_roles import ADMIN, API, AUDITOR, INGEST, LOCAL_DATABASE_ROLES, WORKER, local_password
+from horizon.core.db_roles import ADMIN, API, AUDITOR, INGEST, LOCAL_DATABASE_ROLES, OFFBOARD, WORKER, local_password
 from horizon.core.permissions import ROLES
 
 Environment = Literal["local", "ci", "preview", "sandbox", "dev", "staging", "production"]
@@ -95,6 +95,7 @@ LOCAL_LAKE_USERS: dict[str, str] = {  # PostgreSQL role → lake user
     WORKER: "horizon-worker",
     INGEST: "horizon-gateway",
     AUDITOR: "horizon-audit",
+    OFFBOARD: "horizon-offboard",  # the job that erases a closed tenant: lists and deletes, reads nothing
 }
 # The audit worker's bucket: the sealed days' digests, under Object Lock (08 §10). Its own bucket, never the lake.
 LOCAL_AUDIT_BUCKET = "horizon-audit-local"  # horizon-audit-{env}-{region} deployed
@@ -195,6 +196,7 @@ class Settings(BaseSettings):
     dev_roles: str = "planning-admin"  # comma-separated client roles (08 §3)
 
     s3_bucket: str | None = None
+    audit_bucket: str | None = None  # where the job that erases a tenant locks its certificate
     s3_endpoint: str | None = None  # None: the provider's default endpoint
     s3_region: str = "us-east-1"
     s3_access_key: SecretStr | None = None  # None: the workload identity of the pod
@@ -291,7 +293,7 @@ class Settings(BaseSettings):
                     defaults.update(_LOCAL_ONLY_DEFAULTS)
                 role = _local_database_role.get()
                 defaults |= {"pg_user": role, "pg_password": local_password(role)}
-                if role == ADMIN:
+                if role in (ADMIN, OFFBOARD):  # the job that erases a tenant deletes as the administrator
                     defaults |= {
                         "ch_admin_user": LOCAL_CLICKHOUSE_ADMIN[0],
                         "ch_admin_password": LOCAL_CLICKHOUSE_ADMIN[1],
@@ -300,6 +302,8 @@ class Settings(BaseSettings):
                 lake = local_lake_credentials(role) if lake_user is None else local_lake_user_credentials(lake_user)
                 if lake is not None:
                     defaults |= {"s3_access_key": lake[0], "s3_secret_key": lake[1]}
+                if role == OFFBOARD:
+                    defaults["audit_bucket"] = LOCAL_AUDIT_BUCKET
                 if role == AUDITOR:
                     defaults["s3_bucket"] = LOCAL_AUDIT_BUCKET
                 if data.get("temporal_address") is not None:

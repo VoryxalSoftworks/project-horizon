@@ -8,7 +8,7 @@ data "aws_region" "current" {}
 locals {
   lake_bucket    = "horizon-lake-${var.environment}-${data.aws_region.current.name}"
   lake_retention = jsondecode(file("${path.module}/../../../lake/retention.json"))
-  lake_runtimes  = toset(["api", "worker", "benchmark"])
+  lake_runtimes  = toset(["api", "worker", "benchmark", "offboard"])
   # An identity that never writes may only decrypt with the lake key.
   lake_writes = { for runtime in local.lake_runtimes : runtime => anytrue([
     for statement in jsondecode(file("${path.module}/../../../lake/policies/${runtime}.json")).Statement :
@@ -156,6 +156,6 @@ data "aws_iam_policy_document" "lake_runtime" {
 resource "aws_iam_policy" "lake_runtime" {
   for_each    = local.lake_runtimes
   name        = "${local.name}-lake-${each.key}"
-  description = "Lake access of the ${each.key == "benchmark" ? "benchmark harness" : "${each.key} runtime"} (infra/lake/policies/${each.key}.json)"
+  description = "Lake access of the ${lookup({ benchmark = "benchmark harness", offboard = "job that erases a closed tenant" }, each.key, "${each.key} runtime")} (infra/lake/policies/${each.key}.json)"
   policy      = data.aws_iam_policy_document.lake_runtime[each.key].json
 }

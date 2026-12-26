@@ -50,6 +50,7 @@ BACKEND_READS = (
     "docs/01-architecture/02-data-platform.md",
     "docs/01-architecture/08-multi-tenancy-and-security.md",
     "docs/01-architecture/09-api-design.md",
+    "docs/01-architecture/12-observability-and-reliability.md",
     "docs/03-engineering/canonical-contracts.md",
     "tools/keycloak_local.py",
     "tools/lake_local.py",

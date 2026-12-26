@@ -80,14 +80,16 @@ NOT_OF_MEMBERS = {
     "organization_conflict",
 }
 # Codes only operator commands answer, on a terminal: tenant-close and tenant-reopen (ADR-0026), user-export,
-# user-correct and user-delete (ADR-0027). The test checks that no route and no workflow reaches the services that
-# raise them.
+# user-correct and user-delete (ADR-0027), tenant-erase and the commands that refuse an erased tenant (ADR-0028). The
+# test checks that no route and no workflow reaches the services that raise them.
 OF_OPERATORS = {
     "account_email_mismatch",
     "address_taken",
     "closing_changed",
+    "erasure_refused",
     "invalid_correction",
     "invalid_reference",
+    "tenant_erased",
     "tenant_not_active",
     "tenant_not_closed",
     "tenant_slug_mismatch",
@@ -103,7 +105,10 @@ def test_the_web_app_has_words_for_why_a_member_change_failed() -> None:
     assert "last_tenant_admin" in refusals and lost and not_made, "the scan finds every code"
     assert NOT_OF_MEMBERS | OF_OPERATORS <= refusals
     reached = [path for part in ("http", "workflows") for path in (BACKEND / tenancy / part).rglob("*.py")]
-    closing = re.compile(r"\b(?:closing|data_subjects)\b|\b(?:close|reopen)_tenant\b|\b(?:export|correct|delete)_user\b")
+    closing = re.compile(
+        r"\b(?:closing|data_subjects|erasure|refuse_erased)\b"
+        r"|\b(?:close|reopen|erase)_tenant\b|\b(?:export|correct|delete)_user\b"
+    )
     assert reached and not [path.name for path in reached if closing.search(path.read_text(encoding="utf-8"))]
 
     needed = {f"admin.error.{code}" for code in (refusals - NOT_OF_MEMBERS - OF_OPERATORS) | {*lost, *not_made}}

@@ -193,6 +193,16 @@ class KeycloakOrganizations:
         await self._request("DELETE", member, allowed=(404,))
         return True
 
+    async def is_managed(self, organization_id: str, user_id: UUID) -> bool:
+        found = _json(await self._request("GET", f"/organizations/{organization_id}/members/{user_id}"))
+        return not isinstance(found, dict) or found.get("membershipType") != "UNMANAGED"
+
+    async def has_identity_provider(self, organization_id: str) -> bool:
+        found = _json(await self._request("GET", f"/organizations/{organization_id}/identity-providers"))
+        if not isinstance(found, list):
+            raise IdentityProviderRefused("the identity provider answered a list request with something else")
+        return bool(found)
+
     async def disable_user(self, user_id: UUID) -> None:
         response = await self._request("PUT", f"/users/{user_id}", json={"enabled": False}, allowed=(404,))
         if response.status_code == 404:

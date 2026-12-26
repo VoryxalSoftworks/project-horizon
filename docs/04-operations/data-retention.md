@@ -51,7 +51,7 @@ python -m horizon.entrypoints.admin retention-hold --tenant <id> --reference <re
 python -m horizon.entrypoints.admin retention-hold --tenant <id> --release
 ```
 
-The reference is the id of the request, never a person's name. A hold keeps the tenant's runs, frozen plans and usage records. It also keeps **every month of the audit log, for every tenant**, because a month is one partition: release it as soon as it is not needed. It does not keep snapshots, uploads, exports or raw files, and a tenant that is erased is erased.
+The reference is the id of the request, never a person's name. A hold keeps the tenant's runs, frozen plans and usage records. It also keeps **every month of the audit log, for every tenant**, because a month is one partition: release it as soon as it is not needed. It does not keep snapshots, uploads, exports or raw files from their own retention. It also refuses the [erasure](tenant-offboarding.md#5-erase) of a closed tenant, and stops one that is under way before its next piece: what is gone stays gone.
 
 ## 3. A plan or a period was recorded wrong
 

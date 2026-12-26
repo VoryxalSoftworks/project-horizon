@@ -279,6 +279,7 @@
 "audit.events" = ["INSERT"]
 "tenancy.tenants" = ["SELECT"]
 "tenancy.closings" = ["SELECT"]
+"tenancy.erasures" = ["SELECT"]  # written by the erasure's functions
 "tenancy.closings(tenant_id)" = ["INSERT"]
 "tenancy.closings(id)" = ["INSERT"]
 "tenancy.closings(reference)" = ["INSERT"]

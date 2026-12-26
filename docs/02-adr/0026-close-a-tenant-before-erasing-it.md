@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Accepted. Amends [ADR-0020](0020-scheduled-tenant-starts.md) and [ADR-0021](0021-operator-tenant-context.md) |
+| **Status** | Accepted, amended by [ADR-0028](0028-erase-a-closed-tenant.md). Amends [ADR-0020](0020-scheduled-tenant-starts.md) and [ADR-0021](0021-operator-tenant-context.md) |
 | **Date** | 2026-12-25 |
 | **Deciders** | Recorded in [#121](https://github.com/VoryxalSoftworks/project-horizon/issues/121) and [#461](https://github.com/VoryxalSoftworks/project-horizon/issues/461) |
 | **Related** | [08 §4.3, §8](../01-architecture/08-multi-tenancy-and-security.md#8-lgpd-and-privacy) · [02 §6](../01-architecture/02-data-platform.md#6-data-lifecycle-and-retention) · [Tenant offboarding](../04-operations/tenant-offboarding.md) |
