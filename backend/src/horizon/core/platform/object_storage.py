@@ -14,7 +14,7 @@ import tempfile
 import threading
 import time
 from collections import deque
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator, Mapping, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -87,6 +87,12 @@ class PresignedGet:
 class ObjectVersion:
     version_id: str
     last_modified: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class ListedObject:
+    key: str
+    size: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -465,6 +471,27 @@ class ObjectStorage:
         """Delete the object at `key`; a key with no object is not an error. On a versioned bucket this adds a
         delete marker, and the bucket's lifecycle removes the earlier version later."""
         await asyncio.to_thread(self._client.delete_object, Bucket=self.bucket, Key=key)
+
+    async def page(self, prefix: str, after: str = "") -> list[ListedObject]:
+        """At most 1,000 objects whose keys start with `prefix` and come after `after`, in the store's order."""
+        listing = await asyncio.to_thread(
+            self._client.list_objects_v2, Bucket=self.bucket, Prefix=prefix, StartAfter=after, MaxKeys=1000
+        )
+        return [ListedObject(item["Key"], item["Size"]) for item in listing.get("Contents", [])]
+
+    async def delete_many(self, keys: Sequence[str]) -> None:
+        """Delete at most 1,000 objects in one request, as `delete` does each. Raises `ObjectStorageError` when the
+        store kept any: the others are gone."""
+        if not keys:
+            return
+        answer = await asyncio.to_thread(
+            self._client.delete_objects,
+            Bucket=self.bucket,
+            Delete={"Objects": [{"Key": key} for key in keys], "Quiet": True},
+        )
+        if refused := answer.get("Errors", []):
+            codes = ", ".join(sorted({str(each.get("Code")) for each in refused}))
+            raise ObjectStorageError(f"the store kept {len(refused)} object(s) of bucket {self.bucket}: {codes}")
 
     def close(self) -> None:
         self._client.close()
