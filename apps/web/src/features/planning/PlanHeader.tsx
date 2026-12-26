@@ -18,6 +18,7 @@ import {
   type Seen,
 } from "./lifecycle";
 import { errorMessage, statusName } from "./messages";
+import { NewVersion } from "./NewVersion";
 
 /** Refusals that say the step was not taken. After any other failure, only the plan itself can tell. */
 const NOT_TAKEN = new Set(["plan_version_not_found", "unauthenticated", "rate_limited"]);
@@ -34,10 +35,12 @@ export interface PlanHeaderProps {
   plan: Plan;
   /** The plan as it is now: a step was taken, here or by someone else. */
   onPlan: (plan: Plan) => void;
+  /** A new version was made from this one. */
+  onCopied: (plan: Plan) => void;
 }
 
 /** What a plan is, where its life is, and the steps that the person may take from there. */
-export function PlanHeader({ plan, onPlan: setPlan }: PlanHeaderProps) {
+export function PlanHeader({ plan, onPlan: setPlan, onCopied }: PlanHeaderProps) {
   const intl = useIntl();
   const can = useCan();
   const { me } = useAccount();
@@ -46,6 +49,9 @@ export function PlanHeader({ plan, onPlan: setPlan }: PlanHeaderProps) {
   const [notice, setNotice] = useState<Notice>();
   /** The API refused the person: their access changed since the app read it. */
   const [refused, setRefused] = useState(false);
+  /** The form of a new version is open, or being sent. */
+  const [copying, setCopying] = useState<"open" | "sending">();
+  const copyOpener = useRef<HTMLButtonElement>(null);
   const opener = useRef<HTMLElement>(null);
   const said = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -135,6 +141,7 @@ export function PlanHeader({ plan, onPlan: setPlan }: PlanHeaderProps) {
   };
 
   const moves = refused ? [] : movesFor(plan, can);
+  const canCopy = can("consensus.edit");
   return (
     <>
       <div className="flex flex-wrap items-center gap-3">
@@ -148,14 +155,14 @@ export function PlanHeader({ plan, onPlan: setPlan }: PlanHeaderProps) {
             { scope: plan.scope, version: plan.version },
           )}
         </p>
-        {moves.length > 0 && (
+        {(moves.length > 0 || canCopy) && (
           <div className="ml-auto flex flex-wrap gap-2">
             {moves.map((move) => (
               <Button
                 key={move}
                 size="sm"
                 variant="secondary"
-                disabled={asked !== undefined}
+                disabled={asked !== undefined || copying !== undefined}
                 aria-disabled={reading}
                 aria-expanded={asked?.move === move}
                 onClick={(event) => {
@@ -167,6 +174,23 @@ export function PlanHeader({ plan, onPlan: setPlan }: PlanHeaderProps) {
                 {intl.formatMessage({ id: `planning.move.${move}` })}
               </Button>
             ))}
+            {canCopy && (
+              <Button
+                ref={copyOpener}
+                size="sm"
+                variant="secondary"
+                disabled={asked !== undefined || copying === "sending"}
+                aria-disabled={reading}
+                aria-expanded={copying !== undefined}
+                onClick={() => {
+                  if (reading) return;
+                  setNotice(undefined);
+                  setCopying((before) => (before === undefined ? "open" : undefined));
+                }}
+              >
+                {intl.formatMessage({ id: "planning.copy.title" })}
+              </Button>
+            )}
           </div>
         )}
       </div>
@@ -174,6 +198,21 @@ export function PlanHeader({ plan, onPlan: setPlan }: PlanHeaderProps) {
       <div ref={said} tabIndex={-1} className="focus:outline-none">
         {notice !== undefined && <Said notice={notice} plan={plan} />}
       </div>
+      {copying !== undefined && (
+        <Card title={intl.formatMessage({ id: "planning.copy.title" })}>
+          <NewVersion
+            plan={plan}
+            onMade={onCopied}
+            onSending={(sending) => {
+              setCopying(sending ? "sending" : "open");
+            }}
+            onClose={() => {
+              setCopying(undefined);
+              copyOpener.current?.focus();
+            }}
+          />
+        </Card>
+      )}
       {asked !== undefined && (
         <Card title={intl.formatMessage({ id: `planning.move.${asked.move}` })}>
           <ActionForm

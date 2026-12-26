@@ -15,7 +15,7 @@ export function useEditWords(levels: Levels) {
   const { day, number } = useFormat();
   const { me } = useAccount();
   const quantity = (value: number) => number(value, { maximumFractionDigits: 2 });
-  return {
+  const words = {
     when: (edit: Edit) =>
       intl.formatDate(edit.created_at, { dateStyle: "short", timeStyle: "short" }),
     who: (edit: Edit) =>
@@ -73,6 +73,14 @@ export function useEditWords(levels: Levels) {
       ),
     added: (value: number) =>
       number(value, { maximumFractionDigits: 2, signDisplay: "exceptZero" }),
+  };
+  return {
+    ...words,
+    /** The numbers that an edit is about. */
+    numbers: (edit: Edit) =>
+      [words.where(edit), words.periods(edit), words.demand(edit)]
+        .filter((one) => one !== undefined)
+        .join("; "),
   };
 }
 
