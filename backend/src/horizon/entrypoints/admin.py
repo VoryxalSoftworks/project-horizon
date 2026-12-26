@@ -930,9 +930,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             state = "released" if arguments.release else "held"
             print(f"retention {state}; audited" if changed else f"retention was {state} before; nothing changed")
             if not arguments.release:
-                print(
-                    "it also keeps every month of the audit log, for all tenants. If one may turn 5 years old meanwhile,"
-                )
+                print("it also keeps every month of the audit log, for all tenants. If one may turn 5 years old in it,")
                 print("turn off the audit bucket's lifecycle rule: docs/04-operations/data-retention.md, section 6")
             return 0
         if arguments.command == "reset-second-factor":
