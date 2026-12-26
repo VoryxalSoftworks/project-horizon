@@ -225,6 +225,34 @@ def test_rows_that_reference_each_other_go_in_small_batches(migrated: str, conne
     on(connect, migrated, scenario)
 
 
+def test_a_row_written_behind_the_place_reached_goes_too(migrated: str, connect: Connect) -> None:
+    async def scenario(admin: asyncpg.Connection, offboard: Bound) -> None:
+        await two_tenants(admin)
+        owner = await connect(OWNER, migrated)
+        await owner.execute(
+            "CREATE TABLE catalog.numbers (tenant_id uuid, at timestamptz, n text, PRIMARY KEY (tenant_id, at, n))"
+        )
+        await owner.close()
+        add = (
+            "INSERT INTO catalog.numbers SELECT $1, now() + n * interval '1 us', 'é' || n "
+            "FROM generate_series($2::int, $3) n"
+        )
+        await admin.execute(add, ACME, 10, 40)
+        await admin.execute(add, GLOBEX, 0, 40)
+        await offboard.begin(await closed(admin, ACME, "acme"))
+        for _ in range(2):
+            await offboard.fetch("SELECT * FROM tenancy.erase_rows(10, now())")
+        await admin.execute(add, ACME, 1, 5)  # sorted before every key deleted until now
+        await admin.execute("INSERT INTO billing.subscriptions (tenant_id, plan) VALUES ($1, 'essencial')", ACME)
+        assert await offboard.erase(size=10) == {"catalog.numbers": 16}  # 11 left and the 5
+        with pytest.raises(asyncpg.PostgresError, match="billing.subscriptions still has rows"):
+            await offboard.fetch("SELECT tenancy.end_erasure_look(now())")
+        assert await offboard.erase() == {"billing.subscriptions": 1}
+        assert await admin.fetchval("SELECT count(*) FROM catalog.numbers") == 41
+
+    on(connect, migrated, scenario)
+
+
 def test_only_the_commands_role_may_and_only_as_it_should(migrated: str, connect: Connect) -> None:
     async def scenario(admin: asyncpg.Connection, offboard: Bound) -> None:
         await two_tenants(admin)

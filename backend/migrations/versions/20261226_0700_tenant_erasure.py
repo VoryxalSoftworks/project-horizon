@@ -189,32 +189,54 @@ BEGIN
     IF any_found IS NOT false THEN  -- not `found`, which PL/pgSQL sets itself
         UPDATE tenancy.erasures e SET found_at = clock_timestamp(), erased_at = NULL WHERE e.tenant_id = tenant;
     END IF;
+    -- A command that starts, or goes on after a stop, reads every table from its start.
+    UPDATE tenancy.erasures e SET reached = NULL WHERE e.tenant_id = tenant AND e.reached IS NOT NULL;
 END
 $$
 """  # noqa: S608
 
-# A row that another of the same table references waits for a later call. Each statement names the tenant, and forced
-# row-level security shows no other. Sequential scans are off, so that a call reads the tenant's rows by an index and
-# not everybody's: every such table has an index led by `tenant_id` (horizon.core.tenant_tables).
+# Each statement names the tenant, and forced row-level security shows no other. Sequential scans are off, so that a
+# call reads the tenant's rows by an index and not everybody's: every such table has an index led by `tenant_id`
+# (horizon.core.tenant_tables). That makes the planner's costs huge, which would have each statement compiled: JIT is
+# off too.
+#
+# The next call goes on from the key that this one reached (`tenancy.erasures.reached`): from the start, it would read
+# again every index entry of the rows deleted before, and the time would grow with the square of the rows. The place
+# only saves time. A table is left once a read from its start finds nothing, and the look at the end reads them all.
+#
+# A row that another of the same table references is skipped, and goes in a later read from the start.
 ERASE = f"""
 CREATE FUNCTION tenancy.erase_rows(max_rows integer, caller_clock timestamptz)
 RETURNS TABLE (table_name text, erased integer)
-LANGUAGE plpgsql SECURITY DEFINER {SAFE} SET enable_seqscan = off
+LANGUAGE plpgsql SECURITY DEFINER {SAFE} SET enable_seqscan = off SET jit = off
 AS $$
 DECLARE
     tenant uuid := {TENANT};
     each record;
+    place jsonb;
+    past jsonb;
     unreferenced text;
+    key_columns text[];
+    in_order text;
+    further text;
+    doomed tid[];
 BEGIN
     {ERASING}
     IF max_rows IS NULL OR max_rows NOT BETWEEN 1 AND 10000 THEN
         RAISE EXCEPTION 'max_rows must be between 1 and 10000' USING ERRCODE = '22023';
     END IF;
+    SELECT e.reached INTO place FROM tenancy.erasures e WHERE e.tenant_id = tenant;
     FOR each IN SELECT * FROM tenancy.tables_of_tenants() t WHERE NOT t.kept ORDER BY t.height, t.table_name, t.relation
     LOOP
         IF each.height >= 50 THEN
             RAISE EXCEPTION 'the foreign keys of % form a circle', each.table_name USING ERRCODE = '55000';
         END IF;
+        IF place IS NOT NULL AND place ->> 'relation' <> each.relation::text THEN
+            CONTINUE;  -- a table before the place: a read from its start found nothing
+        END IF;
+        past := place -> 'key';
+        place := NULL;
+
         SELECT coalesce(string_agg(format(
             ' AND NOT EXISTS (SELECT 1 FROM %s r WHERE %s)', each.relation,
             (SELECT string_agg(format('r.%I = s.%I', c.attname, p.attname), ' AND ')
@@ -223,25 +245,54 @@ BEGIN
              JOIN pg_attribute p ON p.attrelid = k.confrelid AND p.attnum = pair.parent)
         ), ''), '') INTO unreferenced
         FROM pg_constraint k WHERE k.contype = 'f' AND k.conrelid = each.relation AND k.confrelid = each.relation;
-        EXECUTE format(
-            'DELETE FROM %1$s t WHERE t.tenant_id = $1 AND t.ctid = ANY (ARRAY('
-            'SELECT s.ctid FROM %1$s s WHERE s.tenant_id = $1%2$s LIMIT $2))', each.relation, unreferenced
-        ) USING tenant, max_rows;
-        GET DIAGNOSTICS erased = ROW_COUNT;
-        IF erased > 0 THEN
-            UPDATE tenancy.erasures e SET found_at = clock_timestamp(), erased_at = NULL WHERE e.tenant_id = tenant;
+        SELECT array_agg(a.attname ORDER BY k.place) INTO key_columns
+        FROM pg_constraint c, unnest(c.conkey) WITH ORDINALITY AS k (attnum, place)
+        JOIN pg_attribute a ON a.attnum = k.attnum
+        WHERE c.contype = 'p' AND c.conrelid = each.relation AND a.attrelid = c.conrelid;
+        in_order := '';
+        further := '';
+        IF key_columns[1] = 'tenant_id' AND cardinality(key_columns) > 1 THEN
+            key_columns := key_columns[2:];  -- compared too, the tenant would hide the place from the index
+            SELECT ' ORDER BY ' || string_agg(format('s.%I', n), ', ' ORDER BY o),
+                   format(' AND (%s) > (%s)', string_agg(format('s.%I', n), ', ' ORDER BY o),
+                          string_agg(format('(jsonb_populate_record(NULL::%s, $3)).%I', each.relation, n), ', '
+                                     ORDER BY o))
+            INTO in_order, further FROM unnest(key_columns) WITH ORDINALITY AS k (n, o);
+        END IF;
+
+        LOOP
+            EXECUTE format('SELECT ARRAY(SELECT s.ctid FROM %s s WHERE s.tenant_id = $1%s%s%s LIMIT $2)', each.relation,
+                           unreferenced, CASE WHEN past IS NULL THEN '' ELSE further END, in_order)
+                INTO doomed USING tenant, max_rows, past;
+            EXIT WHEN cardinality(doomed) > 0 OR past IS NULL;
+            past := NULL;  -- the end of the table: once more from its start
+        END LOOP;
+        IF cardinality(doomed) > 0 THEN
+            IF in_order <> '' THEN
+                EXECUTE format('SELECT to_jsonb(s) FROM %s s WHERE s.tenant_id = $1 AND s.ctid = $2', each.relation)
+                    INTO past USING tenant, doomed[cardinality(doomed)];
+                SELECT jsonb_object_agg(n, past -> n) INTO past FROM unnest(key_columns) AS k (n);
+            END IF;
+            EXECUTE format('DELETE FROM %s t WHERE t.tenant_id = $1 AND t.ctid = ANY ($2)', each.relation)
+                USING tenant, doomed;
+            GET DIAGNOSTICS erased = ROW_COUNT;
+            UPDATE tenancy.erasures e
+            SET found_at = clock_timestamp(), erased_at = NULL,
+                reached = jsonb_build_object('relation', each.relation::text, 'key', past)
+            WHERE e.tenant_id = tenant;
             table_name := each.table_name;
             RETURN NEXT;
             RETURN;
         END IF;
     END LOOP;
+    UPDATE tenancy.erasures e SET reached = NULL WHERE e.tenant_id = tenant AND e.reached IS NOT NULL;
 END
 $$
 """  # noqa: S608
 
 END_LOOK = f"""
 CREATE FUNCTION tenancy.end_erasure_look(caller_clock timestamptz) RETURNS timestamptz
-LANGUAGE plpgsql SECURITY DEFINER {SAFE} SET enable_seqscan = off
+LANGUAGE plpgsql SECURITY DEFINER {SAFE} SET enable_seqscan = off SET jit = off
 AS $$
 DECLARE
     tenant uuid := {TENANT};
@@ -297,6 +348,7 @@ def upgrade() -> None:
             held jsonb NOT NULL,          -- how much each store held when it began: numbers by table or prefix
             found_at timestamptz NOT NULL CHECK (found_at >= begun_at),  -- when something was last found and erased
             erased_at timestamptz CHECK (erased_at >= found_at),         -- since when a look finds nothing
+            reached jsonb,                -- where the deletion of rows goes on: a table, and the last key deleted
             FOREIGN KEY (tenant_id, closing_id) REFERENCES tenancy.closings (tenant_id, id)
         )
         """
