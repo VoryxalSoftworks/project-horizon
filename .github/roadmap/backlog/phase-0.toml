@@ -2045,3 +2045,18 @@ acceptance = [
   "The grid, the legend and the week bars are checked in a browser in both themes",
 ]
 prereqs = []
+
+[[issue]]
+key = "p0-evidence-read-again"
+milestone = "m0-local"
+area = "infra"
+title = "infra: workbot reads the evidence of finished items again"
+outcome = "A finished work item is counted as done without anyone closing it a second time, and what depends on it is unblocked. Today the evidence of an item is read once, when it is closed. If that reading comes too early, or never happens, the item stays open or unverified for good, the roadmap shows it as not done, and its dependents stay blocked."
+acceptance = [
+  "The merge robot's own check run on a pull request's head never counts as a pending check of that pull request",
+  "An item that workbot reopened for missing evidence is closed and verified by the sweep once the evidence exists",
+  "An item that was closed while workbot did not run is verified by the sweep, or reopened with the reason",
+  "An item that a person reopened stays open",
+  "An item whose pull request is merged and that waits for its evidence or for `/accept` shows as in review, and not as ready",
+]
+prereqs = []
