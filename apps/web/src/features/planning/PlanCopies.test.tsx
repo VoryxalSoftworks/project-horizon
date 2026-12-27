@@ -568,21 +568,22 @@ describe("the edits to look at again", () => {
     expect(await cells()).toEqual([
       [
         "2",
-        "Total de 1.000Produto: Categoria BEB; 04/01/2027",
+        "Total de 1.000Produto: Categoria BEB; 04/01/2027" + ptBR["planning.how.proportional"],
         "+3.500",
         "+900",
         ptBR["planning.carried.changed"],
       ],
       [
         "3",
-        "+500 no totalProduto: Categoria BEB; 04/01/2027",
+        "+500 no totalProduto: Categoria BEB; 04/01/2027" + ptBR["planning.how.proportional"],
         "+500",
         "Nada",
         ptBR["planning.carried.failed"] + ptBR["planning.carried.periodsGone"],
       ],
       [
         "4",
-        "Multiplicado por 0,5Produto: Categoria BEB; 04/01/2027",
+        "Multiplicado por 0,5Produto: Categoria BEB; 04/01/2027" +
+          ptBR["planning.how.proportional"],
         "-40",
         "+5",
         ptBR["planning.edits.undone"],
@@ -601,6 +602,12 @@ describe("the edits to look at again", () => {
     ["not_applied", "planning.edits.notApplied"],
   ])("has words for every reason of the contract: %s", (code, id) => {
     expect(refusalMessage({ error_code: code, carried_from: 1 })).toBe(id);
+  });
+
+  it("has words for an edit by sales that had nothing to go by", () => {
+    const refused = { error_code: "nothing_to_spread", rule: "reference" } as const;
+    expect(refusalMessage({ ...refused, carried_from: 1 })).toBe("planning.carried.nothingSold");
+    expect(refusalMessage({ ...refused, carried_from: null })).toBe("planning.edits.nothingSold");
   });
 
   it("says that there is nothing to look at", async () => {
