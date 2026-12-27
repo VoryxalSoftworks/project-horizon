@@ -94,6 +94,18 @@ def test_a_plan_goes_with_the_pins_only_it_holds(migrated: str, tenants: list[Te
             reply,
         )
         assert await x.admin.fetchval("SELECT count(*) FROM planning.comments") == 2
+        # A demand review, its owner and their sign-off.
+        for table, more, values in (
+            ("demand_reviews", "due_at, set_by", "now(), 'u'"),
+            ("demand_review_owners", "user_id", "'u'"),
+            ("demand_review_sign_offs", "seq, user_id", "1, 'u'"),
+        ):
+            await x.admin.execute(
+                f"INSERT INTO planning.{table} (tenant_id, plan_version_id, round, {more}) "  # noqa: S608
+                f"VALUES ($1, $2, 1, {values})",
+                x.acme.tenant_id,
+                first,
+            )
         await x.admin.execute("SET session_replication_role = origin")
         await x.export(alone, -1, first)
         assert await x.expire_runs() == (0, 0)  # both are pinned
@@ -103,6 +115,7 @@ def test_a_plan_goes_with_the_pins_only_it_holds(migrated: str, tenants: list[Te
         for table in (
             *("adjustments", "adjustment_folds", "grid_load_failures"),
             *("comments", "comment_mentions"),
+            *("demand_reviews", "demand_review_owners", "demand_review_sign_offs"),
         ):
             assert await x.admin.fetchval(f"SELECT count(*) FROM planning.{table}") == 0  # noqa: S608
         assert await x.admin.fetchval("SELECT count(*) FROM forecasting.exports") == 0

@@ -994,6 +994,22 @@ acceptance = [
 ]
 prereqs = ["p1-locks-comments"]
 
+# #525
+[[issue]]
+key = "p1-demand-review-screen"
+milestone = "m1-planning"
+area = "frontend"
+title = "frontend: demand review of a plan"
+outcome = "Planners set the demand review of a plan, and its owners sign it off, on the page of the plan. Second part of #110, whose API it uses."
+acceptance = [
+  "A planner sets the owners and the deadline of a draft, and finds the owners among the members who may approve stages",
+  "The page shows who has signed, who has not, the deadline and whether it has passed",
+  "An owner signs off the numbers on the screen, and is told when the plan changed since",
+  "A plan with a demand review offers no direct submission",
+  "Works by keyboard",
+]
+prereqs = ["p1-demand-review"]
+
 [[issue]]
 key = "p1-publish-fva"
 milestone = "m1-planning"
