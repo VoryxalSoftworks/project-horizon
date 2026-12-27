@@ -31,7 +31,7 @@ from horizon.core.canonical.contracts import CONTRACTS
 from horizon.core.canonical.validation import arrow_schema
 from horizon.core.errors import HorizonError
 from horizon.core.lake_files import LakeFile
-from horizon.core.platform.object_storage import ObjectStorage, PresignedGet, PresignedPut
+from horizon.core.platform.object_storage import ListingPage, ObjectStorage, PresignedGet, PresignedPut
 from horizon.core.tenancy import TenantContext
 
 CLASS_TAG = "horizon-class"
@@ -116,6 +116,16 @@ class LakeLayout:
 
     def contains(self, key: str) -> bool:
         return key.startswith(self.root) and ".." not in key.split("/")
+
+
+async def tenant_page(storage: ObjectStorage, context: TenantContext, more: str | None) -> ListingPage:
+    """A page of everything the tenant has in the lake (`ObjectStorage.page`). A page with a key of anyone else is
+    refused whole: what lists here deletes or counts what it gets."""
+    root = LakeLayout(context).root  # tenant=<id>/
+    page = await storage.page(root, more)
+    if not all(each.key.startswith(root) for each in page.objects):
+        raise InvalidLakePath("the store listed an object outside the tenant's prefix: this page is not used")
+    return page
 
 
 def _dataset(name: str) -> str:
