@@ -44,8 +44,8 @@ if TYPE_CHECKING:  # workflow modules import this one in the sandbox: keep the d
 @dataclass(frozen=True, slots=True)
 class TenantWorkflows:
     """What starts tenant workflows: a client of the Temporal server, the grants that sign each start, and
-    the record of the runs started. The API and the ingestion gateway each hold one; only their identities may
-    start workflows (08 §4.1)."""
+    the record of the runs started. The API and the ingestion gateway each hold one; only their identities and
+    the operator's re-drive job may start workflows (08 §4.1, §4.3)."""
 
     client: Client
     grants: TenantGrants

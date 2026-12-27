@@ -2,11 +2,13 @@
 # workflow payloads. The operator job creates each key with its tenant (horizon.core.platform.aws_kms), so none is a
 # resource here: this file holds what every one of them gets, and who may create and use them.
 #
-# Four hands, each with no more than its own work needs:
+# Five hands, each with no more than its own work needs:
 # - the api, worker and audit worker roles make and unwrap data keys, each only for the tenant its encryption context
 #   names;
 # - the ingestion gateway makes data keys, to seal what it starts workflows with, and unwraps none: it can read no
 #   payload that another process sealed (backend/tests/migrations/test_ingestion_gateway.py);
+# - the re-drive job, which runs `admin projection-redrive` and nothing else, does the same for the one workflow it
+#   starts (backend/tests/migrations/test_projection_retention.py);
 # - the operator job creates them. It can neither use them nor change a policy once set;
 # - the account administers them (deletion at offboarding is a person's) and cannot use them.
 #
@@ -20,7 +22,7 @@ locals {
   tenant_key_aliases = replace(local.tenant_key_pattern, "{tenant_id}", "????????-????-????-????-????????????")
   # Who opens and seals payloads, and who only seals them. Both are empty until the roles are named.
   tenant_key_users   = var.tenant_key_roles == null ? [] : concat([var.tenant_key_roles.api, var.tenant_key_roles.audit_worker], var.tenant_key_roles.workers)
-  tenant_key_sealers = var.tenant_key_roles == null ? [] : [var.tenant_key_roles.gateway]
+  tenant_key_sealers = var.tenant_key_roles == null ? [] : [var.tenant_key_roles.gateway, var.tenant_key_roles.redrive]
   kms_keys           = "arn:aws:kms:${data.aws_region.current.name}:${data.aws_caller_identity.current.account_id}:key/*"
 }
 
@@ -66,7 +68,7 @@ data "aws_iam_policy_document" "tenant_key" {
   }
 
   statement {
-    sid       = "GatewaySealsForItsTenant"
+    sid       = "SealersSealForItsTenant"
     effect    = "Allow"
     resources = ["*"]
     actions   = ["kms:GenerateDataKey"]
@@ -143,7 +145,7 @@ data "aws_iam_policy_document" "tenant_keys_seal" {
 
 resource "aws_iam_policy" "tenant_keys_seal" {
   name        = "${local.name}-tenant-keys-seal"
-  description = "Encrypt under tenant keys and decrypt nothing: the ingestion gateway's workload role, and no other."
+  description = "Encrypt under tenant keys and decrypt nothing: the workload roles of the ingestion gateway and the re-drive job, and no other."
   policy      = data.aws_iam_policy_document.tenant_keys_seal.json
 }
 
