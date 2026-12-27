@@ -23,13 +23,13 @@ Every day the identity worker reads each tenant's members and their roles from K
 python -m horizon.entrypoints.admin members-sync --tenant <id>
 ```
 
-It runs with the `identity_rt` role and the provisioner's secret, and prints how many members it compared and corrected. It keeps every check of the daily one, but a tenant with more than 2,000 corrections is corrected in parts, each of them whole.
+It runs with the `identity_rt` role and the provisioner's secret, and prints how many members it compared and corrected. It keeps every check of the daily one, but a tenant with more than 2,000 corrections is corrected in parts, each of them whole. If it stops at a later part, the earlier ones stay: run it again, and see that the tenant still has an admin on its members screen, since only a run that ends warns of that.
 
 ## 3. Limits
 
 | Limit | Value | Above it |
 |---|---|---|
-| Members lost at once (removed, disabled or left without a role) | More than 10 and more than 20 % of the list, or all of it | Refused. `--accept-losses`, once somebody has looked (§4.3) |
+| Members lost at once (removed, disabled or left without a role) | More than 10 and more than 20 % of the list. Also any comparison that would leave the list empty | Refused. `--accept-losses`, once somebody has looked (§4.3) |
 | Corrections at once | 2,000 | The daily one refuses. `members-sync` makes them in parts |
 | Members of a tenant | 10,000 | Refused, also by the command: the limit is `MAX_MEMBERS` of `tenancy.domain.members_sync` |
 

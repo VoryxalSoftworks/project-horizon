@@ -433,6 +433,26 @@ def test_losses_that_come_while_it_waits_are_counted_too(migrated: str, tenants:
     with_tenants(tenants, scenario)
 
 
+def test_losses_are_counted_over_all_the_parts(
+    migrated: str, tenants: list[TenantContext], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def scenario(acme: Tenant, _: Tenant) -> None:
+        users = await team(acme, 30)
+        for user in users[:20]:
+            user.roles = {"approver"}
+        monkeypatch.setattr(members_sync, "MAX_CORRECTIONS", 10)
+        reached, go_on = acme.directory.pause("organizations_of")
+        syncing = asyncio.create_task(sync(acme, in_parts=True))
+        await reached.wait()
+        leave(acme, *users[:20])
+        go_on.set()  # 3 of the first part are out, and all 10 of the second: 13 together
+        with pytest.raises(tenancy.MembersSyncRefused):
+            await syncing
+        assert len(await listed(acme)) == 27  # the first part was whole, the second is not made
+
+    with_tenants(tenants, scenario)
+
+
 def test_too_many_members_or_corrections_change_nothing(
     migrated: str, tenants: list[TenantContext], monkeypatch: pytest.MonkeyPatch
 ) -> None:

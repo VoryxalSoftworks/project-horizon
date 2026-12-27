@@ -53,7 +53,9 @@ from horizon.modules.tenancy.infrastructure.member_lock import lock_user
 
 LIST_CORRECTED = "member.list_corrected"
 AT_ONCE = 8  # users the identity provider is asked about at the same time
-AGAIN_SECONDS = 60  # the most it may take to say again what the locked users are
+# The most it may take to say again what the locked users are. 1,000 took about 30 seconds on a developer's PC, and
+# MAX_CORRECTIONS are twice that. Meanwhile another change of one of these users waits, and is tried again.
+AGAIN_SECONDS = 180
 IDLE_SECONDS = AGAIN_SECONDS + 30  # so the server never ends the transaction, and its locks, in between
 
 
@@ -95,10 +97,18 @@ async def sync_members(
     made: list[Correction] = []
     # Those who go first: an address that one of them had can be another's now.
     found.sort(key=lambda each: each.after is not None)
-    for part in batched(found, MAX_CORRECTIONS):
-        users = sorted(each.user_id for each in part)
+    for start in range(0, len(found), MAX_CORRECTIONS):
+        part, later = found[start : start + MAX_CORRECTIONS], found[start + MAX_CORRECTIONS :]
         made += await _correct(
-            unit_of_work, context, users, listed, organization, actor, directory, accept_losses=accept_losses
+            unit_of_work,
+            context,
+            sorted(each.user_id for each in part),
+            listed,
+            [*made, *later],
+            organization,
+            actor,
+            directory,
+            accept_losses=accept_losses,
         )
     return Synced(len(accounts), len(made), loses_its_admins(listed, made))
 
@@ -166,13 +176,15 @@ async def _correct(
     context: TenantContext,
     users: Sequence[str],
     listed: Mapping[str, Member],
+    others: Collection[Correction],
     organization: Organization,
     actor: Actor,
     directory: MembersDirectory,
     *,
     accept_losses: bool,
 ) -> list[Correction]:
-    """Correct these users, in one transaction, from what they are once they are locked."""
+    """Correct these users, in one transaction, from what they are once they are locked. `others` are the corrections of
+    the other parts: the limit on losses is on all of them together."""
     try:
         async with unit_of_work.transaction(context) as connection:
             for user_id in users:
@@ -181,7 +193,7 @@ async def _correct(
             async with asyncio.timeout(AGAIN_SECONDS):
                 there = await _ask(directory, organization, users)
             corrections = _corrections(now, there, users)
-            _check({**listed, **now}, corrections, in_parts=True, accept_losses=accept_losses)
+            _check({**listed, **now}, [*others, *corrections], in_parts=True, accept_losses=accept_losses)
             await _write(connection, context, corrections, actor)
     except TimeoutError as error:
         raise IdentityProviderUnavailable("the identity provider took too long") from error
