@@ -23,6 +23,7 @@ writing for it again (ADR-0028).
 data, for the operator commands `user-export`, `user-correct` and `user-delete` (ADR-0027).
 `hold_retention` and `release_retention` stop and resume the deletion of a tenant's old runs and plans, for the operator
 command `retention-hold` (issue #463).
+`count_active_members` says how many members hold a role, for the planner seats that `billing` meters (issue #319).
 Feature flags (issue #80) are defined in `tenancy.domain.flags`; routes and worker activities ask
 `flag_enabled(unit_of_work, context, key, environment, cache)`.
 """
@@ -55,6 +56,7 @@ from horizon.modules.tenancy.application.erasure import (
 from horizon.modules.tenancy.application.flags import feature_flags, flag_enabled, set_flag
 from horizon.modules.tenancy.application.mail_contact import mail_contact
 from horizon.modules.tenancy.application.member_changes import MembersDirectory, sync_members
+from horizon.modules.tenancy.application.member_count import count_active_members
 from horizon.modules.tenancy.application.member_roles import RoleDirectory, set_member_roles
 from horizon.modules.tenancy.application.organizations import (
     IdentityProviderRefused,
@@ -182,6 +184,7 @@ __all__: list[str] = [
     "WORKFLOWS",
     "close_tenant",
     "correct_user",
+    "count_active_members",
     "correction_of",
     "create_tenant",
     "deactivate_user",

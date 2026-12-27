@@ -70,8 +70,11 @@ def test_a_month_of_usage_goes_with_its_warnings(migrated: str, tenants: list[Te
     async def scenario() -> None:
         acme = await new_tenant(tenants, "acme")
         await record(acme, month(0), LAST_DUE, month(-1), date.today())
+        async with runtime(WORKER) as (work, _):  # the other meters go with it; 40 seats are past the plan's 30
+            for meter in (billing.Meter.PLANNER_SEATS, billing.Meter.STORAGE_BYTES):
+                await billing.record_daily_usage(work, acme, meter, month(0), 40, actor=ACTOR)
 
-        assert await expire(acme) == (2, 2)
+        assert await expire(acme) == (4, 4)
 
         kept = [month(-1), date.today()]
         assert await left(connect, migrated, acme) == (kept, [day.replace(day=1) for day in kept])
@@ -79,7 +82,7 @@ def test_a_month_of_usage_goes_with_its_warnings(migrated: str, tenants: list[Te
         async with runtime(API) as (work, _):
             wanted = audit.EventFilter(action="usage.expired")
             events, _ = await audit.list_events(work, acme, wanted, PageParams(10, None))
-        assert [event.details for event in events] == [{"days": 2, "warnings": 2}]  # a pass without any leaves none
+        assert [event.details for event in events] == [{"days": 4, "warnings": 4}]  # a pass without any leaves none
 
     asyncio.run(scenario())
 
@@ -243,6 +246,6 @@ def test_the_daily_job_deletes_also_when_the_count_failed(
                 )
                 with pytest.raises(WorkflowFailureError):
                     await asyncio.wait_for(handle.result(), 60)
-        assert await left(connect, migrated, acme) == ([], [])
+        assert await left(connect, migrated, acme) == ([day], [])  # the seats of the day, the only count that worked
 
     asyncio.run(scenario())

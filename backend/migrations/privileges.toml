@@ -181,6 +181,7 @@
 "tenancy.members(user_id)" = ["SELECT"]
 "tenancy.members(email)" = ["SELECT"]
 "tenancy.members(locale)" = ["SELECT"]
+"tenancy.members(roles)" = ["SELECT"]
 "tenancy.members(state)" = ["SELECT"]
 "inventory.policies" = ["SELECT"]
 "inventory.segmentation_settings" = ["SELECT"]

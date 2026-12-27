@@ -23,7 +23,7 @@ from typing import Any, Protocol
 import httpx
 from temporalio.worker import Worker
 
-from horizon.core.clickhouse import ClickHouse, TenantIdentities, check_runtime
+from horizon.core.clickhouse import ClickHouse, Serving, TenantIdentities, check_runtime
 from horizon.core.database import create_database_engine
 from horizon.core.db_roles import AUDITOR, IDENTITY, WORKER
 from horizon.core.grants import tenant_grants_from_settings
@@ -54,6 +54,7 @@ logger = logging.getLogger("horizon.worker")
 
 IDENTITY_TIMEOUT = 10.0  # seconds per call to the identity provider's admin API
 MAILS_AT_ONCE = 10  # per process, each of another tenant: a tenant sends one mail at a time
+COUNTS_AT_ONCE = 10  # per process: a tenant starts three, and listing a large tenant's lake takes a minute
 WEBHOOKS_AT_ONCE = 50  # likewise: each request waits for a customer's server, for 10 seconds at most
 
 # Every activity verifies a signed tenant grant: without the key to check it, the worker runs nothing.
@@ -119,18 +120,20 @@ def _outbox_activities(resources: Resources) -> Sequence[Callable[..., Any]]:
 
 
 def _billing_activities(resources: Resources) -> Sequence[Callable[..., Any]]:
-    """The billing queue's activities, with forecasting's active series count where ClickHouse is configured."""
+    """The billing queue's activities, with the lake and, where ClickHouse is configured, forecasting's active series
+    count and the reads of storage."""
     # Imported when this queue is served only: forecasting's code loads only where one of its queues needs it.
     from horizon.modules.forecasting.application.usage import active_series  # noqa: PLC0415 - no ml: see the module
 
     clickhouse, identities = resources.clickhouse, resources.identities
     if clickhouse is None or identities is None:
-        return billing.worker_activities(resources.unit_of_work, None)
+        return billing.worker_activities(resources.unit_of_work, None, lake=resources.lake)
 
     async def count(context: TenantContext, day: date) -> int:
         return await active_series(resources.unit_of_work, clickhouse, identities, context, day)
 
-    return billing.worker_activities(resources.unit_of_work, count)
+    serving = Serving(clickhouse, identities)
+    return billing.worker_activities(resources.unit_of_work, count, lake=resources.lake, serving=serving)
 
 
 def _audit_activities(resources: Resources) -> Sequence[Callable[..., Any]]:
@@ -174,7 +177,11 @@ REGISTRY: dict[str, Registration] = {
             _outbox_activities,
         ],
     ),
-    billing.BILLING_TASK_QUEUE: Registration(workflows=billing.WORKFLOWS, activity_factories=[_billing_activities]),
+    billing.BILLING_TASK_QUEUE: Registration(
+        workflows=billing.WORKFLOWS,
+        activity_factories=[_billing_activities],
+        max_concurrent_activities=COUNTS_AT_ONCE,
+    ),
     # The audit worker (08 §10): a process of its own, as `audit_rt` and with the audit bucket's identity.
     audit.AUDIT_TASK_QUEUE: Registration(
         workflows=audit.WORKFLOWS, activity_factories=[_audit_activities], database_role=AUDITOR

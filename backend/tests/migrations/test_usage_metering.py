@@ -197,7 +197,7 @@ def test_usage_records_are_append_only_even_for_the_owner(
             assert refused == [True] * len(changes), role
         async with runtime(API) as (api_work, _):
             report = await billing.usage_report(api_work, acme, DAY)
-        assert [list(meter.days) for meter in report.meters] == [[(DAY, 120)]]
+        assert [list(meter.days) for meter in report.meters] == [[(DAY, 120)], [], []]
 
     asyncio.run(main())
 
@@ -236,7 +236,7 @@ def test_limits_warn_once_at_80_and_100_percent_and_never_block_active_series(
 
         assert raised == [(), (80,), (), (100,), ()]
         assert next_month.raised == (80, 100)  # a new month warns again
-        (meter,) = report.meters
+        meter = report.meters[0]
         assert (meter.peak, meter.limit, meter.state) == (12, 10, billing.LimitState.LIMIT_REACHED)
         assert [(w.threshold, w.quantity) for w in meter.warnings] == [(80, 8), (100, 12)]
         assert report.subscription is not None and report.subscription.plan == "enterprise"
@@ -250,7 +250,7 @@ def test_limits_warn_once_at_80_and_100_percent_and_never_block_active_series(
         assert (same.since, same.active_series_limit) == (report.subscription.since, 20)  # a new limit, same plan
         assert moved.since > same.since and moved.limit(billing.Meter.ACTIVE_SERIES) == 5_000
         assert [event.actor_id for event in events] == [ACTOR.id] * 4  # December 80 and 100, January both
-        (unplanned,) = other.meters  # no plan: recorded, nothing to compare, no warning
+        unplanned = other.meters[0]  # no plan: recorded, nothing to compare, no warning
         assert (unplanned.peak, unplanned.limit, unplanned.state, list(unplanned.warnings)) == (
             10_000,
             None,
@@ -259,6 +259,39 @@ def test_limits_warn_once_at_80_and_100_percent_and_never_block_active_series(
         )
 
     asyncio.run(main())
+
+
+def test_seats_warn_once_and_never_block_and_storage_has_no_limit(migrated: str, tenants: list[TenantContext]) -> None:
+    acme = asyncio.run(new_tenant(tenants, "acme"))
+    plan = ["set-plan", "--tenant", str(acme.tenant_id), "--plan", "essencial"]
+    seats, storage = billing.Meter.PLANNER_SEATS, billing.Meter.STORAGE_BYTES
+
+    async def on(day: int, meter: billing.Meter, count: int) -> tuple[int, ...]:
+        async with runtime(WORKER) as (work, _):
+            recorded = await billing.record_daily_usage(work, acme, meter, DAY.replace(day=day), count, actor=ACTOR)
+        return recorded.raised
+
+    async def standing(meter: billing.Meter) -> tuple[int | None, int | None, billing.LimitState]:
+        async with runtime(API) as (work, _):
+            report = await billing.usage_report(work, acme, DAY)
+        (found,) = [each for each in report.meters if each.meter is meter]
+        return found.peak, found.limit, found.state
+
+    assert admin.main([*plan, "--planner-seats-limit", "5"]) == 0  # three of the plan and two more
+    assert [asyncio.run(on(day, seats, count)) for day, count in ((1, 3), (2, 4), (3, 4), (4, 5), (5, 9))] == [
+        (),
+        (80,),
+        (),
+        (100,),
+        (),
+    ]
+    assert asyncio.run(standing(seats)) == (9, 5, billing.LimitState.LIMIT_REACHED)
+    assert admin.main(plan) == 0  # left out, the limit is the plan's again
+    assert asyncio.run(standing(seats)) == (9, 3, billing.LimitState.LIMIT_REACHED)
+    assert admin.main([*plan, "--planner-seats-limit", "0"]) == 1
+
+    assert asyncio.run(on(1, storage, 10**15)) == ()
+    assert asyncio.run(standing(storage)) == (10**15, None, billing.LimitState.OK)
 
 
 def test_the_scheduler_runs_the_daily_job_for_the_day_that_ended(migrated: str, tenants: list[TenantContext]) -> None:
@@ -338,7 +371,8 @@ def test_only_tenant_admins_read_usage_and_only_their_own(migrated: str, tenants
         assert read.status_code == 200, read.text
         body: dict[str, Any] = read.json()
         assert body["month"] == "2026-12" and body["plan"] is None
-        assert body["meters"] == [
+        assert [meter["meter"] for meter in body["meters"]] == ["active_series", "planner_seats", "storage_bytes"]
+        assert body["meters"][:1] == [
             {
                 "meter": "active_series",
                 "peak": 7,
