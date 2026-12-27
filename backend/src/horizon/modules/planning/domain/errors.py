@@ -85,6 +85,34 @@ class NothingToSpread(PlanningError):
     title = "Nothing to spread the edit over"
 
 
+class ScopeLocked(PlanningError):
+    """Every cell of the edit's scope is locked, and no edit changes a locked cell, whoever makes it."""
+
+    code = "scope_locked"
+    status = 409
+    title = "The scope is locked"
+
+
+class LocksExceedTotal(PlanningError):
+    """The locked cells of the scope have more than the total asked: what is not locked cannot go below zero."""
+
+    code = "locks_exceed_total"
+    status = 409
+    title = "The locked cells have more than this total"
+
+    def __init__(self, message: str, *, locked: float) -> None:
+        super().__init__(message)
+        self.locked = locked  # what they have: the lowest total possible
+
+
+class TooManyLocks(PlanningError):
+    """The plan version has as many locks in force as it can have, or they name too many codes."""
+
+    code = "too_many_locks"
+    status = 409
+    title = "Too many locks"
+
+
 class PeriodsGone(PlanningError):
     """An edit of an earlier version whose periods the new version's run does not have, or not all of them where the
     edit is an amount: put on fewer periods, it would raise them more than its author asked."""
