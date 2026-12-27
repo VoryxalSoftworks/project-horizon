@@ -1,0 +1,60 @@
+# The workers
+
+| | |
+|---|---|
+| **Status** | Accepted |
+| **Last reviewed** | 2026-12-27 |
+| **Related** | [Security §4.3](../01-architecture/08-multi-tenancy-and-security.md#43-database-roles-and-runtime-credentials) · [The scheduler](scheduler.md) · [Audit integrity](audit-integrity.md) · [Incident response](incident-response.md) |
+
+---
+
+## 1. What runs where
+
+Each worker process (`python -m horizon.entrypoints.worker --task-queue <queue>`) serves one Temporal queue. Work that finds no worker waits in Temporal until its own time limit.
+
+| Deployment | Queue | What it does |
+|---|---|---|
+| `horizon-worker`, one container each | `horizon-ingest`, `horizon-forecast`, `horizon-forecast-compute`, `horizon-forecast-export` | Uploads, forecast runs, exports |
+| `horizon-worker-projection` | `horizon-projection-load` | Loads runs and plans for the grid, applies plan edits, retention |
+| `horizon-worker-default` | `horizon-default` | Hands outbox events to notifications and webhooks; purges |
+| `horizon-worker-billing` | `horizon-billing` | Daily usage |
+| `horizon-worker-audit` | `horizon-audit` | Seals and checks the audit log, daily |
+| `horizon-worker-notifications` | `horizon-notifications` | Mail |
+| `horizon-worker-webhooks` | `horizon-webhooks` | Requests to customers' addresses |
+| `horizon-worker-identity` | `horizon-identity` | Member changes and invitations |
+
+Two queues never share a process: a process has one database role, one set of credentials and one network policy.
+
+## 2. The Secret of each worker
+
+Before the first deploy to an environment, a person makes these in its secret store, each with its ExternalSecret. A missing one makes the deploy fail and roll back.
+
+**In every one of them:**
+
+| Variable | Value |
+|---|---|
+| `HORIZON_PG_HOST`, `HORIZON_PG_USER`, `HORIZON_PG_PASSWORD` | The role of the table below; also `HORIZON_PG_PORT` and `HORIZON_PG_DATABASE` where they are not the defaults |
+| `HORIZON_TEMPORAL_ADDRESS`, `HORIZON_TEMPORAL_NAMESPACE` | As the api's |
+| `HORIZON_TEMPORAL_TLS_CERT`, `HORIZON_TEMPORAL_TLS_KEY` | On AWS (Temporal Cloud) |
+| `HORIZON_KEY_SERVICE`, `HORIZON_GRANT_KEY` | As the api's; `HORIZON_KMS_REGION` where the pod's region is another |
+| `HORIZON_OTLP_ENDPOINT` | The collector. Without it no alert of §5 can work |
+
+**And only in its own:**
+
+| Secret | Database role | Also |
+|---|---|---|
+| `horizon-worker` (the shared pod and `projection`) | `worker_rt` | The lake as the worker: `HORIZON_S3_BUCKET` and its endpoint and region; ClickHouse: `HORIZON_CH_URL`, `HORIZON_CH_KEY` |
+| `horizon-worker-default` | `worker_rt` | Nothing |
+| `horizon-worker-billing` | `worker_rt` | The lake and ClickHouse, as `horizon-worker` |
+| `horizon-worker-audit` | `audit_rt` | The audit bucket, never the lake: `HORIZON_S3_BUCKET` and its endpoint and region |
+| `horizon-worker-notifications` | `worker_rt` | `HORIZON_SMTP_HOST`, `_PORT`, `_FROM`, `_USER`, `_PASSWORD`, `_STARTTLS` or `_SSL`; `HORIZON_WEB_URL` |
+| `horizon-worker-webhooks` | `worker_rt` | Nothing |
+| `horizon-worker-identity` | `identity_rt` | `HORIZON_KEYCLOAK_MEMBERS_SECRET` ([how it is made](../../infra/keycloak/README.md)), `HORIZON_OIDC_ISSUER`, `HORIZON_WEB_URL` |
+
+- **The store's identity.** On AWS no key: the pod's workload role, bound to its ServiceAccount (named as the Deployment), with the policies that Terraform outputs (`lake_policy_arns`, `audit_policy_arn`). On OCI, `HORIZON_S3_ACCESS_KEY` and `HORIZON_S3_SECRET_KEY`: the Customer Secret Key of the group that Terraform outputs (`lake_groups`, `audit_group`).
+- **AWS keys.** Each role goes in Terraform's `tenant_grant_verifiers` and `tenant_key_users`. The audit worker's needs [#395](https://github.com/VoryxalSoftworks/project-horizon/issues/395) first.
+- **Sandbox** needs a key service first ([#166](https://github.com/VoryxalSoftworks/project-horizon/issues/166)): without one no worker starts.
+- `HORIZON_TENANT_KEY_PATTERN` is a name and comes from the values, as the size of the database pool does.
+- **Database connections:** up to 5 for each replica of a worker of its own, 10 for `webhooks`, 15 for `projection`.
+
+A worker that finds a credential that is not its own does not start, and its last log line names the variable.

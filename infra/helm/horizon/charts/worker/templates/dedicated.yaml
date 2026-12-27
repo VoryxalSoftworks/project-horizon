@@ -1,0 +1,64 @@
+{{- /* Workers of one queue each, with a Secret and an identity of their own (08-multi-tenancy-and-security §4.3). */ -}}
+{{- $root := . }}
+{{- $local := has (include "horizon.role.environment" .) (list "local" "ci" "preview") }}
+{{- range $name, $worker := .Values.dedicated }}
+{{- $scope := dict "root" $root "name" $name }}
+{{- $defaults := $root.Values.dedicatedDefaults }}
+{{- $envFrom := list }}
+{{- if $local }}
+{{- $envFrom = $worker.envFrom | default $root.Values.envFrom }}
+{{- else }}
+{{- $secret := required (printf "worker.dedicated.%s.secret must name the worker's Secret in a deployed environment" $name) $worker.secret }}
+{{- $envFrom = list (dict "secretRef" (dict "name" $secret)) }}
+{{- end }}
+---
+# On AWS the worker's workload role is bound to this account, so no other pod gets it.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ include "horizon.role.name" $root }}-{{ $name }}
+  labels: {{- include "horizon.worker.dedicatedLabels" $scope | nindent 4 }}
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "horizon.role.name" $root }}-{{ $name }}
+  labels: {{- include "horizon.worker.dedicatedLabels" $scope | nindent 4 }}
+spec:
+  replicas: {{ int ($worker.replicaCount | default $defaults.replicaCount) }}
+  # The old version ends before the new one starts: they never run together, and a rollout needs no spare memory. The
+  # work waits in Temporal. Not `maxSurge: 0`, with which Helm counts the one replica as ready before it is.
+  strategy: { type: Recreate }
+  selector:
+    matchLabels: {{- include "horizon.worker.dedicatedSelector" $scope | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "horizon.worker.dedicatedLabels" $scope | nindent 8 }}
+    spec:
+      {{- with $root.Values.global.imagePullSecrets }}
+      imagePullSecrets: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      serviceAccountName: {{ include "horizon.role.name" $root }}-{{ $name }}
+      automountServiceAccountToken: false  # no role calls the Kubernetes API
+      securityContext: {{- toYaml $root.Values.podSecurityContext | nindent 8 }}
+      terminationGracePeriodSeconds: {{ add (int $root.Values.shutdownSeconds) 15 }}
+      # On different nodes where there are two, so one lost node leaves a replica.
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels: {{- include "horizon.worker.dedicatedSelector" $scope | nindent 14 }}
+      containers:
+        {{- include "horizon.worker.container" (dict
+              "root" $root
+              "queue" $worker.queue
+              "container" $name
+              "envFrom" $envFrom
+              "resources" ($worker.resources | default $defaults.resources)
+              "poolSize" ($worker.poolSize | default $defaults.poolSize)
+              "poolOverflow" ($worker.poolOverflow | default $defaults.poolOverflow)) | nindent 8 }}
+      volumes:
+        - { name: tmp, emptyDir: {} }
+{{- end }}

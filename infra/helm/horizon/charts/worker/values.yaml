@@ -11,13 +11,39 @@ image:
 tenantKeyPattern: ""
 envFrom: []
 replicaCount: 1
-# One container per task queue (python -m horizon.entrypoints.worker --task-queue <name>), each with its own
-# resources. A queue missing here has no workers in that environment.
+# The queues of the shared pod: one container per task queue (python -m horizon.entrypoints.worker --task-queue <name>),
+# each with its own resources, all with the Secret of `envFrom`. A queue is here or in `dedicated`, never in both.
 queues:
-  - { name: horizon-default }
+  - { name: horizon-ingest }
+  - { name: horizon-forecast }
+  - { name: horizon-forecast-compute }
+  - { name: horizon-forecast-export }
 defaultResources:
   requests: { cpu: 50m, memory: 128Mi }
   limits: { memory: 512Mi }
+# Queues with a worker of their own: a Deployment and a ServiceAccount named <release>-worker-<name>. All of them run in
+# every environment. `secret` is the one source of the worker's settings and credentials when deployed
+# (docs/04-operations/workers.md §2); the local environments read `envFrom`, their own or the shared one.
+dedicated:
+  default: { queue: horizon-default, secret: horizon-worker-default }
+  billing: { queue: horizon-billing, secret: horizon-worker-billing }
+  audit: { queue: horizon-audit, secret: horizon-worker-audit }
+  notifications: { queue: horizon-notifications, secret: horizon-worker-notifications }
+  # 50 requests at once, each waiting for a customer's server outside any transaction.
+  webhooks: { queue: horizon-webhooks, secret: horizon-worker-webhooks, poolSize: 5, poolOverflow: 5 }
+  identity: { queue: horizon-identity, secret: horizon-worker-identity }
+  # Of its own to be stopped alone before a deploy (infra/scripts/stop-workers.sh). It has the shared pod's credentials
+  # and needs: each environment gives its replicas and resources.
+  projection:
+    { queue: horizon-projection-load, secret: horizon-worker, poolSize: 10, poolOverflow: 5 }
+dedicatedDefaults:
+  replicaCount: 1
+  # Database connections a process keeps, and opens on demand.
+  poolSize: 2
+  poolOverflow: 3
+  resources:
+    requests: { cpu: 50m, memory: 192Mi }  # 143 to 157 MiB measured, idle
+    limits: { memory: 384Mi }
 # Running activities get this long after SIGTERM (HORIZON_WORKER_SHUTDOWN_SECONDS); the pod's grace period is
 # longer, so a rollout never kills one mid-run.
 shutdownSeconds: 30

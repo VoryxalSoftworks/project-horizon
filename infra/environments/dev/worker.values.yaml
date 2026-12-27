@@ -1,4 +1,4 @@
-# dev: one container per task queue (horizon.entrypoints.worker).
+# dev: one container per task queue of the shared pod, and the queues with a worker of their own.
 worker:
   replicaCount: 2
   # Each tenant's KMS key (08 §6): the `tenant_key_pattern` output of infra/terraform/envs/dev. A name, not a secret.
@@ -14,8 +14,27 @@ worker:
         limits: { memory: 6Gi, ephemeral-storage: 50Gi }
     - { name: horizon-forecast }
     - { name: horizon-forecast-compute }
-    - { name: horizon-projection-load }
     - { name: horizon-forecast-export }
   defaultResources:
     requests: { cpu: 250m, memory: 512Mi }
     limits: { memory: 2Gi }
+  # The queues with a worker of their own, each with its Secret (docs/04-operations/workers.md §2).
+  dedicatedDefaults:
+    replicaCount: 1
+    resources:
+      requests: { cpu: 50m, memory: 192Mi }
+      limits: { memory: 384Mi }
+  dedicated:
+    billing:
+      resources:
+        requests: { cpu: 50m, memory: 192Mi }
+        limits: { memory: 512Mi }
+    audit:
+      resources:
+        requests: { cpu: 50m, memory: 192Mi }
+        limits: { memory: 512Mi }
+    projection:
+      replicaCount: 2
+      resources:
+        requests: { cpu: 250m, memory: 512Mi }
+        limits: { memory: 2Gi }

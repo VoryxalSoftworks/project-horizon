@@ -73,6 +73,7 @@ INFRA_READS = (
     "backend/src/horizon/core/schedules.py",
     "backend/src/horizon/core/settings.py",
     "backend/src/horizon/entrypoints/scheduler.py",
+    "backend/src/horizon/entrypoints/worker.py",
 )
 
 # job -> (paths that cannot affect it, exceptions that can)

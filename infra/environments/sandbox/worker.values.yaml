@@ -1,4 +1,4 @@
-# sandbox: one container per task queue (horizon.entrypoints.worker).
+# sandbox: one container per task queue of the shared pod, and the queues with a worker of their own.
 worker:
   replicaCount: 1
   envFrom:
@@ -7,9 +7,29 @@ worker:
     - { name: horizon-ingest }
     - { name: horizon-forecast }
     - { name: horizon-forecast-compute }
-    - { name: horizon-projection-load }
     - { name: horizon-forecast-export }
   # Within the Horizon row of the capacity budget (13-hosting-substrates-and-sandbox §5.1) with the api and web.
   defaultResources:
-    requests: { cpu: 50m, memory: 256Mi }
+    requests: { cpu: 40m, memory: 256Mi }
     limits: { memory: 1Gi }
+  # The queues with a worker of their own, each with its Secret (docs/04-operations/workers.md §2).
+  dedicatedDefaults:
+    # 143 to 157 MiB measured, idle. Requests within the Horizon row of the capacity budget (13 §5.1).
+    replicaCount: 1
+    resources:
+      requests: { cpu: 10m, memory: 160Mi }
+      limits: { memory: 384Mi }
+  dedicated:
+    billing:
+      resources:
+        requests: { cpu: 10m, memory: 160Mi }
+        limits: { memory: 512Mi }
+    audit:
+      resources:
+        requests: { cpu: 10m, memory: 160Mi }
+        limits: { memory: 512Mi }
+    projection:
+      replicaCount: 1
+      resources:
+        requests: { cpu: 40m, memory: 256Mi }
+        limits: { memory: 1Gi }

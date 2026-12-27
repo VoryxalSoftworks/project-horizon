@@ -1,6 +1,6 @@
 """The preview's workflow manifest (infra/environments/preview/workflow.yaml, #152) matches the code: every
-variable it sets is a setting, and the settings load from it alone. In every environment, each worker container
-of the chart (infra/environments/<env>/worker.values.yaml) polls a queue the worker entrypoint knows."""
+variable it sets is a setting, and the settings load from it alone. In every environment, each queue of the
+worker entrypoint has one worker: in the shared pod (infra/environments/<env>/worker.values.yaml) or of its own."""
 
 from __future__ import annotations
 
@@ -14,6 +14,7 @@ from horizon.core.settings import ENV_PREFIX, Settings, load_settings
 from horizon.entrypoints.worker import LAZY_REGISTRY, REGISTRY
 
 ENVIRONMENTS = Path(__file__).resolve().parents[2] / "infra/environments"
+CHART = ENVIRONMENTS.parent / "helm/horizon/charts/worker/values.yaml"
 MANIFEST = ENVIRONMENTS / "preview/workflow.yaml"
 
 
@@ -39,9 +40,11 @@ def test_the_preview_settings_are_settings_and_load(monkeypatch: pytest.MonkeyPa
 
 
 @pytest.mark.parametrize("env", ["preview", "sandbox", "dev", "staging", "production"])
-def test_every_worker_polls_a_known_queue(env: str) -> None:
-    values = yaml.safe_load((ENVIRONMENTS / env / "worker.values.yaml").read_text(encoding="utf-8"))
-    queues = [queue["name"] for queue in values["worker"]["queues"]]
+def test_every_queue_the_worker_knows_has_one_worker(env: str) -> None:
+    defaults = yaml.safe_load(CHART.read_text(encoding="utf-8"))
+    values = yaml.safe_load((ENVIRONMENTS / env / "worker.values.yaml").read_text(encoding="utf-8"))["worker"]
+    assert set(values["dedicated"]) <= set(defaults["dedicated"])  # an environment sizes them, and adds none
+    queues = [queue["name"] for queue in values["queues"]]
+    queues += [worker["queue"] for worker in defaults["dedicated"].values()]
 
-    assert queues and set(queues) <= {*REGISTRY, *LAZY_REGISTRY}
-    assert len(set(queues)) == len(queues)
+    assert sorted(queues) == sorted([*REGISTRY, *LAZY_REGISTRY])

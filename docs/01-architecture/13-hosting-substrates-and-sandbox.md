@@ -137,7 +137,7 @@ flowchart TB
 
 ### 5.1 Capacity budget
 
-The nodes provide 4 OCPU (4 vCPU on Ampere, which has no SMT) and 24 GB. About 3.6 vCPU and 21 GiB of that is allocatable. **Requests may total at most 80 % of allocatable** (≈ 2.9 vCPU, 17 GiB), so that rollouts (surge pods) and a forecast run fit at the same time. The values files in `infra/environments/sandbox/` must stay within this table. A change that grows it needs a reviewer from `cloud-devops`.
+The nodes provide 4 OCPU (4 vCPU on Ampere, which has no SMT) and 24 GB. About 3.6 vCPU and 21 GiB of that is allocatable. **Requests may total at most 80 % of allocatable** (2.88 vCPU, 16.8 GiB), so that rollouts (surge pods) and a forecast run fit at the same time. The values files in `infra/environments/sandbox/` must stay within this table. A change that grows it needs a reviewer from `cloud-devops`.
 
 | Workload | Replicas | CPU request | Memory request | Notes |
 |---|---|---|---|---|
@@ -150,9 +150,9 @@ The nodes provide 4 OCPU (4 vCPU on Ampere, which has no SMT) and 24 GB. About 3
 | Valkey | 1 | 0.05 | 0.25 GiB | Cache only |
 | Temporal (frontend, history, matching, worker) | 1 each | 0.30 | 1.25 GiB | |
 | Keycloak | 1 | 0.20 | 1.0 GiB | |
-| Horizon `api`, `worker`, `web`, `scheduler`, `ingest-gateway`, `copilot` | 1 each | 0.40 | 2.0 GiB | Today: api 0.10 + worker 5 × 0.05 + web 0.01 + scheduler 2 × 0.015 vCPU (two replicas, so that one can be lost); `tools/tests/test_helm_values.py` keeps the chart within this row; the migration Job (0.10, 0.25 GiB, minutes per deploy) and rollout surge pods use the 20 % headroom |
+| Horizon `api`, `worker`, `web`, `scheduler`, `ingest-gateway`, `copilot` | 1 each | 0.40 | 2.8 GiB | Today 0.40 vCPU and 2.78 GiB: api 0.10 + eleven worker queues (the shared pod's four and `projection` at 0.04, the other six at 0.01) + web 0.01 + scheduler 2 × 0.015 vCPU (two replicas, so that one can be lost). **The row and the table are full**: the gateway and the copilot are not deployed, and need room from another row. `tools/tests/test_helm_values.py` keeps the chart within this row and the rows within the total. The migration Job (0.10, 0.25 GiB, minutes per deploy) and rollout surge pods use the 20 % headroom; a worker with a pod of its own has no surge pod |
 | Forecast run: `RayJob` head + 1 worker | 0–1 run | 0.50 | 4.0 GiB | Serialised by Temporal (§5.3) |
-| **Total** | | **2.85** | **16.0 GiB** | ≤ 80 % of allocatable |
+| **Total** | | **2.85** | **16.8 GiB** | ≤ 80 % of allocatable |
 
 ### 5.2 Storage budget
 

@@ -1,12 +1,15 @@
 #!/usr/bin/env bash
 # Deployment verification: every role of the release is rolled out, healthy and serves the expected build.
 #   smoke.sh <namespace> <release> <expected-environment> [expected-commit]
-# The release is the `horizon` chart (infra/helm/horizon): <release>-api, <release>-worker, <release>-web and
-# <release>-scheduler, whose pods are ready once a tick of theirs has worked.
+# The release is the `horizon` chart (infra/helm/horizon): <release>-api, <release>-web, <release>-scheduler, whose pods
+# are ready once a tick of theirs has worked, and the workers: <release>-worker, the shared pod, and one Deployment for
+# each queue with a worker of its own. A worker is ready once it reached Temporal, the grant key and the database.
 set -euo pipefail
 ns="$1"; release="$2"; want_env="$3"; want_commit="${4:-}"
 
-for role in api worker web scheduler; do
+own=(default billing audit notifications webhooks identity projection)  # the chart's worker.dedicated
+workers=(worker "${own[@]/#/worker-}")
+for role in api "${workers[@]}" web scheduler; do
   kubectl -n "$ns" rollout status "deploy/$release-$role" --timeout=300s
 done
 
@@ -32,8 +35,8 @@ echo "api version: $version"
 grep -q "\"environment\":\"$want_env\"" <<<"$version" || { echo "api: wrong environment"; exit 1; }
 if [ -n "$want_commit" ]; then grep -q "\"commit\":\"$want_commit\"" <<<"$version" || { echo "api: wrong commit"; exit 1; }; fi
 
-# worker and scheduler: every container is ready (the worker has one for each task queue) and has not restarted.
-for role in worker scheduler; do
+# workers and scheduler: every container is ready (the shared worker pod has one for each of its queues) and has not restarted.
+for role in "${workers[@]}" scheduler; do
   pods="app.kubernetes.io/name=horizon-$role,app.kubernetes.io/instance=$release"
   kubectl -n "$ns" wait pod -l "$pods" --for=condition=Ready --timeout=120s
   restarts="$(kubectl -n "$ns" get pod -l "$pods" \
@@ -52,4 +55,4 @@ web_version="$(curl -fsS http://127.0.0.1:18081/version.json)"
 echo "web version: $web_version"
 if [ -n "$want_commit" ]; then grep -q "\"commit\":\"$want_commit\"" <<<"$web_version" || { echo "web: wrong commit"; exit 1; }; fi
 
-echo "smoke checks passed for $release in $ns ($want_env): api, worker, web, scheduler"
+echo "smoke checks passed for $release in $ns ($want_env): api, ${#workers[@]} workers, web, scheduler"

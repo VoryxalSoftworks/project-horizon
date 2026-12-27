@@ -88,8 +88,12 @@ def _gib(value: str) -> float:
 
 
 def _requests(manifest: str) -> tuple[float, float]:
+    """What a Deployment asks for, all its replicas together."""
     pairs = re.findall(r"requests:\n\s+cpu: (\S+)\n\s+memory: (\S+)", manifest)
-    return sum(_cpu(c) for c, _ in pairs), sum(_gib(m) for _, m in pairs)
+    replicas = re.search(r"^  replicas: (\d+)$", manifest, re.MULTILINE)
+    assert replicas and pairs
+    count = int(replicas.group(1))
+    return count * sum(_cpu(c) for c, _ in pairs), count * sum(_gib(m) for _, m in pairs)
 
 
 @pytest.mark.parametrize("env", ("preview", *DEPLOYED))
@@ -208,7 +212,11 @@ def test_a_deployed_environment_without_a_limit_does_not_render(env: str) -> Non
 
 def test_sandbox_requests_fit_the_capacity_budget() -> None:
     doc = (ROOT / "docs/01-architecture/13-hosting-substrates-and-sandbox.md").read_text(encoding="utf-8")
-    row = re.search(r"^\| Horizon `api`.*?\| 1 each \| ([\d.]+) \| ([\d.]+) GiB \|", doc, re.MULTILINE)
+    row = re.search(
+        r"^\| Horizon `api`.*?\| 1 each \| ([\d.]+) \| ([\d.]+) GiB \|",
+        doc,
+        re.MULTILINE,
+    )
     assert row, "the Horizon row of the capacity budget (§5.1)"
     cpu_budget, memory_budget = float(row.group(1)), float(row.group(2))
     manifests = rendered("sandbox")
@@ -216,26 +224,145 @@ def test_sandbox_requests_fit_the_capacity_budget() -> None:
     pods = [text for (kind, _), text in manifests.items() if kind == "Deployment"]
     cpu, memory = (sum(values) for values in zip(*(_requests(text) for text in pods), strict=True))
 
-    assert cpu <= cpu_budget, cpu
-    assert memory <= memory_budget, memory
+    assert round(cpu, 3) <= cpu_budget, cpu
+    assert round(memory, 3) <= memory_budget, memory
+
+
+def test_the_budget_table_adds_up() -> None:
+    doc = (ROOT / "docs/01-architecture/13-hosting-substrates-and-sandbox.md").read_text(encoding="utf-8")
+    section = doc[doc.index("### 5.1 Capacity budget") : doc.index("### 5.2")]
+    allocatable = re.search(r"About ([\d.]+) vCPU and ([\d.]+) GiB of that is allocatable", section)
+    rows = re.findall(r"^\| (.+?) \| .+? \| ([\d.]+) \| ([\d.]+) GiB \|", section, re.MULTILINE)
+    total = re.search(
+        r"^\| \*\*Total\*\* \| +\| \*\*([\d.]+)\*\* \| \*\*([\d.]+) GiB\*\* \|",
+        section,
+        re.MULTILINE,
+    )
+    assert allocatable and total and len(rows) == 11, rows
+
+    for index, column in enumerate((1, 2), start=1):
+        said = float(total.group(index))
+        assert round(sum(float(row[column]) for row in rows), 3) == said
+        assert said <= round(0.8 * float(allocatable.group(index)), 3)
+
+
+# What each worker of its own is and holds (08-multi-tenancy-and-security §4.3, docs/04-operations/workers.md §2).
+DEDICATED = {
+    "horizon-worker-default": ("horizon-default", "horizon-worker-default"),
+    "horizon-worker-billing": ("horizon-billing", "horizon-worker-billing"),
+    "horizon-worker-audit": ("horizon-audit", "horizon-worker-audit"),
+    "horizon-worker-notifications": (
+        "horizon-notifications",
+        "horizon-worker-notifications",
+    ),
+    "horizon-worker-webhooks": ("horizon-webhooks", "horizon-worker-webhooks"),
+    "horizon-worker-identity": ("horizon-identity", "horizon-worker-identity"),
+    "horizon-worker-projection": ("horizon-projection-load", "horizon-worker"),
+}
+SHARED = [
+    "horizon-ingest",
+    "horizon-forecast",
+    "horizon-forecast-compute",
+    "horizon-forecast-export",
+]
+
+
+def _workers(manifests: dict[tuple[str, str], str]) -> dict[str, str]:
+    return {
+        name: text
+        for (kind, name), text in manifests.items()
+        if kind == "Deployment" and name.startswith("horizon-worker")
+    }
+
+
+def _queues(manifest: str) -> list[str]:
+    return re.findall(r'- "--task-queue"\n\s+- "([\w-]+)"', manifest)
 
 
 @pytest.mark.parametrize("env", ("preview", *DEPLOYED))
-def test_the_worker_runs_one_container_per_task_queue(env: str) -> None:
-    worker = rendered(env)[("Deployment", "horizon-worker")]
+def test_every_queue_has_exactly_one_worker(env: str) -> None:
+    workers = _workers(rendered(env))
 
-    queues = re.findall(r'- "--task-queue"\n\s+- "([\w-]+)"', worker)
-    assert queues and len(queues) == len(set(queues)), queues
+    # That these are the queues of the code: backend/tests/test_preview_manifest.py.
+    assert {name: _queues(text) for name, text in workers.items()} == {
+        "horizon-worker": SHARED,
+        **{name: [queue] for name, (queue, _) in DEDICATED.items()},
+    }
+
+
+@pytest.mark.parametrize("env", DEPLOYED)
+def test_each_worker_has_its_own_secret_and_no_other(env: str) -> None:
+    workers = _workers(rendered(env))
+
+    for name, text in workers.items():
+        secret = DEDICATED[name][1] if name in DEDICATED else "horizon-worker"
+        assert re.findall(r"(\w+Ref):\n\s+name: (\S+)", text) == [("secretRef", secret)] * len(_queues(text)), name
+        assert "valueFrom" not in text and "secretName" not in text, name
+    secrets = [secret for name, (_, secret) in DEDICATED.items() if name != "horizon-worker-projection"]
+    assert len(set(secrets)) == len(secrets) and "horizon-worker" not in secrets
+
+
+@pytest.mark.parametrize("env", DEPLOYED)
+def test_a_deployed_worker_without_its_secret_does_not_render(env: str) -> None:
+    result = _render(env, "--set=worker.dedicated.audit.secret=")
+
+    assert result.returncode != 0
+    assert "worker.dedicated.audit.secret must name the worker's Secret" in result.stderr
+
+
+@pytest.mark.parametrize("env", ("preview", *DEPLOYED))
+def test_each_worker_of_its_own_has_an_identity_of_its_own(env: str) -> None:
+    manifests = rendered(env)
+
+    for name in DEDICATED:
+        assert "automountServiceAccountToken: false" in manifests[("ServiceAccount", name)]
+        assert f"serviceAccountName: {name}\n" in manifests[("Deployment", name)]
+    accounts = {name for kind, name in manifests if kind == "ServiceAccount"}
+    assert accounts == set(DEDICATED)
+
+
+@pytest.mark.parametrize("env", ("preview", *DEPLOYED))
+def test_a_deployment_selects_its_own_pods_only(env: str) -> None:
+    names = [
+        re.findall(r"app.kubernetes.io/name: (\S+)", text)
+        for (kind, _), text in rendered(env).items()
+        if kind == "Deployment"
+    ]
+
+    assert all(len(set(found)) == 1 for found in names)
+    assert len({found[0] for found in names}) == len(names)
+
+
+@pytest.mark.parametrize("env", ("preview", *DEPLOYED))
+def test_a_worker_is_ready_when_it_says_so(env: str) -> None:
+    source = (ROOT / "backend/src/horizon/entrypoints/worker.py").read_text(encoding="utf-8")
+    assert 'Path(tempfile.gettempdir()) / f"horizon-worker-ready-{task_queue}"' in source
+
+    for name, text in _workers(rendered(env)).items():
+        probed = re.findall(r'command: \["test", "-f", "/tmp/horizon-worker-ready-([\w-]+)"\]', text)
+        assert probed == _queues(text), name
+
+
+@pytest.mark.parametrize("env", ("preview", *DEPLOYED))
+def test_old_and_new_workers_of_a_queue_of_its_own_never_run_together(env: str) -> None:
+    for name, text in _workers(rendered(env)).items():
+        assert ("strategy: { type: Recreate }" in text) == (name in DEDICATED), name
+
+
+@pytest.mark.parametrize("env", ("staging", "production"))
+def test_a_lost_node_leaves_a_worker_of_every_queue(env: str) -> None:
+    for name, text in _workers(rendered(env)).items():
+        replicas = re.search(r"^  replicas: (\d+)$", text, re.MULTILINE)
+        assert replicas and int(replicas.group(1)) >= 2, name
 
 
 @pytest.mark.parametrize("env", ("preview", *DEPLOYED))
 def test_worker_pods_outlive_the_shutdown_window(env: str) -> None:
-    worker = rendered(env)[("Deployment", "horizon-worker")]
-
-    grace = re.search(r"terminationGracePeriodSeconds: (\d+)", worker)
-    shutdown = re.search(r'- name: HORIZON_WORKER_SHUTDOWN_SECONDS\n\s+value: "(\d+)"', worker)
-    assert grace and shutdown
-    assert int(grace.group(1)) > int(shutdown.group(1))
+    for name, worker in _workers(rendered(env)).items():
+        grace = re.search(r"terminationGracePeriodSeconds: (\d+)", worker)
+        shutdown = re.search(r'- name: HORIZON_WORKER_SHUTDOWN_SECONDS\n\s+value: "(\d+)"', worker)
+        assert grace and shutdown
+        assert int(grace.group(1)) > int(shutdown.group(1)), name
 
 
 @pytest.mark.parametrize("env", ("preview", *DEPLOYED))
@@ -316,10 +443,12 @@ def test_preview_runs_on_local_defaults() -> None:
 def test_preview_reads_the_service_addresses_of_its_workflow_check() -> None:
     manifests = rendered("preview")
 
-    deployments = [("Deployment", f"horizon-{role}") for role in ("api", "worker", "scheduler")]
+    names = ["horizon-api", "horizon-scheduler", *_workers(manifests)]
+    deployments = [("Deployment", name) for name in names]
     for kind, resource in (*deployments, ("Job", "horizon-migrations")):
         assert re.search(
-            r"envFrom:\s*\n\s*- configMapRef:\s*\n\s*name: horizon-services", manifests[(kind, resource)]
+            r"envFrom:\s*\n\s*- configMapRef:\s*\n\s*name: horizon-services",
+            manifests[(kind, resource)],
         ), resource
 
 
