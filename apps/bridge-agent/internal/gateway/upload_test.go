@@ -205,3 +205,24 @@ func TestLaterTellsWhatSendingAgainCanChange(t *testing.T) {
 		t.Errorf("the wait asked for is %v", asked)
 	}
 }
+
+// A store that refuses closes the connection without reading the file. The agent has to see the answer, and not only a
+// broken connection, or it would try the same dead URL again and again.
+func TestARefusalIsSeenWhileALargeFileIsSent(t *testing.T) {
+	g, c, _ := client(t)
+	gateway.PartsAbove = 32 << 20
+	large := file(t, strings.Repeat("0123456789abcdef", 1<<20))
+	for range 3 {
+		g.Uploads.Lifetime = 0
+		progress := gateway.Progress{}
+		_, err := c.Send(context.Background(), large, &progress, nothing)
+		var refused *gateway.LakeProblem
+		if !errors.As(err, &refused) || refused.Status != http.StatusForbidden {
+			t.Fatalf("the refusal was not seen: %v", err)
+		}
+		g.Uploads.Lifetime = time.Hour
+		if _, err := c.Send(context.Background(), large, &progress, nothing); err != nil {
+			t.Fatal(err)
+		}
+	}
+}

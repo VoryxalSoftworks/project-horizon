@@ -4,6 +4,7 @@ from the last part, and what is never finished leaves nothing. Run `make up` fir
 from __future__ import annotations
 
 import asyncio
+import http.client
 import urllib.error
 import urllib.request
 from collections.abc import Mapping
@@ -14,7 +15,7 @@ import pytest
 from agent_certs import TestCA
 from cryptography import x509
 from sqlalchemy import text
-from test_ingestion import http_put, new_tenant, runtime
+from test_ingestion import new_tenant, runtime
 from test_ingestion_gateway import Gateway, agent_ca, ask_upload, enrolled, until, with_gateway
 
 from horizon.core.db_roles import ADMIN
@@ -35,6 +36,19 @@ def put_part(url: str, body: bytes, headers: Mapping[str, str]) -> tuple[int, st
             return int(response.status), str(response.headers["ETag"])
     except urllib.error.HTTPError as exc:
         return exc.code, ""
+
+
+def refusal(url: str, size: int, headers: Mapping[str, str]) -> int:
+    """What the store answers before it takes any bytes. It closes the connection when it refuses, and `urllib`, which
+    reads the answer only after it sent the whole body, can then see a broken pipe instead."""
+    target = httpx.URL(url)
+    connection = http.client.HTTPConnection(target.host, target.port, timeout=30)
+    try:
+        announced = {**headers, "Content-Length": str(size), "Expect": "100-continue"}
+        connection.request("PUT", target.raw_path.decode(), headers=announced)
+        return connection.getresponse().status
+    finally:
+        connection.close()
 
 
 class Parts:
@@ -162,7 +176,7 @@ def test_an_upload_that_is_given_up_leaves_no_parts(
         for _ in range(2):  # safe to repeat
             assert (await parts.post(f"/{parts.id}:abort")).status_code == 204
         assert await unfinished(acme) == 0
-        assert await asyncio.to_thread(http_put, ticket["url"], FILE[:PART_SIZE], ticket["headers"]) == 404
+        assert await asyncio.to_thread(refusal, ticket["url"], PART_SIZE, ticket["headers"]) == 404
 
     with_gateway(agent_ca, scenario)
 

@@ -156,7 +156,6 @@ func (u *Uploads) serve(w http.ResponseWriter, r *http.Request, body map[string]
 }
 
 func (u *Uploads) store(w http.ResponseWriter, r *http.Request) {
-	data, _ := io.ReadAll(r.Body)
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	id, part, inParts := strings.Cut(strings.TrimPrefix(r.URL.Path, "/"), "/")
@@ -174,6 +173,11 @@ func (u *Uploads) store(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusPreconditionFailed)
 		return
 	}
+	if f.aborted {
+		w.WriteHeader(http.StatusNotFound)
+		return
+	}
+	data, _ := io.ReadAll(r.Body) // only now: like a real store, it refuses without taking the bytes
 	if u.Store != nil {
 		if status := u.Store(call); status != 0 {
 			if status == Lost { // it arrives, and the answer does not
@@ -182,10 +186,6 @@ func (u *Uploads) store(w http.ResponseWriter, r *http.Request) {
 			refuseWith(w, status, "")
 			return
 		}
-	}
-	if f.aborted {
-		w.WriteHeader(http.StatusNotFound)
-		return
 	}
 	if !inParts {
 		f.content, f.arrived = string(data), len(data) == f.size
