@@ -1,5 +1,6 @@
 """Ask for an edit of a plan version, for what one would do, or for one to be undone (issues #431 and #31,
-05-planning-engine §5): the API's side. The worker applies them (`apply_edits`)."""
+05-planning-engine §5), and for a lock or its unlock (issue #506): the API's side. The worker applies them
+(`apply_edits`)."""
 
 from __future__ import annotations
 
@@ -18,9 +19,9 @@ from horizon.core.ids import uuid7
 from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
 from horizon.modules.audit.api import Actor, record
-from horizon.modules.catalog.api import read_hierarchy_lines_in
 from horizon.modules.planning.application import grid
 from horizon.modules.planning.application.grid import StartLoad, ready
+from horizon.modules.planning.application.overlaps import locks_around, overlapping
 from horizon.modules.planning.domain.demand_types import DemandType
 from horizon.modules.planning.domain.edits import (
     YEAR,
@@ -28,13 +29,11 @@ from horizon.modules.planning.domain.edits import (
     Edit,
     EditStatus,
     Effect,
-    Lines,
     Operation,
     Rule,
     Totals,
     built_on,
     effect,
-    overlap,
     span,
 )
 from horizon.modules.planning.domain.errors import (
@@ -47,7 +46,8 @@ from horizon.modules.planning.domain.errors import (
     PlanVersionNotFound,
     PlanVersionWrongState,
 )
-from horizon.modules.planning.domain.grid import OUTSIDE, Bucket, Filter, GridQuery, Hierarchy, Level, step
+from horizon.modules.planning.domain.grid import Bucket, Filter, GridQuery, Hierarchy, Level, step
+from horizon.modules.planning.domain.locks import check_room
 from horizon.modules.planning.domain.versions import PlanStatus, PlanVersion
 from horizon.modules.planning.infrastructure import adjustments_table, edit_reads, grid_loads_table, versions_table
 
@@ -62,7 +62,7 @@ class Asked:
     first: date | None  # None: from the plan's first period, or to its last
     last: date | None
     demand_type: DemandType | None
-    rule: Rule = Rule.PROPORTIONAL
+    rule: Rule | None = Rule.PROPORTIONAL  # None: a lock
     reference_periods: int | None = None  # None, for the rule `reference`: all of the last year
 
 
@@ -110,6 +110,10 @@ async def measure(
     if asked.rule is Rule.REFERENCE and looked is None:
         looked = year
     change = Change(asked.operation, asked.value, asked.scope, first, last, plan.query.demand_type, asked.rule, looked)
+    async with unit_of_work.transaction(context) as connection:
+        held = await locks_around(
+            connection, version_id, plan.versions, change, plan.run, places, up_to=plan.progress.seq
+        )
     numbers = edit_reads.Numbers(
         version_id,
         plan.run_id,
@@ -118,6 +122,7 @@ async def measure(
         plan.progress,
         plan.run.forecast_table,
         plan.run.history,
+        held,
     )
     slices = await edit_reads.read_slices(ask, numbers, change)
     try:
@@ -131,7 +136,7 @@ async def preview(unit_of_work: UnitOfWork, context: TenantContext, measured: Me
     """What the edit would do now. Raises NothingToSpread or InvalidAdjustment."""
     found = effect(measured.change, measured.totals, measured.shape)
     async with unit_of_work.transaction(context) as connection:
-        others = await _overlapping(connection, measured.version_id, measured.hierarchies, measured.change, after=0)
+        others = await overlapping(connection, measured.version_id, measured.hierarchies, measured.change, after=0)
     return Preview(measured, found, tuple(reversed(others)))
 
 
@@ -139,26 +144,30 @@ async def add_edit_in(
     connection: AsyncConnection, context: TenantContext, measured: Measured, base_seq: int, reason: str, *, actor: Actor
 ) -> tuple[Edit, list[Edit]]:
     """Add the edit to the version's log, in the caller's transaction, and say which edits its author had not seen
-    changed the same scope. Raises AdjustmentStale for a total over such edits (ADR-0018), PlanVersionWrongState,
-    NothingToSpread or InvalidAdjustment."""
-    await versions_table.lock_version(connection, measured.version_id)
-    version = await versions_table.get_version(connection, measured.version_id)
-    if version is None:
-        raise PlanVersionNotFound("no such plan version")
-    _check_draft(version.status)
+    changed the same scope, or locked or unlocked some of it. Raises AdjustmentStale for a total or a lock over such
+    edits (ADR-0018), PlanVersionWrongState, or what `effect` raises; for a lock, TooManyLocks."""
+    version = await _draft(connection, measured.version_id)
     progress = await adjustments_table.progress(connection, version.id)
     if base_seq > progress.last:
         raise InvalidAdjustment("the plan version has no edit of this base_seq yet")
     change = measured.change
-    unseen = await _overlapping(connection, version.id, measured.hierarchies, change, after=base_seq)
-    if unseen and change.operation is Operation.SET_TOTAL:
+    unseen = await overlapping(connection, version.id, measured.hierarchies, change, after=base_seq)
+    if change.operation is Operation.LOCK:  # another lock changed no number that its author saw
+        unseen = [edit for edit in unseen if edit.change.moves]
+    if unseen and change.operation in (Operation.SET_TOTAL, Operation.LOCK):
         raise AdjustmentStale(
             "later edits changed the same scope: look at the current values first",
-            current=measured.totals.current,
+            current=measured.totals.current + measured.totals.locked,
             seq=measured.seq,
             edits=unseen,
         )
-    effect(change, measured.totals, measured.shape)
+    if change.operation is Operation.LOCK:
+        if not measured.totals.series + measured.totals.locked_whole:
+            raise InvalidAdjustment("the plan has no series in this scope: there is nothing to lock")
+        locks = await adjustments_table.locks_in_force(connection, version.id)
+        check_room([*(lock.change for lock in locks), change])
+    else:
+        effect(change, measured.totals, measured.shape)
     edit = await adjustments_table.insert_edit(
         connection,
         context.tenant_id,
@@ -180,20 +189,20 @@ async def undo_edit_in(
     """Add an undo of the edit to the version's log, in the caller's transaction. It names no `base_seq`: later edits of
     the same scope are never undone unseen. Raises AdjustmentBuiltOn for an edit that later ones stand on,
     AdjustmentsPending while it or they are being applied, PlanVersionNotFound, AdjustmentNotFound,
-    PlanVersionWrongState or, for one that changed nothing, InvalidAdjustment."""
-    await versions_table.lock_version(connection, version_id)
-    version = await versions_table.get_version(connection, version_id)
-    if version is None:
-        raise PlanVersionNotFound("no such plan version")
+    PlanVersionWrongState or, for one that changed nothing, InvalidAdjustment. A lock made after the edit stands on it,
+    since its cells would change; one that was there before does not, since the edit left them alone."""
+    version = await _existing(connection, version_id)
     edit = await adjustments_table.get_edit(connection, version_id, id_=edit_id)
     if edit is None:
         raise AdjustmentNotFound("the plan version has no such edit")
     _check_draft(version.status)
+    if not edit.change.moves:
+        raise InvalidAdjustment("a lock is taken away by unlocking it, and an unlock by locking again")
     if edit.status is EditStatus.FAILED:
         raise InvalidAdjustment("the edit failed and changed nothing: there is nothing to undo")
     made_with = await versions_table.hierarchy_version_ids(connection, version_id)
     hierarchies = {Hierarchy(name): id_ for name, id_ in made_with.items()}
-    later = await _overlapping(connection, version_id, hierarchies, edit.change, after=edit.seq)
+    later = await overlapping(connection, version_id, hierarchies, edit.change, after=edit.seq)
     if edit.delta is None or any(one.status is EditStatus.PENDING for one in later):
         raise AdjustmentsPending("edits of the same scope are still being applied", retry_after=3)
     above = built_on(later)
@@ -214,6 +223,61 @@ async def undo_edit_in(
     )
     await _record(connection, context, version, undo, actor)
     return undo
+
+
+async def unlock_in(
+    connection: AsyncConnection, context: TenantContext, version_id: UUID, lock_id: UUID, reason: str, *, actor: Actor
+) -> Edit:
+    """Add an unlock to the version's log, in the caller's transaction: the edits after it may change the cells again.
+    Any planner may, whoever made the lock. Raises PlanVersionNotFound, AdjustmentNotFound, PlanVersionWrongState or,
+    for a lock that is not in force, InvalidAdjustment."""
+    version = await _existing(connection, version_id)
+    lock = await adjustments_table.get_edit(connection, version_id, id_=lock_id)
+    if lock is None or lock.change.operation is not Operation.LOCK:
+        raise AdjustmentNotFound("the plan version has no such lock")
+    _check_draft(version.status)
+    if lock.seq not in {one.seq for one in await adjustments_table.locks_in_force(connection, version_id)}:
+        raise InvalidAdjustment("the lock is not in force any more")
+    last = (await adjustments_table.progress(connection, version_id)).last
+    unlock = await adjustments_table.insert_edit(
+        connection,
+        context.tenant_id,
+        version_id,
+        replace(lock.change, operation=Operation.UNLOCK),
+        id_=uuid7(),
+        seq=last + 1,
+        base_seq=last,
+        reason=reason,
+        by=actor.id,
+        undoes=lock.seq,
+    )
+    await _record(connection, context, version, unlock, actor)
+    return unlock
+
+
+async def list_locks(
+    unit_of_work: UnitOfWork, context: TenantContext, version_id: UUID, page: PageParams
+) -> tuple[list[Edit], str | None]:
+    """One page of the version's locks in force, the newest first."""
+    async with unit_of_work.transaction(context) as connection:
+        if await versions_table.get_version(connection, version_id) is None:
+            raise PlanVersionNotFound("no such plan version")
+        return await adjustments_table.read_locks(connection, version_id, page)
+
+
+async def _existing(connection: AsyncConnection, version_id: UUID) -> PlanVersion:
+    """The version, locked until the transaction ends."""
+    await versions_table.lock_version(connection, version_id)
+    version = await versions_table.get_version(connection, version_id)
+    if version is None:
+        raise PlanVersionNotFound("no such plan version")
+    return version
+
+
+async def _draft(connection: AsyncConnection, version_id: UUID) -> PlanVersion:
+    version = await _existing(connection, version_id)
+    _check_draft(version.status)
+    return version
 
 
 async def _record(
@@ -285,28 +349,3 @@ async def last_edit(unit_of_work: UnitOfWork, context: TenantContext, version_id
 def _check_draft(status: PlanStatus) -> None:
     if status is not PlanStatus.DRAFT:
         raise PlanVersionWrongState(f"the version is {status.value}: only a draft is edited")
-
-
-async def _overlapping(
-    connection: AsyncConnection, version_id: UUID, hierarchies: dict[Hierarchy, UUID], change: Change, *, after: int
-) -> list[Edit]:
-    edits = await adjustments_table.edits_after(connection, version_id, after, change.first, change.last)
-    if not edits:
-        return []
-    lines = await _lines(connection, hierarchies, [change, *(edit.change for edit in edits)])
-    return [edit for edit in edits if overlap(change, edit.change, lines)]
-
-
-async def _lines(
-    connection: AsyncConnection, hierarchies: dict[Hierarchy, UUID], changes: Sequence[Change]
-) -> dict[Hierarchy, Lines]:
-    """The nodes above every code that these edits name."""
-    found = {hierarchy: Lines({}, {}) for hierarchy in Hierarchy}
-    for hierarchy, version_id in hierarchies.items():
-        members, nodes = set[str](), set[str]()
-        for one in (one for change in changes for one in change.scope if one.at.hierarchy is hierarchy):
-            (members if one.at.level == 1 else nodes).update(one.codes)
-        nodes.discard(OUTSIDE)
-        if members or nodes:
-            found[hierarchy] = Lines(*await read_hierarchy_lines_in(connection, version_id, members, nodes))
-    return found

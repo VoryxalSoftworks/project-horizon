@@ -17,15 +17,9 @@ from horizon.core.http.serving import query_serving
 from horizon.core.tenancy import TenantContext
 from horizon.modules.planning.domain.edits import Progress
 from horizon.modules.planning.domain.grid import OUTSIDE, Columns, Filter, GridQuery, Hierarchy, Level
+from horizon.modules.planning.infrastructure.lock_reads import MEMBER, Held, covering
 
 type Bounds = tuple[float, float]  # the low one and the high one
-
-_MEMBER = {
-    Hierarchy.PRODUCT: "item_code",
-    Hierarchy.LOCATION: "location_code",
-    Hierarchy.CUSTOMER: "customer_code",
-    Hierarchy.CHANNEL: "channel_code",
-}
 
 
 @dataclass(frozen=True, slots=True)
@@ -40,6 +34,15 @@ class Summed:
     code: str
     series: int
     values: list[float]  # by the forecast's own periods, those shown
+
+
+@dataclass(frozen=True, slots=True)
+class Locked:
+    """The locked series of a row, by column."""
+
+    code: str
+    whole: tuple[int, ...]  # those with every period of the column locked
+    partly: tuple[int, ...]  # those with some of them
 
 
 @dataclass(frozen=True, slots=True)
@@ -94,13 +97,14 @@ def _by_row(
     versions: Mapping[Hierarchy, UUID],
     after: str | None,
     limit: int,
+    joins: str = "",
 ) -> tuple[str, dict[str, Value]]:
     """`values` of a table of the run with a row per series, or of the plan version's edits, by the rows of the query:
     the same rows whatever the table. For a page of SKUs of a run ordered by code, the forecast is grouped in that order
     and read up to the last SKU of the page. The other tables are read for the SKUs of the page only, which are chosen
-    first."""
+    first. `joins` are those that `values` needs."""
     params: dict[str, Value] = {"limit": limit}
-    member = _MEMBER[query.shown.hierarchy]
+    member = MEMBER[query.shown.hierarchy]
     code, joined = member, ""
     if query.shown.level > 1:
         code = "node"
@@ -149,14 +153,14 @@ def _by_row(
             order = "code"  # every series has an item
     sql = (
         f"SELECT {code} AS code, {values} "  # noqa: S608 - fixed pieces
-        f"FROM {source}{joined} {'WHERE ' if where else ''}{' AND '.join(where)} "
+        f"FROM {source}{joined}{joins} {'WHERE ' if where else ''}{' AND '.join(where)} "
         f"GROUP BY code ORDER BY {order} LIMIT {{limit:UInt32}}{settings}"
     )
     return sql, params
 
 
 def condition(one: Filter, versions: Mapping[Hierarchy, UUID], name: str, params: dict[str, Value]) -> str:
-    member = _MEMBER[one.at.hierarchy]
+    member = MEMBER[one.at.hierarchy]
     if one.at.level == 1:
         params[name] = one.codes
         return f"{member} IN {{{name}:Array(String)}}"
@@ -204,6 +208,44 @@ async def read_added(
     sql, params = _by_row(values, applied, query, run, versions, after, limit)
     params |= {"first": shown.skipped + 1, "length": shown.length}
     return {str(row["code"]): _floats(row["total"]) for row in await query_serving(serving, context, sql, params)}
+
+
+async def read_locked(
+    serving: Serving,
+    context: TenantContext,
+    query: GridQuery,
+    run: Run,
+    versions: Mapping[Hierarchy, UUID],
+    after: str | None,
+    limit: int,
+    shown: Columns,
+    held: Held,
+) -> list[Locked]:
+    """How many series of the rows that `read_rows` answers to the same arguments are locked, by column. `held` has the
+    locks by the forecast's own periods, those shown."""
+    lengths = [len(places) for places in shown.parts]
+    locks: dict[str, Value] = {
+        "held": held.at,
+        "column_lengths": lengths,
+        "column_starts": [1 + sum(lengths[:place]) for place in range(len(lengths))],
+    }
+    joins, covers = covering(held.locks, versions, locks)
+    periods = "arrayMap(locks -> bitAnd(covered, locks) != 0, {held:Array(UInt256)})"
+    locked = f"arrayMap((start, length) -> arraySum(arraySlice({periods}, start, length)), {{column_starts:Array(UInt32)}}, {{column_lengths:Array(UInt32)}})"  # noqa: E501
+    counted = f"if(first_lag != 1 OR ({covers} AS covered) = 0, [], {locked}) AS locked_periods"
+    values = (
+        f"sumForEach(arrayMap((found, length) -> toUInt64(found = length), {counted}, "
+        "arrayResize({column_lengths:Array(UInt32)}, length(locked_periods)))) AS whole, "
+        "sumForEach(arrayMap(found -> toUInt64(found > 0), locked_periods)) AS some"
+    )
+    sql, params = _by_row(values, run.forecast_table, query, run, versions, after, limit, joins)
+    found = []
+    for row in await query_serving(serving, context, sql, params | locks):
+        whole, some = _counts(row["whole"]), _counts(row["some"])
+        if any(some):
+            partly = tuple(one - other for one, other in zip(some, whole, strict=True))
+            found.append(Locked(str(row["code"]), tuple(whole), partly))
+    return found
 
 
 async def read_errors(
@@ -260,6 +302,12 @@ def _sums(value: object) -> list[float | None]:
     if not isinstance(value, list):
         raise TypeError("expected an array")
     return [None if one is None else float(one) for one in value]
+
+
+def _counts(value: object) -> list[int]:
+    if not isinstance(value, list):
+        raise TypeError("expected an array")
+    return [int(one) for one in value]
 
 
 def _floats(value: object) -> list[float]:

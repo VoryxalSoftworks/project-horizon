@@ -4,7 +4,10 @@ gives back what the serving store loses (`replay_edits`).
 
 The rows of an edit, and of a fold, are worked out and written a slice of the series at a time (issue #477), each one
 insert of one block, there whole or not at all. The whole is there when PostgreSQL says so, which is after the rows of
-every slice are counted: no read takes them before. A repeat adds the slices that are missing."""
+every slice are counted: no read takes them before. A repeat adds the slices that are missing.
+
+An edit obeys the locks that are in force at its place in the log (issue #506), also when it is applied again: a lock
+or an unlock that came after it changes nothing of it. Those two have no rows of their own."""
 
 from __future__ import annotations
 
@@ -22,6 +25,7 @@ from horizon.core.clickhouse_loads import COLUMNS, TENANT, ProjectionMismatch
 from horizon.core.errors import HorizonError
 from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
+from horizon.modules.planning.application.overlaps import locks_around
 from horizon.modules.planning.domain.edits import (
     Edit,
     EditStatus,
@@ -34,7 +38,13 @@ from horizon.modules.planning.domain.edits import (
     span,
     tolerance,
 )
-from horizon.modules.planning.domain.errors import DemandTypeRequired, GridNotReady, PlanVersionNotFound
+from horizon.modules.planning.domain.errors import (
+    DemandTypeRequired,
+    GridNotReady,
+    LocksExceedTotal,
+    PlanVersionNotFound,
+    ScopeLocked,
+)
 from horizon.modules.planning.domain.grid import Hierarchy
 from horizon.modules.planning.infrastructure import adjustments_table, edit_reads, grid_loads_table, versions_table
 from horizon.modules.planning.infrastructure.edit_reads import Numbers, Slice
@@ -77,7 +87,8 @@ async def apply_edits(
                 raise
             if history_later and isinstance(error, GridNotReady):
                 raise
-            refused = isinstance(error, HorizonError) and error.status == 422  # by the edits before it
+            by_locks = isinstance(error, ScopeLocked | LocksExceedTotal)
+            refused = by_locks or (isinstance(error, HorizonError) and error.status == 422)  # by the edits before it
             code = str(error.code) if refused else NOT_APPLIED
             if not refused:
                 extra = {"plan_version_id": str(version_id), "seq": edit.seq}
@@ -189,7 +200,12 @@ async def _apply(
         if edit.change.demand_type is None and len(run.demand_types) > 1:
             raise DemandTypeRequired("the run has series of several demand types, and the edit names none")
         check_periods(edit.change, made_in.bucket, run.first, run.periods, run.bucket)
+    if not edit.change.moves:
+        return 0, 0.0
     places = span(edit.change.first, edit.change.last, run.first, run.periods, run.bucket)
+    async with unit_of_work.transaction(context) as connection:
+        held = await locks_around(connection, version.id, hierarchies, edit.change, run, places, up_to=edit.seq - 1)
+    numbers = replace(numbers, held=held)
     slices = await edit_reads.read_slices(ask, numbers, edit.change)
     if edit.series is not None and edit.delta is not None and edit.basis is not None and edit.shares is not None:
         # A replay. The scope is not added up again: the last bits of a sum are not the same each time.
