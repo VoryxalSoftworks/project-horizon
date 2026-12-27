@@ -146,7 +146,9 @@ async def read_demand_review(
     responses={200: {"headers": _TAG}},
     dependencies=[
         Depends(require_permission(Permission.STAGES_APPROVE)),
-        Depends(not_idempotent("an owner has one sign-off of a plan as it is: the same again changes nothing")),
+        Depends(
+            not_idempotent("an owner has one sign-off of a plan as it is: a repeated one changes nothing or is refused")
+        ),
     ],
 )
 @audited("demand_review.signed_off", "plan_version.submitted")

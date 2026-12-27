@@ -69,10 +69,10 @@ A draft can have a **demand review**: 1 to 10 owners and a deadline. Each owner 
 - **Who:** `consensus.edit` sets the owners and the deadline, on a draft. The owners are active members of the tenant whose role has `stages.approve`. Anybody else, of another tenant or of none, is the same `422 unknown_review_owner`. Somebody with both roles may sign a plan that they edited: the log says who did what.
 - **Nobody signs what they did not see.** A sign-off names the `seq` of the numbers its owner read, and is `409 demand_review_stale` when the plan has a newer edit, `409 adjustments_pending` while edits are being applied. It counts while that edit is the newest: an edit, an undo or a lock after it means that everybody signs again. An edit that failed counts as one too.
 - **Rounds.** Other owners start a new round, in which everybody signs again. Otherwise a planner could end a review by taking out whoever had not signed. `:reopen` starts one too, with the same owners and deadline. Another deadline alone does not.
-- **The deadline** is in the future when it is set, within a year. After it, a draft is `overdue`, and is signed off as before. Whoever is away can then be replaced without moving the deadline.
-- **No way around it.** A plan with a demand review is not submitted: `409 demand_review_open`. A plan without one is submitted as before, and a copy (§5.4) has none.
+- **The deadline** is in the future when it is set, within a year. After it, a draft is `overdue`, and is signed off as before. Whoever is away can then be replaced without moving the deadline. An owner who may approve no more stays until replaced, and cannot sign.
+- **Not submitted directly.** A plan with a demand review is not: `409 demand_review_open`. A plan without one is submitted as before. A copy (§5.4) is another plan and has none, so a customer that wants every plan reviewed gives each one its review.
 - **The record.** `planning.demand_review_owners` has the owners of each round, and `planning.demand_review_sign_offs` who signed which `seq`, in which round and when. The API's role adds to them and changes nothing, also of a sign-off that no longer counts. The database takes one from an owner of the round only. They go with their plan version.
-- **Audit:** `demand_review.set`, `demand_review.signed_off` and, with the last one, `plan_version.submitted`.
+- **Audit:** `demand_review.set`, with the deadline, `demand_review.signed_off` and, with the last one, `plan_version.submitted`.
 
 ## 3. Event-sourced adjustments
 

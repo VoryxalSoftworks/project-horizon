@@ -3,7 +3,7 @@ sign-offs, the last of which sends the plan to review. Every change and its audi
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from uuid import UUID
@@ -62,20 +62,23 @@ async def set_review(
         version = await _version(connection, version_id)
         if version.status is not PlanStatus.DRAFT:
             raise PlanVersionWrongState(f"the version is {version.status.value}: only a draft gets a demand review")
-        colleagues = await tenancy.read_colleagues(connection, owners)
-        if not all(one in colleagues and tenancy.can(colleagues[one], Permission.STAGES_APPROVE) for one in owners):
-            raise UnknownReviewOwner("somebody named is no active member of the tenant who may approve stages")
         review = await _review(connection, version_id)
+        others = review is None or set(owners) != {owner.user_id for owner in review.owners}
+        if others:  # the same ones stay, also when one may approve no more: then only the deadline can change
+            colleagues = await tenancy.read_colleagues(connection, owners)
+            if not all(one in colleagues and tenancy.can(colleagues[one], Permission.STAGES_APPROVE) for one in owners):
+                raise UnknownReviewOwner("somebody named is no active member of the tenant who may approve stages")
         if review is None or due_at != review.due_at:  # one that passed stays while only the owners change
             check_deadline(due_at, datetime.now(UTC))
         if review is None:
             await demand_reviews_table.add_review(connection, context.tenant_id, version_id, due_at, owners, actor.id)
-        elif due_at != review.due_at or set(owners) != {owner.user_id for owner in review.owners}:
+        elif others or due_at != review.due_at:
             await demand_reviews_table.change_review(connection, context.tenant_id, review, due_at, owners, actor.id)
         else:
             return await _reviewed(connection, version, review)
         now = await _existing(connection, version_id)
-        await _record(connection, context, actor, "demand_review.set", version, now, {"owners": len(owners)})
+        more: dict[str, int | str] = {"owners": len(owners), "due_at": now.due_at.astimezone(UTC).isoformat()}
+        await _record(connection, context, actor, "demand_review.set", version, now, more)
         return await _reviewed(connection, version, now)
 
 
@@ -108,11 +111,10 @@ async def sign_off(
         await applied_progress(connection, version_id)
         if seq != review.seq:
             raise DemandReviewStale(f"the plan's newest edit is {review.seq}, not {seq}: read it again")
-        if owner.signed_at is not None:
-            return await _reviewed(connection, version, review)
-        await demand_reviews_table.add_sign_off(connection, context.tenant_id, review, actor.id)
-        await _record(connection, context, actor, "demand_review.signed_off", version, review, {"seq": seq})
-        review = await _existing(connection, version_id)
+        if owner.signed_at is None:
+            await demand_reviews_table.add_sign_off(connection, context.tenant_id, review, actor.id)
+            await _record(connection, context, actor, "demand_review.signed_off", version, review, {"seq": seq})
+            review = await _existing(connection, version_id)
         if review.complete:
             version = await make_move(connection, context, version, Move.SUBMIT, actor=actor)
         return await _reviewed(connection, version, review)
@@ -149,7 +151,7 @@ async def _record(
     action: str,
     version: PlanVersion,
     review: DemandReview,
-    more: dict[str, int],
+    more: Mapping[str, int | str],
 ) -> None:
     """The plan version is the target. Who the owners of a round are is in its rows, which never change."""
     details: dict[str, str | int | None] = {"scope": version.scope, "version": version.version, "round": review.round}

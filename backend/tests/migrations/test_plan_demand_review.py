@@ -103,6 +103,10 @@ class Reviews:
         found = [(e["action"], e["actor_id"], e["details"]) for e in reversed(listed)]
         return [(a, by, {k: v for k, v in d.items() if k not in ("scope", "version")}) for a, by, d in found[1:]]
 
+    async def deadlines(self, path: str) -> list[datetime]:
+        """Those that the audit log has."""
+        return [datetime.fromisoformat(d["due_at"]) for _, _, d in await self.audited(path) if "due_at" in d]
+
 
 def id_of(path: str) -> uuid.UUID:
     return uuid.UUID(path.rsplit("/", 1)[1])
@@ -144,7 +148,9 @@ def test_a_draft_gets_owners_and_a_deadline(migrated: str, tenants: list[TenantC
         assert found["set_by"]["user_id"] == "user-1"
 
         assert (await r.set(path, [ana, bia])).json() == found  # the same again changes nothing
-        assert await r.audited(path) == [("demand_review.set", "user-1", {"round": 1, "owners": 2})]
+        assert await r.audited(path) == [
+            ("demand_review.set", "user-1", {"round": 1, "owners": 2, "due_at": SOON.isoformat()})
+        ]
 
         for body in (
             {"owners": [], "due_at": SOON.isoformat()},
@@ -227,7 +233,7 @@ def test_the_last_sign_off_sends_the_plan_to_review(
         assert version.json()["submitted_by"] == bia and version.headers["etag"] == last.headers["etag"]
 
         assert await r.audited(path) == [
-            ("demand_review.set", "user-1", {"round": 1, "owners": 2}),
+            ("demand_review.set", "user-1", {"round": 1, "owners": 2, "due_at": SOON.isoformat()}),
             ("demand_review.signed_off", ana, {"round": 1, "seq": seq}),
             ("demand_review.signed_off", bia, {"round": 1, "seq": seq}),
             ("plan_version.submitted", bia, {}),
@@ -253,6 +259,29 @@ def test_two_owners_sign_at_once(migrated: str, tenants: list[TenantContext], co
             assert sorted(answer.json()["plan_status"] for answer in answers) == ["draft"] * 3 + ["in_review"]
             actions = [action for action, _, _ in await r.audited(path)]
             assert actions.count("plan_version.submitted") == 1 and actions[-1] == "plan_version.submitted"
+
+    with_reviews(migrated, tenants, connect, scenario)
+
+
+def test_owners_change_while_the_last_one_signs(migrated: str, tenants: list[TenantContext], connect: Connect) -> None:
+    async def scenario(r: Reviews) -> None:
+        ana, bia, caio = await r.member("ana"), await r.member("bia"), await r.member("caio")
+        for _ in range(8):
+            path = await r.plan()
+            await r.set(path, [ana, bia])
+            await r.sign(path, ana, 0)
+            tag = (await r.plans.ask("GET", path)).headers["etag"]
+            signed, changed = await asyncio.gather(r.sign(path, bia, 0, tag=tag), r.set(path, [bia, caio]))
+
+            assert signed.status_code == 200, signed.text
+            found = await r.read(path)
+            if changed.status_code == 200:  # it came first: caio has yet to sign
+                assert (found["plan_status"], found["round"]) == ("draft", 2)
+                assert await r.signed(path) == {bia}
+            else:
+                refused(changed, 409, "plan_version_wrong_state")
+                assert (found["plan_status"], found["round"]) == ("in_review", 1)
+                assert await r.signed(path) == {ana, bia}
 
     with_reviews(migrated, tenants, connect, scenario)
 
@@ -336,6 +365,13 @@ def test_changing_the_deadline_keeps_the_sign_offs(
         later = SOON + timedelta(days=2)
         changed = (await r.set(path, [ana, bia], later)).json()
         assert (changed["round"], datetime.fromisoformat(changed["due_at"])) == (1, later)
+        assert await r.signed(path) == {ana}
+        assert await r.deadlines(path) == [SOON, later]
+
+        await r.admin.execute("UPDATE tenancy.members SET state = 'disabled' WHERE user_id = $1", bia)
+        assert (await r.set(path, [ana, bia], later)).json()["round"] == 1  # the same owners are not asked for again
+        assert (await r.set(path, [ana, bia], SOON)).status_code == 200
+        refused(await r.set(path, [bia]), 422, "unknown_review_owner")
         assert await r.signed(path) == {ana}
 
     with_reviews(migrated, tenants, connect, scenario)
