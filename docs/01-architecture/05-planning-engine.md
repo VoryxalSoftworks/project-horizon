@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Accepted |
-| **Last reviewed** | 2026-12-25 |
+| **Last reviewed** | 2026-12-27 |
 | **Related** | [ADR-0009](../02-adr/0009-event-sourced-adjustments.md) · [Domain model](01-domain-model.md) · [Frontend §3](10-frontend.md#3-the-planning-grid) |
 
 The planning engine turns a statistical forecast into an **agreed plan**. It is the part of the product planners use every day, so it must be fast, safe and fully traceable.
@@ -26,7 +26,7 @@ The planning engine turns a statistical forecast into an **agreed plan**. It is 
 ```mermaid
 stateDiagram-v2
     [*] --> Draft: create from run or copy
-    Draft --> InReview: submit for review
+    Draft --> InReview: submit, or the last sign-off of the demand review
     InReview --> Draft: reopen
     InReview --> Published: approved in S&OP
     Published --> Frozen: horizon start, snapshots taken
@@ -44,7 +44,8 @@ stateDiagram-v2
 |---|---|---|
 | `POST /v1/plan-versions` | → draft | `consensus.edit` |
 | `:copy` (#433, §5.4) | any state; makes another version, a draft | `consensus.edit` |
-| `:submit` | draft → in review | `consensus.edit` |
+| `:submit`, without a demand review (§2.1) | draft → in review | `consensus.edit` |
+| `/demand-review:sign-off` of its last owner (§2.1) | draft → in review | `stages.approve` |
 | `:reopen` | in review → draft | `plans.publish` |
 | `:publish` | in review → published | `plans.publish` |
 | `:freeze` | published → frozen | `plans.publish` |
@@ -58,6 +59,20 @@ stateDiagram-v2
 - **One demand type** (#427): every number of a plan is of one kind of demand (order, shipment, invoice, pos). A request about a plan whose run has several names one, or gets `422 demand_type_required`. `GET /v1/plan-versions/{id}` lists them in `demand_types`. The edits of #31 follow the same rule (`planning.domain.demand_types`).
 - **Its ranges** (#418): `POST /v1/plan-versions/{id}/grid:ranges` answers the 80 % range of the same rows, by week, from the joint errors of their series ([forecasting §9](04-forecasting-engine.md#9-uncertainty-and-calibration)). They are those of the run's forecast, not of what planners edit.
 - **Not yet:** the automatic freeze with its snapshots (#32), making or undoing an edit in the web app (#432), and archiving. Until #32, an approver freezes a version by hand, and it has no accuracy snapshot.
+
+### 2.1 Demand review
+
+**Implemented** (#110), through the API ([API §4](09-api-design.md#4-bulk-data-endpoints)). The screen is #525.
+
+A draft can have a **demand review**: 1 to 10 owners and a deadline. Each owner signs the plan off, and the last sign-off moves it from draft to in review, in the same transaction. It is the first stage of the S&OP cycle (§7), of one plan version. The other stages, checklists, templates and reminders are #45.
+
+- **Who:** `consensus.edit` sets the owners and the deadline, on a draft. The owners are active members of the tenant whose role has `stages.approve`. Anybody else, of another tenant or of none, is the same `422 unknown_review_owner`. Somebody with both roles may sign a plan that they edited: the log says who did what.
+- **Nobody signs what they did not see.** A sign-off names the `seq` of the numbers its owner read, and is `409 demand_review_stale` when the plan has a newer edit, `409 adjustments_pending` while edits are being applied. It counts while that edit is the newest: an edit, an undo or a lock after it means that everybody signs again. An edit that failed counts as one too.
+- **Rounds.** Other owners start a new round, in which everybody signs again. Otherwise a planner could end a review by taking out whoever had not signed. `:reopen` starts one too, with the same owners and deadline. Another deadline alone does not.
+- **The deadline** is in the future when it is set, within a year. After it, a draft is `overdue`, and is signed off as before. Whoever is away can then be replaced without moving the deadline. An owner who may approve no more stays until replaced, and cannot sign.
+- **Not submitted directly.** A plan with a demand review is not: `409 demand_review_open`. A plan without one is submitted as before. A copy (§5.4) is another plan and has none, so a customer that wants every plan reviewed gives each one its review.
+- **The record.** `planning.demand_review_owners` has the owners of each round, and `planning.demand_review_sign_offs` who signed which `seq`, in which round and when. The API's role adds to them and changes nothing, also of a sign-off that no longer counts. The database takes one from an owner of the round only. They go with their plan version.
+- **Audit:** `demand_review.set`, with the deadline, `demand_review.signed_off` and, with the last one, `plan_version.submitted`.
 
 ## 3. Event-sourced adjustments
 
@@ -221,7 +236,7 @@ A lock has a scope, periods and a demand type, as an edit has. No edit changes t
 
 ### 5.7 Comments
 
-**Implemented** (#108), through the API ([API §4](09-api-design.md#4-bulk-data-endpoints)). The screen is #509.
+**Implemented** (#108, #509), through the API ([API §4](09-api-design.md#4-bulk-data-endpoints)) and in the grid ([frontend §3](10-frontend.md#3-the-planning-grid)).
 
 A comment is on **cells** (a scope, periods and a demand type, as an edit has) or on an **event of the log**, an edit or a lock. Others reply to it, one level deep. It has up to 2,000 characters of plain text.
 
@@ -255,6 +270,7 @@ flowchart LR
 ```
 
 - A **cycle** is a long-running Temporal workflow (`SopCycleWorkflow`) that waits for stage completions, sends reminders, escalates overdue tasks and runs automatic steps (statistical run, snapshot freeze, summary generation).
+- The **demand review** of a plan version has its owners, deadline and sign-off already (§2.1).
 - Each **stage** has owners, a deadline, a checklist, permitted measures (for example sales can only edit `sales_input` during demand review) and an exit approval.
 - **Decisions** are first-class records: text, linked scopes and scenarios, owner, due date. They carry over to the next cycle's agenda until closed.
 - Templates: monthly S&OP (5 stages), lightweight monthly demand review (2 stages), weekly S&OE check.

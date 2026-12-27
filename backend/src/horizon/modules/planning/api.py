@@ -20,6 +20,7 @@ from horizon.modules.planning.domain.errors import PlanningError, PlanVersionNot
 from horizon.modules.planning.domain.plan_retention import PLAN_RETENTION_KIND
 from horizon.modules.planning.domain.versions import PlanStatus, PlanVersion
 from horizon.modules.planning.http.comments import router as comments_router
+from horizon.modules.planning.http.demand_review import router as demand_review_router
 from horizon.modules.planning.http.edits import router as edits_router
 from horizon.modules.planning.http.exports import exported_plan
 from horizon.modules.planning.http.grid import ranges_router
@@ -47,6 +48,7 @@ __all__: list[str] = [
     "PlanningError",
     "comments_router",
     "creation_router",
+    "demand_review_router",
     "edits_router",
     "enroll_plan_retention",
     "exported_plan",

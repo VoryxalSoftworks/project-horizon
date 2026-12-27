@@ -152,6 +152,15 @@ POSTGRESQL: Mapping[str, Retention] = {
     "planning.comments": Retention(
         RecordClass.BUSINESS, "With its plan version", EnforcedBy.CASCADE, "planning.plan_versions"
     ),
+    "planning.demand_review_owners": Retention(
+        RecordClass.BUSINESS, "With its demand review", EnforcedBy.CASCADE, "planning.demand_reviews"
+    ),
+    "planning.demand_review_sign_offs": Retention(
+        RecordClass.BUSINESS, "With its owner's row", EnforcedBy.CASCADE, "planning.demand_review_owners"
+    ),
+    "planning.demand_reviews": Retention(
+        RecordClass.BUSINESS, "With its plan version", EnforcedBy.CASCADE, "planning.plan_versions"
+    ),
     "planning.expired_plans": _until_erased(RecordClass.EVIDENCE),
     "planning.grid_load_failures": _PLAN,
     "planning.grid_loads": Retention(
