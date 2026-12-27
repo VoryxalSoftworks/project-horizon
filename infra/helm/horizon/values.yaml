@@ -10,7 +10,9 @@ global:
 migrations:
   enabled: true
   envFrom: []
-  timeoutSeconds: 300  # well inside the deploy's `helm upgrade --timeout`, which also covers the rollout
+  # At most 240 s of waiting for inserts (horizon.core.clickhouse_inserts), then 300 s for the migrations. Below the
+  # deploy's `helm upgrade --timeout`, which holds for this Job and then, from the start, for the rollout.
+  timeoutSeconds: 540
   resources:
     requests: { cpu: 100m, memory: 256Mi }
     limits: { memory: 512Mi }

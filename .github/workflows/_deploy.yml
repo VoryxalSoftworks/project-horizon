@@ -67,7 +67,9 @@ jobs:
     name: deploy (${{ inputs.environment }})
     needs: gate
     runs-on: ${{ github.event.repository.private && vars.HORIZON_RUNNER || 'ubuntu-latest' }}
-    timeout-minutes: 20
+    # The longest that a deploy may take and still give the two workers back: their stop (4), the migration Job (9), the
+    # rollout and its rollback (10 each), the smoke checks. Past it, only steps for a cancelled job run.
+    timeout-minutes: 45
     environment:
       name: ${{ inputs.environment }}
     permissions:

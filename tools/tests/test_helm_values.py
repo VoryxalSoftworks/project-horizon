@@ -532,12 +532,34 @@ def test_migrations_run_as_a_pre_upgrade_hook_with_the_migration_role(env: str) 
 
     assert re.search(r'helm.sh/hook: "?pre-install,pre-upgrade"?', job)
     assert re.search(r'helm.sh/hook-delete-policy: "?before-hook-creation,hook-succeeded"?', job)
-    assert "alembic upgrade head" in job
-    assert "python -m horizon.entrypoints.clickhouse_migrate" in job
+    command = re.search(r"- >-\n((?:\s+(?:&& )?(?:python|alembic) .+\n)+)", job)
+    assert command and [line.strip().removeprefix("&& ") for line in command.group(1).splitlines()] == [
+        "python -m horizon.entrypoints.clickhouse_migrate --wait-for-inserts",  # a failure here migrates nothing
+        "alembic upgrade head",
+        "python -m horizon.entrypoints.clickhouse_migrate",
+    ]
+    assert command.group(1).count("&&") == 2
     api_image = re.search(r"^\s+image: (\S+)$", manifests[("Deployment", "horizon-api")], re.MULTILINE)
     assert api_image and f"image: {api_image.group(1)}" in job  # the same build as the api
     if env in DEPLOYED:
         assert re.search(r"secretRef:\n\s+name: horizon-migrations", job)
+
+
+@pytest.mark.parametrize("env", DEPLOYED)
+def test_the_migration_job_ends_before_the_deploy_gives_up(env: str) -> None:
+    job = rendered(env)[("Job", "horizon-migrations")]
+    source = (ROOT / "backend/src/horizon/core/clickhouse_inserts.py").read_text(encoding="utf-8")
+    deploy = (ROOT / ".github/workflows/_deploy.yml").read_text(encoding="utf-8")
+    deadline = re.search(r"activeDeadlineSeconds: (\d+)", job)
+    wait = re.search(r"^WAIT_SECONDS = ([\d.]+)", source, re.MULTILINE)
+    helm = re.search(r"--atomic --wait --timeout (\d+)m", deploy)
+    whole = re.search(r"^  deploy:\n(?:.*\n)*?    timeout-minutes: (\d+)$", deploy, re.MULTILINE)
+    assert deadline and wait and helm and whole
+
+    assert int(deadline.group(1)) - float(wait.group(1)) >= 300  # the migrations keep their own time
+    assert int(deadline.group(1)) < int(helm.group(1)) * 60
+    # The stop of two workers (2 minutes each), the Job, the rollout and its rollback, and 10 minutes for the rest.
+    assert int(whole.group(1)) >= 4 + 3 * int(helm.group(1)) + 10
 
 
 @pytest.mark.parametrize("env", DEPLOYED)

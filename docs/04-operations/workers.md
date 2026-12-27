@@ -82,10 +82,17 @@ The chart gives each worker of its own a NetworkPolicy: nothing connects to it, 
 `_deploy.yml` does this on every deploy, to every environment:
 
 1. **Stop** the audit and projection workers (`infra/scripts/stop-workers.sh stop`) and wait until their pods are gone. An old audit worker that seals after a migration can lock a wrong digest for years, and an old projection worker can write over a plan's locked cells.
-2. **`helm upgrade`**: the migration Job, then every Deployment at the new version, those two with their replicas.
+2. **`helm upgrade`**: the migration Job, which first waits for ClickHouse (below), then every Deployment at the new version, those two with their replicas.
 3. **If the deploy fails or is cancelled**, `stop-workers.sh start` gives both back the replicas that they had, unless Helm already did.
 
 Their work waits in Temporal meanwhile, usually 1 to 3 minutes: a planner's edit is applied once the deploy ends. The other workers of a queue of their own stop only while their own Deployment changes, and the shared pod is replaced gradually.
+
+**The wait for ClickHouse.** An insert that a stopped projection worker had sent goes on without it, for up to 10 minutes. The migration Job (`clickhouse_migrate --wait-for-inserts`) takes the inserts into that worker's tables that run when it starts, on every replica, and waits until those have ended. Usually there is none. Inserts of the other workers, and later ones, are not waited for. It ends no query.
+
+- It fails before any migration when an insert still runs after 4 minutes, and when ClickHouse or a replica does not answer. Its message says how many are left and for how long. Run the deploy again once they have ended; to see them, as the ClickHouse administrator: `SELECT query_id, user, elapsed FROM system.processes WHERE query_kind = 'Insert'`.
+- A new ClickHouse table that this worker writes goes in `PROJECTION_TABLES` (`horizon.core.clickhouse_inserts`); a test names one that is missing.
+
+**When something goes wrong:**
 
 - **After a deploy that failed**, the version before runs again, also when the migrations were applied. Migrations keep the version before working (expand and contract). When a release says that its old worker must not run after its migration, stop that worker by hand until a deploy works.
 - **A deploy that was killed** between the steps, such as one whose runner was lost, leaves both at 0. The next deploy starts them. To do it at once: `bash infra/scripts/stop-workers.sh start horizon horizon`.

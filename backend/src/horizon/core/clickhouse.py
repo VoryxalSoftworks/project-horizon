@@ -152,9 +152,13 @@ class ClickHouse:
     async def aclose(self) -> None:
         await self._http.aclose()
 
-    async def query(self, who: Credentials, sql: str, params: Mapping[str, Value] | None = None) -> list[Row]:
-        """The rows of a `SELECT` (written without `FORMAT`)."""
-        response = await self._send(who, f"{sql}\nFORMAT JSONEachRow", params, None, body_is_query=True)
+    async def query(
+        self, who: Credentials, sql: str, params: Mapping[str, Value] | None = None, *, in_database: bool = True
+    ) -> list[Row]:
+        """The rows of a `SELECT` (written without `FORMAT`). `in_database=False` as for `execute`."""
+        response = await self._send(
+            who, f"{sql}\nFORMAT JSONEachRow", params, None, body_is_query=True, in_database=in_database
+        )
         return [json.loads(line) for line in response.text.split("\n") if line]
 
     async def parquet(self, who: Credentials, sql: str, params: Mapping[str, Value] | None = None) -> bytes:

@@ -71,6 +71,7 @@ PREVIEW_READS = (
 
 # What tools/tests/test_helm_values.py, which the `infra` job runs, reads of the backend.
 INFRA_READS = (
+    "backend/src/horizon/core/clickhouse_inserts.py",
     "backend/src/horizon/core/schedules.py",
     "backend/src/horizon/core/settings.py",
     "backend/src/horizon/entrypoints/scheduler.py",
