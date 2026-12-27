@@ -15,7 +15,7 @@ import asyncpg
 import httpx
 import pytest
 import test_plan_grid
-from conftest import connect_as
+from local_database import connect_as
 from test_forecast_runs import ACTOR, AS_OF, HORIZON, manifest
 from test_plan_adjustments import APPROVER, PLANNER, Numbers, Plan, Run, grid, refused, same
 from test_plan_grid import PLANNING_ADMIN, WEEKS, Grid, series, tree

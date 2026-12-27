@@ -10,7 +10,7 @@ from datetime import UTC, datetime
 import pytest
 from alembic import command
 from alembic.config import Config
-from conftest import BACKEND
+from local_database import BACKEND
 from retention_support import YEAR, Past, with_past
 from sqlalchemy.exc import DBAPIError
 

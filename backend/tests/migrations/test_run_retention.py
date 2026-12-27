@@ -10,7 +10,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
-from conftest import Connect, connect_as
+from local_database import Connect, connect_as
 from retention_support import Past, with_past
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
