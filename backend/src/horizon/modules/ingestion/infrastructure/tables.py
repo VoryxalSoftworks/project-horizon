@@ -3,6 +3,7 @@ inside a tenant transaction (horizon.core.unit_of_work): RLS keeps each call to 
 
 from __future__ import annotations
 
+import hashlib
 from collections.abc import Mapping, Sequence
 from datetime import date
 from uuid import UUID
@@ -33,6 +34,7 @@ from horizon.core.http.pagination import PageParams, paginate, query_digest
 from horizon.core.ids import uuid7
 from horizon.modules.ingestion.domain.uploads import (
     Batch,
+    BatchSource,
     BatchStatus,
     FileFormat,
     Rejection,
@@ -40,6 +42,7 @@ from horizon.modules.ingestion.domain.uploads import (
     UploadBatch,
     UploadStatus,
 )
+from horizon.modules.ingestion.domain.window import Window
 
 metadata = MetaData(schema="ingestion")
 
@@ -94,6 +97,10 @@ batches = Table(
     Column("created_at", DateTime(timezone=True), nullable=False),
     Column("finished_at", DateTime(timezone=True)),
     Column("run_attempt", SmallInteger, nullable=False),
+    Column("source_mapping_id", Uuid),
+    Column("source_version", Integer),
+    Column("window_first", Date),
+    Column("window_last", Date),
 )
 
 # The tables that refer to batches are in their own modules; this one is only what a batch says about itself.
@@ -258,6 +265,12 @@ async def upsert_mapping(
     return row.id, row.version, changed
 
 
+def source_signature(mapping_id: UUID, version: int) -> str:
+    """The `header_signature` of the column mapping that belongs to a version of a source mapping. No header has it: a
+    header's signature is a digest of column names, which hold no NUL."""
+    return hashlib.sha256(f"\x00source-mapping:{mapping_id}:{version}".encode()).hexdigest()
+
+
 async def read_mapping(conn: AsyncConnection, mapping_id: UUID) -> tuple[str, Mapping[str, object], int] | None:
     """The mapping's dataset, content and version."""
     row = (
@@ -298,6 +311,7 @@ async def insert_batch(
     mapping_version: int,
     mapping: Mapping[str, object],
     ingest_date: date,
+    source: BatchSource | None = None,
 ) -> tuple[Batch, bool]:
     """The upload's batch: a new one (True), or the one it already has. One upload, one batch."""
     result = await conn.execute(
@@ -312,6 +326,10 @@ async def insert_batch(
             mapping_version=mapping_version,
             mapping=dict(mapping),
             ingest_date=ingest_date,
+            source_mapping_id=None if source is None else source.mapping_id,
+            source_version=None if source is None else source.version,
+            window_first=None if source is None or source.window is None else source.window.first,
+            window_last=None if source is None or source.window is None else source.window.last,
         )
         .on_conflict_do_nothing(index_elements=["tenant_id", "upload_id"])
     )
@@ -405,4 +423,12 @@ def _batch(row: RowMapping) -> Batch:
         finished_at=row["finished_at"],
         snapshot_id=row["snapshot_id"],
         run_attempt=row["run_attempt"],
+        source=_source(row),
     )
+
+
+def _source(row: RowMapping) -> BatchSource | None:
+    if row["source_mapping_id"] is None:
+        return None
+    window = None if row["window_first"] is None else Window(row["window_first"], row["window_last"])
+    return BatchSource(row["source_mapping_id"], row["source_version"], window)

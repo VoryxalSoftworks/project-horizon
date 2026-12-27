@@ -263,6 +263,7 @@ def create_app(
                 app.state.object_storage = object_storage
                 app.state.tenant_workflows = tenant_workflows
                 app.state.tenant_keys = tenant_keys(settings)
+                app.state.plan_signer = ingestion.plan_signer_from_settings(settings)
                 app.state.readiness_checks = {
                     **checks,
                     "identity": _identity_check(token_verifier),
@@ -290,6 +291,7 @@ def create_app(
     app.state.object_storage = None  # set by the lifespan when object storage is configured
     app.state.tenant_workflows = None  # set by the lifespan when Temporal and the grant key are configured
     app.state.tenant_keys = None  # set by the lifespan when a key service is configured
+    app.state.plan_signer = None  # set by the lifespan when a key service and the plan key are configured
     app.state.serving = None  # set by the lifespan when ClickHouse and its key are configured
     install_problem_handlers(app)  # every error is application/problem+json (09-api-design §3.3)
     install_contract(app)  # the contract declares those errors, the token and Idempotency-Key
@@ -298,6 +300,7 @@ def create_app(
     app.add_middleware(RequestContextMiddleware)
     instrument_app(app, telemetry)  # outermost: the server span covers every middleware
     app.include_router(ingestion.router)
+    app.include_router(ingestion.source_mappings_router)
     app.include_router(audit.router)
     app.include_router(billing.router)
     app.include_router(catalog.router)

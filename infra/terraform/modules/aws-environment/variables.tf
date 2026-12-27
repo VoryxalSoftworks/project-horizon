@@ -49,6 +49,12 @@ variable "tenant_grant_verifiers" {
   default     = []
 }
 
+variable "agent_plan_signers" {
+  description = "IAM role ARNs that may sign Bridge Agents' job plans: the api runtime's workload role, never the gateway's."
+  type        = list(string)
+  default     = []
+}
+
 variable "tenant_key_users" {
   description = "IAM role ARNs that may use tenant keys: the api and worker runtimes' workload roles."
   type        = list(string)

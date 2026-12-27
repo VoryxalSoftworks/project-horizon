@@ -116,10 +116,26 @@ REFUSE_KEYS = {
     "POST /v1/notifications/{notification_id}:read",
     "POST /v1/notifications:read-all",
 }
+STOCK_ITEMS = {
+    "source": "erp",
+    "dataset": "items",
+    "relation": {"schema": "dbo", "name": "SB1010"},
+    "columns": {
+        "item_code": {"kind": "column", "value": "B1_COD"},
+        "description": {"kind": "column", "value": "B1_DESC"},
+        "uom": {"kind": "constant", "value": "UN"},
+        "lifecycle_status": {"kind": "constant", "value": "active"},
+    },
+    "schedule": {"daily_at": "01:00"},
+}
 BODIES: dict[str, dict[str, Any]] = {
     "POST /v1/api-keys": {"name": "erp", "permissions": sorted(GRANTABLE)},
     "POST /v1/agents": {"name": "plant 1"},
     "POST /v1/agents/{agent_id}:revoke": {},
+    "POST /v1/source-mappings": {"name": "items", "agent_id": "{reading_agent_id}", "mapping": STOCK_ITEMS},
+    "POST /v1/source-mappings/{source_mapping_id}/versions": {**STOCK_ITEMS, "schedule": {"daily_at": "02:00"}},
+    "POST /v1/source-mappings/{source_mapping_id}/versions/{version}:approve": {},
+    "POST /v1/source-mappings/{source_mapping_id}:pause": {},
     "POST /v1/events": EVENT,
     "POST /v1/forecast-runs": {
         "snapshot_id": "{snapshot_id}",
@@ -201,6 +217,8 @@ NOT_ATTACKED = {
     "GET /version": "the build",
     "GET /openapi.json": "the contract",
     "GET /v1/datasets": "the canonical datasets, the same for every tenant",
+    "GET /v1/agent-plan-key": "the fingerprint of the environment's plan key, the same for every tenant",
+    "GET /agent/v1/plan": "test_source_mappings.py: it takes no id, and an agent gets its own plan",
     "POST /agent/v1/enrol": "test_agent_enrolment.py: another tenant's code is refused like a wrong one",
     "POST /agent/v1/certificate": "test_agent_enrolment.py: it takes a signing request and no id",
 }
@@ -626,6 +644,12 @@ async def fill(world: World) -> None:
     for meter in ("record", "record_seats", "record_storage"):
         await run(f"billing.usage.{meter}")
     world.ids["agent_id"] = (await ask("POST /v1/agents", 201))["agent_id"]
+    world.ids["reading_agent_id"] = (await ask("POST /v1/agents", 201))[
+        "agent_id"
+    ]  # one that the sweep does not revoke
+    world.ids["source_mapping_id"] = (await ask("POST /v1/source-mappings", 201))["id"]
+    world.ids["version"] = "1"
+    await ask("POST /v1/source-mappings/{source_mapping_id}/versions/{version}:approve", 200)
     world.ids["key_id"] = (await ask("POST /v1/api-keys", 201))["id"]
     await ask(
         "PUT /v1/forecast-schedules/{scope}", 200, {**BODIES["PUT /v1/forecast-schedules/{scope}"], "time": "06:00"}

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import hashlib
 import os
 from typing import TYPE_CHECKING
 
@@ -210,3 +211,30 @@ def test_kms_macs_use_hmac_sha_256() -> None:
         assert asyncio.run(keys.verify("alias/grants", b"msg", b"x" * 32)) is False  # wrong MAC: a plain no
         with pytest.raises(KeyServiceError):  # an outage is not a "no": the caller retries
             asyncio.run(keys.verify("alias/grants", b"msg", b"m" * 32))
+
+
+def test_kms_signs_the_digest_with_ecdsa() -> None:
+    from horizon.core.platform.aws_kms import AwsKmsKeyService
+
+    client = _kms_client()
+    message = b"x" * 10_000  # longer than KMS takes as a message
+    with Stubber(client) as stub:
+        stub.add_response(
+            "sign",
+            {"Signature": b"signature", "KeyId": "k", "SigningAlgorithm": "ECDSA_SHA_256"},
+            {
+                "KeyId": "alias/plans",
+                "Message": hashlib.sha256(message).digest(),
+                "MessageType": "DIGEST",
+                "SigningAlgorithm": "ECDSA_SHA_256",
+            },
+        )
+        stub.add_response("get_public_key", {"PublicKey": b"der", "KeyId": "k"}, {"KeyId": "alias/plans"})
+        stub.add_client_error("sign", "DisabledException")
+        service = AwsKmsKeyService(client)
+
+        assert asyncio.run(service.sign_message("alias/plans", message)) == b"signature"
+        assert asyncio.run(service.public_key("alias/plans")) == b"der"
+        with pytest.raises(KeyServiceError):
+            asyncio.run(service.sign_message("alias/plans", message))
+        stub.assert_no_pending_responses()

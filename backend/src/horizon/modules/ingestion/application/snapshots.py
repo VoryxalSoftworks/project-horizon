@@ -6,7 +6,7 @@ import asyncio
 import logging
 from collections.abc import AsyncGenerator, AsyncIterator, Callable, Mapping, Sequence
 from contextlib import AbstractAsyncContextManager, aclosing, asynccontextmanager, nullcontext
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 from uuid import UUID
 
@@ -39,7 +39,6 @@ from horizon.modules.ingestion.domain.snapshots import (
     Snapshot,
     SnapshotFile,
     SnapshotVersion,
-    Window,
     by_month,
     edges_of,
     is_inside,
@@ -49,6 +48,7 @@ from horizon.modules.ingestion.domain.snapshots import (
     window_of,
 )
 from horizon.modules.ingestion.domain.uploads import Batch, BatchStatus
+from horizon.modules.ingestion.domain.window import Window
 from horizon.modules.ingestion.infrastructure import snapshot_tables, tables
 from horizon.modules.ingestion.infrastructure.pieces import Spill, is_large
 from horizon.modules.ingestion.infrastructure.scratch import scratch
@@ -110,6 +110,8 @@ async def commit_batch(
     # holds the grain, only checks these candidates again (02-data-platform §2.2).
     candidates = await find_missing_codes(unit_of_work, context, codes)
     async with opened as rows:
+        if batch.window is not None:  # what the sender says it read, whatever rows were left there
+            rows = replace(rows, window=batch.window)
         return await _commit_rows(
             unit_of_work, context, batch, store, mapping.grain, base, rows, candidates, lake, actor
         )
@@ -261,8 +263,9 @@ Months = list[tuple[date, str, pa.Table]]  # rows of a month, and what tells the
 
 @dataclass(frozen=True, slots=True)
 class BatchRows:
-    """The rows of a batch, for its merge: the periods they cover, the rows of each month, and the rows themselves, a
-    few months at a time and in order. `groups` starts again each time it is called."""
+    """The rows of a batch, for its merge: the periods it replaces, the rows of each month, and the rows themselves, a
+    few months at a time and in order. `groups` starts again each time it is called. The window is that of the rows, or
+    a wider one that the batch declares: then `months` may lack months of the window."""
 
     window: Window | None
     months: Mapping[date, int]
@@ -325,7 +328,7 @@ async def merge(
     files: list[SnapshotFile] = []
     for month in sorted({file.month for file in edges}):
         old = [file for file in edges if file.month == month and not is_inside(file.periods, window)]
-        if rows_in(old) + batch.months[month] <= PART_ROWS:  # the window's edge months have rows of the batch
+        if rows_in(old) + batch.months.get(month, 0) <= PART_ROWS:
             tables_, batch_ids = kept.setdefault(month, ([], set()))
             async for file, rows in _outside(lake, old, window, fact):
                 if rows.num_rows:
@@ -353,6 +356,10 @@ async def merge(
             for start in range(0, len(group), WRITES_AT_ONCE):
                 for written in await asyncio.gather(*(write(*one) for one in group[start : start + WRITES_AT_ONCE])):
                     files += written
+    for month, (earlier, batch_ids) in kept.items():
+        if earlier and month not in batch.months:  # an edge month of a declared window, where the batch has no row
+            ((_, rows),) = await asyncio.to_thread(by_month, pa.concat_tables(earlier), fact)
+            files += await _write(lake, prefix, month.isoformat()[:7], month, rows, batch_ids, fact)
     return Merged(window, batch.rows, edges, tuple(files))
 
 

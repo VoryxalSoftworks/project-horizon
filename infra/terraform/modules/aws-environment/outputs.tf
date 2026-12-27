@@ -20,6 +20,11 @@ output "tenant_grant_key" {
   value       = aws_kms_alias.tenant_grants.arn
 }
 
+output "agent_plan_key" {
+  description = "HORIZON_PLAN_KEY of the api runtime only."
+  value       = aws_kms_alias.agent_plans.arn
+}
+
 output "audit_bucket" {
   description = "HORIZON_S3_BUCKET of the audit worker."
   value       = aws_s3_bucket.audit.id

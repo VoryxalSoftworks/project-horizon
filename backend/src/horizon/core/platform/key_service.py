@@ -8,6 +8,9 @@ environment's) and is bound to the wrapped key: a data key unwraps only under th
 It also authenticates short messages (HMAC-SHA-256) under a MAC key it holds; signed tenant grants use it
 (horizon.core.grants).
 
+A third port, `MessageSigner`, signs with a private key that never leaves the service, for readers that hold only the
+public key: the job plans of Bridge Agents (`HORIZON_PLAN_KEY`, #507). Only the API builds it.
+
 Adapters, selected by `HORIZON_KEY_SERVICE`:
 - `local`: AES-256-GCM with a key from the settings, for the local environments only (local_keys.py).
 - `aws-kms`: AWS KMS (aws_kms.py).
@@ -27,6 +30,8 @@ from typing import TYPE_CHECKING, Protocol
 from uuid import UUID
 
 if TYPE_CHECKING:
+    from horizon.core.platform.aws_kms import AwsKmsKeyService
+    from horizon.core.platform.local_keys import LocalKeyService
     from horizon.core.settings import Settings
 
 
@@ -62,6 +67,16 @@ class KeyService(Protocol):
     async def verify(self, key_ref: str, message: bytes, mac: bytes) -> bool:
         """Whether `mac` authenticates `message` under `key_ref`. False for a wrong MAC; raises
         `KeyServiceError` only when the key service cannot answer, so the caller may retry."""
+        ...
+
+
+class MessageSigner(Protocol):
+    async def sign_message(self, key_ref: str, message: bytes) -> bytes:
+        """The ECDSA P-256 signature (DER) of the SHA-256 of `message`, under the private key `key_ref`."""
+        ...
+
+    async def public_key(self, key_ref: str) -> bytes:
+        """The public key of `key_ref`, in DER (SubjectPublicKeyInfo)."""
         ...
 
 
@@ -111,8 +126,17 @@ def tenant_key_creator(settings: Settings) -> Callable[[UUID], Awaitable[None]]:
     return create
 
 
+def message_signer_from_settings(settings: Settings) -> MessageSigner | None:
+    """What signs with the environment's asymmetric keys; None when no key service is configured."""
+    return _adapter(settings)
+
+
 def key_service_from_settings(settings: Settings) -> KeyService | None:
     """The configured adapter, or None when no key service is configured. Imports only the selected one."""
+    return _adapter(settings)
+
+
+def _adapter(settings: Settings) -> LocalKeyService | AwsKmsKeyService | None:
     match settings.key_service:
         case None:
             return None

@@ -32,6 +32,10 @@ A Bridge Agent authenticates with a client certificate whose URI SAN names its t
 5. **Revocation is final** (added with [#329](https://github.com/VoryxalSoftworks/project-horizon/issues/329)). A tenant admin revokes an agent through the API (`POST /v1/agents/{id}:revoke`).
    - From the next request its certificate, the next one and an unused code act for nobody. The agent's record decides, not a list of revoked certificates.
    - What the agent sent before stays, and a batch that was accepted finishes: most revocations retire a server, and stopping half-way would lose good data. The audit log names the agent of each upload and batch.
+6. **The code also says who the agent is and which key to trust** (added with [#507](https://github.com/VoryxalSoftworks/project-horizon/issues/507)). The API ends the code with the agent's id and the fingerprint of the key that signs job plans: `<tenant id>.<secret>.<agent id>.<fingerprint>`.
+   - A tenant admin copies the code from the API to the agent, so the gateway cannot replace these parts. The agent keeps them and sends only the first two.
+   - The gateway signs the certificates. Without the ids from the code, a gateway that is taken over could name another agent in one, and the agent would then take that agent's plan. So the agent refuses a certificate, at enrolment and at rotation, that names anyone else.
+   - The gateway ignores the last two parts, since an agent released before this sends the whole code. They are not secret.
 
 ## Alternatives considered
 

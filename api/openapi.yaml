@@ -2,7 +2,7 @@
 openapi: 3.1.0
 info:
   title: Horizon API
-  version: 0.25.0
+  version: 0.26.0
 paths:
   /v1/agents:
     post:
@@ -11,7 +11,9 @@ paths:
       summary: Create Agent
       description: 'A pending Bridge Agent and its one-time enrolment code, valid for 24 hours. Only a tenant admin: an agent
 
-        sends data for the whole tenant.'
+        sends data for the whole tenant. The code ends with the agent''s id and the fingerprint of the key that signs job
+
+        plans, so that the agent learns both from the tenant''s admin and not from the gateway.'
       operationId: create_agent_v1_agents_post
       requestBody:
         required: true
@@ -106,7 +108,7 @@ paths:
                       enum:
                       - tenant_context_missing
         '503':
-          description: Identity provider unavailable
+          description: Job plans unavailable; Identity provider unavailable
           content:
             application/problem+json:
               schema:
@@ -117,6 +119,7 @@ paths:
                     code:
                       type: string
                       enum:
+                      - agent_plans_unavailable
                       - identity_unavailable
       security:
       - bearerAuth: []
@@ -2541,6 +2544,1005 @@ paths:
                     code:
                       type: string
                       enum:
+                      - identity_unavailable
+      security:
+      - bearerAuth: []
+      x-permission: data.read
+  /v1/source-mappings:
+    post:
+      tags:
+      - ingestion
+      summary: Create Source Mapping
+      description: A draft, at version 1. Nothing runs before a version is approved.
+      operationId: create_source_mapping_v1_source_mappings_post
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SourceMappingIn'
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SourceMappingOut'
+        '400':
+          description: Invalid Idempotency-Key
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - invalid_idempotency_key
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '404':
+          description: Agent not found
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - agent_not_found
+        '409':
+          description: Idempotency-Key in use; Source mapping limit reached
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - idempotency_key_in_use
+                      - source_mapping_limit_reached
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Idempotency-Key reused with another request; Invalid agent; Invalid grain; Invalid source mapping; Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - idempotency_key_reused
+                      - invalid_agent
+                      - invalid_grain
+                      - invalid_source_mapping
+                      - validation_failed
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Internal error; Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - idempotent_response_too_large
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+      security:
+      - bearerAuth: []
+      x-permission: connectors.manage
+      parameters:
+      - name: Idempotency-Key
+        in: header
+        required: false
+        description: Retry with the same key to get the first answer again (09-api-design §3.4)
+        schema: *id001
+    get:
+      tags:
+      - ingestion
+      summary: List Source Mappings
+      description: The tenant's source mappings, the newest first, and how the last run of each went.
+      operationId: list_source_mappings_v1_source_mappings_get
+      parameters:
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 1000
+          minimum: 1
+          default: 100
+          title: Limit
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            minLength: 1
+            maxLength: 1024
+          - type: 'null'
+          title: Cursor
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CursorPage_SourceMappingOut_'
+        '400':
+          description: Invalid cursor
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - invalid_cursor
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - validation_failed
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+      security:
+      - bearerAuth: []
+      x-permission: data.read
+  /v1/source-mappings/{source_mapping_id}/versions:
+    get:
+      tags:
+      - ingestion
+      summary: List Source Mapping Versions
+      description: What each version of the mapping says, the newest first.
+      operationId: list_source_mapping_versions_v1_source_mappings__source_mapping_id__versions_get
+      parameters:
+      - name: source_mapping_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Source Mapping Id
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 1000
+          minimum: 1
+          default: 100
+          title: Limit
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            minLength: 1
+            maxLength: 1024
+          - type: 'null'
+          title: Cursor
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CursorPage_SourceMappingVersionOut_'
+        '400':
+          description: Invalid cursor
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - invalid_cursor
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '404':
+          description: Source mapping not found
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - source_mapping_not_found
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - validation_failed
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+      security:
+      - bearerAuth: []
+      x-permission: data.read
+    post:
+      tags:
+      - ingestion
+      summary: Add Source Mapping Version
+      description: The mapping's next version. The agent goes on with the approved one until this one is approved.
+      operationId: add_source_mapping_version_v1_source_mappings__source_mapping_id__versions_post
+      parameters:
+      - name: source_mapping_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Source Mapping Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SourceMappingModel'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SourceMappingVersionOut'
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '404':
+          description: Source mapping not found
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - source_mapping_not_found
+        '409':
+          description: Source mapping limit reached
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - source_mapping_limit_reached
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Invalid grain; Invalid source mapping; Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - invalid_grain
+                      - invalid_source_mapping
+                      - validation_failed
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+      security:
+      - bearerAuth: []
+      x-permission: connectors.manage
+  /v1/source-mappings/{source_mapping_id}/versions/{version}:approve:
+    post:
+      tags:
+      - ingestion
+      summary: Approve Source Mapping
+      description: 'Let the agent run this version, an earlier one too: it is in the plan that is signed for the agent now. Its rows
+
+        replace those of the dataset, in the periods it reads. Approving the approved version again makes the agent send
+
+        what it held back because the source lost many rows.'
+      operationId: approve_source_mapping_v1_source_mappings__source_mapping_id__versions__version__approve_post
+      parameters:
+      - name: source_mapping_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Source Mapping Id
+      - name: version
+        in: path
+        required: true
+        schema:
+          type: integer
+          maximum: 2147483647
+          minimum: 1
+          title: Version
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SourceMappingOut'
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '404':
+          description: Agent not found; Source mapping not found
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - agent_not_found
+                      - source_mapping_not_found
+        '409':
+          description: Dataset already fed by another mapping; Source mapping limit reached
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - source_mapping_conflict
+                      - source_mapping_limit_reached
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Invalid agent; Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - invalid_agent
+                      - validation_failed
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
+        '503':
+          description: Job plans unavailable; Identity provider unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - agent_plans_unavailable
+                      - identity_unavailable
+      security:
+      - bearerAuth: []
+      x-permission: connectors.manage
+  /v1/source-mappings/{source_mapping_id}:pause:
+    post:
+      tags:
+      - ingestion
+      summary: Pause Source Mapping
+      description: Take the mapping out of its agent's plan, until a version is approved again. The rows it sent stay.
+      operationId: pause_source_mapping_v1_source_mappings__source_mapping_id__pause_post
+      parameters:
+      - name: source_mapping_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Source Mapping Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SourceMappingOut'
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '404':
+          description: Source mapping not found
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - source_mapping_not_found
+        '409':
+          description: Source mapping limit reached
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - source_mapping_limit_reached
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - validation_failed
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
+        '503':
+          description: Job plans unavailable; Identity provider unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - agent_plans_unavailable
+                      - identity_unavailable
+      security:
+      - bearerAuth: []
+      x-permission: connectors.manage
+  /v1/agent-plan-key:
+    get:
+      tags:
+      - ingestion
+      summary: Read Agent Plan Key
+      description: The fingerprint of the key that signs job plans. An agent takes no plan signed with another key.
+      operationId: read_agent_plan_key_v1_agent_plan_key_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PlanKeyOut'
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '503':
+          description: Job plans unavailable; Identity provider unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - agent_plans_unavailable
                       - identity_unavailable
       security:
       - bearerAuth: []
@@ -18193,6 +19195,11 @@ components:
           type: array
           title: Waiting For
           description: 'For a validated hierarchy batch: the hierarchy datasets with no validated batch yet. Levels, nodes and leaves load together once each has one'
+        source:
+          anyOf:
+          - $ref: '#/components/schemas/BatchSourceOut'
+          - type: 'null'
+          description: The approved source mapping that a Bridge Agent ran for it; null for a file
       additionalProperties: false
       type: object
       required:
@@ -18210,6 +19217,27 @@ components:
       - finished_at
       - snapshot_id
       title: BatchOut
+    BatchSourceOut:
+      properties:
+        mapping_id:
+          type: string
+          format: uuid
+          title: Mapping Id
+        version:
+          type: integer
+          title: Version
+        window:
+          anyOf:
+          - $ref: '#/components/schemas/WindowOut'
+          - type: 'null'
+          description: The periods the batch replaces, whatever rows it has; null for master data
+      additionalProperties: false
+      type: object
+      required:
+      - mapping_id
+      - version
+      - window
+      title: BatchSourceOut
     Bucket:
       type: string
       enum:
@@ -18519,6 +19547,30 @@ components:
       type: string
       maxLength: 64
       minLength: 1
+    ColumnSourceModel:
+      properties:
+        kind:
+          type: string
+          enum:
+          - column
+          - sum
+          - constant
+          - today
+          title: Kind
+          description: 'column: its value. sum: its values added up over the grain. constant: `value` in every row. today: the database''s current day, for a stock balance without history'
+        value:
+          anyOf:
+          - type: string
+            maxLength: 256
+            minLength: 1
+          - type: 'null'
+          title: Value
+          description: The column's name, or the constant; null for today
+      additionalProperties: false
+      type: object
+      required:
+      - kind
+      title: ColumnSourceModel
     CreatedAdjustmentOut:
       properties:
         id:
@@ -19153,6 +20205,40 @@ components:
       - items
       - next_cursor
       title: CursorPage[SeriesOut]
+    CursorPage_SourceMappingOut_:
+      properties:
+        items:
+          items:
+            $ref: '#/components/schemas/SourceMappingOut'
+          type: array
+          title: Items
+        next_cursor:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Next Cursor
+      type: object
+      required:
+      - items
+      - next_cursor
+      title: CursorPage[SourceMappingOut]
+    CursorPage_SourceMappingVersionOut_:
+      properties:
+        items:
+          items:
+            $ref: '#/components/schemas/SourceMappingVersionOut'
+          type: array
+          title: Items
+        next_cursor:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Next Cursor
+      type: object
+      required:
+      - items
+      - next_cursor
+      title: CursorPage[SourceMappingVersionOut]
     CursorPage_UploadOut_:
       properties:
         items:
@@ -19921,6 +21007,37 @@ components:
       - level
       - codes
       title: FilterIn
+    FilterModel:
+      properties:
+        column:
+          type: string
+          maxLength: 128
+          minLength: 1
+          title: Column
+        op:
+          type: string
+          enum:
+          - eq
+          - ne
+          - in
+          - is_null
+          title: Op
+          description: ne keeps the rows where the column is null
+        values:
+          items:
+            anyOf:
+            - type: string
+            - type: integer
+          type: array
+          maxItems: 100
+          title: Values
+          description: One for eq and ne, up to 100 for in, none for is_null
+      additionalProperties: false
+      type: object
+      required:
+      - column
+      - op
+      title: FilterModel
     FindingOut:
       properties:
         rule:
@@ -21172,6 +22289,41 @@ components:
       - valid_to
       - batch_id
       title: ItemVersionOut
+    JobReportOut:
+      properties:
+        code:
+          type: string
+          title: Code
+          description: '`ok`, or why the run sent nothing'
+        version:
+          type: integer
+          title: Version
+        at:
+          type: string
+          format: date-time
+          title: At
+        database_code:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Database Code
+          description: The database's own error number
+        read_through:
+          anyOf:
+          - type: string
+            format: date
+          - type: 'null'
+          title: Read Through
+          description: The last period whose rows are committed
+      additionalProperties: false
+      type: object
+      required:
+      - code
+      - version
+      - at
+      - database_code
+      - read_through
+      title: JobReportOut
     JsonValue: {}
     LeafModel:
       properties:
@@ -21571,6 +22723,13 @@ components:
       - options
       - grain
       title: MappingOut
+    MappingStatus:
+      type: string
+      enum:
+      - draft
+      - active
+      - paused
+      title: MappingStatus
     MeOut:
       properties:
         user_id:
@@ -22130,6 +23289,17 @@ components:
       required:
       - format
       title: PlanExportRequest
+    PlanKeyOut:
+      properties:
+        fingerprint:
+          type: string
+          title: Fingerprint
+          description: For `horizon-agent trust`, on an agent enrolled before it was in the code
+      additionalProperties: false
+      type: object
+      required:
+      - fingerprint
+      title: PlanKeyOut
     PlanStatus:
       type: string
       enum:
@@ -22661,6 +23831,45 @@ components:
       - weight
       - value
       title: ReadinessPartOut
+    RelationModel:
+      properties:
+        schema:
+          type: string
+          maxLength: 128
+          minLength: 1
+          title: Schema
+        name:
+          type: string
+          maxLength: 128
+          minLength: 1
+          title: Name
+      additionalProperties: false
+      type: object
+      required:
+      - schema
+      - name
+      title: RelationModel
+      description: A table or a view. What needs a join or an expression is a view that the customer's DBA makes.
+    RereadModel:
+      properties:
+        periods:
+          type: integer
+          maximum: 366.0
+          minimum: 1.0
+          title: Periods
+          description: The last periods, read again on each run
+        full_every_days:
+          type: integer
+          maximum: 31.0
+          minimum: 1.0
+          title: Full Every Days
+          description: Everything is read again this often
+      additionalProperties: false
+      type: object
+      required:
+      - periods
+      - full_every_days
+      title: RereadModel
     RolesIn:
       properties:
         roles:
@@ -23214,6 +24423,26 @@ components:
       - time
       - time_zone
       title: ScheduleIn
+    ScheduleModel:
+      properties:
+        every_minutes:
+          anyOf:
+          - type: integer
+            maximum: 1440.0
+            minimum: 15.0
+          - type: 'null'
+          title: Every Minutes
+        daily_at:
+          anyOf:
+          - type: string
+            pattern: ^\d{2}:\d{2}$
+          - type: 'null'
+          title: Daily At
+          description: HH:MM on the clock of the agent's machine
+      additionalProperties: false
+      type: object
+      title: ScheduleModel
+      description: One of the two.
     ScheduleOut:
       properties:
         scope:
@@ -23448,6 +24677,213 @@ components:
       - CZ
       title: ServiceLevels
       description: 'The default service level of each segment, 0 to 1: `AX` is high value and steady demand.'
+    SourceGrainModel:
+      properties:
+        keys:
+          items:
+            type: string
+            maxLength: 128
+            minLength: 1
+          type: array
+          maxItems: 16
+          minItems: 1
+          title: Keys
+          description: The canonical key columns
+        bucket:
+          type: string
+          enum:
+          - day
+          - week
+          - month
+          title: Bucket
+          description: 'The length of a period: day, week, month'
+      additionalProperties: false
+      type: object
+      required:
+      - keys
+      - bucket
+      title: SourceGrainModel
+    SourceMappingIn:
+      properties:
+        name:
+          type: string
+          maxLength: 128
+          minLength: 1
+          title: Name
+        agent_id:
+          type: string
+          format: uuid
+          title: Agent Id
+          description: The Bridge Agent that reads the source. A mapping keeps its agent
+        mapping:
+          $ref: '#/components/schemas/SourceMappingModel'
+      additionalProperties: false
+      type: object
+      required:
+      - name
+      - agent_id
+      - mapping
+      title: SourceMappingIn
+    SourceMappingModel:
+      properties:
+        source:
+          type: string
+          maxLength: 32
+          minLength: 1
+          title: Source
+          description: The name the customer's IT gave the database on the agent's machine. Its address, user and password stay there
+        dataset:
+          type: string
+          maxLength: 64
+          minLength: 1
+          title: Dataset
+        relation:
+          $ref: '#/components/schemas/RelationModel'
+        columns:
+          additionalProperties:
+            $ref: '#/components/schemas/ColumnSourceModel'
+          propertyNames:
+            maxLength: 128
+            minLength: 1
+          type: object
+          maxProperties: 64
+          minProperties: 1
+          title: Columns
+          description: Canonical column → where it comes from
+        filters:
+          items:
+            $ref: '#/components/schemas/FilterModel'
+          type: array
+          maxItems: 20
+          title: Filters
+          description: All of them hold for a row that is read
+        grain:
+          anyOf:
+          - $ref: '#/components/schemas/SourceGrainModel'
+          - type: 'null'
+          description: Required for a dataset with periods
+        watermark:
+          anyOf:
+          - $ref: '#/components/schemas/WatermarkModel'
+          - type: 'null'
+          description: Without one, each run reads the last periods and the full read finds the rest
+        history_from:
+          anyOf:
+          - type: string
+            format: date
+          - type: 'null'
+          title: History From
+          description: The first day of the first period to read
+        reread:
+          anyOf:
+          - $ref: '#/components/schemas/RereadModel'
+          - type: 'null'
+          description: By default the last 35 days, 5 weeks or 2 months, and everything every 7 days
+        schedule:
+          $ref: '#/components/schemas/ScheduleModel'
+        text_dates:
+          type: boolean
+          title: Text Dates
+          description: The dates are text, YYYYMMDD
+          default: false
+        time_zone:
+          anyOf:
+          - type: string
+            maxLength: 64
+            minLength: 1
+          - type: 'null'
+          title: Time Zone
+          description: 'An IANA zone: on its calendar an instant with a time zone is a day'
+      additionalProperties: false
+      type: object
+      required:
+      - source
+      - dataset
+      - relation
+      - columns
+      - schedule
+      title: SourceMappingModel
+    SourceMappingOut:
+      properties:
+        id:
+          type: string
+          format: uuid
+          title: Id
+        name:
+          type: string
+          title: Name
+        agent_id:
+          type: string
+          format: uuid
+          title: Agent Id
+        dataset:
+          type: string
+          title: Dataset
+        status:
+          $ref: '#/components/schemas/MappingStatus'
+          description: draft until a version is approved; active while its agent runs it; paused until one is approved again
+        latest_version:
+          type: integer
+          title: Latest Version
+        approved_version:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Approved Version
+          description: The one the agent runs while the mapping is active
+        created_at:
+          type: string
+          format: date-time
+          title: Created At
+        last_run:
+          anyOf:
+          - $ref: '#/components/schemas/JobReportOut'
+          - type: 'null'
+          description: As the agent reported it; null before the first
+      additionalProperties: false
+      type: object
+      required:
+      - id
+      - name
+      - agent_id
+      - dataset
+      - status
+      - latest_version
+      - approved_version
+      - created_at
+      - last_run
+      title: SourceMappingOut
+    SourceMappingVersionOut:
+      properties:
+        version:
+          type: integer
+          title: Version
+        sha256:
+          type: string
+          title: Sha256
+          description: Of the mapping's canonical JSON; the approval in the audit log names it
+        created_at:
+          type: string
+          format: date-time
+          title: Created At
+        approved_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Approved At
+          description: Its last approval
+        mapping:
+          $ref: '#/components/schemas/SourceMappingModel'
+      additionalProperties: false
+      type: object
+      required:
+      - version
+      - sha256
+      - created_at
+      - approved_at
+      - mapping
+      title: SourceMappingVersionOut
     StockBalancesOut:
       properties:
         inventory_snapshot_id:
@@ -23767,6 +25203,35 @@ components:
       - limit
       - raised_at
       title: WarningOut
+    WatermarkModel:
+      properties:
+        column:
+          type: string
+          maxLength: 128
+          minLength: 1
+          title: Column
+        kind:
+          type: string
+          enum:
+          - time
+          - number
+          title: Kind
+          description: 'time: a date or a timestamp. number: a whole number'
+        overlap:
+          anyOf:
+          - type: integer
+            exclusiveMaximum: 2147483648.0
+            minimum: 0.0
+          - type: 'null'
+          title: Overlap
+          description: 'How far before the last mark to look again: hours, 24 by default, or units, 10,000 by default'
+      additionalProperties: false
+      type: object
+      required:
+      - column
+      - kind
+      title: WatermarkModel
+      description: A column that grows each time a row changes. It tells the agent which periods to read again.
     WebhookDeliveryOut:
       properties:
         id:
@@ -23915,6 +25380,24 @@ components:
       required:
       - secret
       title: WebhookSecretOut
+    WindowOut:
+      properties:
+        first:
+          type: string
+          format: date
+          title: First
+          description: The first day of the first period
+        last:
+          type: string
+          format: date
+          title: Last
+          description: The first day of the last period
+      additionalProperties: false
+      type: object
+      required:
+      - first
+      - last
+      title: WindowOut
   securitySchemes:
     bearerAuth:
       type: http

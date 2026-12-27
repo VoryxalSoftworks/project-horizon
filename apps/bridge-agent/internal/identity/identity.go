@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 )
 
@@ -74,6 +75,26 @@ func New(key *ecdsa.PrivateKey, chainPEM string) (*Identity, error) {
 		return nil, errors.New("the certificate is not for this agent's key")
 	}
 	return &Identity{Key: key, Chain: chain, Leaf: leaf}, nil
+}
+
+// Subject is the tenant and the agent that the certificate names, in its one urn:horizon:agent:<tenant>:<agent> URI.
+func (i *Identity) Subject() (tenant, agent string, err error) {
+	for _, uri := range i.Leaf.URIs {
+		names, ok := strings.CutPrefix(uri.String(), "urn:horizon:agent:")
+		if !ok {
+			continue
+		}
+		if tenant != "" {
+			return "", "", errors.New("the certificate names more than one agent")
+		}
+		if tenant, agent, ok = strings.Cut(names, ":"); !ok || tenant == "" || agent == "" {
+			return "", "", errors.New("the certificate names no agent")
+		}
+	}
+	if tenant == "" {
+		return "", "", errors.New("the certificate names no agent")
+	}
+	return tenant, agent, nil
 }
 
 // TLS is the identity as a client certificate.

@@ -16,11 +16,19 @@ import (
 	"math/big"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
+)
+
+// The tenant and the agent that its certificates name.
+const (
+	TenantID = "11111111-1111-4111-8111-111111111111"
+	AgentID  = "22222222-2222-4222-8222-222222222222"
 )
 
 // Gateway is a running fake gateway.
@@ -39,6 +47,9 @@ type Gateway struct {
 	Heartbeats []string // fingerprints seen
 	Versions   []string
 	Revoked    bool
+	Names      string // when set, what its certificates name in place of TenantID:AgentID
+	Plan       []byte // the answer of GET /agent/v1/plan; nil: nothing was approved
+	Known      string // the last `known` that was asked with
 }
 
 // Start runs a fake gateway until the test ends.
@@ -58,7 +69,7 @@ func Start(t *testing.T) *Gateway {
 		t.Fatal(err)
 	}
 	caCert, _ := x509.ParseCertificate(der)
-	g := &Gateway{Code: "the-code", Lifetime: 30 * 24 * time.Hour, caKey: key, caCert: caCert}
+	g := &Gateway{Code: TenantID + "." + strings.Repeat("a", 32), Lifetime: 30 * 24 * time.Hour, caKey: key, caCert: caCert}
 	pool := x509.NewCertPool()
 	pool.AddCert(caCert)
 	g.Server = httptest.NewUnstartedServer(http.HandlerFunc(g.serve))
@@ -110,6 +121,15 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request) {
 	switch r.URL.Path {
 	case "/agent/v1/certificate":
 		g.next = g.sign(w, body["csr"])
+	case "/agent/v1/plan":
+		g.Known = r.URL.Query().Get("known")
+		w.Header().Set("Content-Type", "application/json")
+		if g.Plan == nil {
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"code":"agent_plan_not_found"}`))
+			return
+		}
+		_, _ = w.Write(g.Plan)
 	case "/agent/v1/heartbeat":
 		g.Heartbeats = append(g.Heartbeats, seen)
 		g.Versions = append(g.Versions, body["version"])
@@ -130,11 +150,16 @@ func (g *Gateway) sign(w http.ResponseWriter, csrPEM string) string {
 		http.Error(w, `{"code":"invalid_csr"}`, http.StatusUnprocessableEntity)
 		return ""
 	}
+	names := TenantID + ":" + AgentID
+	if g.Names != "" {
+		names = g.Names
+	}
 	serial, _ := rand.Int(rand.Reader, big.NewInt(1<<62))
 	template := &x509.Certificate{
 		SerialNumber: serial, Subject: pkix.Name{CommonName: "agent"},
 		NotBefore: time.Now().Add(-time.Minute), NotAfter: time.Now().Add(g.Lifetime),
 		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}, KeyUsage: x509.KeyUsageDigitalSignature,
+		URIs: []*url.URL{{Scheme: "urn", Opaque: "horizon:agent:" + names}},
 	}
 	der, err := x509.CreateCertificate(rand.Reader, template, g.caCert, csr.PublicKey, g.caKey)
 	if err != nil {

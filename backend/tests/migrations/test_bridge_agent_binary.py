@@ -32,11 +32,17 @@ from horizon.core.workflows.interceptor import TenantGrantInterceptor
 from horizon.core.workflows.runs import GrantRuns
 from horizon.modules.audit import api as audit
 from horizon.modules.ingestion import api as ingestion
+from horizon.modules.ingestion.application import source_mappings
+from horizon.modules.ingestion.tests.test_source_mappings import SALES, parsed
 from horizon_gateway.app import create_app
 
 AGENT_SOURCE = Path(__file__).resolve().parents[3] / "apps" / "bridge-agent"
 GO = shutil.which("go")
 EXE = ".exe" if sys.platform == "win32" else ""
+
+_SIGNER = ingestion.plan_signer_from_settings(load_settings())
+assert _SIGNER is not None  # the local defaults have a plan key
+SIGNER = _SIGNER
 
 pytestmark = [
     pytest.mark.integration,
@@ -151,7 +157,7 @@ async def scenario(
 
     code, log = await go(
         agent, "enrol", *common, "--gateway", gateway, "--ca-bundle", str(tmp_path / "edge.crt"),
-        env={"HORIZON_AGENT_CODE": str(new.code)},
+        env={"HORIZON_AGENT_CODE": f"{new.code}.{new.agent.id.hex}.{await SIGNER.fingerprint()}"},
     )  # fmt: skip
     assert code == 0, log
     async with runtime(INGEST) as (work, _), work.transaction(acme) as conn:
@@ -159,6 +165,20 @@ async def scenario(
             await conn.execute(text("SELECT status FROM ingestion.agents WHERE id = :id"), {"id": new.agent.id})
         ).scalar_one()
     assert agent_row == "active"
+
+    # The plan that the API signs is one the binary takes, and shows to the customer's IT.
+    code, log = await go(agent, "plan", *common)
+    assert code == 0 and "no job was approved" in log, log
+    admin_user = audit.Actor.user("a")
+    async with runtime(API) as (work, _):
+        async with work.transaction(acme) as conn:
+            mapping = await source_mappings.create_mapping_in(
+                conn, acme, agent_id=new.agent.id, name="sales", mapping=parsed(SALES), actor=admin_user
+            )
+        await source_mappings.approve_version(work, SIGNER, acme, mapping.id, 1, actor=admin_user)
+    code, log = await go(agent, "plan", *common)
+    assert code == 0, log
+    assert f'{mapping.id} version 1: "demand_history" from dbo.SD2010 in erp, columns D2_COD, D2_EMISSAO' in log, log
 
     extract = tmp_path / "SD2.csv"
     extract.write_bytes(sd2)

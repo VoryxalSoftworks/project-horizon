@@ -171,6 +171,7 @@ A **demand snapshot** is one version of a tenant's demand history at one grain. 
 
 - **Content.** A snapshot records its grain, version, the batch that made it (and so that batch's DQ report), the source batches, its row count and how many earlier rows it replaced.
 - **Window replace.** A batch replaces every earlier row of its grain between its first and its last period. Rows outside that window stay. A series with rows in the window before, and none in the new batch, has none there afterwards: send complete periods, not only the changed rows.
+- **Declared window** ([#507](https://github.com/VoryxalSoftworks/project-horizon/issues/507)). The window of a file is its first and last row. A Bridge Agent's batch of a source mapping says which periods it read, and all of them are replaced, so a period that lost all its rows in the source is emptied, also at the edge. A row outside it quarantines the batch (`outside_window`). A batch with no row at all fails (`empty`) and changes nothing: a lost right or a broken view in the source looks the same, and must not erase history.
 - **One line per grain.** Versions count up within a tenant and grain. A weekly file never replaces rows of a daily history.
 - **Order.** When two files cover the same periods, the one committed last wins, which may not be the one uploaded last. To correct a period, send the correction after the first file is `committed`.
 - **Automatic.** A validated batch is committed by its workflow. Warnings do not stop it; a quarantined batch makes no snapshot.
@@ -548,7 +549,7 @@ The first production cell is sized from the result of this test ([infrastructure
 |---|---|---|---|
 | PostgreSQL: `audit.dropped_months`, `audit.month_holds`, `public.alembic_version` | technical | Always | nothing: no tenant's data |
 | PostgreSQL: `audit.events` | evidence | 5 years after its month; address and browser, 6 months after the event | database function `audit.drop_expired_month` |
-| PostgreSQL: `billing.subscriptions`, `forecasting.published_runs`, `forecasting.run_schedules`, `ingestion.column_mappings`, `ingestion.dq_settings`, `inventory.policies`, `inventory.segmentation_settings`, `tenancy.feature_flags`, `tenancy.retention_holds`, `webhooks.endpoints` | configuration | While it is set, or until the tenant is erased | erasure of the tenant (#462) |
+| PostgreSQL: `billing.subscriptions`, `forecasting.published_runs`, `forecasting.run_schedules`, `ingestion.agent_plans`, `ingestion.column_mappings`, `ingestion.dq_settings`, `ingestion.source_mapping_versions`, `ingestion.source_mappings`, `inventory.policies`, `inventory.segmentation_settings`, `tenancy.feature_flags`, `tenancy.retention_holds`, `webhooks.endpoints` | configuration | While it is set, or until the tenant is erased | erasure of the tenant (#462) |
 | PostgreSQL: `billing.usage_daily`, `billing.usage_warnings` | evidence | 5 years after its month | database function `billing.expire_usage` |
 | PostgreSQL: `catalog.channels`, `catalog.channels_history`, `catalog.customers`, `catalog.customers_history`, `catalog.hierarchies`, `catalog.hierarchy_leaves`, `catalog.hierarchy_levels`, `catalog.hierarchy_nodes`, `catalog.hierarchy_versions`, `catalog.item_locations`, `catalog.items`, `catalog.items_history`, `catalog.locations`, `catalog.locations_history`, `forecasting.events`, `ingestion.batches`, `ingestion.uploads` | business | Until the tenant is erased | erasure of the tenant (#462) |
 | PostgreSQL: `core.consumed_events`, `core.outbox` | technical | 7 days after delivery | scheduled workflow `outbox-dispatch` |
@@ -561,7 +562,7 @@ The first production cell is sized from the result of this test ([infrastructure
 | PostgreSQL: `ingestion.demand_snapshot_files`, `ingestion.demand_snapshots`, `ingestion.dq_readiness` | business | The last 26 versions, and those in use | database function `ingestion.remove_demand_snapshots` |
 | PostgreSQL: `ingestion.dq_batch_profiles`, `ingestion.dq_reports`, `ingestion.dq_series` | derived | Until the tenant is erased | erasure of the tenant (#462) |
 | PostgreSQL: `ingestion.inventory_snapshot_files`, `ingestion.inventory_snapshots` | business | The last 26 versions, and those in use | database function `ingestion.remove_inventory_snapshots` |
-| PostgreSQL: `ingestion.retention_sweeps` | technical | Until the tenant is erased | erasure of the tenant (#462) |
+| PostgreSQL: `ingestion.retention_sweeps`, `ingestion.source_mapping_runs` | technical | Until the tenant is erased | erasure of the tenant (#462) |
 | PostgreSQL: `notifications.deliveries` | personal | With its notice | foreign key `notifications.notices` |
 | PostgreSQL: `notifications.notices` | personal | 90 days | scheduled workflow `notification-mail` |
 | PostgreSQL: `planning.grid_loads` | technical | A run's: with it. A hierarchy's: until the tenant is erased | database function `forecasting.expire_runs` |

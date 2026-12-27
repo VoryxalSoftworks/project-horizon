@@ -15,6 +15,7 @@ from enum import StrEnum
 from uuid import UUID
 
 from horizon.modules.ingestion.domain.errors import UnsupportedFile
+from horizon.modules.ingestion.domain.window import Window
 
 MAX_FILENAME = 255
 MAX_ROWS = 2_000_000  # data rows of a CSV or XLSX file, which is parsed whole, and of any master data file
@@ -157,6 +158,16 @@ class Upload:
 
 
 @dataclass(frozen=True, slots=True)
+class BatchSource:
+    """The approved version of a source mapping that a Bridge Agent ran for a batch (#507), and the periods it read.
+    The batch of a fact dataset replaces that whole window, whatever rows are left in it. Master data has none."""
+
+    mapping_id: UUID
+    version: int
+    window: Window | None
+
+
+@dataclass(frozen=True, slots=True)
 class Batch:
     id: UUID
     upload_id: UUID
@@ -176,3 +187,9 @@ class Batch:
     # cannot load together. Filled when the batch is read for the tenant; empty otherwise.
     waiting_for: tuple[str, ...] = ()
     run_attempt: int = 1  # the attempt of its stage workflow (each attempt has its own workflow id)
+    source: BatchSource | None = None  # None for a file that someone sent
+
+    @property
+    def window(self) -> Window | None:
+        """The periods the batch declares that it covers; None when its rows say it."""
+        return None if self.source is None else self.source.window

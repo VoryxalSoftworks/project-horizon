@@ -217,6 +217,7 @@ OTHER_COLUMNS: Mapping[str, tuple[str, ...]] = {
         "error_code",
     ),
     "identity.api_keys": ("name", "secret_sha256", "permissions"),
+    "ingestion.agent_plans": ("document", "signature", "public_key"),
     "ingestion.agents": (
         "name",
         "certificate_sha256",
@@ -235,6 +236,9 @@ OTHER_COLUMNS: Mapping[str, tuple[str, ...]] = {
     "ingestion.dq_settings": ("referential_integrity",),
     "ingestion.inventory_snapshot_files": ("object_key", "sha256"),
     "ingestion.inventory_snapshots": ("grain",),
+    "ingestion.source_mapping_runs": ("code", "database_code"),
+    "ingestion.source_mapping_versions": ("mapping", "sha256"),
+    "ingestion.source_mappings": ("name", "dataset", "feeds", "status"),
     "ingestion.uploads": (
         "filename",
         "file_format",

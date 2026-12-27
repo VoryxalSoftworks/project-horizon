@@ -24,6 +24,7 @@ from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
 from horizon.modules.audit.api import Actor, record
 from horizon.modules.ingestion.application.master_data import with_waiting_for
+from horizon.modules.ingestion.application.source_mappings import job_of
 from horizon.modules.ingestion.domain.errors import (
     AlreadyIngested,
     BatchNotFound,
@@ -33,10 +34,12 @@ from horizon.modules.ingestion.domain.errors import (
     UploadNotReady,
 )
 from horizon.modules.ingestion.domain.mapping import ColumnMapping, check_mapping
+from horizon.modules.ingestion.domain.source_mappings import Job
 from horizon.modules.ingestion.domain.uploads import (
     CONTENT_TYPE_OF,
     UPLOAD_URL_TTL,
     Batch,
+    BatchSource,
     BatchStatus,
     Run,
     Upload,
@@ -89,6 +92,14 @@ class SavedMapping:
     id: UUID
     version: int
     mapping: ColumnMapping
+
+
+@dataclass(frozen=True, slots=True)
+class AgentJob:
+    """What a Bridge Agent says its file is of."""
+
+    agent_id: UUID
+    job: Job
 
 
 async def request_upload(
@@ -235,17 +246,31 @@ async def start_ingestion(
     dataset: str,
     mapping_id: UUID | None = None,
     actor: Actor,
+    job: AgentJob | None = None,
 ) -> Batch:
     """Stage the inspected upload as a batch of `dataset`, with the named mapping or, by default, the one saved
-    for its columns. Idempotent per upload: asking again returns the upload's batch and nothing runs twice;
-    asking for another dataset or mapping raises `AlreadyIngested`."""
+    for its columns. With `job`, the file is what a Bridge Agent read for an approved source mapping: that says how its
+    columns map, and the batch covers the window that the job declares (#507). Idempotent per upload: asking again
+    returns the upload's batch and nothing runs twice; asking for another dataset, mapping or window raises
+    `AlreadyIngested`."""
     upload = await _inspected(unit_of_work, context, upload_id)
     assert upload.header is not None
     contract = CONTRACTS.get(dataset)
     if contract is None:
         raise InvalidMapping("unknown dataset")
+    source = None
     async with unit_of_work.transaction(context) as conn:
-        if mapping_id is None:
+        earlier = None if upload.batch is None else await tables.read_batch(conn, upload.batch.id)
+        if earlier is not None and _asks_again(earlier, dataset, mapping_id, job):
+            # Whatever happened to the mapping since: the batch was accepted, and may still wait for its start.
+            return await _run_staging(unit_of_work, starter, context, earlier)
+        if job is not None:
+            approved = await job_of(conn, job.agent_id, dataset, job.job)
+            # Version 1 always: nothing changes the column mapping of a version.
+            content: Mapping[str, object] = approved.column_mapping.as_dict()
+            mapping_id, version = approved.column_mapping_id, 1
+            source = approved.source
+        elif mapping_id is None:
             found = await tables.find_mapping(conn, dataset=dataset, header_signature=upload.header_signature or "")
             if found is None:
                 raise MappingNotFound("no mapping is saved for this dataset and these columns")
@@ -266,6 +291,7 @@ async def start_ingestion(
             mapping_version=version,
             mapping=content,
             ingest_date=datetime.now(UTC).date(),
+            source=source,
         )
         if created:
             await record(
@@ -279,25 +305,50 @@ async def start_ingestion(
                     "dataset": dataset,
                     "mapping_id": str(mapping_id),
                     "mapping_version": version,
+                    **_source_details(source),
                 },
             )
-    if (batch.dataset, batch.mapping_id) != (dataset, mapping_id):
-        raise AlreadyIngested("the upload is already ingested as another dataset or with another mapping")
-    # Also restarts a start that failed after the batch was recorded, and resumes a stage workflow that ended
-    # without a result (it ran out of retries) from the batch's state.
+    if (batch.dataset, batch.mapping_id, batch.source) != (dataset, mapping_id, source):
+        raise AlreadyIngested("the upload is already ingested as another dataset, with another mapping or window")
+    return await _run_staging(unit_of_work, starter, context, batch)
+
+
+def _asks_again(batch: Batch, dataset: str, mapping_id: UUID | None, job: AgentJob | None) -> bool:
+    """The request is the one that made the batch. Without a job, the mapping must be named: the one saved for the
+    file's columns may have changed."""
+    if batch.dataset != dataset:
+        return False
+    if job is None:
+        return mapping_id == batch.mapping_id
+    return batch.source == BatchSource(job.job.mapping_id, job.job.version, job.job.window)
+
+
+async def _run_staging(
+    unit_of_work: UnitOfWork, starter: WorkflowStarter, context: TenantContext, batch: Batch
+) -> Batch:
+    """Start the batch's stage workflow. Also restarts a start that failed after the batch was recorded, and resumes a
+    workflow that ended without a result (it ran out of retries) from the batch's state."""
     if batch.status in _STAGE_WAITING:
-        batch_id = batch.id
         await _start_or_resume(
             unit_of_work,
             context,
-            lambda attempt: starter.start_staging(context, upload_id, batch_id, attempt),
-            lambda conn, seen: tables.next_batch_attempt(conn, batch_id, seen),
+            lambda attempt: starter.start_staging(context, batch.upload_id, batch.id, attempt),
+            lambda conn, seen: tables.next_batch_attempt(conn, batch.id, seen),
             batch.run_attempt,
         )
     return batch
 
 
 _STAGE_WAITING = frozenset({BatchStatus.STAGING, BatchStatus.STAGED, BatchStatus.VALIDATED})
+
+
+def _source_details(source: BatchSource | None) -> dict[str, str | int]:
+    if source is None:
+        return {}
+    details: dict[str, str | int] = {"source_mapping_id": str(source.mapping_id), "source_version": source.version}
+    if source.window is not None:
+        details |= {"window_first": source.window.first.isoformat(), "window_last": source.window.last.isoformat()}
+    return details
 
 
 async def get_batch(unit_of_work: UnitOfWork, context: TenantContext, batch_id: UUID) -> Batch:

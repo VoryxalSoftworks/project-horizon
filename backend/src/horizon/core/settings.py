@@ -59,6 +59,7 @@ _LOCAL_DEFAULTS: dict[str, str] = {
     "key_service": "local",
     "local_key": base64.b64encode(b"horizon-local-key-not-a-secret!!").decode(),
     "grant_key": "local-tenant-grants",  # a name only: the local key service derives its MAC key itself
+    "plan_key": "local-agent-plans",  # a name only, as the grant key
     "tenant_key_pattern": "local-tenant-{tenant_id}",  # names only: the local key service binds each
     # Caps for a laptop: the synthetic `large` profile fits in one run.
     "limits_series_per_run": "200000",
@@ -244,6 +245,9 @@ class Settings(BaseSettings):
     # The MAC key of signed tenant grants (horizon.core.grants): a KMS HMAC_256 key's alias or ARN on AWS.
     # None: not configured, and no tenant workflow starts or runs.
     grant_key: str | None = None
+    # The key that signs the job plans of Bridge Agents (#507): an ECC_NIST_P256 KMS key's alias or ARN on AWS. Only the
+    # API has it, and the gateway refuses to start with it. None: not configured, and no source mapping is approved.
+    plan_key: str | None = None
     # Each tenant's key, which wraps the data keys of its workflow payloads (horizon.core.workflows.codec):
     # `{tenant_id}` is replaced by the tenant's id, e.g. `alias/horizon-dev-tenant-{tenant_id}` on AWS.
     # None: not configured, and no client of Temporal connects (payloads are never sent in plaintext).

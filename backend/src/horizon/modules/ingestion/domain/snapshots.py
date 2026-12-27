@@ -2,8 +2,10 @@
 (02-data-platform §2.4, §2.5).
 
 A batch replaces its window: between its first and its last period, its rows take the place of every earlier
-row of that grain; outside it, earlier rows stay. A snapshot is a list of files, each with rows of one month.
-A merge touches only the months of the window, and lists the files of the others as they are.
+row of that grain; outside it, earlier rows stay. A Bridge Agent's batch declares its window, which may be
+wider than its rows: a period that lost all its rows in the source is then emptied (#507). A snapshot is a list of
+files, each with rows of one month. A merge touches only the months of the window, and lists the files of the others
+as they are.
 
 A month that fits one part is kept as one file. A larger one is not: rewriting it for each day a tenant sends
 would cost the whole month in time and memory. There the batch adds its own files, and of the files before it
@@ -25,16 +27,9 @@ import pyarrow.compute as pc
 
 from horizon.core.canonical.contracts import FactShape, Grain
 from horizon.core.lake_files import LakeFile
+from horizon.modules.ingestion.domain.window import Window
 
 _MONTH = "__month"
-
-
-@dataclass(frozen=True, slots=True)
-class Window:
-    """The periods a batch covers, both ends included."""
-
-    first: date
-    last: date
 
 
 @dataclass(frozen=True, slots=True)

@@ -46,9 +46,9 @@ from horizon.modules.ingestion.domain.snapshots import (
     Snapshot,
     SnapshotFile,
     SnapshotVersion,
-    Window,
     rows_in,
 )
+from horizon.modules.ingestion.domain.window import Window
 from horizon.modules.ingestion.infrastructure.tables import metadata
 
 

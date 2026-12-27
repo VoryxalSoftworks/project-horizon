@@ -46,6 +46,8 @@ from horizon.core.permissions import Permission
 from horizon.modules.audit.api import Caller
 from horizon.modules.ingestion.application import agents, quality, readiness, serving, snapshots
 from horizon.modules.ingestion.application import uploads as service
+from horizon.modules.ingestion.application.plan_signer import PlanSigner
+from horizon.modules.ingestion.domain.agent_plans import AgentPlansUnavailable
 from horizon.modules.ingestion.domain.agents import AgentInfo, AgentNotFound, AgentStatus, InvalidAgent
 from horizon.modules.ingestion.domain.errors import (
     AlreadyIngested,
@@ -62,7 +64,7 @@ from horizon.modules.ingestion.domain.errors import (
 from horizon.modules.ingestion.domain.mapping import ColumnMapping, MappingOptions
 from horizon.modules.ingestion.domain.quality import SeriesCounts, Severity
 from horizon.modules.ingestion.domain.snapshots import DatedVersion
-from horizon.modules.ingestion.domain.uploads import Batch, Upload
+from horizon.modules.ingestion.domain.uploads import Batch, BatchSource, Upload
 from horizon.modules.ingestion.infrastructure.quality_tables import StoredReport
 from horizon.modules.ingestion.workflows.starter import TemporalStarter
 
@@ -292,6 +294,24 @@ class ProblemOut(BaseModel):
     first_rows: list[int] = Field(default_factory=list)
 
 
+class WindowOut(_Model):
+    first: date = Field(description="The first day of the first period")
+    last: date = Field(description="The first day of the last period")
+
+
+class BatchSourceOut(_Model):
+    mapping_id: UUID
+    version: int
+    window: WindowOut | None = Field(
+        description="The periods the batch replaces, whatever rows it has; null for master data"
+    )
+
+    @classmethod
+    def of(cls, source: BatchSource) -> BatchSourceOut:
+        window = None if source.window is None else WindowOut(first=source.window.first, last=source.window.last)
+        return cls(mapping_id=source.mapping_id, version=source.version, window=window)
+
+
 class BatchOut(_Model):
     id: UUID
     upload_id: UUID
@@ -313,6 +333,9 @@ class BatchOut(_Model):
         description="For a validated hierarchy batch: the hierarchy datasets with no validated batch yet. Levels, "
         "nodes and leaves load together once each has one",
     )
+    source: BatchSourceOut | None = Field(
+        default=None, description="The approved source mapping that a Bridge Agent ran for it; null for a file"
+    )
 
     @classmethod
     def of(cls, batch: Batch) -> BatchOut:
@@ -331,6 +354,7 @@ class BatchOut(_Model):
             finished_at=batch.finished_at,
             snapshot_id=batch.snapshot_id,
             waiting_for=list(batch.waiting_for),
+            source=None if batch.source is None else BatchSourceOut.of(batch.source),
         )
 
 
@@ -497,16 +521,21 @@ class DataReadinessOut(_Model):
     ],
 )
 @audited("agent.created")
-@raises(InvalidAgent)
-async def create_agent(body: AgentIn, identity: Identity, actor: Caller, database: Database) -> Response:
+@raises(InvalidAgent, AgentPlansUnavailable)
+async def create_agent(
+    body: AgentIn, request: Request, identity: Identity, actor: Caller, database: Database
+) -> Response:
     """A pending Bridge Agent and its one-time enrolment code, valid for 24 hours. Only a tenant admin: an agent
-    sends data for the whole tenant."""
+    sends data for the whole tenant. The code ends with the agent's id and the fingerprint of the key that signs job
+    plans, so that the agent learns both from the tenant's admin and not from the gateway."""
+    signer: PlanSigner | None = getattr(request.app.state, "plan_signer", None)
+    fingerprint = None if signer is None else await signer.fingerprint()
     new = await agents.create_agent(database, identity.tenant, name=body.name, actor=actor)
     out = NewAgentOut(
         agent_id=new.agent.id,
         name=new.agent.name,
         status=new.agent.status.value,
-        enrolment_code=str(new.code),
+        enrolment_code=str(new.code) if fingerprint is None else f"{new.code}.{new.agent.id.hex}.{fingerprint}",
         expires_at=new.expires_at,
     )
     headers = {"Cache-Control": "no-store"}
