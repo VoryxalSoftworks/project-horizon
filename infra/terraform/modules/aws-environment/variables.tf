@@ -55,8 +55,29 @@ variable "agent_plan_signers" {
   default     = []
 }
 
-variable "tenant_key_users" {
-  description = "IAM role ARNs that may use tenant keys: the api and worker runtimes' workload roles."
-  type        = list(string)
-  default     = []
+variable "tenant_key_roles" {
+  description = "IAM role ARNs that may use tenant keys, by runtime: `api`, `workers` (every worker but the audit worker; Terraform cannot tell if one is missing) and `audit_worker` make and unwrap data keys; `gateway`, the ingestion gateway, only makes them. A role need not exist yet: the keys match it by name."
+  type = object({
+    api          = string
+    workers      = list(string)
+    audit_worker = string
+    gateway      = string
+  })
+  default = null
+
+  # A key keeps the policy it was made with, so a mistake here would reach every tenant. ArnEquals matches wildcards.
+  validation {
+    condition = var.tenant_key_roles == null ? true : alltrue([
+      for arn in concat([var.tenant_key_roles.api, var.tenant_key_roles.audit_worker, var.tenant_key_roles.gateway], var.tenant_key_roles.workers) :
+      can(regex("^arn:aws:iam::[0-9]{12}:role/[A-Za-z0-9+=,.@_/-]+$", arn))
+    ])
+    error_message = "Each of tenant_key_roles is the ARN of one IAM role, without wildcards."
+  }
+  validation {
+    condition = var.tenant_key_roles == null ? true : (
+      length(var.tenant_key_roles.workers) > 0 &&
+      !contains(concat([var.tenant_key_roles.api, var.tenant_key_roles.audit_worker], var.tenant_key_roles.workers), var.tenant_key_roles.gateway)
+    )
+    error_message = "tenant_key_roles names at least one worker, and the gateway's role is no other runtime's."
+  }
 }
