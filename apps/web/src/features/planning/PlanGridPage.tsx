@@ -505,7 +505,7 @@ function PlanGrid({ plan: loaded, levels, search, onSearch, isNew, onCopied }: P
           edits={edits.pages.items}
           drafts={drafts}
           canWrite={can("comments.write")}
-          onWritten={(on) => {
+          onChanged={(on) => {
             if ("cell" in on) counts.again();
           }}
           onClose={comments.close}
