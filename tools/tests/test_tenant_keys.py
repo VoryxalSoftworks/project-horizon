@@ -14,14 +14,15 @@ TENANT_KEYS = (MODULE / "tenant_keys.tf").read_text(encoding="utf-8")
 SEAL = {"kms:GenerateDataKey"}
 USE = SEAL | {"kms:Decrypt"}
 # What each runtime's role may do with tenant keys (08 §4.3). The gateway starts workflows and opens no payload:
-# backend/tests/migrations/test_ingestion_gateway.py shows that a start unwraps no data key.
-ROLES = {"api": USE, "workers": USE, "audit_worker": USE, "gateway": SEAL}
+# backend/tests/migrations/test_ingestion_gateway.py shows that a start unwraps no data key. The job that runs
+# `admin projection-redrive` does the same: test_projection_retention.py, beside it.
+ROLES = {"api": USE, "workers": USE, "audit_worker": USE, "gateway": SEAL, "redrive": SEAL}
 # Each set of actions: the list of its roles, their statement in a key's own policy, and their IAM policy.
 GRANTS = [
     pytest.param(USE, "tenant_key_users", "RuntimesUseTheKeyForItsTenant", "tenant_keys_use", id="use"),
-    pytest.param(SEAL, "tenant_key_sealers", "GatewaySealsForItsTenant", "tenant_keys_seal", id="seal"),
+    pytest.param(SEAL, "tenant_key_sealers", "SealersSealForItsTenant", "tenant_keys_seal", id="seal"),
 ]
-RUNTIMES = {"RuntimesUseTheKeyForItsTenant", "GatewaySealsForItsTenant"}
+RUNTIMES = {"RuntimesUseTheKeyForItsTenant", "SealersSealForItsTenant"}
 AWS_ENVIRONMENTS = ("dev", "staging", "production")
 
 
@@ -100,8 +101,8 @@ def test_each_runtimes_role_is_in_the_list_of_what_it_may_do() -> None:
         assert sorted(named) == sorted(role for role, may in ROLES.items() if may == allowed)
 
 
-def test_the_roles_are_single_roles_and_the_gateways_is_its_own() -> None:
-    """`ArnEquals` matches wildcards, and a role in both lists would open payloads for the gateway."""
+def test_the_roles_are_single_roles_and_each_that_only_seals_is_its_own() -> None:
+    """`ArnEquals` matches wildcards, and a role in both lists would open payloads for the gateway or the re-drive."""
     declared = block((MODULE / "variables.tf").read_text(encoding="utf-8"), 'variable "tenant_key_roles"')
     arn = re.search(r'can\(regex\("([^"]+)", arn\)\)', declared)
 
@@ -112,8 +113,10 @@ def test_the_roles_are_single_roles_and_the_gateways_is_its_own() -> None:
         assert not re.search(arn.group(1), f"arn:aws:iam::123456789012:{refused}"), refused
     checked = re.search(r"for arn in concat\((.+)\) :", declared)
     assert checked and set(re.findall(r"var\.tenant_key_roles\.(\w+)", checked.group(1))) == set(ROLES)
-    others = re.search(r"!contains\(concat\((.+)\), var\.tenant_key_roles\.gateway\)", declared)
-    assert others and set(re.findall(r"var\.tenant_key_roles\.(\w+)", others.group(1))) == set(ROLES) - {"gateway"}
+    # The gateway's is none of the runtimes that open payloads, and the re-drive's is none of all the others.
+    for role, others in (("gateway", set(ROLES) - {"gateway", "redrive"}), ("redrive", set(ROLES) - {"redrive"})):
+        refused_in = re.search(rf"!contains\(concat\((.+)\), var\.tenant_key_roles\.{role}\)", declared)
+        assert refused_in and set(re.findall(r"var\.tenant_key_roles\.(\w+)", refused_in.group(1))) == others
     assert "length(var.tenant_key_roles.workers) > 0" in declared
 
 
@@ -158,6 +161,20 @@ def test_the_provisioner_reaches_only_tagged_keys_and_tenant_aliases_and_deletes
         "kms:DeleteAlias",
         "kms:UntagResource",
     } & set().union(*(actions(statement) for statement in found.values()))
+
+
+def test_the_grant_key_lets_an_issuer_make_macs_and_a_verifier_check_them() -> None:
+    """The re-drive job issues the grant of the workflow it starts, so its role is an issuer (08 §4.3)."""
+    grants = (MODULE / "grants.tf").read_text(encoding="utf-8")
+    account, *runtimes = grants.split('dynamic "statement" {')
+
+    assert not re.search(r"kms:(\*|\w*Mac)\b", account)
+    for statement, action, roles in zip(
+        runtimes, ("GenerateMac", "VerifyMac"), ("tenant_grant_issuers", "tenant_grant_verifiers"), strict=True
+    ):
+        assert actions(statement) == {f"kms:{action}"}
+        assert re.findall(r"identifiers = (.+)", statement) == [f"var.{roles}"]
+        assert conditions(statement) == {"kms:MacAlgorithm": ("StringEquals", '["HMAC_SHA_256"]')}
 
 
 def test_the_grant_keys_alias_is_not_a_tenants() -> None:

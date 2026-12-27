@@ -1,6 +1,6 @@
-# Signed tenant grants (horizon.core.grants, ADR-0016): an HMAC key that never leaves KMS. The API, which starts
-# workflows from a verified request, may only make MACs; the worker may only check them, so a compromised worker
-# cannot mint a grant for any tenant.
+# Signed tenant grants (horizon.core.grants, ADR-0016): an HMAC key that never leaves KMS. What starts
+# workflows (the API, the ingestion gateway and the re-drive job) may only make MACs; the worker may only check them,
+# so a compromised worker cannot mint a grant for any tenant.
 #
 # The key policy names the runtimes itself, so no IAM policy elsewhere in the account (an administrator's
 # `kms:*`, a deploy role) can use the key: the account keeps key administration, never the MAC operations. The

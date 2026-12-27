@@ -36,6 +36,8 @@ from test_tenant_erasure_stores import bucket, fingerprints, purge, put, version
 
 from horizon.core.clickhouse import batch_name, provision_tenant, reader_name
 from horizon.core.db_roles import ADMIN, OFFBOARD
+from horizon.core.platform.key_service import KeyServiceError
+from horizon.core.platform.local_keys import LocalKeyService
 from horizon.core.platform.object_storage import ObjectStorage
 from horizon.core.retention import KEPT_AFTER_ERASURE
 from horizon.core.settings import load_settings, local_lake_credentials
@@ -120,13 +122,24 @@ def audit_bucket(
 
 
 async def open_one(client: Client, tenant: uuid.UUID) -> None:
-    """An open workflow of the tenant, on a queue that no worker takes from."""
+    """An open workflow of the tenant, with a sealed input, on a queue that no worker takes from."""
     await client.start_workflow(
         "daily-audit",
+        "input",
         id=f"t-{tenant}:daily-audit:{secrets.token_hex(4)}",
         task_queue=f"nobody-{secrets.token_hex(4)}",
         search_attributes=TypedSearchAttributes([SearchAttributePair(TENANT_ID, str(tenant))]),
     )
+
+
+def refuse_tenant_keys(monkeypatch: pytest.MonkeyPatch) -> None:
+    """From here on nothing makes or unwraps a data key, as on AWS for the identity of these commands (08 §6)."""
+
+    async def refuse(_self: LocalKeyService, key_ref: str, *_: object) -> None:
+        raise KeyServiceError(f"AccessDeniedException: {key_ref}")
+
+    for call in ("generate_data_key", "decrypt_data_key"):
+        monkeypatch.setattr(LocalKeyService, call, refuse)
 
 
 def test_one_tenant_goes_from_every_store_and_another_keeps_everything(
@@ -136,6 +149,7 @@ def test_one_tenant_goes_from_every_store_and_another_keeps_everything(
     audit_bucket: ObjectStorage,
     realm: ModuleType,
     connect: Connect,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     lake, _ = bucket
     acme, globex = TenantContext(storage.ACME), TenantContext(storage.GLOBEX)
@@ -183,6 +197,7 @@ def test_one_tenant_goes_from_every_store_and_another_keeps_everything(
                     await open_one(client, tenant.tenant_id)
                 while not (await open_workflows(client, acme) and await open_workflows(client, globex)):
                     await asyncio.sleep(0.2)  # Temporal lists them a moment later
+                refuse_tenant_keys(monkeypatch)
                 settings = load_settings(local_database_role=OFFBOARD)
 
                 still_enabled = await commands._preview_erasure(settings, acme.tenant_id)
