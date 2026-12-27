@@ -3,7 +3,8 @@ API as a browser user would (the preview job of CI, #152):
 
     python tests/core/http/keycloak_token.py --tenant <id> --roles planning-admin --out <file>
 
-Creates the tenant's organization and a member with the roles, signs in through the web client (setting up OTP
+Creates a member of the tenant's organization with the roles, and the organization when `create-tenant` made none, since
+a tenant with two is refused by the identity worker. Then signs in through the web client (setting up OTP
 when the realm asks for it) and writes only the access token to `--out`, never to the output.
 
 With `--account-out` it writes the user's name, password and one-time-code secret instead, as the variables of the
@@ -28,6 +29,13 @@ def account(user: User) -> str:
     return "".join(f"HORIZON_E2E_{name}='{value}'\n" for name, value in values.items())
 
 
+def organization_of(admin: Admin, tenant_id: uuid.UUID) -> str:
+    found = admin.get("/organizations", q=f"tenant_id:{tenant_id}")
+    if isinstance(found, list) and found:
+        return str(found[0]["id"])
+    return admin.organization(tenant_id)
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--tenant", type=uuid.UUID, required=True)
@@ -39,7 +47,8 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     admin = Admin()  # never closed: closing deletes the user, and the stack is thrown away after the check
     admin.ensure_realm()
-    user = admin.user(admin.organization(arguments.tenant), roles=tuple(arguments.roles), tenant_id=arguments.tenant)
+    organization = organization_of(admin, arguments.tenant)
+    user = admin.user(organization, roles=tuple(arguments.roles), tenant_id=arguments.tenant)
     if arguments.account_out is not None:
         arguments.account_out.write_text(account(user), encoding="utf-8", newline="\n")
         print(f"sign-in of a {'/'.join(arguments.roles)} of tenant {arguments.tenant} written")
