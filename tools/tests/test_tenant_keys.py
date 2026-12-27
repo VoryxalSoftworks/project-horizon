@@ -11,7 +11,17 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 MODULE = ROOT / "infra/terraform/modules/aws-environment"
 TENANT_KEYS = (MODULE / "tenant_keys.tf").read_text(encoding="utf-8")
-USE = {"kms:GenerateDataKey", "kms:Decrypt"}
+SEAL = {"kms:GenerateDataKey"}
+USE = SEAL | {"kms:Decrypt"}
+# What each runtime's role may do with tenant keys (08 §4.3). The gateway starts workflows and opens no payload:
+# backend/tests/migrations/test_ingestion_gateway.py shows that a start unwraps no data key.
+ROLES = {"api": USE, "workers": USE, "audit_worker": USE, "gateway": SEAL}
+# Each set of actions: the list of its roles, their statement in a key's own policy, and their IAM policy.
+GRANTS = [
+    pytest.param(USE, "tenant_key_users", "RuntimesUseTheKeyForItsTenant", "tenant_keys_use", id="use"),
+    pytest.param(SEAL, "tenant_key_sealers", "GatewaySealsForItsTenant", "tenant_keys_seal", id="seal"),
+]
+RUNTIMES = {"RuntimesUseTheKeyForItsTenant", "GatewaySealsForItsTenant"}
 AWS_ENVIRONMENTS = ("dev", "staging", "production")
 
 
@@ -44,36 +54,82 @@ def actions(statement: str) -> set[str]:
 
 def conditions(statement: str) -> dict[str, tuple[str, str]]:
     """Condition key → (operator, values)."""
-    found = re.findall(
-        r'condition \{\s*test\s*= "([^"]+)"[^\n]*\s*variable\s*= "([^"]+)"\s*values\s*= (.+)', statement
-    )
+    found = re.findall(r'condition \{\s*test\s*= "([^"]+)"[^\n]*\s*variable\s*= "([^"]+)"\s*values\s*= (.+)', statement)
     assert len(found) == statement.count("condition {")
     return {variable: (test, values) for test, variable, values in found}
 
 
-def test_the_runtimes_get_exactly_two_actions_on_tenant_keys_with_the_encryption_context() -> None:
-    [use] = statements("tenant_keys_use").values()
+@pytest.mark.parametrize(("allowed", "roles", "statement", "policy"), GRANTS)
+def test_a_role_gets_exactly_its_actions_on_this_environments_tenant_keys(
+    allowed: set[str], roles: str, statement: str, policy: str
+) -> None:
+    [granted] = statements(policy).values()
 
-    assert actions(use) == USE
-    assert conditions(use) == {
+    assert actions(granted) == allowed
+    assert conditions(granted) == {
         "kms:RequestAlias": ("StringLike", "[local.tenant_key_aliases]"),
         "kms:EncryptionContext:horizon:key_ref": ("StringLike", "[local.tenant_key_aliases]"),
+        # Another environment's tag is refused; a tag KMS has not applied yet passes.
+        "aws:ResourceTag/horizon:environment": ("StringEqualsIfExists", "[var.environment]"),
     }
 
 
-def test_a_keys_own_policy_lets_the_named_roles_use_it_for_its_tenant_only() -> None:
-    found = statements("tenant_key")
+@pytest.mark.parametrize(("allowed", "roles", "statement", "policy"), GRANTS)
+def test_a_keys_own_policy_lets_the_named_roles_use_it_for_its_tenant_only(
+    allowed: set[str], roles: str, statement: str, policy: str
+) -> None:
+    granted = statements("tenant_key")[statement]
 
-    assert actions(found["RuntimesUseTheKeyForItsTenant"]) == USE
-    assert conditions(found["RuntimesUseTheKeyForItsTenant"]) == {
-        "aws:PrincipalArn": ("ArnEquals", "var.tenant_key_users"),
+    assert actions(granted) == allowed
+    assert conditions(granted) == {
+        "aws:PrincipalArn": ("ArnEquals", f"local.{roles}"),
         "kms:EncryptionContext:horizon:key_ref": ("StringEquals", "[local.tenant_key_pattern]"),
     }
 
 
+def test_each_runtimes_role_is_in_the_list_of_what_it_may_do() -> None:
+    declared = block((MODULE / "variables.tf").read_text(encoding="utf-8"), 'variable "tenant_key_roles"')
+    fields = re.search(r"type = object\(\{(.*?)\}\)", declared, re.DOTALL)
+
+    assert fields and set(re.findall(r"^\s+(\w+)\s+=", fields.group(1), re.MULTILINE)) == set(ROLES)
+    for allowed, roles in ((USE, "tenant_key_users"), (SEAL, "tenant_key_sealers")):
+        [listed] = re.findall(
+            rf"^  {roles}\s+= var\.tenant_key_roles == null \? \[\] : (.+)$", TENANT_KEYS, re.MULTILINE
+        )
+        named = re.findall(r"var\.tenant_key_roles\.(\w+)", listed)
+        assert sorted(named) == sorted(role for role, may in ROLES.items() if may == allowed)
+
+
+def test_the_roles_are_single_roles_and_the_gateways_is_its_own() -> None:
+    """`ArnEquals` matches wildcards, and a role in both lists would open payloads for the gateway."""
+    declared = block((MODULE / "variables.tf").read_text(encoding="utf-8"), 'variable "tenant_key_roles"')
+    arn = re.search(r'can\(regex\("([^"]+)", arn\)\)', declared)
+
+    assert arn and declared.count("validation {") == 2
+    for one in ("horizon-dev-gateway", "path/horizon-dev-worker_x"):
+        assert re.search(arn.group(1), f"arn:aws:iam::123456789012:role/{one}")
+    for refused in ("role/*", "role/horizon-?", "root", "user/someone", "role/"):
+        assert not re.search(arn.group(1), f"arn:aws:iam::123456789012:{refused}"), refused
+    checked = re.search(r"for arn in concat\((.+)\) :", declared)
+    assert checked and set(re.findall(r"var\.tenant_key_roles\.(\w+)", checked.group(1))) == set(ROLES)
+    others = re.search(r"!contains\(concat\((.+)\), var\.tenant_key_roles\.gateway\)", declared)
+    assert others and set(re.findall(r"var\.tenant_key_roles\.(\w+)", others.group(1))) == set(ROLES) - {"gateway"}
+    assert "length(var.tenant_key_roles.workers) > 0" in declared
+
+
+def test_no_key_can_be_made_before_the_roles_are_named() -> None:
+    """A key keeps the policy it was made with, and the operator job that makes it needs this output."""
+    outputs = (MODULE / "outputs.tf").read_text(encoding="utf-8")
+    declared = block((MODULE / "variables.tf").read_text(encoding="utf-8"), 'variable "tenant_key_roles"')
+
+    policy = "var.tenant_key_roles == null ? null : data.aws_iam_policy_document.tenant_key.json"
+    assert re.search(rf"value\s+= {re.escape(policy)}\n", block(outputs, 'output "tenant_key_policy"'))
+    assert re.search(r"^  default = null$", declared, re.MULTILINE) and "optional(" not in declared
+
+
 @pytest.mark.parametrize("document", ["tenant_key", "tenant_keys_provision"])
 def test_nobody_else_can_use_a_key(document: str) -> None:
-    others = {sid: text for sid, text in statements(document).items() if sid != "RuntimesUseTheKeyForItsTenant"}
+    others = {sid: text for sid, text in statements(document).items() if sid not in RUNTIMES}
     using = re.compile(r"kms:(\*|.*Encrypt.*|Decrypt|GenerateDataKey.*|CreateGrant|GenerateMac|Sign)")
 
     assert others
@@ -95,15 +151,21 @@ def test_the_provisioner_reaches_only_tagged_keys_and_tenant_aliases_and_deletes
     assert tagging["aws:ResourceTag/horizon:environment"] == ("Null", '["true"]')
     assert tagging["aws:ResourceTag/managed_by"] == ("Null", '["true"]')
     assert "${local.tenant_key_aliases}" in found["NameTenantKeys"]
-    assert not {"kms:PutKeyPolicy", "kms:ScheduleKeyDeletion", "kms:UpdateAlias", "kms:DeleteAlias", "kms:UntagResource"} & set().union(
-        *(actions(statement) for statement in found.values())
-    )
+    assert not {
+        "kms:PutKeyPolicy",
+        "kms:ScheduleKeyDeletion",
+        "kms:UpdateAlias",
+        "kms:DeleteAlias",
+        "kms:UntagResource",
+    } & set().union(*(actions(statement) for statement in found.values()))
 
 
 def test_the_grant_keys_alias_is_not_a_tenants() -> None:
     grants = (MODULE / "grants.tf").read_text(encoding="utf-8")
     alias = re.search(r'name\s+= "alias/\$\{local\.name\}-tenant-(\w+)"', grants)
-    wildcard = re.search(r'tenant_key_aliases = replace\(local\.tenant_key_pattern, "\{tenant_id\}", "([?-]+)"\)', TENANT_KEYS)
+    wildcard = re.search(
+        r'tenant_key_aliases = replace\(local\.tenant_key_pattern, "\{tenant_id\}", "([?-]+)"\)', TENANT_KEYS
+    )
 
     assert alias and wildcard
     assert [len(part) for part in wildcard.group(1).split("-")] == [8, 4, 4, 4, 12]  # a UUID's
@@ -117,7 +179,7 @@ def test_the_runtimes_are_given_the_name_terraform_gives_the_keys(environment: s
     main = (ROOT / f"infra/terraform/envs/{environment}/main.tf").read_text(encoding="utf-8")
 
     assert re.search(rf'environment\s+= "{environment}"\n', main)
-    assert "tenant_key_users = var.tenant_key_users" in main
+    assert "tenant_key_roles = var.tenant_key_roles" in main
     for output in ("tenant_key_pattern", "tenant_grant_key", "tenant_key_policy", "tenant_keys_policy_arns"):
         assert f"module.environment.{output}" in block(main, f'output "{output}"')
     for role in ("api", "worker"):
