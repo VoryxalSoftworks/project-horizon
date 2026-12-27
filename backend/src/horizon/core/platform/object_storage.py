@@ -40,6 +40,7 @@ logger = logging.getLogger("horizon.object_storage")
 _MISSING_BUCKET_CODES = frozenset({"404", "NoSuchBucket", "NotFound"})
 _MISSING_OBJECT_CODES = frozenset({"404", "NoSuchKey", "NotFound"})
 _DENIED_CODES = frozenset({"403", "AccessDenied"})  # a HEAD has no body, so only its status
+_PARTS_CODES = frozenset({"InvalidPart", "InvalidPartOrder", "EntityTooSmall"})
 _CHANGED_CODES = frozenset({"412", "PreconditionFailed"})  # If-Match no longer matches
 _PART_ATTEMPTS = 3  # a part whose body breaks off is fetched again; botocore already retries the requests
 _PAUSE = 0.5  # seconds before a part is fetched again, growing with each attempt
@@ -69,6 +70,15 @@ class PresignedPut:
     The request must carry exactly `headers`: the store refuses another size, content type or tag, and a second
     PUT to the same key (`If-None-Match: *`), so the object, once written, stays as it was sent.
     """
+
+    url: str
+    headers: Mapping[str, str]
+    expires_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class PresignedPart:
+    """A URL that lets its holder PUT one part of a multipart upload, of exactly the size in `headers`."""
 
     url: str
     headers: Mapping[str, str]
@@ -125,6 +135,14 @@ class ObjectNotFound(ObjectStorageError):
     """No object at the key."""
 
 
+class MultipartNotFound(ObjectStorageError):
+    """The store has no such unfinished upload: it was joined, aborted, or removed for its age."""
+
+
+class PartsRefused(ObjectStorageError):
+    """The parts named are not the ones the store holds, or one but the last is under the store's minimum."""
+
+
 class ObjectAccessDenied(ObjectStorageError):
     """This identity may not read the object. A missing key looks the same to an identity that may not list
     the prefix: S3 hides whether the key exists."""
@@ -147,6 +165,19 @@ def _contract_errors(bucket: str) -> Iterator[None]:
     # boto3's transfers raise their own types when a body breaks off and their retries run out.
     except (BotoCoreError, Boto3Error, RetriesExceededError, S3DownloadFailedError, S3ValidationError) as exc:
         raise ObjectStorageError(f"the store could not be read for bucket {bucket} ({type(exc).__name__})") from exc
+
+
+def _multipart_error(error: ObjectStorageError, bucket: str) -> Exception:
+    """What a refused request on a multipart upload means, from the store's code."""
+    cause = error.__cause__
+    code = str(cause.response.get("Error", {}).get("Code")) if isinstance(cause, ClientError) else ""
+    if code == "NoSuchUpload":
+        return MultipartNotFound(f"no such unfinished upload in bucket {bucket}")
+    if code in _PARTS_CODES:
+        return PartsRefused(f"the parts are not the ones the store holds in bucket {bucket} ({code})")
+    if code in _CHANGED_CODES:
+        return ObjectAlreadyExists(f"an object is already at the key in bucket {bucket}")
+    return error
 
 
 class ObjectStorage:
@@ -313,6 +344,66 @@ class ObjectStorage:
             params["Tagging"] = headers["x-amz-tagging"] = urlencode(tags)
         url = self._client.generate_presigned_url("put_object", Params=params, ExpiresIn=int(expires.total_seconds()))
         return PresignedPut(url=url, headers=headers, expires_at=datetime.now(UTC) + expires)
+
+    async def create_multipart(self, key: str, *, content_type: str, tags: Mapping[str, str]) -> str:
+        """Start an object that arrives in parts and return the store's id for it. Nothing is at `key` until
+        `complete_multipart`; an upload that is never joined goes with the bucket's lifecycle."""
+        extra = {"Tagging": urlencode(tags)} if self._object_tags else {}
+        with _contract_errors(self.bucket):
+            started = await asyncio.to_thread(
+                self._client.create_multipart_upload,
+                Bucket=self.bucket,
+                Key=key,
+                ContentType=content_type,
+                **extra,  # type: ignore[arg-type]
+            )
+        return started["UploadId"]
+
+    def presign_part(
+        self, key: str, multipart_id: str, number: int, *, content_length: int, expires: timedelta
+    ) -> PresignedPart:
+        """A URL for part `number` (from 1) of exactly `content_length` bytes. Signing is local (no request). Sending a
+        part again replaces it, so a part whose answer was lost is sent again safely."""
+        if not timedelta(seconds=1) <= expires <= _MAX_PRESIGN:
+            raise ValueError("expires must be between one second and seven days")
+        params = {
+            "Bucket": self.bucket,
+            "Key": key,
+            "UploadId": multipart_id,
+            "PartNumber": number,
+            "ContentLength": content_length,
+        }
+        url = self._client.generate_presigned_url("upload_part", Params=params, ExpiresIn=int(expires.total_seconds()))
+        return PresignedPart(url, {"Content-Length": str(content_length)}, datetime.now(UTC) + expires)
+
+    async def complete_multipart(self, key: str, multipart_id: str, etags: Sequence[str]) -> None:
+        """Join the parts, whose ETags are given in order, into the object at `key`, once: raises
+        `ObjectAlreadyExists` when the key holds an object, `MultipartNotFound` when the upload is not open any more
+        (it may be joined already) and `PartsRefused` when the store holds other parts."""
+        parts = [{"PartNumber": number, "ETag": etag} for number, etag in enumerate(etags, start=1)]
+        try:
+            with _contract_errors(self.bucket):
+                await asyncio.to_thread(
+                    self._client.complete_multipart_upload,
+                    Bucket=self.bucket,
+                    Key=key,
+                    UploadId=multipart_id,
+                    MultipartUpload={"Parts": parts},  # type: ignore[typeddict-item]
+                    IfNoneMatch="*",
+                )
+        except ObjectStorageError as error:
+            raise _multipart_error(error, self.bucket) from error.__cause__
+
+    async def abort_multipart(self, key: str, multipart_id: str) -> None:
+        """Delete the parts of an unfinished upload. One that is not open any more is not an error."""
+        try:
+            with _contract_errors(self.bucket):
+                await asyncio.to_thread(
+                    self._client.abort_multipart_upload, Bucket=self.bucket, Key=key, UploadId=multipart_id
+                )
+        except ObjectStorageError as error:
+            if not isinstance(_multipart_error(error, self.bucket), MultipartNotFound):
+                raise
 
     def presign_get(self, key: str, *, filename: str, expires: timedelta) -> PresignedGet:
         """A URL for one GET of the object at `key`, signed with this runtime's credentials: the holder can read

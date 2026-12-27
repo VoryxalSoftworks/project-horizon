@@ -14,7 +14,7 @@ from datetime import date, datetime, timedelta
 from enum import StrEnum
 from uuid import UUID
 
-from horizon.modules.ingestion.domain.errors import UnsupportedFile
+from horizon.modules.ingestion.domain.errors import InvalidParts, UnsupportedFile
 from horizon.modules.ingestion.domain.window import Window
 
 MAX_FILENAME = 255
@@ -23,6 +23,12 @@ SNIFF_BYTES = 8192
 # How long an upload URL works. Until it expires the file may still arrive, so a missing file is waited for;
 # after it, the upload is rejected as not received.
 UPLOAD_URL_TTL = timedelta(minutes=15)
+# A Bridge Agent may send a large file in parts of this size (the last one is shorter), each with a URL of its own, and
+# go on after a broken link for as long as RESUME_TTL. The store removes unfinished uploads after 7 days
+# (infra/lake/retention.json), so a part is never gone while the upload can still be resumed.
+PART_SIZE = 16 * 1024 * 1024
+MAX_PARTS = 10_000  # the S3 API's limit
+RESUME_TTL = timedelta(hours=72)
 
 
 class FileFormat(StrEnum):
@@ -110,6 +116,18 @@ def check_upload(filename: str, size: int, max_bytes: int) -> str:
     return name
 
 
+def part_count(size: int, part_size: int) -> int:
+    return -(-size // part_size)
+
+
+def part_length(size: int, part_size: int, number: int) -> int:
+    """The bytes of part `number` (from 1) of a file of `size` bytes. Raises `InvalidParts` when it has no such part."""
+    count = part_count(size, part_size)
+    if not 1 <= number <= count:
+        raise InvalidParts(f"the file has parts 1 to {count}")
+    return min(part_size, size - (number - 1) * part_size)
+
+
 def sniff(head: bytes) -> FileFormat | None:
     """The file's type from its first bytes, whatever its name or declared type: XLSX is a ZIP package;
     Parquet starts with its magic bytes and has NUL bytes, which a CSV whose first column is named `PAR1` has not;
@@ -155,6 +173,8 @@ class Upload:
     created_at: datetime
     run_attempt: int = 1  # the attempt of its inspect workflow (each attempt has its own workflow id)
     batch: UploadBatch | None = None  # None until it is ingested
+    part_size: int | None = None  # set when the file arrives in parts
+    multipart_id: str | None = None  # the store's id of the unfinished upload, from the first part on
 
 
 @dataclass(frozen=True, slots=True)

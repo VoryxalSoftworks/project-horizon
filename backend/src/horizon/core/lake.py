@@ -31,7 +31,7 @@ from horizon.core.canonical.contracts import CONTRACTS
 from horizon.core.canonical.validation import arrow_schema
 from horizon.core.errors import HorizonError
 from horizon.core.lake_files import LakeFile
-from horizon.core.platform.object_storage import ListingPage, ObjectStorage, PresignedGet, PresignedPut
+from horizon.core.platform.object_storage import ListingPage, ObjectStorage, PresignedGet, PresignedPart, PresignedPut
 from horizon.core.tenancy import TenantContext
 
 CLASS_TAG = "horizon-class"
@@ -408,6 +408,33 @@ class TenantLake:
             expires=expires,
         )
         return key, put
+
+    def upload_key(self, upload_id: UUID, name: str) -> str:
+        """Where the file of an upload goes, `uploads/{upload_id}/{name}`."""
+        key = file_key(self.layout.uploads(upload_id), name)
+        self._check(key)
+        return key
+
+    async def start_parts(self, upload_id: UUID, name: str, *, content_type: str) -> str:
+        """Let the file of an upload arrive in parts. Returns the store's id of the unfinished upload."""
+        return await self._storage.create_multipart(
+            self.upload_key(upload_id, name), content_type=content_type, tags={CLASS_TAG: DataClass.UPLOADS.value}
+        )
+
+    def presign_part(
+        self, upload_id: UUID, name: str, multipart_id: str, number: int, *, size: int, expires: timedelta
+    ) -> PresignedPart:
+        """A URL for the tenant to send one part, of exactly `size` bytes, directly to the store."""
+        key = self.upload_key(upload_id, name)
+        return self._storage.presign_part(key, multipart_id, number, content_length=size, expires=expires)
+
+    async def join_parts(self, upload_id: UUID, name: str, multipart_id: str, etags: Sequence[str]) -> None:
+        """Make the file of its parts, once. Errors as for `ObjectStorage.complete_multipart`."""
+        await self._storage.complete_multipart(self.upload_key(upload_id, name), multipart_id, etags)
+
+    async def drop_parts(self, upload_id: UUID, name: str, multipart_id: str) -> None:
+        """Delete the parts of a file that will not be finished."""
+        await self._storage.abort_multipart(self.upload_key(upload_id, name), multipart_id)
 
     def presign_download(self, export_id: UUID, name: str, *, expires: timedelta) -> PresignedGet:
         """A URL for the tenant to fetch `exports/{export_id}/{name}` directly, so the bytes never pass through the

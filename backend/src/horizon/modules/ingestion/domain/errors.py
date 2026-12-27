@@ -58,6 +58,22 @@ class UploadNotReady(IngestionError):
     title = "Upload not ready"
 
 
+class UploadExpired(IngestionError):
+    """The upload was asked for too long ago to be resumed. Ask for a new one and send the file from the start."""
+
+    code = "upload_expired"
+    status = 409
+    title = "Upload expired"
+
+
+class InvalidParts(IngestionError):
+    """Not the parts of this upload: a number it does not have, or not the ones the store holds."""
+
+    code = "invalid_parts"
+    status = 422
+    title = "Invalid parts"
+
+
 class MappingNotFound(IngestionError):
     """No mapping with that id, or none saved for this dataset and header."""
 

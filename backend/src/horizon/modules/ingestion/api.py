@@ -23,7 +23,8 @@ The flow:
 
 Bridge Agents (issue #103) use the same flow through the ingestion gateway (`horizon_gateway`), which makes the
 tenant context from the agent's certificate: `authenticate_agent` checks the agent's record, `request_agent_upload`
-asks for an upload within the tenant's quotas, and `heartbeat` records the agent's version. `create_agent` gives a
+asks for an upload within the tenant's quotas, whole or in parts that can be resumed (`request_part`, `join_parts`,
+`abort_parts`, #328), and `heartbeat` records the agent's version. `create_agent` gives a
 tenant admin a pending agent and its one-time code, `enrol_agent` spends the code for the agent's first certificate
 and `rotate_certificate` signs the next (#34). `register_agent` records one directly,
 and `list_agents` and `revoke_agent` show a tenant its agents and end one (#329).
@@ -60,6 +61,13 @@ from horizon.modules.ingestion.application.balances import (
     list_inventory_versions,
     load_balances,
     load_newest_balances,
+)
+from horizon.modules.ingestion.application.parts import (
+    PartsTicket,
+    PartTicket,
+    abort_parts,
+    join_parts,
+    request_part,
 )
 from horizon.modules.ingestion.application.plan_signer import PlanSigner, plan_signer_from_settings
 from horizon.modules.ingestion.application.quality import get_report, get_severity, list_series, set_severity
@@ -114,6 +122,7 @@ from horizon.modules.ingestion.domain.errors import (
     IngestionError,
     InvalidHeader,
     InvalidMapping,
+    InvalidParts,
     InventorySnapshotNotFound,
     MappingNotFound,
     Problem,
@@ -121,6 +130,7 @@ from horizon.modules.ingestion.domain.errors import (
     SnapshotNotFound,
     SnapshotNotProjected,
     UnsupportedFile,
+    UploadExpired,
     UploadNotFound,
     UploadNotReady,
 )
@@ -143,6 +153,7 @@ from horizon.modules.ingestion.domain.source_mappings import (
     JobReport,
 )
 from horizon.modules.ingestion.domain.uploads import (
+    MAX_PARTS,
     UPLOAD_URL_TTL,
     Batch,
     BatchStatus,
@@ -251,6 +262,14 @@ __all__ = [
     "rotate_certificate",
     "INGEST_TASK_QUEUE",
     "MAX_CONCURRENT_FILES",
+    "MAX_PARTS",
+    "InvalidParts",
+    "PartTicket",
+    "PartsTicket",
+    "UploadExpired",
+    "abort_parts",
+    "join_parts",
+    "request_part",
     "UPLOAD_URL_TTL",
     "WORKFLOWS",
     "AlreadyIngested",

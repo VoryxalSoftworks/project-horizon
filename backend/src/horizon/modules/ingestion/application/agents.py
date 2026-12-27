@@ -32,6 +32,7 @@ from horizon.core.platform.object_storage import ObjectStorage
 from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
 from horizon.modules.audit.api import Actor, record
+from horizon.modules.ingestion.application.parts import PartsTicket, request_parts_in
 from horizon.modules.ingestion.application.uploads import UploadTicket, request_upload_in
 from horizon.modules.ingestion.domain.agents import (
     ENROLMENT_TTL,
@@ -198,14 +199,16 @@ async def request_agent_upload(
     max_bytes: int,
     quotas: AgentQuotas,
     host: str | None = None,
-) -> UploadTicket:
-    """`request_upload` for an agent, within the tenant's quotas. Raises `QuotaExceeded` and records nothing
-    when the upload would pass one."""
+    in_parts: bool = False,
+) -> UploadTicket | PartsTicket:
+    """`request_upload` for an agent, within the tenant's quotas: for the whole file or, with `in_parts`, for one that
+    arrives in parts (`application.parts`). Raises `QuotaExceeded`, and records nothing, when it would pass one."""
     async with unit_of_work.transaction(context) as conn:
         await agents_table.lock_quotas(conn, context.tenant_id)
         used = await agents_table.usage(conn, upload_url_seconds=int(UPLOAD_URL_TTL.total_seconds()))
         check_quotas(quotas, used, size, datetime.now(UTC))
-        return await request_upload_in(
+        ask = request_parts_in if in_parts else request_upload_in
+        return await ask(
             conn,
             storage,
             context,
