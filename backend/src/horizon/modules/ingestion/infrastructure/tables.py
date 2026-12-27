@@ -32,7 +32,6 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 
 from horizon.core.http.pagination import PageParams, paginate, query_digest
 from horizon.core.ids import uuid7
-from horizon.modules.ingestion.domain.snapshots import Window
 from horizon.modules.ingestion.domain.uploads import (
     Batch,
     BatchSource,
@@ -43,6 +42,7 @@ from horizon.modules.ingestion.domain.uploads import (
     UploadBatch,
     UploadStatus,
 )
+from horizon.modules.ingestion.domain.window import Window
 
 metadata = MetaData(schema="ingestion")
 

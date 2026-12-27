@@ -133,7 +133,6 @@ from horizon.modules.ingestion.domain.snapshots import (
     Snapshot,
     SnapshotFile,
     SnapshotVersion,
-    Window,
     newest_of_each_grain,
 )
 from horizon.modules.ingestion.domain.source_mappings import (
@@ -153,6 +152,7 @@ from horizon.modules.ingestion.domain.uploads import (
     Upload,
     UploadStatus,
 )
+from horizon.modules.ingestion.domain.window import Window
 from horizon.modules.ingestion.http.router import router
 from horizon.modules.ingestion.http.source_mappings import router as source_mappings_router
 from horizon.modules.ingestion.infrastructure.history_tables import SnapshotReadiness

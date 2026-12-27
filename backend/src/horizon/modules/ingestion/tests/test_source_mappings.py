@@ -13,7 +13,6 @@ from pydantic import ValidationError
 from horizon.core.canonical.contracts import InvalidGrain
 from horizon.modules.ingestion.domain.agent_plans import MAX_DOCUMENT, PlannedJob, next_version, plan_document
 from horizon.modules.ingestion.domain.mapping import check_mapping
-from horizon.modules.ingestion.domain.snapshots import Window
 from horizon.modules.ingestion.domain.source_mappings import (
     MAX_ACTIVE_PER_AGENT,
     MAX_BYTES,
@@ -25,6 +24,7 @@ from horizon.modules.ingestion.domain.source_mappings import (
     check_source_mapping,
     check_window,
 )
+from horizon.modules.ingestion.domain.window import Window
 from horizon.modules.ingestion.http.source_mappings import SourceMappingModel
 
 NOW = datetime(2026, 12, 23, 2, 0, tzinfo=UTC)  # a Wednesday

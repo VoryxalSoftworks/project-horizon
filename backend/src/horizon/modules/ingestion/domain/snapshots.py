@@ -27,16 +27,9 @@ import pyarrow.compute as pc
 
 from horizon.core.canonical.contracts import FactShape, Grain
 from horizon.core.lake_files import LakeFile
+from horizon.modules.ingestion.domain.window import Window
 
 _MONTH = "__month"
-
-
-@dataclass(frozen=True, slots=True)
-class Window:
-    """The periods a batch covers, both ends included."""
-
-    first: date
-    last: date
 
 
 @dataclass(frozen=True, slots=True)

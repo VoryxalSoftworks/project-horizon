@@ -25,11 +25,11 @@ from horizon.modules.ingestion.domain.snapshots import (
     Merged,
     PieceCutter,
     SnapshotFile,
-    Window,
     by_month,
     month_of,
     window_of,
 )
+from horizon.modules.ingestion.domain.window import Window
 
 GRAIN = Grain(frozenset({"item_code"}), "day")
 assert DEMAND_HISTORY.fact is not None

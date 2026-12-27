@@ -15,7 +15,7 @@ from enum import StrEnum
 from uuid import UUID
 
 from horizon.modules.ingestion.domain.errors import UnsupportedFile
-from horizon.modules.ingestion.domain.snapshots import Window
+from horizon.modules.ingestion.domain.window import Window
 
 MAX_FILENAME = 255
 MAX_ROWS = 2_000_000  # data rows of a CSV or XLSX file, which is parsed whole, and of any master data file

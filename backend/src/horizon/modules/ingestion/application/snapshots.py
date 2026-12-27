@@ -39,7 +39,6 @@ from horizon.modules.ingestion.domain.snapshots import (
     Snapshot,
     SnapshotFile,
     SnapshotVersion,
-    Window,
     by_month,
     edges_of,
     is_inside,
@@ -49,6 +48,7 @@ from horizon.modules.ingestion.domain.snapshots import (
     window_of,
 )
 from horizon.modules.ingestion.domain.uploads import Batch, BatchStatus
+from horizon.modules.ingestion.domain.window import Window
 from horizon.modules.ingestion.infrastructure import snapshot_tables, tables
 from horizon.modules.ingestion.infrastructure.pieces import Spill, is_large
 from horizon.modules.ingestion.infrastructure.scratch import scratch

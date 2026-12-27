@@ -32,7 +32,7 @@ from horizon.modules.ingestion.domain.history import (
     stale_periods,
     unknown_rows,
 )
-from horizon.modules.ingestion.domain.snapshots import Window
+from horizon.modules.ingestion.domain.window import Window
 
 MAX_SERIES = 50_000  # series listed per report, the worst gaps first; the totals cover every series
 

@@ -27,7 +27,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from horizon.core.canonical.contracts import CONTRACTS, INVENTORY_SNAPSHOT, Bucket, Grain
 from horizon.modules.ingestion.domain.errors import IngestionError, InvalidMapping
 from horizon.modules.ingestion.domain.mapping import ColumnMapping, check_mapping
-from horizon.modules.ingestion.domain.snapshots import Window
+from horizon.modules.ingestion.domain.window import Window
 
 MAX_MAPPINGS = 200  # of a tenant, paused ones included
 MAX_ACTIVE_PER_AGENT = 50

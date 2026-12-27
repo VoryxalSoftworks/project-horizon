@@ -18,8 +18,8 @@ from horizon.core.lake import PART_ROWS, TableManifest, TablePart
 from horizon.modules.ingestion.domain import quality
 from horizon.modules.ingestion.domain.history import BatchProfile
 from horizon.modules.ingestion.domain.quality import PiecewiseAssessment, QualityReport, Severity, assess
-from horizon.modules.ingestion.domain.snapshots import Window
 from horizon.modules.ingestion.domain.uploads import MAX_ROWS
+from horizon.modules.ingestion.domain.window import Window
 from horizon.modules.ingestion.infrastructure import pieces
 from horizon.modules.ingestion.infrastructure.pieces import ROW, Spill, is_large, piece_count, pieces_by_key
 
