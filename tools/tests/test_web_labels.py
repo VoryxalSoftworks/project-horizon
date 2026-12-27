@@ -76,6 +76,7 @@ NOT_OF_MEMBERS = {
     "flag_not_tenant_choice",
     "federated_user",
     "member_change_not_found",
+    "members_sync_refused",  # the daily comparison, told by an alert, and the operator's command
     "tenant_not_found",
     "organization_conflict",
 }

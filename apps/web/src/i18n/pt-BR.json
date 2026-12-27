@@ -630,6 +630,7 @@
   "admin.action.member.roles_changed": "Membro: papéis alterados",
   "admin.action.member.removal_requested": "Membro: remoção pedida",
   "admin.action.member.removed": "Membro: removido",
+  "admin.action.member.list_corrected": "Membro: lista corrigida pelo serviço de login",
   "admin.action.outbox.redriven": "Entregas internas: refeitas",
   "admin.action.plan_comment.added": "Comentário em plano: escrito",
   "admin.action.plan_comment.deleted": "Comentário em plano: excluído",

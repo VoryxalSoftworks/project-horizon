@@ -630,6 +630,7 @@
   "admin.action.member.roles_changed": "Member: roles changed",
   "admin.action.member.removal_requested": "Member: removal requested",
   "admin.action.member.removed": "Member: removed",
+  "admin.action.member.list_corrected": "Member: list corrected from the sign-in service",
   "admin.action.outbox.redriven": "Internal deliveries: sent again",
   "admin.action.plan_comment.added": "Comment on a plan: written",
   "admin.action.plan_comment.deleted": "Comment on a plan: deleted",

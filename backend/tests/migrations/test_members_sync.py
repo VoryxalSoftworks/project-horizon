@@ -503,3 +503,19 @@ def test_an_address_taken_while_it_reads_shows_nowhere(migrated: str, tenants: l
         assert user.email not in shown and "UniqueViolation" not in shown
 
     with_tenants(tenants, scenario)
+
+
+def test_an_erased_tenant_gets_no_member_back(migrated: str, tenants: list[TenantContext]) -> None:
+    """The erasure ends between what the comparison read and what it writes."""
+
+    async def scenario(acme: Tenant, _: Tenant) -> None:
+        user = join(acme, "ana", "viewer")
+        reached, go_on = acme.directory.pause("organizations_of")
+        syncing = asyncio.create_task(sync(acme))
+        await reached.wait()
+        del acme.directory.organizations[acme.context.tenant_id], acme.directory.users[user.id]
+        go_on.set()
+        assert (await syncing).corrections == 0
+        assert await listed(acme) == {} and await events(acme) == []
+
+    with_tenants(tenants, scenario)
