@@ -22,9 +22,10 @@ from test_inventory_snapshots import body as balances
 from test_inventory_snapshots import committed as committed_inventory
 from test_upload_routes import VIEWER, Api, HeaderIdentity
 
+from horizon.core import schedules as core_schedules
 from horizon.core.db_roles import API, WORKER
 from horizon.core.recurrence import Recurrence
-from horizon.core.schedules import LEASE, SCAN_FACTOR, put_due, run_due
+from horizon.core.schedules import LEASE, SCAN_FACTOR, STUCK_AFTER, due_lag, put_due, run_due, stuck_work
 from horizon.core.settings import load_settings
 from horizon.core.temporal import connect
 from horizon.core.tenancy import TenantContext
@@ -275,6 +276,75 @@ def test_a_failed_start_is_tried_again_after_its_lease(migrated: str, tenants: l
         retried = await run_due(s.api_work.engine, {"test-kind": flaky}, now=NOW + LEASE)
 
         assert (failed.failed, held.started, retried.started) == (1, 0, 1)
+
+    scheduling(tenants, scenario, published=False)
+
+
+def test_a_stopping_scheduler_gives_back_the_rows_it_did_not_begin(migrated: str, tenants: list[TenantContext]) -> None:
+    async def scenario(s: Scheduling) -> None:
+        stop, finished = asyncio.Event(), list[str]()
+
+        async def slow(context: TenantContext, item: str, due_at: datetime, now: datetime) -> datetime | None:
+            stop.set()  # SIGTERM while the first ones start
+            await asyncio.sleep(0.05)
+            finished.append(item)
+            return None
+
+        items = await a_backlog(s, 30)
+        kinds = {"test-kind": slow}
+        tick = await run_due(s.api_work.engine, kinds, limit=30, per_tenant=30, at_once=4, stop=stop)
+        assert (tick.started, tick.failed) == (4, 0)  # what had begun ended
+
+        async with s.api_work.engine.connect() as connection:
+            left = await connection.execute(
+                text("SELECT item_id, leased_until FROM core.due_work WHERE kind = 'test-kind'")
+            )
+            rows = {row.item_id: row.leased_until for row in left}
+        assert sorted([*rows, *finished]) == sorted(items) and set(rows.values()) == {None}
+
+    scheduling(tenants, scenario, published=False)
+
+
+def test_a_tick_whose_starts_hang_ends_and_gives_the_others_back(
+    migrated: str, tenants: list[TenantContext], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def scenario(s: Scheduling) -> None:
+        async def hanging(context: TenantContext, item: str, due_at: datetime, now: datetime) -> datetime | None:
+            await asyncio.sleep(3600)
+            return None
+
+        monkeypatch.setattr(core_schedules, "START_TIMEOUT", timedelta(seconds=0.5))
+        monkeypatch.setattr(core_schedules, "BEGIN_WITHIN", timedelta(seconds=0.2))
+        await a_backlog(s, 30)
+        tick = await run_due(s.api_work.engine, {"test-kind": hanging}, limit=30, per_tenant=30, at_once=4)
+
+        assert (tick.started, tick.failed) == (0, 4)
+        async with s.api_work.engine.connect() as connection:
+            free = await connection.execute(
+                text("SELECT count(*) FROM core.due_work WHERE kind = 'test-kind' AND leased_until IS NULL")
+            )
+            assert free.scalar() == 26
+
+    scheduling(tenants, scenario, published=False)
+
+
+def test_a_row_waiting_after_a_failure_is_not_lag(migrated: str, tenants: list[TenantContext]) -> None:
+    async def scenario(s: Scheduling) -> None:
+        async def broken(context: TenantContext, item: str, due_at: datetime, now: datetime) -> datetime | None:
+            raise RuntimeError("this tenant's start fails")
+
+        engine, hour = s.api_work.engine, timedelta(hours=1)
+        async with engine.begin() as connection:
+            await put_due(connection, s.acme.tenant_id, "test-kind", "item", datetime.now(UTC) - hour)
+        assert hour <= await due_lag(engine) < 2 * hour  # nobody has tried it
+
+        for attempt in range(1, STUCK_AFTER + 1):
+            await run_due(engine, {"test-kind": broken})
+            assert await due_lag(engine) == timedelta(0)
+            assert await stuck_work(engine) == ({"test-kind": 1} if attempt == STUCK_AFTER else {})
+            async with engine.begin() as connection:  # its wait ended five minutes ago, and nobody took it
+                await connection.execute(text("UPDATE core.due_work SET leased_until = now() - interval '5 minutes'"))
+            assert timedelta(minutes=5) <= await due_lag(engine) < timedelta(minutes=6)
 
     scheduling(tenants, scenario, published=False)
 

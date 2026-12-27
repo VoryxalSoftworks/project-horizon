@@ -1,0 +1,50 @@
+# Alerts on the scheduler of tenants' scheduled starts (ADR-0020, 12-observability §3; issue #279).
+# Prometheus rules; `scheduler.test.yaml` tests them with `promtool test rules`, which the `infra` job of ci runs.
+# Every replica reports the lag and the stuck rows of the whole database, so `max` counts them once. A tenant that is
+# not active is in neither: its work is on hold, not late.
+groups:
+  - name: scheduler
+    rules:
+      - alert: SchedulerLate
+        # A replica that is killed leaves the rows it had taken for the 10 minutes of their lease: the 5 minutes here
+        # let the other replica start them first.
+        expr: max(horizon_scheduler_lag_seconds) > 600
+        for: 5m
+        labels: { severity: sev2 }
+        annotations:
+          summary: "Scheduled work starts more than 10 minutes late"
+          runbook: docs/04-operations/scheduler.md#51-schedulerlate
+      - alert: SchedulerStalled
+        # The other metrics keep their last value while the database is down, and are gone when no replica runs. The
+        # first part reads a day back, so it fires for replicas that are gone too; the second when none ever worked.
+        expr: >-
+          time() - max(max_over_time(horizon_scheduler_last_tick_seconds[1d])) > 600
+          or absent_over_time(horizon_scheduler_last_tick_seconds[1d])
+        for: 1m
+        labels: { severity: sev2 }
+        annotations:
+          summary: "No replica of the scheduler has finished a tick in the last 10 minutes: no scheduled work starts"
+          runbook: docs/04-operations/scheduler.md#52-schedulerstalled
+      - alert: SchedulerStartsFailing
+        # Rows whose start failed wait and are not late, so an outage of Temporal or of the key service shows here.
+        expr: >-
+          sum(increase(horizon_scheduler_failures_total[15m])) >= 10
+          and sum(increase(horizon_scheduler_failures_total[15m])) > sum(increase(horizon_scheduler_starts_total[15m]))
+        labels: { severity: sev2 }
+        annotations:
+          summary: "Most scheduled starts fail: Temporal, the key service or the database refuses them"
+          runbook: docs/04-operations/scheduler.md#53-schedulerstartsfailing
+      - alert: SchedulerFailures
+        expr: sum(increase(horizon_scheduler_failures_total[15m])) > 0
+        for: 15m
+        labels: { severity: sev3 }
+        annotations:
+          summary: "Scheduled starts have been failing for 15 minutes"
+          runbook: docs/04-operations/scheduler.md#54-schedulerfailures
+      - alert: SchedulerWorkStuck
+        expr: max by (kind) (horizon_scheduler_stuck) > 0
+        for: 30m
+        labels: { severity: sev3 }
+        annotations:
+          summary: "Scheduled work of the kind {{ $labels.kind }} failed to start at least 3 times in a row and still waits"
+          runbook: docs/04-operations/scheduler.md#55-schedulerworkstuck

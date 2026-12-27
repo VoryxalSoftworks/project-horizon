@@ -136,6 +136,11 @@ class TenantGrants:
         at start instead of failing every activity. Raises `KeyServiceError`."""
         await self._keys.verify(self._key_ref, _DOMAIN + b"probe", bytes(_MAC_BYTES))
 
+    async def check_issuing(self) -> None:
+        """Make one MAC, of a message that is no grant, so a key that this process may not issue with stops it at
+        start. An issuer may not ask what `check_key` does: it only makes MACs. Raises `KeyServiceError`."""
+        await self._keys.sign(self._key_ref, _DOMAIN + b"probe")
+
     async def verify(
         self, grant: object, *, workflow_id: str | None, workflow_type: str | None = None
     ) -> TenantContext:

@@ -25,11 +25,12 @@ from horizon.core import schedules
 from horizon.core.db_roles import ADMIN, API, OFFBOARD
 from horizon.core.http import api_keys
 from horizon.core.http.pagination import PageParams
-from horizon.core.schedules import HOLD, due_lag, put_due, run_due
+from horizon.core.schedules import HOLD, STUCK_AFTER, due_lag, put_due, run_due, stuck_work
 from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
 from horizon.entrypoints.scheduler import WHILE_CLOSED, starters
 from horizon.modules.audit import api as audit
+from horizon.modules.billing import api as billing
 from horizon.modules.tenancy import api as tenancy
 from horizon.modules.tenancy.application import closing as closing_service
 
@@ -344,6 +345,29 @@ def test_bridge_agents_stop_while_their_tenant_is_closed(
         assert (await enrol(gateway, str(pending.code))).status_code == 201
 
     signing(agent_ca, scenario)
+
+
+def test_a_closed_tenant_s_rows_are_neither_late_nor_stuck(migrated: str, tenants: list[TenantContext]) -> None:
+    async def scenario(offboard: UnitOfWork, api: UnitOfWork, acme: TenantContext, directory: Directory) -> None:
+        async with api.engine.begin() as connection:
+            await connection.execute(text("DELETE FROM core.due_work"))
+            for kind in (billing.DAILY_KIND, audit.AUDIT_KIND):
+                await put_due(connection, acme.tenant_id, kind, "item", datetime.now(UTC) - timedelta(days=2))
+            # Its starts kept failing before it was closed, so its rows wait for hours and are not on hold yet.
+            await connection.execute(
+                text("UPDATE core.due_work SET attempts = :failed, leased_until = now() + interval '5 hours'"),
+                {"failed": STUCK_AFTER},
+            )
+        both = {billing.DAILY_KIND: 1, audit.AUDIT_KIND: 1}
+        assert await stuck_work(api.engine, while_closed=WHILE_CLOSED) == both
+
+        await close(offboard, acme, directory)
+
+        assert await due_lag(api.engine) == timedelta(0)
+        # The daily audit goes on while a tenant is closed, so its failures still need somebody.
+        assert await stuck_work(api.engine, while_closed=WHILE_CLOSED) == {audit.AUDIT_KIND: 1}
+
+    on_a_tenant(tenants, scenario)
 
 
 def test_a_closed_tenant_s_work_waits_and_goes_on_once_reopened(migrated: str, tenants: list[TenantContext]) -> None:

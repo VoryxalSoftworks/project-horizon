@@ -6,3 +6,6 @@ global:
 migrations:
   envFrom:
     - configMapRef: { name: horizon-services }
+scheduler:
+  envFrom:
+    - configMapRef: { name: horizon-services }
