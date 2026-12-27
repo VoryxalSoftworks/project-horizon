@@ -29,7 +29,7 @@ interface Read {
 const nothing = (key: string): Read => ({ key, pages: new Map() });
 
 /** How many comments are on the cells of the rows in sight (`shown`), asked for after the numbers. Those that others
- * write meanwhile come when the view is read again. */
+ * write meanwhile come with another view, or when the page is loaded again. */
 export function useCommentCounts(
   planId: string,
   view: View,

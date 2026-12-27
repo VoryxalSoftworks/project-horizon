@@ -381,6 +381,45 @@ describe("the panel", () => {
     expect(shown.getAllByText("Uma vez só")).toHaveLength(1);
   });
 
+  it("sends it once also when the panel was closed in between", async () => {
+    refusals["/comments"] = ["lost"];
+    open();
+    const shown = await openCell();
+    type(await field(), "Uma vez só");
+    fireEvent.keyDown(await field(), { key: "Enter", ctrlKey: true });
+    await shown.findByText(ptBR["planning.comment.unknown"]);
+    fireEvent.keyDown(await field(), { key: "Escape" });
+    press("c");
+    expect(await field()).toHaveValue("Uma vez só");
+    fireEvent.keyDown(await field(), { key: "Enter", ctrlKey: true });
+    await waitFor(async () => {
+      expect(await field()).toHaveValue("");
+    });
+    expect(sent).toHaveLength(2);
+    expect(sent[1]?.key).toBe(sent[0]?.key);
+    expect((await inPanel()).getAllByText("Uma vez só")).toHaveLength(1);
+  });
+
+  it("gives the focus back to what opened it", async () => {
+    add();
+    open();
+    await goToCell();
+    const button = screen.getByRole("button", { name: "Comentários do ajuste 1" });
+    fireEvent.click(button);
+    fireEvent.keyDown(await field(), { key: "Escape" });
+    await waitFor(() => {
+      expect(button).toHaveFocus();
+    });
+    press("c");
+    const shown = await inPanel();
+    const name = { name: ptBR["planning.comment.reply"] };
+    fireEvent.click(await shown.findByRole("button", name));
+    fireEvent.click(shown.getByRole("button", { name: ptBR["planning.comment.cancelReply"] }));
+    await waitFor(() => {
+      expect(shown.getByRole("button", name)).toHaveFocus();
+    });
+  });
+
   it("says why a comment was refused, and keeps the text", async () => {
     refusals["/comments"] = ["too_many_comments"];
     open();
@@ -391,6 +430,8 @@ describe("the panel", () => {
       await shown.findByText(ptBR["planning.comment.error.too_many_comments"]),
     ).toBeInTheDocument();
     expect(await field()).toHaveValue("Mais um");
+    type(await field(), "!"); // what was said is of the text before
+    expect(shown.queryByRole("alert")).not.toBeInTheDocument();
   });
 
   it("keeps what was typed while it is closed, for each cell", async () => {
@@ -495,6 +536,22 @@ describe("a mention", () => {
     expect(text).toHaveFocus();
   });
 
+  it("is not looked for again when the caret comes back to it", async () => {
+    open();
+    const shown = await openCell();
+    const text = await field();
+    type(text, "@ana");
+    await shown.findByRole("listbox");
+    fireEvent.keyDown(text, { key: "Tab" });
+    type(text, "oi");
+    asked = [];
+    text.setSelectionRange("@ana@acme.com".length, "@ana@acme.com".length);
+    fireEvent.select(text);
+    await act(() => new Promise((done) => setTimeout(done, 400)));
+    expect(asked).toEqual([]);
+    expect(shown.queryByRole("listbox")).not.toBeInTheDocument();
+  });
+
   it("closes its list with Esc, and then the panel, back to the cell", async () => {
     open();
     const shown = await openCell();
@@ -551,12 +608,33 @@ describe("the comment of a notice", () => {
       expect(said).toHaveFocus();
     });
     expect(shown.getByText("Primeira")).toBeInTheDocument();
+    // Closed and opened again, it does not take the focus from the button.
+    const replies = shown.getByRole("button", { name: "2 respostas" });
+    act(() => {
+      replies.focus();
+    });
+    fireEvent.click(replies);
+    fireEvent.click(replies);
+    await shown.findByText("Segunda");
+    expect(replies).toHaveFocus();
     expect(await panel()).toHaveAccessibleDescription(/^Ajuste 1: /);
   });
 
   it("says that the comment was deleted", async () => {
     open(`${PAGE}?comment=${idOf(99)}`);
     expect(await (await inPanel()).findByText(ptBR["planning.comment.gone"])).toBeInTheDocument();
+  });
+
+  it("follows the address to another one, which has the focus", async () => {
+    const [one, other] = [add({ text: "Uma" }), add({ text: "Outra" })];
+    const router = open(`${PAGE}?comment=${one.id}`);
+    await (await inPanel()).findByText("Outra");
+    await act(() => router.navigate({ to: ".", search: { comment: other.id } }));
+    await act(() => new Promise((done) => setTimeout(done, 20))); // the first panel has gone
+    const said = await (await inPanel()).findByText("Outra");
+    await waitFor(() => {
+      expect(said.closest("article")).toHaveFocus();
+    });
   });
 
   it("gives way to the comments of a cell", async () => {

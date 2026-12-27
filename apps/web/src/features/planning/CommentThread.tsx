@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from "react";
 import { useIntl } from "react-intl";
 
 import { useAccount } from "../../auth/AuthProvider";
@@ -44,11 +44,15 @@ export function CommentThread({
   const [attempt, setAttempt] = useState(0);
   const reply = useRef<HTMLButtonElement>(null);
   const repliesId = useId();
-  const count = comment.replies + mine.length;
+  /** The list above can be read again, and then counts those written here too. */
+  const [before] = useState(comment.replies);
+  const count = Math.max(comment.replies, before + mine.length);
+  /** The target had the focus: it does not take it again when the replies are closed and opened. */
+  const arrivedRef = useRef(false);
   const canReply = canWrite && comment.text !== null;
   return (
     <li className="flex flex-col gap-2 border-t border-line-subtle pt-3">
-      <Said comment={comment} takesFocus={target === comment.id}>
+      <Said comment={comment} isTarget={target === comment.id} arrivedRef={arrivedRef}>
         {comment.cell !== null && (
           <p className="text-xs text-fg-muted">{words.periods(comment.cell)}</p>
         )}
@@ -89,6 +93,7 @@ export function CommentThread({
             id={comment.id}
             mine={mine}
             target={target}
+            arrivedRef={arrivedRef}
             onRetry={() => {
               setAttempt((before) => before + 1);
             }}
@@ -130,10 +135,11 @@ interface RepliesProps {
   id: string;
   mine: Comment[];
   target?: string;
+  arrivedRef: RefObject<boolean>;
   onRetry: () => void;
 }
 
-function Replies({ planId, id, mine, target, onRetry }: RepliesProps) {
+function Replies({ planId, id, mine, target, arrivedRef, onRetry }: RepliesProps) {
   const intl = useIntl();
   const pages = usePages((cursor) => listReplies(planId, id, cursor), id);
   const read = new Set(pages.items.map((one) => one.id));
@@ -155,7 +161,7 @@ function Replies({ planId, id, mine, target, onRetry }: RepliesProps) {
       <ul className="flex flex-col gap-3">
         {shown.map((one) => (
           <li key={one.id}>
-            <Said comment={one} takesFocus={target === one.id} />
+            <Said comment={one} isTarget={target === one.id} arrivedRef={arrivedRef} />
           </li>
         ))}
       </ul>
@@ -168,20 +174,23 @@ function Replies({ planId, id, mine, target, onRetry }: RepliesProps) {
 
 interface SaidProps {
   comment: Comment;
-  takesFocus: boolean;
+  /** What a person came for: it takes the focus, once. */
+  isTarget: boolean;
+  arrivedRef: RefObject<boolean>;
   children?: ReactNode;
 }
 
 /** Who wrote a comment, when, and what. */
-function Said({ comment, takesFocus, children }: SaidProps) {
+function Said({ comment, isTarget, arrivedRef, children }: SaidProps) {
   const intl = useIntl();
   const { me } = useAccount();
   const box = useRef<HTMLElement>(null);
   useEffect(() => {
-    if (!takesFocus) return;
+    if (!isTarget || arrivedRef.current) return;
+    arrivedRef.current = true;
     box.current?.focus({ preventScroll: true });
     box.current?.scrollIntoView({ block: "center" });
-  }, [takesFocus]);
+  }, [isTarget, arrivedRef]);
   const nameOf = (person: Person) =>
     person.email ?? intl.formatMessage({ id: "planning.edits.other" });
   const { author, text } = comment;
@@ -193,11 +202,11 @@ function Said({ comment, takesFocus, children }: SaidProps) {
   return (
     <article
       ref={box}
-      tabIndex={takesFocus ? -1 : undefined}
+      tabIndex={isTarget ? -1 : undefined}
       aria-label={intl.formatMessage({ id: "planning.comment.by" }, { who, when })}
       className={cx(
         "flex flex-col gap-1 rounded-control",
-        takesFocus && "bg-surface-raised p-2",
+        isTarget && "bg-surface-raised p-2",
         focusRing,
       )}
     >

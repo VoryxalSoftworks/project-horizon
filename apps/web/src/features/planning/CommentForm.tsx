@@ -26,6 +26,8 @@ export interface Draft {
   text: string;
   /** Those chosen from the list, also the ones whose address was erased since. */
   people: Mentioned[];
+  /** The last request: these words, sent again, have its key, also from a panel that was closed in between. */
+  request?: { words: string; key: string };
 }
 
 /** What was typed on this page, by what it is on: it stays while the panel is closed. */
@@ -68,8 +70,6 @@ export function CommentForm({
   const [code, setCode] = useState<string>();
   const [sending, setSending] = useState(false);
   const [sent, setSent] = useState(false);
-  /** The last request: what is sent again with the same words has its key. */
-  const last = useRef<{ words: string; key: string }>(undefined);
   useEffect(() => {
     if (takesFocus) field.current?.focus();
   }, [takesFocus]);
@@ -81,7 +81,9 @@ export function CommentForm({
   };
 
   const typed = typedAt(draft.text, caret);
-  const start = typed?.start;
+  /** An address that was chosen before is not looked for again when the caret comes back to it. */
+  const isChosen = draft.people.some(({ email }) => email === typed?.start);
+  const start = isChosen ? undefined : typed?.start;
   const [found, setFound] = useState<Found>();
   /** The "@" whose list was closed, or whose person was chosen. */
   const [closedAt, setClosedAt] = useState<number>();
@@ -106,7 +108,7 @@ export function CommentForm({
       clearTimeout(timer);
     };
   }, [planId, start]);
-  const asks = typed !== undefined && typed.from !== closedAt;
+  const asks = start !== undefined && typed?.from !== closedAt;
   const answer = asks && found?.start === start ? found : undefined;
   const people = answer?.state === "ready" ? answer.people : [];
   const active = Math.min(choice, people.length - 1);
@@ -116,7 +118,7 @@ export function CommentForm({
     const before = `${draft.text.slice(0, typed.from)}@${person.email} `;
     const after = draft.text.slice(caret).replace(/^ /, "");
     const others = draft.people.filter((one) => one.user_id !== person.user_id);
-    keep({ text: before + after, people: [...others, person] });
+    keep({ ...draft, text: before + after, people: [...others, person] });
     setClosedAt(typed.from);
     setCaret(before.length);
     // After the text is in the field, which would put the caret at its end.
@@ -138,13 +140,20 @@ export function CommentForm({
       return;
     }
     const same = JSON.stringify(words);
-    if (last.current?.words !== same) last.current = { words: same, key: crypto.randomUUID() };
+    const request =
+      draft.request?.words === same ? draft.request : { words: same, key: crypto.randomUUID() };
+    keep({ ...draft, request });
     setSending(true);
-    onSend(words, last.current.key)
+    onSend(words, request.key)
       .then(
         () => {
-          last.current = undefined;
-          keep({ text: "", people: [] });
+          // The panel can have been closed and opened since, and something else typed there.
+          if (
+            drafts.get(name)?.request?.key === request.key &&
+            drafts.get(name)?.text === draft.text
+          )
+            drafts.delete(name);
+          setDraft({ text: "", people: [] });
           setSent(true);
           field.current?.focus();
         },
@@ -238,6 +247,7 @@ export function CommentForm({
           setCaret(event.target.selectionStart);
           setClosedAt(undefined);
           setWrong(undefined);
+          setCode(undefined);
           setSent(false);
         }}
         onSelect={(event) => {
@@ -305,7 +315,7 @@ export function CommentForm({
         </Button>
         {onCancel !== undefined && (
           <Button size="sm" variant="secondary" disabled={sending} onClick={onCancel}>
-            {intl.formatMessage({ id: "common.close" })}
+            {intl.formatMessage({ id: "planning.comment.cancelReply" })}
           </Button>
         )}
       </div>

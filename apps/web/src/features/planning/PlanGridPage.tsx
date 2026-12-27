@@ -502,8 +502,8 @@ function PlanGrid({ plan: loaded, levels, search, onSearch, isNew, onCopied }: P
           }}
           onClose={comments.close}
           onReturnFocus={() => {
-            const { button, isOpen } = comments.returnTo.current;
-            if (isOpen) return; // for something else, which has the focus
+            if (comments.isOpen.current) return;
+            const { button } = comments.panel ?? {};
             if (button === undefined) table.current?.focus({ preventScroll: true });
             else (button.isConnected ? button : list.current)?.focus();
           }}
@@ -513,18 +513,28 @@ function PlanGrid({ plan: loaded, levels, search, onSearch, isNew, onCopied }: P
   );
 }
 
+interface OpenPanel {
+  about: Commented;
+  /** Goes up with each opening: another panel, also for the same thing. */
+  opened: number;
+  /** The button that opened it; without one, the table takes the focus back. */
+  button?: HTMLElement;
+}
+
 /** What the panel of the comments is open for: what a person chose here, or the comment of the address, which leaves
  * the address once another is chosen or the panel closes. */
 function useCommentPanel(search: ViewSearch, onSearch: PlanGridPageProps["onSearch"]) {
   const asked = search.comment;
   const [seen, setSeen] = useState(asked);
-  const [panel, setPanel] = useState<{ about: Commented; opened: number } | undefined>(
+  const [panel, setPanel] = useState<OpenPanel | undefined>(
     asked === undefined ? undefined : { about: { kind: "comment", id: asked }, opened: 0 },
   );
-  /** The button that opened it; without one, the table did. `isOpen`: a panel closed only for the next one. */
-  const returnTo = useRef<{ button?: HTMLElement; isOpen: boolean }>({ isOpen: false });
-  const show = (about: Commented) => {
-    setPanel((before) => ({ about, opened: (before?.opened ?? 0) + 1 }));
+  const isOpen = useRef(false);
+  useEffect(() => {
+    isOpen.current = panel !== undefined;
+  }, [panel]);
+  const show = (about: Commented, button?: HTMLElement) => {
+    setPanel((before) => ({ about, opened: (before?.opened ?? 0) + 1, button }));
   };
   if (asked !== seen) {
     setSeen(asked);
@@ -535,14 +545,13 @@ function useCommentPanel(search: ViewSearch, onSearch: PlanGridPageProps["onSear
   };
   return {
     panel,
-    returnTo,
+    /** A panel that closed for another one leaves the focus to it. */
+    isOpen,
     open: (about: Commented, button?: HTMLElement) => {
-      returnTo.current = { button, isOpen: true };
-      show(about);
+      show(about, button);
       forget();
     },
     close: () => {
-      returnTo.current = { ...returnTo.current, isOpen: false };
       setPanel(undefined);
       forget();
     },
