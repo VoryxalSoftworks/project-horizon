@@ -33,7 +33,8 @@ pytestmark = pytest.mark.integration
 ACTOR = audit.Actor.operator("test")
 Connect = Callable[[str, str], Awaitable[asyncpg.Connection]]
 SHA = "0" * 64
-WRITTEN = ("planning.adjustments", "reason")  # a text someone typed: the customer's to answer (ADR-0027)
+# Texts someone typed: the customer's to answer (ADR-0027).
+WRITTEN = {("planning.adjustments", "reason"), ("planning.comments", "body")}
 
 
 class Directory(InMemoryDirectory):
@@ -137,7 +138,7 @@ class Stage:
 
 async def seed(root: asyncpg.Connection, tenant: UUID, user: User, other: User, *, listed: bool) -> None:
     """A row of the user in every place of USER_DATA; `other` takes part where two people do."""
-    me, them, member, notice, run, version = str(user.id), str(other.id), uuid4(), uuid4(), uuid4(), uuid4()
+    me, them, member, notice, run, version, edited = (str(user.id), str(other.id), *(uuid4() for _ in range(5)))
 
     async def put(table: str, **values: object) -> None:
         names = ", ".join(values)
@@ -171,10 +172,13 @@ async def seed(root: asyncpg.Connection, tenant: UUID, user: User, other: User, 
     period = {"first_period": date(2026, 1, 1), "last_period": date(2026, 1, 1)}
     await put(
         "planning.adjustments",
-        **{"id": uuid4(), "plan_version_id": version, "reason": f"secret: {other.email}", "created_by": me},
+        **{"id": edited, "plan_version_id": version, "reason": f"secret: {other.email}", "created_by": me},
         **edit,
         **period,
     )
+    comment = {"id": uuid4(), "plan_version_id": version, "adjustment_id": edited, "created_by": me}
+    await put("planning.comments", **comment, body=f"secret: {other.email}, see @[1]")
+    await put("planning.comment_mentions", comment_id=comment["id"], place=1, user_id=them)
     key = {"name": "secret of the key", "secret_sha256": b"0" * 32, "permissions": ["data.read"]}
     await put("identity.api_keys", id=uuid4(), **key, created_by=me, expires_at=datetime.now(UTC) + timedelta(days=30))
     hook = {
@@ -243,7 +247,7 @@ def test_a_deletion_leaves_the_user_only_where_the_declaration_says(migrated: st
     async def scenario(stage: Stage) -> None:
         others = await stage.rows(stage.bruno)
         named = {(each.table, column) for each in USER_DATA for column in each.holds}
-        assert set(await stage.rows(stage.ana)) <= named | {WRITTEN}
+        assert set(await stage.rows(stage.ana)) <= named | WRITTEN
 
         done = await stage.delete()
 
@@ -253,10 +257,14 @@ def test_a_deletion_leaves_the_user_only_where_the_declaration_says(migrated: st
             (each.table, column) for each in USER_DATA if each.on_deletion is OnDeletion.KEEP for column in each.holds
         }
         left = await stage.rows(stage.ana)
-        assert set(left) <= kept | {WRITTEN}
+        assert set(left) <= kept | WRITTEN
         assert ("audit.events", "actor_id") in left and ("planning.adjustments", "created_by") in left
+        assert left["planning.comments", "created_by"] == 3
         after = await stage.rows(stage.bruno)
         assert after == others  # nobody else lost anything
+        # What ana wrote names bruno still; what bruno wrote names ana no more, and has only the place of it.
+        named = await stage.root.fetch("SELECT DISTINCT user_id FROM planning.comment_mentions")
+        assert [row["user_id"] for row in named] == [str(stage.bruno.id)]
         assert stage.bruno.enabled and stage.bruno.sessions_ended == 0
         for tenant in stage.tenants:
             events = await stage.recorded(tenant)

@@ -106,7 +106,7 @@ EDIT = {"operation": "scale", "value": 2, "scope": []}
 INVITATION = {"email": "ana@example.test", "roles": ["viewer"]}
 # Open to a key, but no key can succeed there: an invitation is a user's.
 FOR_USERS = "POST /v1/invitations:accept"
-# Need no permission, but refuse every key: a key has no profile and is told nothing.
+# Refuse every key, whatever it holds: a key has no profile, is told nothing, and has no part in what people write.
 REFUSE_KEYS = {
     "PUT /v1/me/locale",
     "GET /v1/me/notification-preferences",
@@ -115,6 +115,10 @@ REFUSE_KEYS = {
     "GET /v1/notifications/unread-count",
     "POST /v1/notifications/{notification_id}:read",
     "POST /v1/notifications:read-all",
+    "POST /v1/plan-versions/{plan_version_id}/comments:query",
+    "GET /v1/plan-versions/{plan_version_id}/comments/{comment_id}/replies",
+    "DELETE /v1/plan-versions/{plan_version_id}/comments/{comment_id}",
+    "POST /v1/plan-versions/{plan_version_id}/grid:comments",
 }
 STOCK_ITEMS = {
     "source": "erp",
@@ -157,7 +161,13 @@ BODIES: dict[str, dict[str, Any]] = {
     "POST /v1/plan-versions/{plan_version_id}/grid:query": {"rows": [{"hierarchy": "product", "level": 1}]},
     "POST /v1/plan-versions/{plan_version_id}/grid:ranges": {"rows": [{"hierarchy": "product", "level": 1}]},
     "POST /v1/plan-versions/{plan_version_id}/grid:locks": {"rows": [{"hierarchy": "product", "level": 1}]},
+    "POST /v1/plan-versions/{plan_version_id}/grid:comments": {
+        "rows": [{"hierarchy": "product", "level": 1}],
+        "codes": ["A"],
+    },
     "POST /v1/plan-versions/{plan_version_id}/exports": {"format": "csv"},
+    "POST /v1/plan-versions/{plan_version_id}/comments": {"text": "A test", "adjustment_id": "{adjustment_id}"},
+    "POST /v1/plan-versions/{plan_version_id}/comments:query": {"adjustment_id": "{adjustment_id}"},
     "POST /v1/plan-versions/{plan_version_id}/locks": {"scope": [], "base_seq": 0, "reason": "A test"},
     "POST /v1/plan-versions/{plan_version_id}/locks/{lock_id}:unlock": {"reason": "A test"},
     "POST /v1/plan-versions/{plan_version_id}/adjustments": {**EDIT, "base_seq": 1, "reason": "A test"},
@@ -212,6 +222,7 @@ BODIES: dict[str, dict[str, Any]] = {
 QUERIES: dict[str, dict[str, str]] = {
     "GET /v1/audit-events": {"actor_id": "user-1", "target_id": "{upload_id}"},
     "GET /v1/webhook-deliveries": {"webhook_id": "{webhook_id}"},
+    "GET /v1/plan-versions/{plan_version_id}/people": {"q": "ze"},
 }
 # Routes no tenant is signed in to, or that act on the caller's certificate alone, and what covers them.
 NOT_ATTACKED = {
@@ -702,6 +713,8 @@ async def fill(world: World) -> None:
     ready[f"{move}/adjustments/{{adjustment_id}}:undo plan_version_id"] = ready[f"{move}:undo plan_version_id"]
     for route in ("locks", "locks/{lock_id}:unlock"):
         ready[f"{move}/{route} plan_version_id"] = ready[f"{move}:lock plan_version_id"]
+    for route in ("comments", "comments:query"):  # on the edit to undo
+        ready[f"{move}/{route} plan_version_id"] = ready[f"{move}:undo plan_version_id"]
     world.ids |= ready
     # A webhook, and the delivery of an event to it that is due.
     world.ids["webhook_id"] = (await ask("POST /v1/webhooks", 201))["id"]
@@ -730,6 +743,21 @@ async def fill(world: World) -> None:
         world.ids.setdefault("adjustment_id", edit["id"])
         world.inputs["seq"] = edit["seq"]
         await run("planning.edits.apply")
+    # A comment on a cell, with a reply, and one that the sweep deletes; and somebody to find.
+    await world.admin.execute(
+        "INSERT INTO tenancy.members (tenant_id, id, user_id, email, roles, state) "
+        "VALUES ($1, $2, 'user-9', 'ze@example.test', '{viewer}', 'active')",
+        acme.tenant_id,
+        uuid.uuid4(),
+    )
+    comments = "POST /v1/plan-versions/{plan_version_id}/comments"
+    cell = {"scope": [{"hierarchy": "product", "level": 1, "codes": ["A"]}]}
+    thread = (await ask(comments, 201, {"text": "Words of acme", "cell": cell}))["id"]
+    await ask(comments, 201, {"text": "An answer of acme", "reply_to": thread})
+    world.ids["comment_id"] = thread
+    world.ids["DELETE /v1/plan-versions/{plan_version_id}/comments/{comment_id} comment_id"] = (
+        await ask(comments, 201, {"text": "To delete", "cell": cell})
+    )["id"]
 
 
 @pytest.fixture(scope="module")

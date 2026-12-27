@@ -81,7 +81,7 @@ class FilterIn(LevelIn):
     )
 
 
-class GridQueryIn(_Model):
+class GridRowsIn(_Model):
     rows: list[LevelIn] = Field(
         min_length=1, max_length=32, description="The levels of the rows, each inside the one before"
     )
@@ -104,8 +104,6 @@ class GridQueryIn(_Model):
         description="Which demand the numbers are of. Needed when the plan has several (its `demand_types`): two types "
         "are never added",
     )
-    limit: int = Field(default=100, ge=1, le=200)
-    cursor: str | None = Field(default=None, max_length=2048, description="The `next_cursor` of the page before")
 
     def query(self) -> GridQuery:
         return GridQuery(
@@ -117,6 +115,11 @@ class GridQueryIn(_Model):
             last=self.last,
             demand_type=self.demand_type,
         )
+
+
+class GridQueryIn(GridRowsIn):
+    limit: int = Field(default=100, ge=1, le=200)
+    cursor: str | None = Field(default=None, max_length=2048, description="The `next_cursor` of the page before")
 
 
 class GridRowOut(_Model):

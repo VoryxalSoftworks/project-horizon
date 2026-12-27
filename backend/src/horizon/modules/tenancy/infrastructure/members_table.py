@@ -4,6 +4,7 @@ identity worker and the operator's member commands (`identity_rt`) write the res
 
 from __future__ import annotations
 
+from collections.abc import Collection
 from typing import Any
 from uuid import UUID
 
@@ -103,6 +104,32 @@ async def contact_of_user(connection: AsyncConnection, user_id: str) -> tuple[st
 
 async def member_of_email(connection: AsyncConnection, email: str) -> Member | None:
     return await _one(connection, members.c.email == email)
+
+
+async def members_of_users(connection: AsyncConnection, user_ids: Collection[str]) -> list[Member]:
+    if not user_ids:
+        return []
+    query = select(members).where(members.c.user_id.in_(user_ids))
+    return [_member(row) for row in await connection.execute(query)]
+
+
+async def standing_of_users(
+    connection: AsyncConnection, user_ids: Collection[str]
+) -> list[tuple[str, MemberState, frozenset[str]]]:
+    """The state and the roles of those of these users who are members. It reads no other column: the worker may
+    not."""
+    if not user_ids:
+        return []
+    query = select(members.c.user_id, members.c.state, members.c.roles).where(members.c.user_id.in_(user_ids))
+    return [(row.user_id, MemberState(row.state), frozenset(row.roles)) for row in await connection.execute(query)]
+
+
+async def members_by_address(connection: AsyncConnection, start: str, most: int = 200) -> list[Member]:
+    """Active members whose address starts like this, in the order of their addresses; at most `most`."""
+    query = select(members).where(
+        members.c.state == MemberState.ACTIVE.value, func.lower(members.c.email).startswith(start, autoescape=True)
+    )
+    return [_member(row) for row in await connection.execute(query.order_by(members.c.email).limit(most))]
 
 
 async def read_member_page(connection: AsyncConnection, page: PageParams) -> tuple[list[Member], str | None]:

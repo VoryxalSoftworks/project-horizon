@@ -4,18 +4,22 @@ the grid of one (issues #414 and #418), its edits (issue #431) and its locks (is
 here (issue #314). `PlanRetentionWorkflow` deletes frozen plans past their period every week (issue #463);
 `preview_plans` says which.
 
+`told_of` says whom a comment tells, for the notifications (issue #108), whose event is `ADDED_TOPIC`.
+
 This is the only file other modules may import (repository-structure §2, enforced by import-linter).
 Every public function takes a `TenantContext`.
 """
 
 from collections.abc import Sequence
 
+from horizon.modules.planning.application.comments import ADDED_TOPIC, told_of
 from horizon.modules.planning.application.export_rows import read_plan_rows
 from horizon.modules.planning.application.plan_retention import enroll_plan_retention, preview_plans
 from horizon.modules.planning.application.versions import PUBLISHED_TOPIC
 from horizon.modules.planning.domain.errors import PlanningError, PlanVersionNotFound, PlanVersionWrongState
 from horizon.modules.planning.domain.plan_retention import PLAN_RETENTION_KIND
 from horizon.modules.planning.domain.versions import PlanStatus, PlanVersion
+from horizon.modules.planning.http.comments import router as comments_router
 from horizon.modules.planning.http.edits import router as edits_router
 from horizon.modules.planning.http.exports import exported_plan
 from horizon.modules.planning.http.grid import ranges_router
@@ -31,6 +35,7 @@ from horizon.modules.planning.workflows.plan_retention_starter import start_due_
 GRID_WORKFLOWS: Sequence[type] = (PlanGridLoadWorkflow, PlanEditsWorkflow, PlanRetentionWorkflow)
 
 __all__: list[str] = [
+    "ADDED_TOPIC",
     "GRID_WORKFLOWS",
     "PLAN_RETENTION_KIND",
     "PUBLISHED_TOPIC",
@@ -40,6 +45,7 @@ __all__: list[str] = [
     "PlanVersionNotFound",
     "PlanVersionWrongState",
     "PlanningError",
+    "comments_router",
     "creation_router",
     "edits_router",
     "enroll_plan_retention",
@@ -51,4 +57,5 @@ __all__: list[str] = [
     "read_plan_rows",
     "router",
     "start_due_plan_retention",
+    "told_of",
 ]

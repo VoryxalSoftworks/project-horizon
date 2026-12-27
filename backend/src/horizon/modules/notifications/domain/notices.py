@@ -1,4 +1,4 @@
-"""What a user is told, where, and how often its mail is tried (issue #115)."""
+"""What a user is told, where, and how often its mail is tried (issues #115 and #108)."""
 
 from __future__ import annotations
 
@@ -13,6 +13,8 @@ class NoticeKind(StrEnum):
 
     RUN_COMPLETED = "run_completed"
     RUN_FAILED = "run_failed"
+    COMMENT_MENTION = "comment_mention"  # somebody named the user in a comment on a plan
+    COMMENT_REPLY = "comment_reply"  # or wrote where the user did, or on an edit of theirs
 
 
 # The outbox topics of the forecasting module, whose `api` needs the `ml` group (a test keeps the names equal).
@@ -32,10 +34,26 @@ class Channels:
 
 
 @dataclass(frozen=True, slots=True)
+class About:
+    """What a notice is of: a forecast run, or a comment on a plan version. Ids only."""
+
+    run_id: UUID | None = None
+    plan_version_id: UUID | None = None
+    comment_id: UUID | None = None
+
+    @property
+    def path(self) -> str:
+        """Where the web app shows it."""
+        if self.run_id is not None:
+            return f"/forecast-runs/{self.run_id}"
+        return f"/plans/{self.plan_version_id}?comment={self.comment_id}"
+
+
+@dataclass(frozen=True, slots=True)
 class Notice:
     id: UUID
     kind: NoticeKind
-    run_id: UUID
+    about: About
     scope: str
     created_at: datetime
     read_at: datetime | None

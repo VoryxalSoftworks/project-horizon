@@ -9,6 +9,7 @@
   "test_snapshot_retention.py": 135,
   "test_plan_rules.py": 130,
   "test_run_reads.py": 106,
+  "test_plan_comments.py": 85,
   "test_clickhouse_projections.py": 98,
   "test_inventory_health.py": 86,
   "test_forecast_exports.py": 78,

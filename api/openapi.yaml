@@ -2,7 +2,7 @@
 openapi: 3.1.0
 info:
   title: Horizon API
-  version: 0.27.0
+  version: 0.28.0
 paths:
   /v1/agents:
     post:
@@ -15490,6 +15490,954 @@ paths:
       security:
       - bearerAuth: []
       x-permission: consensus.edit
+  /v1/plan-versions/{plan_version_id}/comments:
+    post:
+      tags:
+      - planning
+      summary: Create Plan Comment
+      description: 'Comment on a cell of the plan, on an edit of it, or on a comment, in any state of the plan. It cannot be changed,
+
+        only deleted. Those it mentions are told, and so are the others of its thread and whoever made the edit. Only
+
+        active members of the tenant who may see the plan can be mentioned. A plan version has at most 10,000 comments, and
+
+        a comment 200 replies: `409 too_many_comments`. Send an `Idempotency-Key`: the same request is then one comment.'
+      operationId: create_plan_comment_v1_plan_versions__plan_version_id__comments_post
+      parameters:
+      - name: plan_version_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Plan Version Id
+      - name: Idempotency-Key
+        in: header
+        required: false
+        description: Retry with the same key to get the first answer again (09-api-design §3.4)
+        schema: *id001
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CommentIn'
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreatedCommentOut'
+        '400':
+          description: Invalid Idempotency-Key
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - invalid_idempotency_key
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '404':
+          description: Edit not found; Comment not found; Plan version not found
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - adjustment_not_found
+                      - comment_not_found
+                      - plan_version_not_found
+        '409':
+          description: The grid is being prepared; Idempotency-Key in use; Too many comments
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - grid_not_ready
+                      - idempotency_key_in_use
+                      - too_many_comments
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Demand type required; Idempotency-Key reused with another request; Invalid adjustment; Invalid comment; Invalid grid query; Nobody to mention; Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - demand_type_required
+                      - idempotency_key_reused
+                      - invalid_adjustment
+                      - invalid_comment
+                      - invalid_grid_query
+                      - unknown_mention
+                      - validation_failed
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Internal error; Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - idempotent_response_too_large
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+      security:
+      - bearerAuth: []
+      x-permission: comments.write
+  /v1/plan-versions/{plan_version_id}/comments:query:
+    post:
+      tags:
+      - planning
+      summary: Query Plan Comments
+      description: 'The comments on the plan version, on a cell of it or on an edit, the newest first. Their replies are read one by
+
+        one (`replies`).'
+      operationId: query_plan_comments_v1_plan_versions__plan_version_id__comments_query_post
+      parameters:
+      - name: plan_version_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Plan Version Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CommentQueryIn'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CursorPage_CommentOut_'
+        '400':
+          description: Invalid cursor
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - invalid_cursor
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '404':
+          description: Plan version not found
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - plan_version_not_found
+        '409':
+          description: The grid is being prepared
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - grid_not_ready
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Demand type required; Invalid adjustment; Invalid comment; Invalid grid query; Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - demand_type_required
+                      - invalid_adjustment
+                      - invalid_comment
+                      - invalid_grid_query
+                      - validation_failed
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+      security:
+      - bearerAuth: []
+      x-permission: data.read
+  /v1/plan-versions/{plan_version_id}/comments/{comment_id}/replies:
+    get:
+      tags:
+      - planning
+      summary: List Plan Comment Replies
+      description: The replies to a comment, the oldest first, without those that were deleted.
+      operationId: list_plan_comment_replies_v1_plan_versions__plan_version_id__comments__comment_id__replies_get
+      parameters:
+      - name: plan_version_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Plan Version Id
+      - name: comment_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Comment Id
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 1000
+          minimum: 1
+          default: 100
+          title: Limit
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            minLength: 1
+            maxLength: 1024
+          - type: 'null'
+          title: Cursor
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CursorPage_CommentOut_'
+        '400':
+          description: Invalid cursor
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - invalid_cursor
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '404':
+          description: Comment not found; Plan version not found
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - comment_not_found
+                      - plan_version_not_found
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - validation_failed
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+      security:
+      - bearerAuth: []
+      x-permission: data.read
+  /v1/plan-versions/{plan_version_id}/comments/{comment_id}:
+    delete:
+      tags:
+      - planning
+      summary: Delete Plan Comment
+      description: 'Delete one''s own comment, or as a tenant admin (`users.manage`) anybody''s. Its text and its mentions are gone at
+
+        once. While something replies to it, its place stays, without them.'
+      operationId: delete_plan_comment_v1_plan_versions__plan_version_id__comments__comment_id__delete
+      parameters:
+      - name: plan_version_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Plan Version Id
+      - name: comment_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Comment Id
+      responses:
+        '204':
+          description: Successful Response
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '404':
+          description: Comment not found; Plan version not found
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - comment_not_found
+                      - plan_version_not_found
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - validation_failed
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+      security:
+      - bearerAuth: []
+      x-permission: data.read
+  /v1/plan-versions/{plan_version_id}/grid:comments:
+    post:
+      tags:
+      - planning
+      summary: Count Plan Grid Comments
+      description: 'How many comments are on the cells of these rows of a `grid:query`, by period. Those on cells inside them, or
+
+        around them, are not counted.'
+      operationId: count_plan_grid_comments_v1_plan_versions__plan_version_id__grid_comments_post
+      parameters:
+      - name: plan_version_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Plan Version Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GridCommentsIn'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GridCommentsOut'
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '404':
+          description: Plan version not found
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - plan_version_not_found
+        '409':
+          description: The grid is being prepared
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - grid_not_ready
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Demand type required; Invalid adjustment; Invalid comment; Invalid grid query; Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - demand_type_required
+                      - invalid_adjustment
+                      - invalid_comment
+                      - invalid_grid_query
+                      - validation_failed
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+      security:
+      - bearerAuth: []
+      x-permission: data.read
+  /v1/plan-versions/{plan_version_id}/people:
+    get:
+      tags:
+      - planning
+      summary: Find Plan People
+      description: 'The people whom a comment on the plan version may mention: active members of the tenant who may see it.'
+      operationId: find_plan_people_v1_plan_versions__plan_version_id__people_get
+      parameters:
+      - name: plan_version_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Plan Version Id
+      - name: q
+        in: query
+        required: true
+        schema:
+          type: string
+          minLength: 2
+          maxLength: 100
+          pattern: ^[^\x00]*$
+          description: How their e-mail address starts
+          title: Q
+        description: How their e-mail address starts
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PeopleOut'
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '404':
+          description: Plan version not found
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - plan_version_not_found
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - validation_failed
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+      security:
+      - bearerAuth: []
+      x-permission: comments.write
   /v1/plan-versions/{plan_version_id}/grid:ranges:
     post:
       tags:
@@ -17659,7 +18607,7 @@ paths:
       summary: List Notifications
       description: 'The signed-in user''s notifications in their active tenant, the newest first: the forecast runs they started or
 
-        scheduled that finished or failed. Kept for 90 days.'
+        scheduled that finished or failed, and the comments on plans that mention or answer them. Kept for 90 days.'
       operationId: list_notifications_v1_notifications_get
       parameters:
       - name: unread
@@ -20084,6 +21032,39 @@ components:
       - error_code
       - delta_before
       title: CarriedAdjustmentOut
+    CellIn:
+      properties:
+        scope:
+          items:
+            $ref: '#/components/schemas/ScopeIn'
+          type: array
+          maxItems: 32
+          title: Scope
+          description: 'As of an edit: the levels and codes of the cell''s row, and the grid''s filters. Empty: the whole plan. The same series are the same cell, however the grid was opened to them'
+        first:
+          anyOf:
+          - type: string
+            format: date
+          - type: 'null'
+          title: First
+          description: Only the plan's periods that start on this day or later
+        last:
+          anyOf:
+          - type: string
+            format: date
+          - type: 'null'
+          title: Last
+          description: Only the plan's periods that start on this day or before
+        demand_type:
+          anyOf:
+          - $ref: '#/components/schemas/DemandType'
+          - type: 'null'
+          description: Needed when the plan's series are of several demand types
+      additionalProperties: false
+      type: object
+      required:
+      - scope
+      title: CellIn
     ChannelIn:
       properties:
         attributes:
@@ -20280,6 +21261,186 @@ components:
       required:
       - kind
       title: ColumnSourceModel
+    CommentCellOut:
+      properties:
+        scope:
+          items:
+            $ref: '#/components/schemas/ScopeOut'
+          type: array
+          title: Scope
+        first:
+          type: string
+          format: date
+          title: First
+          description: The start of its first period
+        last:
+          type: string
+          format: date
+          title: Last
+          description: The start of its last period
+        demand_type:
+          anyOf:
+          - $ref: '#/components/schemas/DemandType'
+          - type: 'null'
+      additionalProperties: false
+      type: object
+      required:
+      - scope
+      - first
+      - last
+      - demand_type
+      title: CommentCellOut
+    CommentCountOut:
+      properties:
+        code:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Code
+          description: 'As in the grid: null for the series that are under no node'
+        comments:
+          items:
+            type: integer
+          type: array
+          title: Comments
+          description: 'By period: how many are on the cell, without their replies'
+      additionalProperties: false
+      type: object
+      required:
+      - code
+      - comments
+      title: CommentCountOut
+    CommentIn:
+      properties:
+        text:
+          type: string
+          maxLength: 2000
+          minLength: 1
+          pattern: ^[^\x00]*$
+          title: Text
+          description: '`@[1]` stands for the first person of `mentions`, `@[2]` for the second, and so on'
+        mentions:
+          items:
+            type: string
+            maxLength: 64
+            minLength: 1
+            pattern: ^[^\x00]*$
+          type: array
+          maxItems: 10
+          title: Mentions
+          description: Their user ids (`people`), each one once and in the text
+          default: []
+        cell:
+          anyOf:
+          - $ref: '#/components/schemas/CellIn'
+          - type: 'null'
+          description: 'What it is on: this,'
+        adjustment_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Adjustment Id
+          description: or this edit or lock,
+        reply_to:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Reply To
+          description: or the comment that it replies to, which is no reply
+      additionalProperties: false
+      type: object
+      required:
+      - text
+      title: CommentIn
+    CommentOut:
+      properties:
+        id:
+          type: string
+          format: uuid
+          title: Id
+        text:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Text
+          description: Plain text; null for a comment that was deleted, which is shown while something replies to it. A place `@[n]` that is not in `mentions` was of somebody whose account was deleted
+        mentions:
+          items:
+            $ref: '#/components/schemas/MentionOut'
+          type: array
+          title: Mentions
+        author:
+          $ref: '#/components/schemas/PersonOut'
+        created_at:
+          type: string
+          format: date-time
+          title: Created At
+        cell:
+          anyOf:
+          - $ref: '#/components/schemas/CommentCellOut'
+          - type: 'null'
+          description: 'What it is on: this, an edit, or the comment it replies to'
+        adjustment_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Adjustment Id
+        reply_to:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Reply To
+        replies:
+          type: integer
+          title: Replies
+          description: How many reply to it
+      additionalProperties: false
+      type: object
+      required:
+      - id
+      - text
+      - mentions
+      - author
+      - created_at
+      - cell
+      - adjustment_id
+      - reply_to
+      - replies
+      title: CommentOut
+    CommentQueryIn:
+      properties:
+        cell:
+          anyOf:
+          - $ref: '#/components/schemas/CellIn'
+          - type: 'null'
+          description: Only those on this cell, in periods that meet its own
+        adjustment_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Adjustment Id
+          description: Only those on this edit or lock
+        limit:
+          type: integer
+          maximum: 100.0
+          minimum: 1.0
+          title: Limit
+          default: 50
+        cursor:
+          anyOf:
+          - type: string
+            maxLength: 2048
+          - type: 'null'
+          title: Cursor
+          description: The `next_cursor` of the page before
+      additionalProperties: false
+      type: object
+      title: CommentQueryIn
     CreatedAdjustmentOut:
       properties:
         id:
@@ -20410,6 +21571,17 @@ components:
       - error_code
       - unseen
       title: CreatedAdjustmentOut
+    CreatedCommentOut:
+      properties:
+        id:
+          type: string
+          format: uuid
+          title: Id
+      additionalProperties: false
+      type: object
+      required:
+      - id
+      title: CreatedCommentOut
     CreatedOut:
       properties:
         id:
@@ -20540,6 +21712,23 @@ components:
       - items
       - next_cursor
       title: CursorPage[ChannelVersionOut]
+    CursorPage_CommentOut_:
+      properties:
+        items:
+          items:
+            $ref: '#/components/schemas/CommentOut'
+          type: array
+          title: Items
+        next_cursor:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Next Cursor
+      type: object
+      required:
+      - items
+      - next_cursor
+      title: CursorPage[CommentOut]
     CursorPage_CustomerOut_:
       properties:
         items:
@@ -21954,6 +23143,101 @@ components:
       - items_with_history
       - active_items
       title: GrainReadinessOut
+    GridCommentsIn:
+      properties:
+        rows:
+          items:
+            $ref: '#/components/schemas/LevelIn'
+          type: array
+          maxItems: 32
+          minItems: 1
+          title: Rows
+          description: The levels of the rows, each inside the one before
+        parents:
+          items:
+            anyOf:
+            - type: string
+              maxLength: 64
+              minLength: 1
+              pattern: ^[^\x00]*$
+            - type: 'null'
+          type: array
+          maxItems: 31
+          title: Parents
+          description: 'The codes of the open rows, one for each of the first levels of `rows`: the answer has the rows of the next level inside them. null: the row of the series under no node'
+          default: []
+        filters:
+          items:
+            $ref: '#/components/schemas/FilterIn'
+          type: array
+          maxItems: 32
+          title: Filters
+          description: A series passes all of them
+          default: []
+        bucket:
+          anyOf:
+          - $ref: '#/components/schemas/Bucket'
+          - type: 'null'
+          description: Sum the forecast's periods into longer ones; without it, its own. A week counts in the month and the quarter it starts in
+        first:
+          anyOf:
+          - type: string
+            format: date
+          - type: 'null'
+          title: First
+          description: Only the forecast's periods that start on this day or later
+        last:
+          anyOf:
+          - type: string
+            format: date
+          - type: 'null'
+          title: Last
+          description: Only the forecast's periods that start on this day or before
+        demand_type:
+          anyOf:
+          - $ref: '#/components/schemas/DemandType'
+          - type: 'null'
+          description: 'Which demand the numbers are of. Needed when the plan has several (its `demand_types`): two types are never added'
+        codes:
+          items:
+            anyOf:
+            - type: string
+              maxLength: 64
+              minLength: 1
+              pattern: ^[^\x00]*$
+            - type: 'null'
+          type: array
+          maxItems: 200
+          minItems: 1
+          title: Codes
+          description: 'The rows to look at: the codes of a page of `grid:query`'
+      additionalProperties: false
+      type: object
+      required:
+      - rows
+      - codes
+      title: GridCommentsIn
+    GridCommentsOut:
+      properties:
+        periods:
+          items:
+            type: string
+            format: date
+          type: array
+          title: Periods
+          description: As in the grid
+        rows:
+          items:
+            $ref: '#/components/schemas/CommentCountOut'
+          type: array
+          title: Rows
+          description: Those of `codes` with a comment
+      additionalProperties: false
+      type: object
+      required:
+      - periods
+      - rows
+      title: GridCommentsOut
     GridLocksOut:
       properties:
         demand_type:
@@ -23666,6 +24950,28 @@ components:
       - state
       - expires_at
       title: MemberOut
+    MentionOut:
+      properties:
+        user_id:
+          type: string
+          title: User Id
+        email:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Email
+          description: null for one who is no member of the tenant any more, or whose address only their identity provider has
+        place:
+          type: integer
+          title: Place
+          description: '`@[place]` in the text'
+      additionalProperties: false
+      type: object
+      required:
+      - user_id
+      - email
+      - place
+      title: MentionOut
     Meter:
       type: string
       enum:
@@ -23903,6 +25209,8 @@ components:
       enum:
       - run_completed
       - run_failed
+      - comment_mention
+      - comment_reply
       title: NoticeKind
       description: What happened. A kind is added with the event it comes from.
     NotificationOut:
@@ -23913,15 +25221,32 @@ components:
           title: Id
         kind:
           $ref: '#/components/schemas/NoticeKind'
-          description: What happened to the forecast run
+          description: What happened
         run_id:
-          type: string
-          format: uuid
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
           title: Run Id
+          description: The forecast run it is about; null for a comment
+        plan_version_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Plan Version Id
+          description: The plan version that was commented on; null for a run
+        comment_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Comment Id
+          description: The comment, which may have been deleted since; null for a run
         scope:
           type: string
           title: Scope
-          description: The run's scope
+          description: The scope of the run or of the plan version
         created_at:
           type: string
           format: date-time
@@ -23939,6 +25264,8 @@ components:
       - id
       - kind
       - run_id
+      - plan_version_id
+      - comment_id
       - scope
       - created_at
       - read_at
@@ -23968,6 +25295,19 @@ components:
       additionalProperties: false
       type: object
       title: OptionsIn
+    PeopleOut:
+      properties:
+        items:
+          items:
+            $ref: '#/components/schemas/PersonOut'
+          type: array
+          title: Items
+          description: The first 10, by address
+      additionalProperties: false
+      type: object
+      required:
+      - items
+      title: PeopleOut
     PeriodValue:
       properties:
         period_start:
@@ -24017,6 +25357,23 @@ components:
       - plans.publish
       title: Permission
       description: '`<what>.<verb>`. Stable: the web app and API clients read them from `GET /v1/me`.'
+    PersonOut:
+      properties:
+        user_id:
+          type: string
+          title: User Id
+        email:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Email
+          description: null for one who is no member of the tenant any more, or whose address only their identity provider has
+      additionalProperties: false
+      type: object
+      required:
+      - user_id
+      - email
+      title: PersonOut
     PinModel:
       properties:
         model:
@@ -24358,7 +25715,7 @@ components:
           items:
             $ref: '#/components/schemas/Preference'
           type: array
-          maxItems: 2
+          maxItems: 4
           minItems: 1
           title: Preferences
       additionalProperties: false

@@ -6,14 +6,17 @@ import logging
 from collections.abc import Mapping, Sequence
 from uuid import UUID
 
+from sqlalchemy.ext.asyncio import AsyncConnection
+
 from horizon.core.http.pagination import PageParams
 from horizon.core.ids import uuid7
 from horizon.core.outbox import Consumer, Event, first_delivery
 from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
 from horizon.modules.notifications.domain.errors import NotificationNotFound
-from horizon.modules.notifications.domain.notices import TOPICS, Channels, Notice, NoticeKind
+from horizon.modules.notifications.domain.notices import TOPICS, About, Channels, Notice, NoticeKind
 from horizon.modules.notifications.infrastructure import tables
+from horizon.modules.planning import api as planning
 
 logger = logging.getLogger("horizon.notifications")
 
@@ -21,7 +24,8 @@ logger = logging.getLogger("horizon.notifications")
 def consumers(unit_of_work: UnitOfWork) -> Sequence[Consumer]:
     """The outbox consumers, one per topic: each writes the notice of its event, once. They send no mail: the
     dispatcher delivers a tenant's events in order, and a slow mail server would hold them all."""
-    return [_consumer(unit_of_work, topic, kind) for topic, kind in TOPICS.items()]
+    runs = [_consumer(unit_of_work, topic, kind) for topic, kind in TOPICS.items()]
+    return [*runs, _comment_consumer(unit_of_work)]
 
 
 def _consumer(unit_of_work: UnitOfWork, topic: str, kind: NoticeKind) -> Consumer:
@@ -32,24 +36,62 @@ def _consumer(unit_of_work: UnitOfWork, topic: str, kind: NoticeKind) -> Consume
         async with unit_of_work.transaction(context) as connection:
             if not await first_delivery(connection, context, consumer, event):
                 return
-            channels = (await tables.read_channels(connection, str(user_id))).get(kind, Channels())
-            if not (channels.in_app or channels.mail):
-                return
-            notice_id = uuid7()
-            await tables.add_notice(
-                connection,
-                context.tenant_id,
-                notice_id,
-                str(user_id),
-                kind,
-                UUID(str(event.payload["run_id"])),
-                str(event.payload["scope"]),
-                channels,
-            )
-        logger.info("notification made", extra={"notification_id": str(notice_id), "kind": kind.value})
+            about = About(run_id=UUID(str(event.payload["run_id"])))
+            made = await _tell(connection, context, [str(user_id)], kind, about, str(event.payload["scope"]))
+        _log(kind, made)
 
     consumer = Consumer(f"notifications.on_{kind.value}", topic, handle)
     return consumer
+
+
+def _comment_consumer(unit_of_work: UnitOfWork) -> Consumer:
+    """The event has the comment's id only: whom it tells is read now, and nobody is told of one that was deleted."""
+
+    async def handle(context: TenantContext, event: Event) -> None:
+        comment_id = UUID(str(event.payload["comment_id"]))
+        async with unit_of_work.transaction(context) as connection:
+            if not await first_delivery(connection, context, consumer, event):
+                return
+            told = await planning.told_of(connection, comment_id)
+            if told is None:
+                return
+            about = About(plan_version_id=told.plan_version_id, comment_id=comment_id)
+            made = {
+                kind: await _tell(connection, context, user_ids, kind, about, told.scope)
+                for kind, user_ids in (
+                    (NoticeKind.COMMENT_MENTION, told.mentioned),
+                    (NoticeKind.COMMENT_REPLY, told.others),
+                )
+            }
+        for kind, notice_ids in made.items():
+            _log(kind, notice_ids)
+
+    consumer = Consumer("notifications.on_comment_added", planning.ADDED_TOPIC, handle)
+    return consumer
+
+
+async def _tell(
+    connection: AsyncConnection,
+    context: TenantContext,
+    user_ids: Sequence[str],
+    kind: NoticeKind,
+    about: About,
+    scope: str,
+) -> list[UUID]:
+    """Write a notice for each user, where they want this kind; none for one who wants it nowhere."""
+    chosen = await tables.read_channels_of(connection, user_ids, kind) if user_ids else {}
+    made = []
+    for user_id in user_ids:
+        channels = chosen.get(user_id, Channels())
+        if channels.in_app or channels.mail:
+            made.append(uuid7())
+            await tables.add_notice(connection, context.tenant_id, made[-1], user_id, kind, about, scope, channels)
+    return made
+
+
+def _log(kind: NoticeKind, notice_ids: Sequence[UUID]) -> None:
+    for notice_id in notice_ids:
+        logger.info("notification made", extra={"notification_id": str(notice_id), "kind": kind.value})
 
 
 async def list_notices(

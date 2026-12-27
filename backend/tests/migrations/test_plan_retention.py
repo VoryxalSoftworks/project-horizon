@@ -76,14 +76,35 @@ def test_a_plan_goes_with_the_pins_only_it_holds(migrated: str, tenants: list[Te
             x.acme.tenant_id,
             first,
         )
+        # A comment on the edit, its reply, and a mention in it.
+        thread, reply = uuid.uuid4(), uuid.uuid4()
+        for id_, root in ((thread, None), (reply, thread)):
+            await x.admin.execute(
+                "INSERT INTO planning.comments (tenant_id, id, plan_version_id, root_id, adjustment_id, body, "
+                "created_by) SELECT $1, $2, $3, $4, CASE WHEN $4::uuid IS NULL THEN a.id END, 'x', 'u' "
+                "FROM planning.adjustments a WHERE a.plan_version_id = $3",
+                x.acme.tenant_id,
+                id_,
+                first,
+                root,
+            )
+        await x.admin.execute(
+            "INSERT INTO planning.comment_mentions (tenant_id, comment_id, place, user_id) VALUES ($1, $2, 1, 'u')",
+            x.acme.tenant_id,
+            reply,
+        )
+        assert await x.admin.fetchval("SELECT count(*) FROM planning.comments") == 2
         await x.admin.execute("SET session_replication_role = origin")
         await x.export(alone, -1, first)
         assert await x.expire_runs() == (0, 0)  # both are pinned
 
         assert await x.expire_plans() == (2, 0, 1)
 
-        for table in ("planning.adjustments", "planning.adjustment_folds", "planning.grid_load_failures"):
-            assert await x.admin.fetchval(f"SELECT count(*) FROM {table}") == 0  # noqa: S608
+        for table in (
+            *("adjustments", "adjustment_folds", "grid_load_failures"),
+            *("comments", "comment_mentions"),
+        ):
+            assert await x.admin.fetchval(f"SELECT count(*) FROM planning.{table}") == 0  # noqa: S608
         assert await x.admin.fetchval("SELECT count(*) FROM forecasting.exports") == 0
         assert await x.expire_runs() == (1, 0)
         assert await x.runs() == {shared}

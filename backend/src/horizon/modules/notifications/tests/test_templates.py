@@ -28,10 +28,12 @@ def mail(**changes: str) -> Mail:
 @pytest.mark.parametrize("kind", NoticeKind)
 def test_every_kind_has_a_mail_in_both_languages_with_the_same_fields(kind: NoticeKind) -> None:
     texts = TEMPLATES[kind]
+    # A comment's mail has nothing of it but the way to it.
+    fields = {"link"} if kind.value.startswith("comment_") else {"scope", "link"}
 
     assert set(texts) == {"pt-BR", "en"}
     for text in texts.values():
-        assert {name for _, name, _, _ in string.Formatter().parse(text.body) if name} == {"scope", "link"}
+        assert {name for _, name, _, _ in string.Formatter().parse(text.body) if name} == fields
         assert text.subject and "{" not in text.subject
     assert texts["pt-BR"].subject != texts["en"].subject
 

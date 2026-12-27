@@ -84,7 +84,7 @@ Every source system is mapped into one **canonical model**. Connectors are respo
 | `PlanVersion` | A working or published plan for a cycle. Linked to a base `ForecastRun`. Statuses: draft → in review → published → frozen or superseded → archived ([planning engine §2](05-planning-engine.md#2-plan-version-lifecycle)) |
 | `Adjustment` | One planner action on a scope of the plan: an **append-only** event |
 | `Lock` | A cell scope that no edit changes until it is unlocked: an event of the same log as the adjustments ([planning engine §5.6](05-planning-engine.md#56-locks)) |
-| `Comment` | Threaded comment attached to a scope and period range |
+| `Comment` | A comment on cells of a plan version or on an event of its log, with replies ([planning engine §5.7](05-planning-engine.md#57-comments)) |
 | `Snapshot` | Frozen copy of a published plan, used for accuracy measurement at lag |
 | `Scenario` | A fork of a plan version with assumption overrides |
 | `InventoryPolicy` | Policy type and parameters per item-location (service target, review period, safety stock method) |

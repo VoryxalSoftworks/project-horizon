@@ -22,6 +22,8 @@ function notification(change: Partial<Notification>): Notification {
     id: "n-1",
     kind: "run_completed",
     run_id: RUN,
+    plan_version_id: null,
+    comment_id: null,
     scope: "demand-weekly",
     created_at: "2026-12-24T12:00:00Z",
     read_at: null,
@@ -130,6 +132,20 @@ afterEach(() => {
 });
 
 describe("the unread count in the shell", () => {
+  it("opens the plan of a comment", async () => {
+    list = [
+      notification({
+        kind: "comment_mention",
+        run_id: null,
+        plan_version_id: "plan-1",
+        comment_id: "comment-1",
+      }),
+    ];
+    open("/notifications");
+    const link = await screen.findByRole("link", { name: /Um comentário menciona você/ });
+    expect(link).toHaveAttribute("href", "/plans/plan-1");
+  });
+
   it("shows how many are unread in the shell", async () => {
     unread = 1234;
     open("/");
