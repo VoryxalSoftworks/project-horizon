@@ -463,6 +463,10 @@ jobs:
             -f infra/environments/preview/web.values.yaml \
             --atomic --wait --timeout 6m
       - run: bash infra/scripts/smoke.sh horizon horizon preview ${{ github.sha }}
+      - name: The webhooks worker's network policy holds (#510)
+        run: bash infra/scripts/preview-workflow.sh network horizon
+      - name: A webhook, and a member invited by the identity worker (#510)
+        run: bash infra/scripts/preview-workflow.sh before horizon horizon-api
       - run: bash infra/scripts/preview-workflow.sh check horizon horizon-api
       - name: Schedule a forecast run, and stop one of the two schedulers (#279)
         run: bash infra/scripts/preview-workflow.sh schedule horizon horizon-api
@@ -470,6 +474,10 @@ jobs:
         run: bash infra/scripts/preview-workflow.sh browser horizon
       - name: The scheduler started the run at its time
         run: bash infra/scripts/preview-workflow.sh scheduled horizon horizon-api
+      - name: A workflow of each queue with a worker of its own has ended (#510)
+        run: bash infra/scripts/preview-workflow.sh queues horizon
+      - name: The deploy's stop of the audit and projection workers, and the upgrade that starts them (#510)
+        run: bash infra/scripts/preview-workflow.sh stopped horizon horizon
       - uses: actions/upload-artifact@v4
         if: failure()  # synthetic data and users, gone with the job
         with:

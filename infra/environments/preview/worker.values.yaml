@@ -30,6 +30,10 @@ worker:
       resources:
         requests: { cpu: 25m, memory: 160Mi }
         limits: { memory: 512Mi }
+    identity:
+      envFrom:
+        - configMapRef: { name: horizon-services }
+        - configMapRef: { name: horizon-services-identity }
     projection:
       replicaCount: 1
       resources:

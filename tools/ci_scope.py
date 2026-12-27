@@ -62,6 +62,7 @@ PREVIEW_READS = (
     "backend/src/*",
     "backend/tests/core/http/keycloak_support.py",
     "backend/tests/core/http/keycloak_token.py",
+    "backend/tests/migrations/queues.py",
     "backend/tests/migrations/scheduled_start.py",
     "backend/tests/migrations/workflow.py",
     "tools/keycloak_local.py",
