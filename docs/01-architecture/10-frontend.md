@@ -121,7 +121,7 @@ The issuer is the environment's, not the build's: the app reads it from `/config
 
 The grid is the most important screen.
 
-**Implemented** (`features/planning`, #30, #432, #426, #508): reading a plan version, with its ranges and its locks, editing it, and locking its cells. It shows one measure, `consensus`: the forecast with the plan's edits.
+**Implemented** (`features/planning`, #30, #432, #426, #508, #509): reading a plan version, with its ranges, its locks and its comments, editing it, locking its cells, and commenting on them. It shows one measure, `consensus`: the forecast with the plan's edits.
 
 - **Rows.** Any levels of the four hierarchies, each inside the one before; at first, the products from the top down to the items. Opening a row asks `grid:query` for the rows inside it, 200 at a time, and closing it keeps them. A view with many open rows reads 4 of them at a time, and waits when the API is busy or the rate limit is reached.
 - **One kind of demand.** A plan with several shows one at a time, orders first, then shipments, invoices and point of sale. A line above the table always says which one, and a field changes it, keeping the levels, filters and open rows (#427).
@@ -152,6 +152,15 @@ The grid is the most important screen.
 - **The locks in force** are in a card, each with its button. `U` opens the lock that has exactly the cell's scope and periods. When others hold the cell it goes to the card: the API does not say which ones (#520).
 - **In the preview** of an edit around locks: what the locked cells have, what the others go from and to, and how many series are locked. A total under what is locked is refused with the lowest one possible. A total of exactly that has to be ticked. When the edit needs an unlock that is being applied, the dialog waits for it and asks again.
 - **A large edit** takes minutes at 2,000,000 series: after 30 s, the status line says so, and that the page can be left.
+
+**Comments** (#509, [planning engine §5.7](05-planning-engine.md#57-comments)): everyone who sees the plan reads them. Whoever has `comments.write` writes, in any state of the plan.
+
+- **The panel** is at the side and not modal (`SidePanel` in the design system): the grid stays in use beside it, and under 768 px it covers the page. `C` in the table opens it, or the button of the bar, or the button of an edit in the list. On the name of a row, it has all the periods of the view. It says in words what the comments are on, and stays on that when the current cell moves.
+- **What it shows.** The comments, the newest first, 50 at a time, each with its periods, since a month has those on its weeks. The replies are read when they are opened, the oldest first. A comment that was deleted and has replies keeps its place.
+- **Writing.** Ctrl+Enter sends. The same words sent again after a lost answer have the same `Idempotency-Key`. What was typed and not sent stays, with that key, for each cell, edit or thread while the page is open.
+- **Mentions.** "@" and two letters of an address look for people (`GET …/people`), 300 ms after the last key. Arrows choose, Enter or Tab takes, Esc closes the list and not the panel. The field shows the address, and what is sent has the place, `@[1]` (`mentions.ts`). Only people chosen from the list are mentioned.
+- **The marks.** A speech bubble in the cells that have comments, with their number for a screen reader and in the bar. `grid:comments` is asked after the numbers, for the pages in sight, 2 at a time, and again after a comment is written here. Those that other people write meanwhile show in another view, or when the page is loaded again (#109).
+- **From a notice.** `/plans/{id}?comment={comment_id}`, which the mail has too, opens the panel on what the comment is on, with its thread first and open, and the focus on the comment. `comment` is not part of the view: it leaves the address when the panel closes, or opens for something else.
 
 **Ranges** (#426): a switch above the table, off at each new visit, shows the low and the high value of `grid:ranges` ([API §4](09-api-design.md#4-bulk-data-endpoints)) in a second line under each number. While it is off, nothing is asked. Rows and columns are larger while it is on.
 

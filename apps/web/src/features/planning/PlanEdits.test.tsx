@@ -100,6 +100,7 @@ async function api(request: Request, me: Me): Promise<Response> {
     if (pathname === ROOT) return Response.json(made, { headers: { ETag: '"1"' } });
     return planApi(pathname, made) ?? apiFor(me)(request);
   }
+  if (path === "/grid:comments") return Response.json({ periods: [], rows: [] });
   const body = (await request
     .clone()
     .json()

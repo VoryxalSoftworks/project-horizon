@@ -9,18 +9,22 @@ import { usePages } from "../../lib/usePages";
 import { listNotifications, markRead, type Notification } from "./api";
 import { errorMessage, kindName } from "./messages";
 
-/** What a notification opens: its forecast run, or the plan that was commented on. */
-const targetOf = ({ run_id: runId, plan_version_id: planId }: Notification) =>
+/** What a notification opens: its forecast run, or the comment on its plan. */
+const targetOf = ({ run_id: runId, plan_version_id: planId, comment_id: comment }: Notification) =>
   runId !== null
     ? ({ to: "/forecast-runs/$runId", params: { runId } } as const)
-    : ({ to: "/plans/$planId", params: { planId: planId ?? "" } } as const);
+    : ({
+        to: "/plans/$planId",
+        params: { planId: planId ?? "" },
+        search: { comment: comment ?? undefined },
+      } as const);
 
 export interface NotificationsPageProps {
   /** A notification was marked read: the unread count changed. */
   onRead: () => void;
 }
 
-/** The user's notifications, the newest first. Each opens its forecast run or its plan, which marks it read. */
+/** The user's notifications, the newest first. Each opens its forecast run, or its comment on a plan, which marks it read. */
 export function NotificationsPage({ onRead }: NotificationsPageProps) {
   const intl = useIntl();
   const [attempt, setAttempt] = useState(0);

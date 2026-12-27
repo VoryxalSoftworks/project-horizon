@@ -3,6 +3,7 @@
 - The tenant comes only from the verified access token; another tenant's version or run is not found (404).
 - A planner (`consensus.edit`) makes a version and submits it. An approver (`plans.publish`) sends it back to draft,
   publishes it and freezes it. Any role reads.
+- A plan with a demand review is not submitted: it goes to review when the last owner signs off (`demand_review.py`).
 - A move takes the `ETag` its caller read (`If-Match`), so an approver publishes only what they saw. `*` asks for any
   revision.
 """
@@ -39,6 +40,7 @@ from horizon.modules.planning.application.edits import last_edit
 from horizon.modules.planning.domain.demand_types import DemandType
 from horizon.modules.planning.domain.errors import (
     AdjustmentsPending,
+    DemandReviewOpen,
     PlanVersionNotFound,
     PlanVersionWrongState,
     RunOfAnotherScope,
@@ -249,7 +251,7 @@ async def read_plan_version(
 
 @router.post("/plan-versions/{plan_version_id}:submit", responses={200: {"headers": ETAG}}, dependencies=[EDIT, ONCE])
 @audited("plan_version.submitted")
-@raises(PlanVersionNotFound, PlanVersionWrongState, AdjustmentsPending, WorkflowsUnavailable)
+@raises(PlanVersionNotFound, PlanVersionWrongState, AdjustmentsPending, DemandReviewOpen, WorkflowsUnavailable)
 async def submit_plan_version(
     plan_version_id: UUID,
     expected: IfMatch,
@@ -259,7 +261,8 @@ async def submit_plan_version(
     workflows: WorkflowsIfAny,
     response: Response,
 ) -> PlanVersionOut:
-    """Send a draft to review. Its edits are applied first: `409 adjustments_pending` until they are."""
+    """Send a draft to review. Its edits are applied first: `409 adjustments_pending` until they are. One with a demand
+    review goes when its last owner signs it off: `409 demand_review_open`."""
     try:
         moved = await service.move_version(
             database, identity.tenant, plan_version_id, Move.SUBMIT, expected=expected, actor=actor
@@ -279,7 +282,7 @@ async def submit_plan_version(
 async def reopen_plan_version(
     plan_version_id: UUID, expected: IfMatch, identity: Identity, actor: Caller, database: Database, response: Response
 ) -> PlanVersionOut:
-    """Send a version under review back to draft."""
+    """Send a version under review back to draft. The owners of its demand review, if it has one, sign again."""
     moved = await service.move_version(
         database, identity.tenant, plan_version_id, Move.REOPEN, expected=expected, actor=actor
     )

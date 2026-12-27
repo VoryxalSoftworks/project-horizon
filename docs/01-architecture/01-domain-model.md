@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Accepted |
-| **Last reviewed** | 2026-12-25 |
+| **Last reviewed** | 2026-12-27 |
 | **Related** | [Data platform](02-data-platform.md) · [Planning engine](05-planning-engine.md) · [Glossary](../glossary.md) |
 
 ---
@@ -82,6 +82,7 @@ Every source system is mapped into one **canonical model**. Connectors are respo
 | `ForecastRun` | One immutable execution of a config over a data snapshot. Holds status, timings, data snapshot ID, code version, accuracy summary |
 | `SeriesModelSelection` | Per run and series: demand class, chosen models and their weights, backtest scores of all candidates, flags |
 | `PlanVersion` | A working or published plan for a cycle. Linked to a base `ForecastRun`. Statuses: draft → in review → published → frozen or superseded → archived ([planning engine §2](05-planning-engine.md#2-plan-version-lifecycle)) |
+| `DemandReview` | Who has to sign a draft off, until when, and who did: the last sign-off sends it to review ([planning engine §2.1](05-planning-engine.md#21-demand-review)) |
 | `Adjustment` | One planner action on a scope of the plan: an **append-only** event |
 | `Lock` | A cell scope that no edit changes until it is unlocked: an event of the same log as the adjustments ([planning engine §5.6](05-planning-engine.md#56-locks)) |
 | `Comment` | A comment on cells of a plan version or on an event of its log, with replies ([planning engine §5.7](05-planning-engine.md#57-comments)) |

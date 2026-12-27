@@ -17,10 +17,18 @@ export interface EditListProps {
   levels: Levels;
   /** Takes an edit back. Without it, the list is only read. */
   onUndo?: (edit: Edit, button: HTMLElement) => void;
+  /** Opens the comments on an edit. */
+  onComments: (edit: Edit, button: HTMLElement) => void;
 }
 
 /** The edits of a plan, the newest first. */
-export function EditList({ ref, edits: { pages, look }, levels, onUndo }: EditListProps) {
+export function EditList({
+  ref,
+  edits: { pages, look },
+  levels,
+  onUndo,
+  onComments,
+}: EditListProps) {
   const intl = useIntl();
   const words = useEditWords(levels);
   const gone = undone(pages.items);
@@ -51,11 +59,11 @@ export function EditList({ ref, edits: { pages, look }, levels, onUndo }: EditLi
                     {intl.formatMessage({ id: `planning.edits.column.${name}` })}
                   </th>
                 ))}
-                {onUndo !== undefined && (
-                  <th scope="col">
-                    <span className="sr-only">{intl.formatMessage({ id: "planning.undo" })}</span>
-                  </th>
-                )}
+                <th scope="col">
+                  <span className="sr-only">
+                    {intl.formatMessage({ id: "planning.edits.column.actions" })}
+                  </span>
+                </th>
               </tr>
             </thead>
             <tbody>
@@ -79,9 +87,23 @@ export function EditList({ ref, edits: { pages, look }, levels, onUndo }: EditLi
                   <td className="py-2 pr-4">
                     <State edit={edit} isUndone={gone.has(edit.seq)} added={words.added} />
                   </td>
-                  {onUndo !== undefined && (
-                    <td className="py-2 text-right">
-                      {moves(edit) &&
+                  <td className="py-2">
+                    <div className="flex flex-wrap justify-end gap-2">
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        aria-label={intl.formatMessage(
+                          { id: "planning.comment.ofEdit" },
+                          { seq: edit.seq },
+                        )}
+                        onClick={(event) => {
+                          onComments(edit, event.currentTarget);
+                        }}
+                      >
+                        {intl.formatMessage({ id: "planning.comment.title" })}
+                      </Button>
+                      {onUndo !== undefined &&
+                        moves(edit) &&
                         edit.status === "applied" &&
                         !gone.has(edit.seq) &&
                         !going.has(edit.seq) && (
@@ -99,8 +121,8 @@ export function EditList({ ref, edits: { pages, look }, levels, onUndo }: EditLi
                             {intl.formatMessage({ id: "planning.undo" })}
                           </Button>
                         )}
-                    </td>
-                  )}
+                    </div>
+                  </td>
                 </tr>
               ))}
             </tbody>

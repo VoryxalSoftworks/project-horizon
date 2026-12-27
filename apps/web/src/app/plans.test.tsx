@@ -497,6 +497,18 @@ describe("moving a plan", () => {
     },
   );
 
+  it("says why a plan with a demand review is not submitted", async () => {
+    keep({ status: "draft" });
+    open(PAGE, planner);
+    await asked("submit");
+    before = () => refuse("demand_review_open", 409);
+    await click(ptBR["planning.confirm.submit"]);
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      ptBR["planning.error.demand_review_open"],
+    );
+    expect(statusOf()).toBe("draft");
+  });
+
   it("never publishes a plan that was sent back and submitted again meanwhile", async () => {
     keep({ status: "in_review" });
     open(PAGE, approver);

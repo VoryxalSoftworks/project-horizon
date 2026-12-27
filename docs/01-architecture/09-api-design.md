@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Accepted |
-| **Last reviewed** | 2026-12-25 |
+| **Last reviewed** | 2026-12-27 |
 | **Related** | [Integrations](03-integrations.md) · [Security](08-multi-tenancy-and-security.md) · [Coding standards](../03-engineering/coding-standards.md) |
 
 One API serves our own web app, customer integrations and partners. **The web app uses no private endpoints that the public API could not expose**, apart from a few UI-only endpoints (such as presence), which are marked internal. This keeps the public API honest and complete.
@@ -58,6 +58,7 @@ One API serves our own web app, customer integrations and partners. **The web ap
 │   ├── /{id}/carried-adjustments   (GET, report on the edits of a copy)
 │   ├── /{id}/exports               (POST)
 │   ├── /{id}/locks, /{id}/comments
+│   ├── /{id}/demand-review         (PUT, GET; :sign-off)
 │   ├── /{id}:copy                  (POST, a new version with its edits)
 │   ├── /{id}:submit, :reopen, :publish, :freeze (POST, custom methods)
 │   └── /{id}/scenarios
@@ -215,6 +216,11 @@ The contract declares them (`horizon.core.http.contract`). Each `/v1` operation 
 | `invalid_comment` | 422 | Invalid comment | `modules.planning.domain.errors` |
 | `too_many_comments` | 409 | Too many comments | `modules.planning.domain.errors` |
 | `unknown_mention` | 422 | Nobody to mention | `modules.planning.domain.errors` |
+| `demand_review_not_found` | 404 | Demand review not found | `modules.planning.domain.errors` |
+| `invalid_demand_review` | 422 | Invalid demand review | `modules.planning.domain.errors` |
+| `unknown_review_owner` | 422 | Nobody to own the review | `modules.planning.domain.errors` |
+| `demand_review_stale` | 409 | The plan changed since it was read | `modules.planning.domain.errors` |
+| `demand_review_open` | 409 | The demand review is not signed off | `modules.planning.domain.errors` |
 | `scope_locked` | 409 | The scope is locked | `modules.planning.domain.errors` |
 | `too_many_locks` | 409 | Too many locks | `modules.planning.domain.errors` |
 | `plan_version_not_found` | 404 | Plan version not found | `modules.planning.domain.errors` |
@@ -415,10 +421,18 @@ The edits of a plan version ([planning engine §3](05-planning-engine.md#3-event
 The comments on a plan version ([planning engine §5.7](05-planning-engine.md#57-comments), #108):
 
 1. `POST …/comments` writes one: `text`, the `mentions` that it names, and one of `cell`, `adjustment_id` and `reply_to`. It answers `201` with the `id` alone, since an answer is kept for a day for a request that is repeated. Send an `Idempotency-Key`.
-2. `POST …/comments:query` reads those on a `cell`, on an `adjustment_id` or on the whole version, the newest first, each with how many `replies` it has. `GET …/comments/{comment_id}/replies` reads those, the oldest first.
+2. `POST …/comments:query` reads those on a `cell`, on an `adjustment_id` or on the whole version, the newest first, each with how many `replies` it has. `GET …/comments/{comment_id}/replies` reads those, the oldest first. `GET …/comments/{comment_id}` reads one comment or reply, such as the one that a notice names (#509).
 3. `DELETE …/comments/{comment_id}` deletes one.
 4. `POST …/grid:comments` counts the comments on the cells of some rows of a `grid:query`, named by their `codes`.
 5. `GET …/people?q=` finds whom to mention by the start of their address, 10 at most. It needs `comments.write`.
+
+The demand review of a plan version ([planning engine §2.1](05-planning-engine.md#21-demand-review), #110):
+
+1. `PUT …/demand-review` with `owners`, their user ids, and `due_at`, a time with its zone, gives a draft one or changes it. The same request again changes nothing.
+2. `GET …/demand-review` answers the owners, each with `signed_at` once their sign-off counts, whether it is `overdue`, and the `seq` that a sign-off names. `404 demand_review_not_found` for a plan that has none.
+3. `POST …/demand-review:sign-off` with that `seq` signs it off, as one of the owners. It takes the plan version's `ETag` in `If-Match`, as every move does; the `GET` has it. The last owner's answer has `plan_status` `in_review`.
+
+An API key can do none of this.
 
 Later: imports for agents and connectors with load modes (`full` / `incremental` / `append`) and multipart URLs for large files, and small pushes (≤ 10,000 rows) as JSON (`POST /v1/imports:inline`).
 
