@@ -3,9 +3,9 @@
 import type { components } from "@horizon/api-client-ts";
 
 import { api } from "../../api/client";
-import { body } from "../../lib/apiError";
+import { ApiError, body } from "../../lib/apiError";
 import { pageOf } from "./api";
-import type { Edit } from "./edits";
+import type { Cell, Edit } from "./edits";
 import type { Path, View } from "./view";
 
 export type GridLocks = components["schemas"]["GridLocksOut"];
@@ -63,4 +63,79 @@ export function markOf(row: LockRow | undefined, place: number, series: number):
   const partly = row?.partly[place] ?? 0;
   if (locked + partly === 0) return undefined;
   return { whole: locked >= series, locked, partly, series };
+}
+
+/** Locks a cell of the grid, or a row in all the periods that it shows. Sent again with the same key and
+ * the same reason, it is one lock. `baseSeq`: the `seq` of the numbers seen. */
+export function lockCells(
+  planId: string,
+  cell: Cell,
+  baseSeq: number,
+  reason: string,
+  key: string,
+): Promise<Edit> {
+  return body(
+    api.POST("/v1/plan-versions/{plan_version_id}/locks", {
+      params: { path: { plan_version_id: planId }, header: { "Idempotency-Key": key } },
+      body: { ...cell, base_seq: baseSeq, reason },
+    }),
+  );
+}
+
+export function unlockCells(
+  planId: string,
+  id: string,
+  reason: string,
+  key: string,
+): Promise<Edit> {
+  return body(
+    api.POST("/v1/plan-versions/{plan_version_id}/locks/{lock_id}:unlock", {
+      params: {
+        path: { plan_version_id: planId, lock_id: id },
+        header: { "Idempotency-Key": key },
+      },
+      body: { reason },
+    }),
+  );
+}
+
+/** What a lock was refused for, when the numbers changed since they were seen: the total now, with the edits up to
+ * `seq`, and the edits in between. */
+export interface Changed {
+  current: number;
+  seq: number;
+  adjustments: Edit[];
+}
+
+export function changedOf(error: unknown): Changed | undefined {
+  if (!(error instanceof ApiError) || error.code !== "adjustment_stale") return undefined;
+  return error.problem as Changed | undefined;
+}
+
+const scopeKey = (scope: Edit["scope"] | Cell["scope"]) =>
+  JSON.stringify(
+    scope
+      .map(({ hierarchy, level, codes }) => [hierarchy, level, ...codes.map(String).sort()])
+      .sort((one, other) => (String(one) < String(other) ? -1 : 1)),
+  );
+
+/** The lock that has exactly these cells; undefined when there is none, or when the page cannot tell. `periods`: the
+ * days that the cells go from and to; `own`: they are starts of the forecast's own periods, as those of a lock are.
+ * Of longer ones only the days are known: there, one lock inside them has them all when they are `whole`. */
+export function lockOn(
+  locks: readonly Edit[],
+  { scope, demand_type: demand }: Cell,
+  periods: { first: string; last: string; own: boolean; whole: boolean },
+): Edit | undefined {
+  const key = scopeKey(scope);
+  const { first, last, own, whole } = periods;
+  const found = locks.filter(
+    (lock) =>
+      scopeKey(lock.scope) === key &&
+      (demand === undefined || lock.demand_type === demand) &&
+      (own
+        ? lock.first === first && lock.last === last
+        : whole && lock.first >= first && lock.last <= last),
+  );
+  return own || found.length === 1 ? found[0] : undefined;
 }

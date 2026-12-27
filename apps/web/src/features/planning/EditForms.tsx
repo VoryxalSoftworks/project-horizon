@@ -36,7 +36,7 @@ function editError(code: string, sent = false): MessageId {
 /** How long a choice waits for the next one before it is previewed: arrow keys go through the ones between. */
 const CHOOSING_MS = 300;
 
-interface FormProps {
+export interface FormProps {
   planId: string;
   levels: Levels;
   /** The edit was made: it is on its way. */
@@ -396,7 +396,7 @@ export function UndoDialog({ planId, levels, edit, onMade, onMoved, ...dialog }:
   );
 }
 
-interface ReasonDialogProps extends Pick<FormProps, "onClose" | "onReturnFocus"> {
+export interface ReasonDialogProps extends Pick<FormProps, "onClose" | "onReturnFocus"> {
   title: string;
   description: string;
   action: string;
@@ -406,18 +406,21 @@ interface ReasonDialogProps extends Pick<FormProps, "onClose" | "onReturnFocus">
   onCheck?: () => boolean;
   /** Sends it. Answers with a problem code when it was refused, or when nobody knows whether it was made. */
   onSend: (reason: string) => Promise<string | undefined>;
+  /** The words for a code that says something else here than of an edit. */
+  explain?: (code: string) => MessageId | undefined;
   /** `fixed`: what is confirmed cannot change, for it is being sent or may have been. */
   children: ReactNode | ((fixed: boolean) => ReactNode);
 }
 
 /** A dialog that asks why, and sends once at a time. */
-function ReasonDialog({
+export function ReasonDialog({
   title,
   description,
   action,
   ready,
   onCheck = () => true,
   onSend,
+  explain,
   onClose,
   onReturnFocus,
   children,
@@ -488,7 +491,7 @@ function ReasonDialog({
         {code !== undefined && (
           <p role="alert" className="font-medium text-danger">
             {intl.formatMessage({
-              id: gone ? "planning.edit.gone" : editError(code, true),
+              id: gone ? "planning.edit.gone" : (explain?.(code) ?? editError(code, true)),
             })}
           </p>
         )}

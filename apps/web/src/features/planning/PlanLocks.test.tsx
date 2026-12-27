@@ -20,10 +20,23 @@ const PAGE = `/plans/${PLAN_ID}`;
 const ROOT = `/api/v1/plan-versions/${PLAN_ID}`;
 const planner = meFixture({ permissions: ["data.read", "consensus.edit"] });
 
+const viewer = meFixture({ permissions: ["data.read"] });
+
+interface Sent {
+  path: string;
+  key: string | null;
+  body: Record<string, unknown>;
+}
+
 let provider: FakeProvider;
 let session: Session;
 let made: Plan;
 let edits: Edit[]; // the oldest first
+let sent: Sent[];
+/** The next event is made, and its answer is lost. */
+let lost: boolean;
+/** The API applies an event as it is made. */
+let quick: boolean;
 /** What `grid:locks` answers, whatever the locks in force. */
 let marks: LockRow[];
 /** The queries of `grid:locks`. */
@@ -98,7 +111,46 @@ async function api(request: Request, me: Me): Promise<Response> {
     const { periods } = answer(body as unknown as GridQuery);
     return Response.json({ demand_type: null, periods, rows: marks, seq: applied() });
   }
-  return Response.json({ code: "unexpected" }, { status: 500 });
+  const key = request.headers.get("Idempotency-Key");
+  const again = sent.some((one) => one.key !== null && one.key === key);
+  sent.push({ path, key, body });
+  if (made.status !== "draft")
+    return Response.json({ code: "plan_version_wrong_state" }, { status: 409 });
+  if (again) return Response.json(edits.at(-1), { status: 202 });
+  const unlock = /^\/locks\/(.+):unlock$/.exec(path);
+  let change: Partial<Edit>;
+  if (unlock !== null) {
+    const lock = inForce().find(({ id }) => id === unlock[1]);
+    if (lock === undefined) return Response.json({ code: "invalid_adjustment" }, { status: 422 });
+    change = { ...lock, id: `${lock.id}0`, operation: "unlock", undoes: lock.seq };
+  } else {
+    const adjustments = edits.filter(
+      ({ operation, seq }) => operation === "set_total" && seq > Number(body.base_seq),
+    );
+    if (adjustments.length > 0)
+      return Response.json(
+        { code: "adjustment_stale", current: 1800, seq: applied(), adjustments },
+        { status: 409 },
+      );
+    const { scope, first, last } = body as Partial<Edit>;
+    change = {
+      scope,
+      first: first ?? "2027-01-04",
+      last: last ?? "2027-01-11",
+    };
+  }
+  delete change.seq;
+  const edit = add({
+    ...change,
+    created_by: me.user_id,
+    reason: String(body.reason),
+    status: quick ? "applied" : "pending",
+  });
+  if (lost) {
+    lost = false;
+    throw new TypeError("the answer was lost");
+  }
+  return Response.json(edit, { status: 202 });
 }
 
 function open(path = PAGE, me = planner) {
@@ -109,6 +161,8 @@ function open(path = PAGE, me = planner) {
 const row = (name: RegExp | string) => screen.findByRole("row", { name });
 const grid = () => screen.getByRole("treegrid");
 const bar = () => screen.getByRole("group", { name: ptBR["planning.lock.bar"] });
+/** What the bar says of the current cell. */
+const barSays = () => bar().querySelector("p");
 const press = (key: string) => fireEvent.keyDown(grid(), { key });
 /** Goes to the first number of the first row. */
 async function toCell() {
@@ -120,12 +174,33 @@ async function toCell() {
   press("ArrowLeft");
 }
 
+const dialog = () => screen.findByRole("dialog");
+const form = () => within(screen.getByRole("dialog"));
+function send(reason: string, action = ptBR["planning.lock.do"]) {
+  fireEvent.change(form().getByRole("textbox"), { target: { value: reason } });
+  fireEvent.click(form().getByRole("button", { name: action }));
+}
+const closed = () =>
+  waitFor(() => {
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+const said = (id: keyof typeof ptBR) => screen.findByText(ptBR[id], {}, { timeout: 4000 });
+const locksCard = () => screen.findByRole("region", { name: ptBR["planning.locks.title"] });
+const BEB = { hierarchy: "product" as const, level: 3, codes: ["BEB"] };
+const marked = (name = /: travada$/) =>
+  waitFor(() => {
+    expect(barSays()).toHaveTextContent(name);
+  });
+
 beforeEach(() => {
   localStorage.setItem(LOCALE_STORAGE_KEY, "pt-BR");
   provider = fakeProvider();
   session = new Session();
   made = plan;
   edits = [];
+  sent = [];
+  lost = false;
+  quick = true;
   marks = [];
   asked = [];
   refusals = {};
@@ -172,9 +247,9 @@ describe("the marks", () => {
       expect(await axeViolations()).toEqual([]);
 
       await toCell();
-      expect(bar()).toHaveTextContent(/^Bebidas, 04\/01\/2027: travada$/);
+      expect(barSays()).toHaveTextContent(/^Bebidas, 04\/01\/2027: travada$/);
       press("Home");
-      expect(bar()).toHaveTextContent(/^Bebidas: com travas em 2 de 2 períodos$/);
+      expect(barSays()).toHaveTextContent(/^Bebidas: com travas em 2 de 2 períodos$/);
     },
   );
 
@@ -182,7 +257,7 @@ describe("the marks", () => {
     open();
     await toCell();
     await waitFor(() => {
-      expect(bar()).toHaveTextContent(ptBR["planning.lock.none"]);
+      expect(barSays()).toHaveTextContent(ptBR["planning.lock.none"]);
     });
     expect(asked).toEqual([]);
   });
@@ -200,15 +275,15 @@ describe("the marks", () => {
       expect(asked).toHaveLength(1);
     });
     expect(within(grid()).getByText("1.500")).toBeInTheDocument();
-    expect(bar()).toHaveTextContent(ptBR["planning.lock.reading"]);
+    expect(barSays()).toHaveTextContent(ptBR["planning.lock.reading"]);
     expect(screen.queryByText(ptBR["planning.lock.none"])).not.toBeInTheDocument();
     expect(within(grid()).getAllByText("…").length).toBeGreaterThan(0);
     release();
     await waitFor(() => {
-      expect(bar()).toHaveTextContent(/: travada$/);
+      expect(barSays()).toHaveTextContent(/: travada$/);
     });
     press("End");
-    expect(bar()).toHaveTextContent(ptBR["planning.lock.none"]);
+    expect(barSays()).toHaveTextContent(ptBR["planning.lock.none"]);
   });
 
   it("asks only for the rows in sight", async () => {
@@ -248,12 +323,268 @@ describe("the marks", () => {
     openApp(PAGE, session);
     await screen.findByText(ptBR["planning.lock.unread"]);
     await toCell();
-    expect(bar()).toHaveTextContent(ptBR["planning.lock.failed"]);
+    expect(barSays()).toHaveTextContent(ptBR["planning.lock.failed"]);
     expect(within(grid()).getAllByText("?").length).toBeGreaterThan(0);
     fireEvent.click(screen.getByRole("button", { name: ptBR["common.retry"] }));
     await waitFor(() => {
-      expect(bar()).toHaveTextContent(/: travada$/);
+      expect(barSays()).toHaveTextContent(/: travada$/);
     });
     expect(screen.queryByText(ptBR["planning.lock.unread"])).not.toBeInTheDocument();
+  });
+});
+
+describe("locking", () => {
+  it("locks a cell with a reason, by keyboard alone, and both lists show it", async () => {
+    open();
+    await toCell();
+    press("l");
+    expect(await dialog()).toHaveAccessibleDescription(/^Bebidas, 04\/01\/2027\./);
+    expect(form().getByText(ptBR["planning.lock.keeps"]).nextElementSibling).toHaveTextContent(
+      "1.500,4",
+    );
+    expect(form().getByRole("textbox")).toHaveFocus();
+    expect(await axeViolations()).toEqual([]);
+    send("  ");
+    expect(form().getByText(ptBR["planning.edit.reasonMissing"])).toBeInTheDocument();
+    expect(sent).toEqual([]);
+
+    marks = [{ code: "BEB", locked: [12, 0], partly: [0, 0] }];
+    send("Contrato assinado");
+    await closed();
+    expect(grid()).toHaveFocus();
+    expect(sent).toEqual([
+      {
+        path: "/locks",
+        key: expect.any(String) as string,
+        body: {
+          scope: [BEB],
+          first: "2027-01-04",
+          last: "2027-01-04",
+          base_seq: 0,
+          reason: "Contrato assinado",
+        },
+      },
+    ]);
+    await said("planning.lock.done");
+    await marked();
+    expect(within(await locksCard()).getByText("Contrato assinado")).toBeInTheDocument();
+    const log = within(screen.getByRole("region", { name: ptBR["planning.edits.title"] }));
+    expect(log.getByText(ptBR["planning.edits.lock"])).toBeInTheDocument();
+
+    press("u");
+    await dialog();
+    expect(form().getByText(/Contrato assinado/)).toBeInTheDocument();
+    send("Contrato mudou", ptBR["planning.unlock.do"]);
+    await closed();
+    expect(grid()).toHaveFocus();
+    await said("planning.unlock.done");
+    await marked(/: sem trava$/);
+    expect(log.getByText("Destrava a trava 1")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("region", { name: ptBR["planning.locks.title"] }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("locks a whole row from its name, in the periods and the filters of the view", async () => {
+    const filters = encodeURIComponent(JSON.stringify({ "location.2": ["SP"] }));
+    open(`${PAGE}?first=2027-01-04&filters=${filters}`);
+    await row(/Bebidas/);
+    press("Home");
+    fireEvent.click(within(bar()).getByRole("button", { name: ptBR["planning.lock.do"] }));
+    expect(await dialog()).toHaveAccessibleDescription(/^Bebidas, 04\/01\/2027 a 11\/01\/2027\./);
+    expect(form().getByText(ptBR["planning.lock.narrowed"])).toBeInTheDocument();
+    send("Ano fechado");
+    await closed();
+    expect(sent[0]?.body).toEqual({
+      scope: [BEB, { hierarchy: "location", level: 2, codes: ["SP"] }],
+      first: "2027-01-04",
+      base_seq: 0,
+      reason: "Ano fechado",
+    });
+  });
+
+  it("a lock over a newer edit shows it first", async () => {
+    open();
+    await toCell();
+    press("L");
+    await dialog();
+    add({ operation: "set_total", value: 1800, rule: "proportional", reason: "Promoção" });
+    send("Contrato");
+    const warning = await form().findByRole("alert");
+    expect(warning).toHaveTextContent(ptBR["planning.lock.stale"]);
+    expect(warning).toHaveFocus();
+    expect(form().getByText(ptBR["planning.edit.saw"]).nextElementSibling).toHaveTextContent(
+      "1.500,4",
+    );
+    expect(form().getByText(ptBR["planning.edit.before"]).nextElementSibling).toHaveTextContent(
+      "1.800",
+    );
+    expect(form().getByText(/Promoção/)).toBeInTheDocument();
+    send("Contrato", ptBR["planning.lock.confirmOver"]);
+    await closed();
+    const [before, after] = sent;
+    expect([before?.body.base_seq, after?.body.base_seq]).toEqual([0, 1]);
+    expect(after?.key).not.toBe(before?.key);
+  });
+
+  it("waits for a newer edit that is still being applied", async () => {
+    open();
+    await toCell();
+    press("l");
+    await dialog();
+    const edit = add({ operation: "set_total", value: 1800, rule: "equal", status: "pending" });
+    send("Contrato");
+    await form().findByText(ptBR["planning.lock.waiting"]);
+    const button = form().getByRole("button", { name: ptBR["planning.lock.confirmOver"] });
+    expect(button).toHaveAttribute("aria-disabled", "true");
+    edit.status = "applied";
+    await waitFor(
+      () => {
+        expect(button).toHaveAttribute("aria-disabled", "false");
+      },
+      { timeout: 4000 },
+    );
+    expect(form().getByRole("textbox")).toHaveValue("Contrato");
+  });
+
+  it("a repeated request locks once", async () => {
+    open();
+    await toCell();
+    press("l");
+    await dialog();
+    lost = true;
+    send("Contrato");
+    await form().findByText(ptBR["planning.edit.unknown"]);
+    fireEvent.click(form().getByRole("button", { name: ptBR["planning.lock.do"] }));
+    await closed();
+    expect(edits).toHaveLength(1);
+    expect(sent[1]).toEqual(sent[0]);
+  });
+
+  it.each([
+    ["too_many_locks", "planning.error.too_many_locks"],
+    ["invalid_adjustment", "planning.lock.nothing"],
+  ] as const)("says why a lock was refused: %s", async (code, words) => {
+    open();
+    await toCell();
+    await marked(/sem trava/);
+    press("l");
+    await dialog();
+    refusals.locks = [{ code }];
+    send("Contrato");
+    expect(await form().findByRole("alert")).toHaveTextContent(ptBR[words]);
+  });
+
+  it("the letters do nothing in the field of a cell", async () => {
+    open();
+    await toCell();
+    press("F2");
+    const field = await screen.findByRole("textbox");
+    fireEvent.keyDown(field, { key: "l" });
+    fireEvent.keyDown(field, { key: "u" });
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(field).toHaveFocus();
+  });
+
+  it("without `consensus.edit` the locks are only read", async () => {
+    add();
+    marks = [{ code: "BEB", locked: [12, 0], partly: [0, 0] }];
+    open(PAGE, viewer);
+    await toCell();
+    await marked();
+    expect(within(await locksCard()).queryByRole("button")).not.toBeInTheDocument();
+    expect(within(bar()).queryByRole("button")).not.toBeInTheDocument();
+    press("l");
+    press("u");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("a version that is no longer a draft only shows its locks", async () => {
+    add();
+    marks = [{ code: "BEB", locked: [12, 0], partly: [0, 0] }];
+    open();
+    await toCell();
+    await marked();
+    press("u");
+    await dialog();
+    made = { ...plan, status: "in_review" };
+    send("Mudou", ptBR["planning.unlock.do"]);
+    expect(await form().findByRole("alert")).toHaveTextContent(ptBR["planning.edit.notDraft"]);
+    fireEvent.click(
+      form().getAllByRole("button", { name: ptBR["common.close"] })[0] as HTMLElement,
+    );
+    await closed();
+    await waitFor(() => {
+      expect(within(bar()).queryByRole("button")).not.toBeInTheDocument();
+    });
+    expect(barSays()).toHaveTextContent(/: travada$/);
+  });
+});
+
+describe("unlocking", () => {
+  it("unlocks what another person locked, from the list, which keeps the focus", async () => {
+    add();
+    add({ first: "2027-01-11", last: "2027-01-11", reason: "Outra" });
+    marks = [{ code: "BEB", locked: [12, 12], partly: [0, 0] }];
+    open();
+    const card = await locksCard();
+    expect(within(card).getAllByText(/outra pessoa/)).toHaveLength(2);
+    const button = within(card).getByRole("button", { name: "Destravar a trava 1" });
+    button.focus();
+    fireEvent.click(button);
+    await dialog();
+    send("Mudou", ptBR["planning.unlock.do"]);
+    await closed();
+    expect(sent[0]?.path).toBe(`/locks/${edits[0]?.id ?? ""}:unlock`);
+    await waitFor(() => {
+      expect(within(card).getAllByRole("button")).toHaveLength(1);
+    });
+    await waitFor(() => {
+      expect(card).toHaveFocus();
+    });
+  });
+
+  it("a cell in a wider lock leads to the list", async () => {
+    add({ last: "2027-01-11" });
+    marks = [{ code: "BEB", locked: [12, 12], partly: [0, 0] }];
+    open();
+    await toCell();
+    await marked();
+    press("u");
+    const card = await locksCard();
+    expect(card).toHaveFocus();
+    expect(within(card).getByRole("status")).toHaveTextContent(/^Bebidas, 04\/01\/2027: a trava/);
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("says that a cell has no lock", async () => {
+    open();
+    await toCell();
+    await marked(/sem trava/);
+    press("u");
+    expect(
+      await screen.findByText("Bebidas, 04/01/2027: não há trava para tirar."),
+    ).toBeInTheDocument();
+  });
+
+  it("says that a lock is gone, and that one is still being applied", async () => {
+    const lock = add({ status: "pending" });
+    open();
+    await toCell();
+    await marked(/está sendo aplicada/);
+    expect(barSays()).not.toHaveTextContent(ptBR["planning.lock.none"]);
+    lock.status = "applied";
+    marks = [{ code: "BEB", locked: [12, 0], partly: [0, 0] }];
+    await waitFor(
+      () => {
+        expect(barSays()).toHaveTextContent(/: travada$/);
+      },
+      { timeout: 4000 },
+    );
+    press("u");
+    await dialog();
+    add({ operation: "unlock", undoes: 1 });
+    send("Mudou", ptBR["planning.unlock.do"]);
+    expect(await form().findByRole("alert")).toHaveTextContent(ptBR["planning.unlock.gone"]);
   });
 });

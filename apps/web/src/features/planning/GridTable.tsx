@@ -12,12 +12,12 @@ import {
 } from "react";
 import { useIntl } from "react-intl";
 
-import { cx, focusRing } from "../../design-system";
+import { Button, cx, focusRing } from "../../design-system";
 import type { MessageId } from "../../i18n/locales";
 import { useFormat } from "../../lib/format";
 import { readNumber } from "./edits";
 import { LockMark } from "./LockMark";
-import { markOf, type CellLock } from "./locks";
+import { markOf, type CellLock, type Known } from "./locks";
 import { errorMessage } from "./messages";
 import type { Line, RowsPage } from "./useGrid";
 import type { Locks } from "./useLocks";
@@ -58,6 +58,23 @@ export interface Typed {
   period: string;
 }
 
+/** The current cell, or its whole row when it is before the periods. */
+export interface Target {
+  path: Path;
+  /** The first day of the column's period; undefined for the row in all of them. */
+  start?: string;
+  /** What it shows; of a row, the sum of its periods. */
+  shown: number;
+  series: number;
+  /** In words, as in `Typed`. */
+  row: string;
+  period: string;
+  /** Some of it is locked, or all of it, as far as is `known`. */
+  locked: boolean;
+  whole: boolean;
+  known: Known;
+}
+
 export interface GridTableProps {
   ref?: Ref<HTMLDivElement>;
   label: string;
@@ -76,6 +93,9 @@ export interface GridTableProps {
   onRead: (path: Path) => void;
   /** Takes the new total of a cell. Without it, nothing can be typed. */
   onType?: (typed: Typed) => void;
+  /** Lock and unlock the current cell. Without them, the locks are only read. */
+  onLock?: (target: Target) => void;
+  onUnlock?: (target: Target) => void;
 }
 
 /** The rows of a view as a tree with the periods beside them. Only what is on screen is in the page, so thousands of
@@ -94,6 +114,8 @@ export function GridTable({
   onToggle,
   onRead,
   onType,
+  onLock,
+  onUnlock,
 }: GridTableProps) {
   const intl = useIntl();
   const { number, day, month } = useFormat();
@@ -187,6 +209,15 @@ export function GridTable({
     setTyping(undefined);
     scroller.current?.focus({ preventScroll: true });
   };
+  /** A row by its name, inside the names of the rows above it. */
+  const fullNameOf = (line: Line & { kind: "row" }) => {
+    const inside = line.path.flatMap((_, place) => {
+      const key = pathKey(line.path.slice(0, place + 1));
+      const above = lines.find((one) => one.key === key);
+      return above?.kind === "row" ? [nameOf(above)] : [];
+    });
+    return inside.join(" › ");
+  };
   const send = ({ before, text, column }: Typing) => {
     const line = lines[activeRow];
     const start = periods[column - BEFORE_PERIODS];
@@ -200,17 +231,12 @@ export function GridTable({
       return;
     }
     stopTyping();
-    const inside = line.path.flatMap((_, place) => {
-      const key = pathKey(line.path.slice(0, place + 1));
-      const above = lines.find((one) => one.key === key);
-      return above?.kind === "row" ? [nameOf(above)] : [];
-    });
     onType?.({
       path: line.path,
       start,
       value,
       shown: line.row.consensus[column - BEFORE_PERIODS] ?? 0,
-      row: inside.join(" › "),
+      row: fullNameOf(line),
       period: period(start),
     });
   };
@@ -239,6 +265,13 @@ export function GridTable({
     ) {
       event.preventDefault();
       startTyping(line, activeColumn, event.key.length === 1 ? event.key : undefined);
+      return;
+    }
+    const lockKeys: Record<string, GridTableProps["onLock"]> = { l: onLock, u: onUnlock };
+    const change = event.ctrlKey ? undefined : lockKeys[event.key.toLowerCase()];
+    if (change !== undefined && line.kind === "row") {
+      event.preventDefault();
+      change(targetOf(line));
       return;
     }
     const atName = activeColumn === NAME;
@@ -391,21 +424,51 @@ export function GridTable({
         : intl.formatMessage({ id: `planning.lock.${known}` });
   /** What the current cell has of the locks, in full; before the periods, what the whole row has. */
   const activeLine = lines[activeRow];
+  const marksOf = (line: Line & { kind: "row" }) => {
+    const { row } = locks.of(line.page, line.key);
+    const marks = periods.map((_, place) => markOf(row, place, line.row.series));
+    return activeColumn < BEFORE_PERIODS
+      ? marks
+      : marks.slice(activeColumn - BEFORE_PERIODS, activeColumn - BEFORE_PERIODS + 1);
+  };
+  const targetOf = (line: Line & { kind: "row" }): Target => {
+    const marks = marksOf(line);
+    const [start, end] = [periods[0] ?? "", periods.at(-1) ?? ""];
+    const at = activeColumn < BEFORE_PERIODS ? undefined : periods[activeColumn - BEFORE_PERIODS];
+    return {
+      path: line.path,
+      start: at,
+      shown:
+        at === undefined
+          ? line.row.consensus.reduce((sum, value) => sum + value, 0)
+          : (line.row.consensus[activeColumn - BEFORE_PERIODS] ?? 0),
+      series: line.row.series,
+      row: fullNameOf(line),
+      period:
+        at !== undefined || start === end
+          ? period(at ?? start)
+          : intl.formatMessage(
+              { id: "planning.edits.periods" },
+              { first: period(start), last: period(end) },
+            ),
+      locked: marks.some((mark) => mark !== undefined),
+      whole: marks.every((mark) => mark?.whole === true),
+      known: locks.of(line.page, line.key).known,
+    };
+  };
   const activeWords = (line: Line & { kind: "row" }) => {
-    const { row, known } = locks.of(line.page, line.key);
+    const { known } = locks.of(line.page, line.key);
+    const marks = marksOf(line);
+    const count = marks.filter((mark) => mark !== undefined).length;
     let words: string | undefined;
-    if (activeColumn >= BEFORE_PERIODS) words = lockWords(lockOf(line, activeColumn));
-    else {
-      const marks = periods.map((_, place) => markOf(row, place, line.row.series));
-      const count = marks.filter((mark) => mark !== undefined).length;
-      if (count > 0)
-        words = marks.every((mark) => mark?.whole === true)
-          ? intl.formatMessage({ id: "planning.lock.wholeRow" })
-          : intl.formatMessage({ id: "planning.lock.partRow" }, { count, periods: periods.length });
-    }
+    if (activeColumn >= BEFORE_PERIODS) words = lockWords({ mark: marks[0], known });
+    else if (count > 0)
+      words = marks.every((mark) => mark?.whole === true)
+        ? intl.formatMessage({ id: "planning.lock.wholeRow" })
+        : intl.formatMessage({ id: "planning.lock.partRow" }, { count, periods: periods.length });
     const notes: MessageId[] = [];
     if (known !== "known") notes.push(`planning.lock.${known}`);
-    else if (words === undefined) notes.push("planning.lock.none");
+    else if (words === undefined && !locks.pending) notes.push("planning.lock.none");
     if (locks.pending) notes.push("planning.lock.pending");
     const said = notes.map((id) => intl.formatMessage({ id }));
     return [...new Set([words, ...said])].filter((one) => one !== undefined).join(" · ");
@@ -450,6 +513,24 @@ export function GridTable({
             </span>{" "}
             {activeWords(activeLine)}
           </p>
+          {(["lock", "unlock"] as const).map((name) => {
+            const change = name === "lock" ? onLock : onUnlock;
+            return (
+              change !== undefined && (
+                <Button
+                  key={name}
+                  size="sm"
+                  variant="secondary"
+                  aria-keyshortcuts={name === "lock" ? "L" : "U"}
+                  onClick={() => {
+                    change(targetOf(activeLine));
+                  }}
+                >
+                  {intl.formatMessage({ id: `planning.${name}.do` })}
+                </Button>
+              )
+            );
+          })}
         </div>
       )}
       <div

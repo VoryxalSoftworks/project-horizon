@@ -73,6 +73,17 @@ function endOf(start: string, bucket: Bucket | undefined): string {
     .slice(0, 10);
 }
 
+/** What a row adds up to in all the periods of the view, and the days that they go from and to. */
+export function rowOf(view: View, path: Path, periods: readonly string[]) {
+  const [first = "", last = first] = [periods[0], periods.at(-1)];
+  const { scope, demand_type } = cellOf(view, path, first);
+  return {
+    cell: { scope, demand_type, first: view.first, last: view.last } satisfies Cell,
+    first: view.first !== undefined && view.first > first ? view.first : first,
+    last: cellOf(view, path, last).last ?? last,
+  };
+}
+
 /** What the cell of a row and a column adds up: the series inside the row that pass the view's filters, in the
  * column's periods that the view shows. */
 export function cellOf(view: View, path: Path, start: string): Cell {

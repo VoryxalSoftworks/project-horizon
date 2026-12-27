@@ -8,9 +8,12 @@ import { getPlan, readDemandTypes, typesOf, type Plan } from "./api";
 import { CarriedCard, CarriedStatus, MadeFrom } from "./CarriedEdits";
 import { EditList } from "./EditList";
 import { TotalDialog, UndoDialog } from "./EditForms";
-import { cellOf, type Cell, type Edit } from "./edits";
+import { cellOf, rowOf, type Cell, type Edit } from "./edits";
 import { EditStatus } from "./EditStatus";
-import { GridTable, type Typed } from "./GridTable";
+import { GridTable, type Target, type Typed } from "./GridTable";
+import { LockDialog, UnlockDialog } from "./LockForms";
+import { LockList } from "./LockList";
+import { lockOn } from "./locks";
 import { readPlan } from "./lifecycle";
 import { errorMessage } from "./messages";
 import { PlanHeader } from "./PlanHeader";
@@ -101,7 +104,10 @@ const REFRESHES = 5;
 /** What a dialog is open for. */
 type Asked =
   | { kind: "total"; typed: Typed; cell: Cell; seq: number; narrowed: boolean }
-  | { kind: "undo"; edit: Edit; button: HTMLElement };
+  | { kind: "undo"; edit: Edit; button: HTMLElement }
+  | { kind: "lock"; target: Target; cell: Cell; seq: number; narrowed: boolean }
+  /** `button`: of the list of locks; without it, it was asked for from the table. */
+  | { kind: "unlock"; lock: Edit; button?: HTMLElement };
 
 function PlanGrid({ plan: loaded, levels, search, onSearch, isNew, onCopied }: PlanGridProps) {
   const intl = useIntl();
@@ -172,6 +178,9 @@ function PlanGrid({ plan: loaded, levels, search, onSearch, isNew, onCopied }: P
   const canEdit = plan.status === "draft" && can("consensus.edit");
   const table = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLElement>(null);
+  const lockList = useRef<HTMLElement>(null);
+  /** Why a cell could not be unlocked from the table, and whether the list of locks says it. */
+  const [notice, setNotice] = useState<{ words: string; inList: boolean }>();
 
   /** Numbers of before an edit that has ended, or of before and after one, are read again. */
   const newest = Math.max(edits.settled, grid.newest);
@@ -187,6 +196,40 @@ function PlanGrid({ plan: loaded, levels, search, onSearch, isNew, onCopied }: P
     refreshed.current.times += 1;
     refresh();
   }, [behind, busy, newest, refresh, refreshCode]);
+
+  /** The numbers of a cell, or of a row in all the periods shown. */
+  const cellsOf = ({ path, start }: Pick<Target, "path" | "start">, of: View = view) =>
+    start === undefined ? rowOf(of, path, grid.periods).cell : cellOf(of, path, start);
+  /** Whether the view has less of them than the plan has. */
+  const isNarrowed = (target: Pick<Target, "path" | "start">) =>
+    JSON.stringify(cellsOf(target)) !==
+    JSON.stringify(cellsOf(target, { ...view, filters: {}, first: undefined, last: undefined }));
+  const onLock = (target: Target) => {
+    setNotice(undefined);
+    const [cell, narrowed] = [cellsOf(target), isNarrowed(target)];
+    setAsked({ kind: "lock", target, cell, seq: grid.seq, narrowed });
+  };
+  const onUnlock = (target: Target) => {
+    const { start, known, locked, whole } = target;
+    const cell = cellsOf(target);
+    const days =
+      start === undefined
+        ? rowOf(view, target.path, grid.periods)
+        : { first: cell.first ?? start, last: cell.last ?? start };
+    const own = view.bucket === undefined;
+    const lock = lockOn(locks.list, cell, { first: days.first, last: days.last, own, whole });
+    setNotice(undefined);
+    if (lock !== undefined) {
+      setAsked({ kind: "unlock", lock });
+      return;
+    }
+    const isFree = known === "known" && !locked;
+    const inList = !isFree && locks.list.length > 0;
+    const id = inList ? "wider" : isFree ? "free" : known === "failed" ? "failedAt" : "readingAt";
+    const cellWords = { row: target.row, period: target.period };
+    setNotice({ words: intl.formatMessage({ id: `planning.unlock.${id}` }, cellWords), inList });
+    if (inList) lockList.current?.focus();
+  };
 
   const onMade = (edit: Edit) => {
     setMade((before) => [...before, edit.seq]);
@@ -225,7 +268,10 @@ function PlanGrid({ plan: loaded, levels, search, onSearch, isNew, onCopied }: P
         />
       )}
       {canEdit && (
-        <p className="text-sm text-fg-muted">{intl.formatMessage({ id: "planning.edit.hint" })}</p>
+        <p className="text-sm text-fg-muted">
+          {intl.formatMessage({ id: "planning.edit.hint" })}{" "}
+          {intl.formatMessage({ id: "planning.lock.hint" })}
+        </p>
       )}
       <ViewControls
         planId={plan.id}
@@ -244,6 +290,9 @@ function PlanGrid({ plan: loaded, levels, search, onSearch, isNew, onCopied }: P
         periods={grid.periods.length}
       />
       <EditStatus edits={edits} made={made} grid={grid} behind={behind} carrying={carrying} />
+      <p role="status" className="text-sm font-medium empty:sr-only">
+        {notice?.inList === false && notice.words}
+      </p>
       {locks.code !== undefined && (
         <Failure
           code={locks.code}
@@ -297,16 +346,13 @@ function PlanGrid({ plan: loaded, levels, search, onSearch, isNew, onCopied }: P
               canEdit
                 ? (typed) => {
                     const cell = cellOf(view, typed.path, typed.start);
-                    const whole = cellOf(
-                      { ...view, filters: {}, first: undefined, last: undefined },
-                      typed.path,
-                      typed.start,
-                    );
-                    const narrowed = JSON.stringify(cell) !== JSON.stringify(whole);
+                    const narrowed = isNarrowed(typed);
                     setAsked({ kind: "total", typed, cell, seq: grid.seq, narrowed });
                   }
                 : undefined
             }
+            onLock={canEdit ? onLock : undefined}
+            onUnlock={canEdit ? onUnlock : undefined}
           />
         ))}
       {basedOn !== null && (
@@ -316,6 +362,22 @@ function PlanGrid({ plan: loaded, levels, search, onSearch, isNew, onCopied }: P
           onLook={lookAgain}
           edits={edits.pages.items}
           levels={levels}
+        />
+      )}
+      {locks.list.length > 0 && (
+        <LockList
+          ref={lockList}
+          locks={locks.list}
+          levels={levels}
+          notice={notice?.inList === true ? notice.words : undefined}
+          onUnlock={
+            canEdit
+              ? (lock, button) => {
+                  setAsked({ kind: "unlock", lock, button });
+                }
+              : undefined
+          }
+          onGone={() => table.current?.focus({ preventScroll: true })}
         />
       )}
       <EditList
@@ -345,6 +407,34 @@ function PlanGrid({ plan: loaded, levels, search, onSearch, isNew, onCopied }: P
             if (seq > (edits.pages.items[0]?.seq ?? 0)) edits.look();
           }}
           onReturnFocus={() => table.current?.focus({ preventScroll: true })}
+        />
+      )}
+      {asked?.kind === "lock" && (
+        <LockDialog
+          {...form}
+          target={asked.target}
+          cell={asked.cell}
+          seq={asked.seq}
+          narrowed={asked.narrowed}
+          settled={edits.settled}
+          demand={demand}
+          stopped={carrying ? carried.stopped : edits.stopped}
+          onLook={carrying ? carried.look : edits.look}
+          onReturnFocus={() => table.current?.focus({ preventScroll: true })}
+        />
+      )}
+      {asked?.kind === "unlock" && (
+        <UnlockDialog
+          {...form}
+          lock={asked.lock}
+          onReturnFocus={() => {
+            if (asked.button === undefined) table.current?.focus({ preventScroll: true });
+            else
+              (asked.button.isConnected
+                ? asked.button
+                : (lockList.current ?? table.current)
+              )?.focus();
+          }}
         />
       )}
       {asked?.kind === "undo" && (
