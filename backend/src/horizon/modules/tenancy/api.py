@@ -64,9 +64,10 @@ from horizon.modules.tenancy.application.erasure import (
 )
 from horizon.modules.tenancy.application.flags import feature_flags, flag_enabled, set_flag
 from horizon.modules.tenancy.application.mail_contact import mail_contact
-from horizon.modules.tenancy.application.member_changes import MembersDirectory, sync_members
+from horizon.modules.tenancy.application.member_changes import MembersDirectory
 from horizon.modules.tenancy.application.member_count import count_active_members
 from horizon.modules.tenancy.application.member_roles import RoleDirectory, set_member_roles
+from horizon.modules.tenancy.application.members_sync import Synced, sync_members
 from horizon.modules.tenancy.application.organizations import (
     IdentityProviderRefused,
     Organization,
@@ -100,6 +101,7 @@ from horizon.modules.tenancy.domain.errors import (
     LastTenantAdmin,
     ManagedMember,
     MemberNotFound,
+    MembersSyncRefused,
     OrganizationConflict,
     RolesShared,
     TenancyError,
@@ -172,6 +174,7 @@ __all__: list[str] = [
     "MemberDirectory",
     "MemberNotFound",
     "MembersDirectory",
+    "MembersSyncRefused",
     "Organization",
     "OrganizationConflict",
     "OrganizationDirectory",
@@ -181,6 +184,7 @@ __all__: list[str] = [
     "SecondFactorDirectory",
     "SecondFactorReset",
     "SubjectDirectory",
+    "Synced",
     "TemporalWorkflows",
     "TenancyError",
     "Tenant",

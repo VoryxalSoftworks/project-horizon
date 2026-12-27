@@ -253,3 +253,12 @@ class InvalidCorrection(TenancyError):
     code = "invalid_correction"
     status = 422
     title = "Invalid correction"
+
+
+class MembersSyncRefused(TenancyError):
+    """The comparison of the list of members with the identity provider would change too much, or read too much: a
+    person must look first (docs/04-operations/members-sync.md)."""
+
+    code = "members_sync_refused"
+    status = 409
+    title = "Members not compared"

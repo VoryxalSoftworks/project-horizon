@@ -7,7 +7,7 @@ refuse to start with the ClickHouse administrator (`horizon.core.clickhouse.chec
     python -m horizon.entrypoints.admin remove-member --tenant <id> --user <id>
     python -m horizon.entrypoints.admin set-member-roles --tenant <id> --user <id> --role viewer [--role ...]
     python -m horizon.entrypoints.admin reset-second-factor --user <id>
-    python -m horizon.entrypoints.admin members-sync --tenant <id>
+    python -m horizon.entrypoints.admin members-sync --tenant <id> [--accept-losses]
     python -m horizon.entrypoints.admin clickhouse-identities --tenant <id> [--tenant <id> ...] [--tenants-file F]
         [--retire-previous]
     python -m horizon.entrypoints.admin set-plan --tenant <id> --plan essencial [--active-series-limit N]
@@ -82,7 +82,8 @@ that runs as the client `horizon-members` (HORIZON_KEYCLOAK_MEMBERS_SECRET, ADR-
 `set-member-roles` refuse to take a tenant's last tenant admin (`last_tenant_admin`): make someone else one first.
 `deactivate-user` is never refused, and names the tenants it leaves without one.
 `members-sync` makes a tenant's list of members (`tenancy.members`, what `GET /v1/members` answers) the identity
-provider's, for members who came before user invitations or without them (`tenancy.sync_members`, #77).
+provider's, as the identity worker does every day (`tenancy.sync_members`, #511). It refuses to take many members at
+once from the list unless the operator, having looked, says `--accept-losses` (docs/04-operations/members-sync.md).
 `deactivate-user`, `remove-member`, `set-member-roles` and `members-sync` keep that list, which only the database role
 `identity_rt` may write, so they run with it (ADR-0023).
 `reset-second-factor` deletes the OTP and WebAuthn credentials of a
@@ -409,14 +410,17 @@ async def _set_member_roles(settings: Settings, tenant_id: UUID, user_id: UUID, 
         await engine.dispose()
 
 
-async def _sync_members(settings: Settings, tenant_id: UUID) -> int:
+async def _sync_members(settings: Settings, tenant_id: UUID, *, accept_losses: bool) -> tenancy.Synced:
     engine = create_database_engine(settings)
     try:
         async with httpx.AsyncClient(timeout=_IDENTITY_TIMEOUT) as http:
             return await tenancy.sync_members(
                 UnitOfWork(engine),
                 operator_context(tenant_id),
+                actor=Actor.operator("members-sync"),
                 directory=tenancy.KeycloakOrganizations.from_settings(settings, http),
+                in_parts=True,
+                accept_losses=accept_losses,
             )
     finally:
         await engine.dispose()
@@ -958,6 +962,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     reset.add_argument("--user", type=UUID, required=True, help="the user's Keycloak id (`sub`)")
     sync = commands.add_parser("members-sync", help="make a tenant's list of members the identity provider's")
     sync.add_argument("--tenant", type=UUID, required=True, help="the tenant id")
+    sync.add_argument(
+        "--accept-losses", action="store_true", help="correct the list even if many members go; look at them first"
+    )
     close = commands.add_parser("tenant-close", help="end a tenant's access and start its waiting period")
     close.add_argument("--reference", required=True, help="the id of the customer's written request, no names")
     reopen = commands.add_parser("tenant-reopen", help="undo a tenant's closing")
@@ -1106,7 +1113,13 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(f"{'roles changed' if changed else 'already held exactly these roles'}, sessions ended; audited")
             return 0
         if arguments.command == "members-sync":
-            print(f"{asyncio.run(_sync_members(settings, arguments.tenant))} member(s) listed")
+            synced = asyncio.run(_sync_members(settings, arguments.tenant, accept_losses=arguments.accept_losses))
+            if synced.closed:
+                print("the tenant is closed: nothing was compared")
+                return 0
+            print(f"{synced.members} member(s) compared, {synced.corrections} corrected; audited")
+            if synced.lost_its_admins:
+                print(f"warning: the tenant has no tenant admin now: {_NEW_ADMIN}", file=sys.stderr)
             return 0
         if arguments.command == "tenant-close":
             closed = asyncio.run(_close_tenant(settings, arguments.tenant, arguments.slug, arguments.reference))

@@ -202,6 +202,13 @@ def test_a_refusal_or_a_foreign_answer_is_a_deployment_fault(handler: Handler, m
         asyncio.run(keycloak(handler).find("acme"))
 
 
+@pytest.mark.parametrize("answer", [None, True, "3", [], {"count": 3}, 3.5])
+def test_a_count_that_is_no_number_is_a_deployment_fault(answer: object) -> None:
+    with pytest.raises(IdentityProviderRefused):
+        asyncio.run(keycloak(lambda _: httpx.Response(200, json=answer)).count_members("kc-1"))
+    assert asyncio.run(keycloak(lambda _: httpx.Response(200, json=3)).count_members("kc-1")) == 3
+
+
 @pytest.mark.parametrize(
     "answer",
     [httpx.Response(200, text="<html></html>"), httpx.Response(200, json={"token_type": "Bearer"})],

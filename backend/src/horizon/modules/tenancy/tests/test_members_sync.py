@@ -23,6 +23,7 @@ from horizon.modules.tenancy.domain.members_sync import (
 )
 
 NEW = uuid4()
+VIEWER = frozenset({"viewer"})
 PLANNER = frozenset({"demand-planner"})
 NOW = datetime(2026, 12, 27, 12, 0, tzinfo=UTC)
 
@@ -44,10 +45,10 @@ def test_a_member_who_is_right_needs_nothing() -> None:
 
 def test_the_identity_provider_decides_and_the_list_keeps_its_own() -> None:
     listed = member()
-    found = correction(listed, there(listed, enabled=False, roles=frozenset({"viewer"}), email="new@b.test"), NEW)
+    found = correction(listed, there(listed, enabled=False, roles=VIEWER, email="new@b.test"), NEW)
     assert found is not None and found.after is not None
     assert (found.after.id, found.after.locale) == (listed.id, "en")
-    assert (found.after.state, found.after.roles) == (MemberState.DISABLED, {"viewer"})
+    assert (found.after.state, found.after.roles) == (MemberState.DISABLED, VIEWER)
     assert found.moves and found.after.email == "new@b.test"
 
 
@@ -60,9 +61,9 @@ def test_an_address_the_list_cannot_hold_is_left_out(email: str) -> None:
 def test_an_open_invitation_stays_until_the_member_has_a_role_or_is_disabled() -> None:
     invited = member(MemberState.INVITED)
     assert correction(invited, there(invited, roles=frozenset()), NEW) is None
-    given = correction(invited, there(invited, roles=frozenset({"viewer"})), NEW)
+    given = correction(invited, there(invited, roles=VIEWER), NEW)
     assert given is not None and given.after is not None
-    assert (given.after.state, given.after.roles, given.after.expires_at) == (MemberState.ACTIVE, {"viewer"}, None)
+    assert (given.after.state, given.after.roles, given.after.expires_at) == (MemberState.ACTIVE, VIEWER, None)
     disabled = correction(invited, there(invited, enabled=False, roles=frozenset()), NEW)
     assert disabled is not None and disabled.after is not None and disabled.after.state is MemberState.DISABLED
     gone = correction(invited, None, NEW)
@@ -70,12 +71,11 @@ def test_an_open_invitation_stays_until_the_member_has_a_role_or_is_disabled() -
 
 
 def losing(members: list[Member], how: str) -> list[Correction]:
-    after = {
-        "removed": lambda _: None,
-        "disabled": lambda each: replace(each, state=MemberState.DISABLED),
-        "roles": lambda each: replace(each, roles=frozenset()),
-    }[how]
-    return [Correction(each, after(each)) for each in members]
+    if how == "removed":
+        return [Correction(each, None) for each in members]
+    if how == "disabled":
+        return [Correction(each, replace(each, state=MemberState.DISABLED)) for each in members]
+    return [Correction(each, replace(each, roles=frozenset())) for each in members]
 
 
 @pytest.mark.parametrize("how", ["removed", "disabled", "roles"])
