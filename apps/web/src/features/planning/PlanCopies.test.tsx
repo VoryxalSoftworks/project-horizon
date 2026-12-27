@@ -172,6 +172,7 @@ async function api(request: Request, me: Me): Promise<Response> {
     return Response.json({ ...found, seq, pending: seq < own.length });
   }
   if (rest === "" && plan !== undefined) return Response.json(plan, { headers: { ETag: '"1"' } });
+  if (rest === "/locks") return page([], null);
   if (id !== "") return refuse("plan_version_not_found", 404);
   return planApi(pathname) ?? apiFor(me)(request);
 }

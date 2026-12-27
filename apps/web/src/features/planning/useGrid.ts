@@ -12,8 +12,8 @@ const AT_ONCE = 4;
 /** The rows inside one row, a page at a time. */
 interface Inside {
   rows: GridRow[];
-  /** What each page here was asked with. */
-  cursors: (string | undefined)[];
+  /** What each page here was asked with, and the place of its first row. */
+  asked: { cursor: string | undefined; start: number }[];
   /** The edits that all of its numbers include, and those that some do: pages can come before and after an edit. */
   seq: number;
   newest: number;
@@ -30,7 +30,16 @@ export interface RowsPage {
 
 /** One line of the table, from top to bottom. */
 export type Line =
-  | { kind: "row"; key: string; path: Path; row: GridRow; canOpen: boolean; isOpen: boolean }
+  | {
+      kind: "row";
+      key: string;
+      path: Path;
+      row: GridRow;
+      canOpen: boolean;
+      isOpen: boolean;
+      /** The page that it came in. */
+      page: RowsPage;
+    }
   /** Rows inside `path` that are not here: on their way, failed, or the next page. */
   | { kind: "loading" | "failed" | "more"; key: string; path: Path; code?: string };
 
@@ -87,7 +96,7 @@ const isMissing = ({ rows, code }: Inside) => rows.length === 0 && code !== unde
 function withPage(before: Inside | undefined, answer: Grid, cursor?: string): Inside {
   return {
     rows: [...(before?.rows ?? []), ...answer.rows],
-    cursors: [...(before?.cursors ?? []), cursor],
+    asked: [...(before?.asked ?? []), { cursor, start: before?.rows.length ?? 0 }],
     seq: Math.min(before?.seq ?? Infinity, answer.seq),
     newest: Math.max(before?.newest ?? 0, answer.seq),
     next: answer.next_cursor,
@@ -196,7 +205,7 @@ export function useGrid(planId: string, view: View): GridState {
     const mine = running.current;
     const name = pathKey(path);
     const settle = (made: (before?: Inside) => Inside, answer?: Grid) => {
-      mine.inside.delete(name);
+      // It stays in `running` until the state has it, or a render between the two would ask for it again.
       if (running.current !== mine) return;
       change((before) => ({
         ...before,
@@ -217,7 +226,7 @@ export function useGrid(planId: string, view: View): GridState {
       },
       (error: unknown) => {
         settle((before) => ({
-          ...(before ?? { rows: [], cursors: [], seq: Infinity, newest: 0, next: null }),
+          ...(before ?? { rows: [], asked: [], seq: Infinity, newest: 0, next: null }),
           loading: false,
           code: codeOf(error),
         }));
@@ -241,6 +250,7 @@ export function useGrid(planId: string, view: View): GridState {
   }, [key]);
   useEffect(() => {
     const { inside } = running.current;
+    for (const name of inside) if (read.inside.get(name)?.loading === false) inside.delete(name);
     for (const path of missing) if (inside.size < AT_ONCE && !inside.has(pathKey(path))) ask(path);
   });
 
@@ -290,13 +300,21 @@ function linesOf(inside: Read["inside"], open: ReadonlySet<string>, depth: numbe
     const name = pathKey(path);
     const found = inside.get(name);
     if (found === undefined) missing.push(path);
-    pages.push(...(found?.cursors ?? []).map((cursor) => ({ path, cursor })));
-    for (const row of found?.rows ?? []) {
+    const asked = (found?.asked ?? []).map(({ cursor, start }) => ({
+      start,
+      page: { path, cursor },
+    }));
+    pages.push(...asked.map(({ page }) => page));
+    for (const [place, row] of (found?.rows ?? []).entries()) {
+      const page = asked.findLast(({ start }) => start <= place)?.page ?? {
+        path,
+        cursor: undefined,
+      };
       const at = [...path, row.code];
       const key = pathKey(at);
       const canOpen = at.length < depth;
       const isOpen = canOpen && open.has(key);
-      lines.push({ kind: "row", key, path: at, row, canOpen, isOpen });
+      lines.push({ kind: "row", key, path: at, row, canOpen, isOpen, page });
       if (isOpen) add(at);
     }
     // By how many rows are here: when a page arrives, the place of "load more" is its first row.

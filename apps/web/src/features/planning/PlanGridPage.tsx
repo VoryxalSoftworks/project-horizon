@@ -17,7 +17,8 @@ import { PlanHeader } from "./PlanHeader";
 import { RangeSwitch } from "./RangeSwitch";
 import { useCarried } from "./useCarried";
 import { useEdits } from "./useEdits";
-import { useGrid } from "./useGrid";
+import { useGrid, type RowsPage } from "./useGrid";
+import { useLocks } from "./useLocks";
 import { useRanges } from "./useRanges";
 import { ViewControls } from "./ViewControls";
 import {
@@ -163,6 +164,8 @@ function PlanGrid({ plan: loaded, levels, search, onSearch, isNew, onCopied }: P
     carried.look();
   };
   const edits = useEdits(plan.id, { seq: grid.newest, pending: grid.pending }, carrying);
+  const [inSight, setInSight] = useState<RowsPage[]>([]);
+  const locks = useLocks(plan.id, view, inSight, grid.busy, edits, carrying);
   const [asked, setAsked] = useState<Asked>();
   /** The edits made on this page: how each one ended is said. */
   const [made, setMade] = useState<number[]>([]);
@@ -241,6 +244,15 @@ function PlanGrid({ plan: loaded, levels, search, onSearch, isNew, onCopied }: P
         periods={grid.periods.length}
       />
       <EditStatus edits={edits} made={made} grid={grid} behind={behind} carrying={carrying} />
+      {locks.code !== undefined && (
+        <Failure
+          code={locks.code}
+          message={(one) =>
+            one === "unauthenticated" ? errorMessage(one) : "planning.lock.unread"
+          }
+          onRetry={locks.retry}
+        />
+      )}
       {refusedAt === here && <p role="alert">{intl.formatMessage({ id: "planning.view.full" })}</p>}
       {(grid.state === "loading" || grid.state === "preparing" || asking) && (
         <p role="status">
@@ -275,6 +287,8 @@ function PlanGrid({ plan: loaded, levels, search, onSearch, isNew, onCopied }: P
             bucket={view.bucket}
             levels={view.rows}
             ranges={withRanges && ranges.unavailable === null ? ranges : undefined}
+            locks={locks}
+            onShown={setInSight}
             onToggle={(path) => {
               show(toggled(latest.current, path), true);
             }}

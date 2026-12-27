@@ -16,6 +16,8 @@ interface Read {
   next: string | null;
   loading: boolean;
   code?: string;
+  /** How often there were edits between two readings that neither has. */
+  missed?: number;
 }
 
 export interface Edits {
@@ -26,6 +28,8 @@ export interface Edits {
   pending: boolean;
   /** An edit has waited so long that the list is not read on its own any more. */
   stopped: boolean;
+  /** Goes up when the list started again without some edits that were made meanwhile. */
+  missed: number;
   /** Reads the newest edits again, and goes on while one of them is being applied. */
   look: () => void;
   /** An edit that was just made. */
@@ -72,7 +76,12 @@ export function useEdits(
         const newest = page.items[0]?.seq ?? 0;
         const made = (before?.edits ?? []).filter((edit) => edit.seq > newest);
         const found = merged(before, page.items, page.next_cursor);
-        return { ...found, edits: [...made, ...found.edits] };
+        const skipped =
+          before !== undefined &&
+          before.code === undefined &&
+          (page.items.at(-1)?.seq ?? 0) > (before.edits[0]?.seq ?? 0) + 1;
+        const missed = (before?.missed ?? 0) + (skipped ? 1 : 0);
+        return { ...found, missed, edits: [...made, ...found.edits] };
       });
     } catch (error) {
       setRead((before) =>
@@ -129,6 +138,7 @@ export function useEdits(
         setRead((before) =>
           before?.next === cursor
             ? {
+                missed: before.missed,
                 edits: [...before.edits, ...page.items],
                 next: page.next_cursor,
                 loading: false,
@@ -156,6 +166,7 @@ export function useEdits(
     settled: carrying ? 0 : ended,
     pending: waiting !== undefined || seen.pending,
     stopped: following && stoppedAt === asks,
+    missed: read?.missed ?? 0,
     look: () => {
       setAsks((before) => before + 1);
       void readNewest();

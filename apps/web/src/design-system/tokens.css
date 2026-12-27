@@ -70,3 +70,12 @@
   --hz-focus: #9dbcff;
   --hz-overlay: #000000b3;
 }
+
+/* The pattern of a locked cell: with the padlock, it says so without colour. */
+@utility bg-locked {
+  background-image: repeating-linear-gradient(
+    135deg,
+    var(--hz-line-subtle) 0 3px,
+    transparent 3px 8px
+  );
+}
