@@ -10,7 +10,8 @@ from __future__ import annotations
 import asyncio
 import logging
 import uuid
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import Any
 
@@ -19,6 +20,8 @@ import httpx
 import pytest
 from agent_certs import TestCA, fingerprint, forwarded
 from cryptography import x509
+from temporalio.client import Client
+from temporalio.service import RPCError, RPCStatusCode
 from temporalio.worker import Worker
 from test_ingestion import SD2_MAPPING, grants, http_put, new_tenant, runtime
 from test_upload_routes import until
@@ -35,7 +38,7 @@ from horizon.core.workflows.interceptor import TenantGrantInterceptor
 from horizon.core.workflows.runs import GrantRuns
 from horizon.modules.audit import api as audit
 from horizon.modules.ingestion import api as ingestion
-from horizon.modules.ingestion.workflows.uploads import INSPECT_KIND
+from horizon.modules.ingestion.workflows.uploads import INSPECT_KIND, STAGE_KIND
 from horizon_gateway.app import create_app
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("local_lake")]
@@ -68,29 +71,39 @@ class _Resources:
     identities: Any = None
 
 
+@asynccontextmanager
+async def ingest_worker() -> AsyncIterator[None]:
+    """An ingest worker for the gateway's queue."""
+    client = await connect(load_settings())
+    async with runtime(WORKER) as (work, storage):
+        async with Worker(
+            client,
+            task_queue=ingestion.INGEST_TASK_QUEUE,
+            workflows=list(ingestion.WORKFLOWS),
+            activities=list(ingestion.worker_activities(_Resources(work, storage))),
+            interceptors=[TenantGrantInterceptor(grants(), GrantRuns.in_postgres(work))],
+        ):
+            yield
+
+
+@asynccontextmanager
+async def running_gateway(ca: TestCA, **settings: Any) -> AsyncIterator[Gateway]:  # noqa: ANN401
+    """The real gateway with the test CA, started with its lifespan, and no worker."""
+    configured = load_settings(local_database_role=INGEST).model_copy(update={"gateway_agent_ca": ca.pem, **settings})
+    app = create_app(configured)
+    async with (
+        app.router.lifespan_context(app),
+        httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://gateway") as http,
+    ):
+        yield Gateway(http, ca, configured.gateway_client_cert_header)
+
+
 def with_gateway(ca: TestCA, scenario: Callable[[Gateway], Awaitable[Any]], **settings: Any) -> Any:  # noqa: ANN401
-    """The real gateway with the test CA, started with its lifespan, and an ingest worker for its queue."""
+    """The real gateway and an ingest worker for its queue."""
 
     async def run() -> Any:  # noqa: ANN401
-        configured = load_settings(local_database_role=INGEST).model_copy(
-            update={"gateway_agent_ca": ca.pem, **settings}
-        )
-        app = create_app(configured)
-        client = await connect(load_settings())
-        async with runtime(WORKER) as (work, storage):
-            activities = ingestion.worker_activities(_Resources(work, storage))
-            async with (
-                app.router.lifespan_context(app),
-                Worker(
-                    client,
-                    task_queue=ingestion.INGEST_TASK_QUEUE,
-                    workflows=list(ingestion.WORKFLOWS),
-                    activities=list(activities),
-                    interceptors=[TenantGrantInterceptor(grants(), GrantRuns.in_postgres(work))],
-                ),
-                httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://gateway") as http,
-            ):
-                return await scenario(Gateway(http, ca, configured.gateway_client_cert_header))
+        async with running_gateway(ca, **settings) as gateway, ingest_worker():
+            return await scenario(gateway)
 
     return asyncio.run(run())
 
@@ -221,6 +234,101 @@ def test_the_gateway_starts_workflows_without_opening_a_data_key(
     assert answers == [202, 202]
     assert runs == [ingestion.Run.ENDED, ingestion.Run.STARTED, ingestion.Run.STARTED, ingestion.Run.RUNNING]
     assert set(sealed) == {f"local-tenant-{acme.tenant_id}"}
+
+
+async def _end(client: Client, context: TenantContext, kind: str, key: str) -> None:
+    """End the workflow without a result, as running out of retries does."""
+    await client.get_workflow_handle(workflow_id(str(context.tenant_id), kind, key)).terminate()
+
+
+async def _started(client: Client, context: TenantContext, kind: str, key: str) -> bool:
+    try:
+        await client.get_workflow_handle(workflow_id(str(context.tenant_id), kind, key)).describe()
+    except RPCError as exc:
+        if exc.status is RPCStatusCode.NOT_FOUND:
+            return False
+        raise
+    return True
+
+
+async def _ask_twice_at_once(
+    gateway: Gateway, path: str, headers: dict[str, str], body: dict[str, str] | None = None
+) -> list[httpx.Response]:
+    return list(await asyncio.gather(*(gateway.http.post(path, json=body, headers=headers) for _ in range(2))))
+
+
+def test_an_agent_resumes_an_inspection_that_ended_without_a_result(
+    migrated: str, sd2: bytes, tenants: list[TenantContext], agent_ca: TestCA
+) -> None:
+    async def scenario() -> tuple[list[httpx.Response], dict[str, Any], int, bool]:
+        acme = await new_tenant(tenants, "acme")
+        certificate = await enrolled(agent_ca, acme)
+        client = await connect(load_settings())
+        async with running_gateway(agent_ca) as gateway:
+            headers = gateway.as_agent(certificate)
+            ticket = (await ask_upload(gateway, certificate, len(sd2))).json()
+            assert await asyncio.to_thread(http_put, ticket["url"], sd2, ticket["headers"]) == 200
+            upload_id = ticket["upload_id"]
+            path = f"/agent/v1/uploads/{upload_id}"
+            assert (await gateway.http.post(f"{path}:complete", headers=headers)).status_code == 202
+            await _end(client, acme, INSPECT_KIND, upload_id)  # no worker runs yet
+            answers = await _ask_twice_at_once(gateway, f"{path}:complete", headers)
+
+            async def read() -> dict[str, Any]:
+                return (await gateway.http.get(path, headers=headers)).json()  # type: ignore[no-any-return]
+
+            async with ingest_worker():
+                upload = await until(read, lambda u: u["status"] != "awaiting_file")
+            third = await _started(client, acme, INSPECT_KIND, f"{upload_id}.r3")
+            async with runtime(API) as (work, _):
+                attempt = (await ingestion.get_upload(work, acme, uuid.UUID(upload_id))).run_attempt
+        return answers, upload, attempt, third
+
+    answers, upload, attempt, third = asyncio.run(scenario())
+
+    assert [a.status_code for a in answers] == [202, 202], [a.text for a in answers]
+    assert {a.json()["status"] for a in answers} == {"awaiting_file"}
+    assert upload["status"] == "inspected"
+    assert attempt == 2 and not third  # two requests at once took one attempt
+
+
+def test_an_agent_resumes_a_stage_that_ended_without_a_result(
+    migrated: str, sd2: bytes, tenants: list[TenantContext], agent_ca: TestCA
+) -> None:
+    async def scenario() -> tuple[str, list[httpx.Response], dict[str, Any], int, bool]:
+        acme = await new_tenant(tenants, "acme")
+        certificate = await enrolled(agent_ca, acme)
+        client = await connect(load_settings())
+        async with running_gateway(agent_ca) as gateway:
+            headers = gateway.as_agent(certificate)
+            async with ingest_worker():
+                upload_id = (await sent(gateway, certificate, sd2))["id"]
+            async with runtime(API) as (work, _):
+                saved = await ingestion.save_mapping(work, acme, uuid.UUID(upload_id), SD2_MAPPING, actor=OPERATOR)
+            path = f"/agent/v1/uploads/{upload_id}:ingest"
+            body = {"dataset": "demand_history", "mapping_id": str(saved.id)}
+            first = await gateway.http.post(path, json=body, headers=headers)
+            assert first.status_code == 202, first.text
+            batch_id = first.json()["id"]
+            await _end(client, acme, STAGE_KIND, upload_id)  # no worker runs now
+            answers = await _ask_twice_at_once(gateway, path, headers, body)
+
+            async def read() -> dict[str, Any]:
+                return (await gateway.http.get(f"/agent/v1/batches/{batch_id}", headers=headers)).json()  # type: ignore[no-any-return]
+
+            async with ingest_worker():
+                batch = await until(read, lambda b: b["status"] not in ("staging", "staged", "validated"))
+            third = await _started(client, acme, STAGE_KIND, f"{upload_id}.r3")
+            async with runtime(API) as (work, _):
+                attempt = (await ingestion.get_batch(work, acme, uuid.UUID(batch_id))).run_attempt
+        return batch_id, answers, batch, attempt, third
+
+    batch_id, answers, batch, attempt, third = asyncio.run(scenario())
+
+    assert [a.status_code for a in answers] == [202, 202], [a.text for a in answers]
+    assert {(a.json()["id"], a.json()["status"]) for a in answers} == {(batch_id, "staging")}
+    assert batch["status"] == "committed"
+    assert attempt == 2 and not third
 
 
 def x509_agent(certificate: x509.Certificate) -> str:
@@ -376,3 +484,56 @@ def test_the_gateway_role_reaches_only_agents_uploads_and_batches(migrated: str,
         "audit.events": "denied",  # it writes events, it never reads them
         "platform.idempotency_keys": "denied",
     }
+
+
+def test_the_gateway_role_updates_only_the_attempt_and_only_in_its_tenant(
+    migrated: str, sd2: bytes, tenants: list[TenantContext], agent_ca: TestCA, connect: Connect
+) -> None:
+    async def scenario(gateway: Gateway) -> tuple[set[tuple[str, str]], dict[tuple[str, str], str]]:
+        acme, globex = await new_tenant(tenants, "acme"), await new_tenant(tenants, "globex")
+        certificate = await enrolled(agent_ca, acme)
+        upload_id = (await sent(gateway, certificate, sd2))["id"]
+        async with runtime(API) as (work, _):
+            await ingestion.save_mapping(work, acme, uuid.UUID(upload_id), SD2_MAPPING, actor=OPERATOR)
+        ingested = await gateway.http.post(
+            f"/agent/v1/uploads/{upload_id}:ingest",
+            json={"dataset": "demand_history"},
+            headers=gateway.as_agent(certificate),
+        )
+        assert ingested.status_code == 202, ingested.text
+        rows = {"uploads": uuid.UUID(upload_id), "batches": uuid.UUID(ingested.json()["id"])}
+
+        role = await connect(INGEST, migrated)
+        outcomes: dict[tuple[str, str], str] = {}
+        try:
+            granted = await role.fetch(
+                "SELECT c.relname, a.attname FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid"
+                " WHERE c.oid IN ('ingestion.uploads'::regclass, 'ingestion.batches'::regclass)"
+                " AND a.attnum > 0 AND NOT a.attisdropped AND has_column_privilege(c.oid, a.attnum, 'UPDATE')"
+            )
+            for table, row in rows.items():
+                for name, tenant, change in (
+                    ("own", acme, "run_attempt = run_attempt"),
+                    ("other tenant", globex, "run_attempt = run_attempt"),
+                    ("status", acme, "status = status"),
+                ):
+                    try:
+                        async with role.transaction():
+                            await role.execute("SELECT set_config('app.tenant_id', $1, true)", str(tenant.tenant_id))
+                            outcomes[table, name] = await role.execute(
+                                f"UPDATE ingestion.{table} SET {change} WHERE id = $1",  # noqa: S608
+                                row,
+                            )
+                    except asyncpg.InsufficientPrivilegeError:
+                        outcomes[table, name] = "denied"
+        finally:
+            await role.close()
+        return {(r["relname"], r["attname"]) for r in granted}, outcomes
+
+    granted, outcomes = with_gateway(agent_ca, scenario)
+
+    assert granted == {("uploads", "run_attempt"), ("batches", "run_attempt")}
+    for table in ("uploads", "batches"):
+        assert outcomes[table, "own"] == "UPDATE 1"
+        assert outcomes[table, "other tenant"] == "UPDATE 0"
+        assert outcomes[table, "status"] == "denied"
