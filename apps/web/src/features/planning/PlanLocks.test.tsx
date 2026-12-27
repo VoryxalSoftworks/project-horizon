@@ -576,8 +576,22 @@ describe("unlocking", () => {
     press("u");
     const card = await locksCard();
     expect(card).toHaveFocus();
-    expect(within(card).getByRole("status")).toHaveTextContent(/^Bebidas, 04\/01\/2027: a trava/);
+    expect(within(card).getByRole("status")).toHaveTextContent(
+      /^Bebidas, 04\/01\/2027: a célula está presa/,
+    );
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("never says that a cell is free while a lock is being applied", async () => {
+    add({ scope: [], status: "pending" });
+    open();
+    await toCell();
+    await marked(/está sendo aplicada/);
+    const card = await locksCard();
+    press("u");
+    expect(card).toHaveFocus();
+    expect(within(card).getByRole("status")).toHaveTextContent(/a célula está presa/);
+    expect(screen.queryByText(/não há trava para tirar/)).not.toBeInTheDocument();
   });
 
   it("says that a cell has no lock", async () => {
@@ -609,6 +623,14 @@ describe("unlocking", () => {
     add({ operation: "unlock", undoes: 1 });
     send("Mudou", ptBR["planning.unlock.do"]);
     expect(await form().findByRole("alert")).toHaveTextContent(ptBR["planning.unlock.gone"]);
+    fireEvent.click(
+      form().getAllByRole("button", { name: ptBR["common.close"] })[0] as HTMLElement,
+    );
+    await closed();
+    await marked(/: sem trava$/);
+    expect(
+      screen.queryByRole("region", { name: ptBR["planning.locks.title"] }),
+    ).not.toBeInTheDocument();
   });
 });
 

@@ -52,7 +52,10 @@ describe("lockOn", () => {
     const one = lock(1, ["A"], "2027-01-04", "2027-01-25");
     expect(lockOn([one], cell(["A"]), month)?.seq).toBe(1);
     expect(lockOn([one], cell(["A"]), { ...month, whole: false })).toBeUndefined();
-    expect(lockOn([one, lock(2, ["A"], "2027-01-04")], cell(["A"]), month)).toBeUndefined();
+    // Another lock, of more, has the other weeks: this one is not what holds the cell.
+    expect(lockOn([lock(1, ["A"], "2027-01-04")], cell(["A"]), month)).toBeUndefined();
+    expect(lockOn([one, lock(2, ["A"], "2027-01-04")], cell(["A"]), month)?.seq).toBe(1);
+    expect(lockOn([one, { ...one, seq: 2 }], cell(["A"]), month)).toBeUndefined();
     expect(
       lockOn([lock(1, ["A"], "2027-01-25", "2027-02-01")], cell(["A"]), month),
     ).toBeUndefined();

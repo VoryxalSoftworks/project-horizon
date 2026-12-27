@@ -112,6 +112,13 @@ export function changedOf(error: unknown): Changed | undefined {
   return error.problem as Changed | undefined;
 }
 
+const WEEK_MS = 7 * 86_400_000;
+/** Whether two days are in the order given, and less than a week apart. */
+const isNear = (day: string, later: string) => {
+  const apart = Date.parse(later) - Date.parse(day);
+  return apart >= 0 && apart < WEEK_MS;
+};
+
 const scopeKey = (scope: Edit["scope"] | Cell["scope"]) =>
   JSON.stringify(
     scope
@@ -121,7 +128,8 @@ const scopeKey = (scope: Edit["scope"] | Cell["scope"]) =>
 
 /** The lock that has exactly these cells; undefined when there is none, or when the page cannot tell. `periods`: the
  * days that the cells go from and to; `own`: they are starts of the forecast's own periods, as those of a lock are.
- * Of longer ones only the days are known: there, one lock inside them has them all when they are `whole`. */
+ * Of longer ones only the days are known: there, one lock that goes from their first week to their last has them all
+ * when they are `whole`. */
 export function lockOn(
   locks: readonly Edit[],
   { scope, demand_type: demand }: Cell,
@@ -135,7 +143,7 @@ export function lockOn(
       (demand === undefined || lock.demand_type === demand) &&
       (own
         ? lock.first === first && lock.last === last
-        : whole && lock.first >= first && lock.last <= last),
+        : whole && isNear(first, lock.first) && isNear(lock.last, last)),
   );
   return own || found.length === 1 ? found[0] : undefined;
 }

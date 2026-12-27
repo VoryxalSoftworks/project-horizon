@@ -13,6 +13,8 @@ const AT_ONCE = 2;
 export interface Locks {
   /** Those in force, the newest first, as far as they were read. */
   list: Edit[];
+  /** How many pages of rows have theirs. */
+  pagesRead: number;
   /** A lock or an unlock is still being applied. */
   pending: boolean;
   /** Why they could not be read. */
@@ -136,9 +138,10 @@ export function useLocks(
     }
   });
 
-  const code = list.code ?? read.code;
+  const code = list.code ?? (none ? undefined : read.code);
   return {
     list: list.items,
+    pagesRead: read.pages.size,
     pending,
     code,
     retry: () => {

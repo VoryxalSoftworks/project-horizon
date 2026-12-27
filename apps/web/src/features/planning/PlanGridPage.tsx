@@ -180,7 +180,15 @@ function PlanGrid({ plan: loaded, levels, search, onSearch, isNew, onCopied }: P
   const list = useRef<HTMLElement>(null);
   const lockList = useRef<HTMLElement>(null);
   /** Why a cell could not be unlocked from the table, and whether the list of locks says it. */
-  const [notice, setNotice] = useState<{ words: string; inList: boolean }>();
+  const [said, setNotice] = useState<{
+    words: string;
+    inList: boolean;
+    /** What was known of the locks then: once that changes, it may not be so any more. */
+    list: Edit[];
+    pagesRead: number;
+  }>();
+  const isSo = said?.list === locks.list && (said.inList || said.pagesRead === locks.pagesRead);
+  const notice = isSo ? said : undefined;
 
   /** Numbers of before an edit that has ended, or of before and after one, are read again. */
   const newest = Math.max(edits.settled, grid.newest);
@@ -223,11 +231,12 @@ function PlanGrid({ plan: loaded, levels, search, onSearch, isNew, onCopied }: P
       setAsked({ kind: "unlock", lock });
       return;
     }
-    const isFree = known === "known" && !locked;
+    const isFree = known === "known" && !locked && !locks.pending;
     const inList = !isFree && locks.list.length > 0;
     const id = inList ? "wider" : isFree ? "free" : known === "failed" ? "failedAt" : "readingAt";
     const cellWords = { row: target.row, period: target.period };
-    setNotice({ words: intl.formatMessage({ id: `planning.unlock.${id}` }, cellWords), inList });
+    const words = intl.formatMessage({ id: `planning.unlock.${id}` }, cellWords);
+    setNotice({ words, inList, list: locks.list, pagesRead: locks.pagesRead });
     if (inList) lockList.current?.focus();
   };
 

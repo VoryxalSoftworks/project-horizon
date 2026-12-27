@@ -851,7 +851,7 @@
   "planning.unlock.done": "Destravado. Os ajustes seguintes podem mudar essas células, se não estiverem em outra trava.",
   "planning.unlock.gone": "Esta trava já não está valendo. Feche e confira a lista de travas.",
   "planning.unlock.free": "{row}, {period}: não há trava para tirar.",
-  "planning.unlock.wider": "{row}, {period}: a trava é uma ou mais das travas desta lista, que têm mais células ou menos do que esta. Destrave por aqui.",
+  "planning.unlock.wider": "{row}, {period}: a célula está presa por uma ou mais travas desta lista, que têm mais ou menos células do que ela. Destrave por aqui.",
   "planning.unlock.failedAt": "{row}, {period}: as travas não puderam ser lidas. Tente ler de novo antes de destravar.",
   "planning.unlock.readingAt": "{row}, {period}: as travas ainda estão sendo lidas. Tente de novo em um momento.",
   "planning.locks.title": "Travas em vigor",

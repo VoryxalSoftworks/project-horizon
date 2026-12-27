@@ -34,7 +34,9 @@ export function PreviewWarning({
           <span aria-hidden="true">⚠ </span>
           {intl.formatMessage({ id: "planning.warning.title" })}
         </p>
-        {aroundLocks && <p>{intl.formatMessage({ id: "planning.lock.ofOthers" })}</p>}
+        {aroundLocks && surprises.some(({ kind }) => kind !== "rest") && (
+          <p>{intl.formatMessage({ id: "planning.lock.ofOthers" })}</p>
+        )}
         {surprises.map(({ kind, count }) => (
           <p key={kind}>{intl.formatMessage({ id: `planning.warning.${kind}` }, { count })}</p>
         ))}
