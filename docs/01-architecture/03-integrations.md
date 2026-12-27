@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Accepted |
-| **Last reviewed** | 2026-12-22 |
+| **Last reviewed** | 2026-12-27 |
 | **Related** | [Data platform](02-data-platform.md) · [ADR-0012](../02-adr/0012-bridge-agent-in-go.md) · [API design](09-api-design.md) |
 
 Integration is where planning projects die. Our target is **14 days from contract to first backtested forecast**. That is only possible if connecting the ERP is a product, not a project.
@@ -97,7 +97,7 @@ A small program the customer installs inside their network to read their databas
 | Easy to install on Windows Server (most Protheus installations) and Linux | Single static **Go** binary; Windows service / systemd unit; MSI and `.deb` / `.rpm` installers |
 | Least privilege | Uses a read-only database user the customer creates; the agent never writes to customer systems |
 | Strong identity | Enrolled with a one-time code a tenant admin creates (valid 24 h), then authenticates with a **client certificate** (mTLS, ECDSA P-256 key made on the agent's machine) rotated every 30 days ([ADR-0022](../02-adr/0022-agent-enrolment-and-agent-ca.md)). **Implemented** (#34): `horizon-agent enrol` and `run` in [`apps/bridge-agent`](../../apps/bridge-agent/README.md) |
-| Remote manageability without remote code execution | The agent pulls a **job plan** (signed list of SQL templates + schedules) from Horizon. It runs only templates signed by Horizon *and* approved by a tenant admin. It never runs arbitrary SQL pushed at runtime. |
+| Remote manageability without remote code execution | The agent pulls a **job plan** from Horizon: a signed list of source mappings that a tenant admin approved ([§3.4](#34-source-mappings-and-job-plans)). A mapping names tables and columns and holds no SQL: the agent builds the `SELECT`. |
 | Visibility | Heartbeat every 60 s; last-run status, version and logs visible in the Horizon admin console |
 | Updates | Auto-update from signed releases (cosign `sign-blob` with the release key, checked against the public key built into the agent), with a customer-controlled update window or a pinned version. **Implemented** (#34): the `agent-release` workflow publishes Windows and Linux binaries and the signed manifest on an `agent-v*` tag |
 | Network constraints | Supports HTTP(S) proxies, custom CA bundles; resumable chunked uploads; local disk buffer if Horizon is unreachable |
@@ -115,7 +115,7 @@ sequenceDiagram
 
     AG->>GW: GET /agent/v1/plan (mTLS)
     GW->>PG: load approved, already-signed job plan for this agent
-    GW-->>AG: signed plan {jobs, schedules, template hashes}
+    GW-->>AG: signed plan {jobs: approved mappings, schedules}
     AG->>AG: verify signature, run due job against local DB (read-only)
     AG->>GW: POST /agent/v1/batches (metadata)
     GW-->>AG: batch_id + pre-signed multipart upload URLs (raw/ of this tenant only)
@@ -132,12 +132,12 @@ Agent traffic comes from inside customer networks, from machines Horizon does no
 | Aspect | Design |
 |---|---|
 | Entry point | Its own hostname (`agents.{region}.…`) and its own load balancer with **mTLS verification** against the agent CA trust store. One path, `POST /agent/v1/enrol`, asks for a certificate without requiring one: an enrolling agent has none yet, and its one-time code is the credential ([ADR-0022](../02-adr/0022-agent-enrolment-and-agent-ca.md)). The load balancer forwards the verified client certificate, URL-encoded, in one header (`HORIZON_GATEWAY_CLIENT_CERT_HEADER`) and replaces any header of that name a client sends. The gateway verifies the chain again against the agent CA (`HORIZON_GATEWAY_AGENT_CA`) on every request. The user-facing API hostname does not accept agent certificates, and the agent hostname accepts nothing else but enrolment. |
-| Surface | Only `/agent/v1/*`. **Implemented** (#103): uploads (`POST /uploads` for a write-once URL, `:complete`, `GET`), `:ingest` into a dataset, `GET /batches/{id}`, and `POST /heartbeat`, the same flow as `/v1/uploads` with the agent as the audit actor (`agent`). Enrolment with a one-time code (`POST /enrol`) and certificate rotation (`POST /certificate`), #34. Plan download comes with the SQL connector, logs later. No user endpoints, no planning or forecast data, no OpenAPI page. |
+| Surface | Only `/agent/v1/*`. **Implemented** (#103): uploads (`POST /uploads` for a write-once URL, `:complete`, `GET`), `:ingest` into a dataset, `GET /batches/{id}`, and `POST /heartbeat`, the same flow as `/v1/uploads` with the agent as the audit actor (`agent`). Enrolment with a one-time code (`POST /enrol`) and certificate rotation (`POST /certificate`), #34. `GET /plan` hands out the agent's signed job plan (#507). Logs come later. No user endpoints, no planning or forecast data, no OpenAPI page. |
 | Code | A small service in the monorepo (`backend/src/horizon_gateway`), built into its own image. It may import only `horizon.core` and the ingestion module's public contracts; an import-linter contract enforces this. |
 | Network | Own Kubernetes namespace; NetworkPolicy allows egress only to PostgreSQL, the S3 / KMS / STS endpoints and Temporal. It cannot reach ClickHouse, Redis, Keycloak or the `api` pods. |
-| Credentials | PostgreSQL role `ingest_rt`: agents, uploads and batches, the mappings it reads, audit inserts, the ids of the snapshots a batch made, and `INSERT` only on `platform.grant_runs` (job-plan tables join with the SQL connector). The `gateway` lake identity can only write under `tenant=*/uploads/`, which is where a pre-signed upload lands; it reads nothing. Temporal: it starts ingestion workflows, each with a tenant grant it makes with the grant key. |
+| Credentials | PostgreSQL role `ingest_rt`: agents, uploads and batches, the mappings it reads, audit inserts, the ids of the snapshots a batch made, and `INSERT` only on `platform.grant_runs`. It reads source mappings and signed plans, and writes only how their last runs went. The `gateway` lake identity can only write under `tenant=*/uploads/`, which is where a pre-signed upload lands; it reads nothing. Temporal: it starts ingestion workflows, each with a tenant grant it makes with the grant key. |
 | Agent CA | The gateway signs agents' certificates with the agent CA key (`HORIZON_GATEWAY_AGENT_CA_KEY`, a secret of the gateway only): at enrolment, for the pending agent the code matched; at rotation, for the agent of the verified certificate. Only the CSR's ECDSA P-256 key is used; names, usage and the 30-day validity are the gateway's. Rotation keeps the old certificate working until the agent first uses the new one ([ADR-0022](../02-adr/0022-agent-enrolment-and-agent-ca.md)). |
-| Plan signing | Job plans are signed by the core platform when a tenant admin approves them, with a KMS key the gateway **cannot use**. The gateway only serves plans that are already signed, so a compromised gateway cannot push new SQL to customer agents. |
+| Plan signing | The API signs a job plan when a tenant admin approves or pauses a mapping, with a KMS key the gateway **cannot use** (`HORIZON_PLAN_KEY`, #507). The gateway only serves plans that are already signed. If it is taken over, it can hold a new plan back, but it cannot make one. |
 | Tenant context | At enrolment, from the tenant the one-time code names, trusted only once the code's hash matches a pending agent of that tenant under RLS. Otherwise taken only from the verified client certificate: its one `urn:horizon:agent:<tenant_id>:<agent_id>` URI SAN, which enrolment signs. Inside that context the agent's record (`ingestion.agents`) must be active and name the certificate's SHA-256, so a revoked agent or a replaced certificate acts for nobody ([security §4.1](08-multi-tenancy-and-security.md#41-where-the-tenant-context-comes-from)). |
 | Revocation | A tenant admin revokes an agent with `POST /v1/agents/{id}:revoke`; `GET /v1/agents` lists them for every role (#329). The gateway reads the agent's record on every request and caches nothing, so from the next request the agent's certificate, the next one a rotation signed and an unused enrolment code get `401 agent_refused`. An enrolment or a rotation at the same moment ends revoked too. What was accepted before stays: a batch finishes, and an upload URL already issued takes its one file until it expires (15 minutes), which the agent can no longer complete or ingest. A revocation is final; the server comes back as a new agent. |
 | Backpressure and quotas | Per tenant, counted in PostgreSQL under a per-tenant lock (the gateway has no Valkey): 4 open uploads (a file awaited while its URL works, or a batch still staging) and 20 GiB of declared upload bytes a UTC day; over either, `429 quota_exceeded` with `Retry-After`, and nothing is recorded. Per gateway process: 120 requests a minute per agent (`429 rate_limited`), and at most 32 requests at once; the next gets `503 gateway_overloaded` with `Retry-After: 5` before any work, and the agent keeps the extract in its local buffer. All are settings (`HORIZON_GATEWAY_*`). |
@@ -151,6 +151,35 @@ The agent converts query results to **Parquet** locally (columnar, compressed). 
 - a day as a date, not as a timestamp. Parquet keeps the instant in UTC, so midnight in São Paulo becomes 03:00 there, and is refused rather than moved to another day;
 - codes as text or whole numbers, never as floats;
 - a missing value as null, never as NaN.
+
+### 3.4 Source mappings and job plans
+
+**Implemented** in the platform and in what the agent accepts ([#507](https://github.com/VoryxalSoftworks/project-horizon/issues/507)). Reading the databases comes with [#104](https://github.com/VoryxalSoftworks/project-horizon/issues/104).
+
+A **source mapping** says which table or view of a customer's database feeds which dataset, through which agent. A tenant admin (`connectors.manage`) writes it with `POST /v1/source-mappings` and approves a version of it.
+
+| Part | What it says |
+|---|---|
+| `source` | The name that the customer's IT gave the database on the agent's machine. Its address, user and password stay there: no field takes them |
+| `relation` | One table or view |
+| `columns` | For each canonical column: a `column`, the `sum` of one, a `constant`, or `today` for a stock balance without history |
+| `filters` | A column is equal to a value (`eq`), different from it (`ne`, which keeps nulls), `in` a list, or `is_null` |
+| `grain`, `history_from`, `watermark`, `reread` | For datasets with periods: what one row is, the first period, the column that grows with each change, and what is read again anyway |
+| `schedule`, `text_dates`, `time_zone` | When it runs, and how the source writes dates |
+
+- **No SQL.** Names have letters, digits, `_`, `$` and `#` only, and an unknown field is refused, by the API and again by the agent. What needs a join, a function or an expression is a view that the customer's DBA makes, and can read before making it.
+- **Versions.** Each change is a new version, and a version never changes: the API's database role cannot update one. The agent goes on with the approved version until another is approved. An earlier version can be approved again.
+- **One owner.** One active mapping of a tenant feeds each dataset and grain, since two would replace each other's rows (`409 source_mapping_conflict`). Branches in separate databases need another design.
+- **Limits.** 200 mappings a tenant, 50 active for an agent, 16 KB a mapping.
+
+**The job plan** of an agent lists its approved mappings. The API signs it again in the transaction of each approval or pause. If it cannot sign, nothing changes.
+
+- **What is signed.** The exact bytes of a JSON document that names the tenant, the agent and a version that only goes up, after the prefix `horizon/agent-plan/v1`. ECDSA P-256 with SHA-256.
+- **How the agent knows the key, and who it is.** The enrolment code ends with the agent's id and the key's fingerprint. A tenant admin copies the code from the API, so it does not pass through the gateway. The agent keeps those parts and does not send them. The gateway signs the agent's certificates, so the agent also refuses a certificate that names another agent or tenant. An agent enrolled before runs `horizon-agent trust` once, with the fingerprint that `GET /v1/agent-plan-key` shows.
+- **What the agent refuses.** Another key, another tenant or agent, a version below the last one it took, and anything in a job that the format does not have. It then goes on with the last plan it took. `horizon-agent plan` prints what the plan reads, on the customer's own machine.
+- **What a gateway that is taken over can do.** Hold a new plan back, so that the agent goes on with the last one it took. To stop an agent at once, the customer stops the service or disables its database user.
+
+**A batch of a job** names the mapping, the version and the window that it read. The gateway takes it only while that version is approved for that agent (`409 job_not_approved`). The commit replaces the whole window ([data platform §2.4](02-data-platform.md#24-demand-snapshots)). A stock balance of `today` has a window of that one day. Asking again for a batch that was accepted resumes it, even if the mapping changed since. The heartbeat may carry how the last run of each job went: a code and the database's error number, never its message, shown by `GET /v1/source-mappings`.
 
 ## 4. Outbound integrations
 

@@ -501,6 +501,20 @@ acceptance = [
 ]
 prereqs = ["p1-bridge"]
 
+# #507, split from #104
+[[issue]]
+key = "p1-agent-job-plans"
+milestone = "m1-integrations"
+area = "integrations"
+title = "integrations: signed job plans for the Bridge Agent"
+outcome = "A tenant admin approves which table of a source feeds which dataset, column by column, and the Bridge Agent gets it signed, so that neither the gateway nor a mapping can make an agent read anything else."
+acceptance = [
+  "Source mappings and their versions per tenant: a version never changes, holds no SQL, and only an approved one is served",
+  "`GET /agent/v1/plan` answers a plan signed for one tenant, one agent and a rising version, with a key that the gateway cannot use",
+  "A batch from an agent declares its window, and a period of it that lost all its rows is emptied",
+]
+prereqs = ["p1-bridge", "p1-ingest-gateway"]
+
 [[issue]]
 key = "p1-sql-connector"
 milestone = "m1-integrations"
@@ -509,10 +523,10 @@ title = "integrations: generic SQL connector"
 outcome = "Any ERP or warehouse reachable by SQL can feed Horizon through the agent with a declarative mapping."
 acceptance = [
   "Incremental extraction by watermark",
-  "Mappings versioned per tenant",
+  "Runs the approved version of each mapping in the agent's signed job plan",
   "Tested on PostgreSQL, SQL Server and Oracle",
 ]
-prereqs = ["p1-bridge", "p1-ingest-parquet"]
+prereqs = ["p1-bridge", "p1-ingest-parquet", "p1-agent-job-plans"]
 
 [[issue]]
 key = "p1-connectors"

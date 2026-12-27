@@ -20,7 +20,8 @@ export interface paths {
         /**
          * Create Agent
          * @description A pending Bridge Agent and its one-time enrolment code, valid for 24 hours. Only a tenant admin: an agent
-         *     sends data for the whole tenant.
+         *     sends data for the whole tenant. The code ends with the agent's id and the fingerprint of the key that signs job
+         *     plans, so that the agent learns both from the tenant's admin and not from the gateway.
          */
         post: operations["create_agent_v1_agents_post"];
         delete?: never;
@@ -310,6 +311,116 @@ export interface paths {
          * @description How ready the tenant's demand history is for forecasting, and the parts of the score.
          */
         get: operations["read_data_readiness_v1_data_readiness_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/source-mappings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Source Mappings
+         * @description The tenant's source mappings, the newest first, and how the last run of each went.
+         */
+        get: operations["list_source_mappings_v1_source_mappings_get"];
+        put?: never;
+        /**
+         * Create Source Mapping
+         * @description A draft, at version 1. Nothing runs before a version is approved.
+         */
+        post: operations["create_source_mapping_v1_source_mappings_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/source-mappings/{source_mapping_id}/versions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Source Mapping Versions
+         * @description What each version of the mapping says, the newest first.
+         */
+        get: operations["list_source_mapping_versions_v1_source_mappings__source_mapping_id__versions_get"];
+        put?: never;
+        /**
+         * Add Source Mapping Version
+         * @description The mapping's next version. The agent goes on with the approved one until this one is approved.
+         */
+        post: operations["add_source_mapping_version_v1_source_mappings__source_mapping_id__versions_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/source-mappings/{source_mapping_id}/versions/{version}:approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Approve Source Mapping
+         * @description Let the agent run this version, an earlier one too: it is in the plan that is signed for the agent now. Its rows
+         *     replace those of the dataset, in the periods it reads. Approving the approved version again makes the agent send
+         *     what it held back because the source lost many rows.
+         */
+        post: operations["approve_source_mapping_v1_source_mappings__source_mapping_id__versions__version__approve_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/source-mappings/{source_mapping_id}:pause": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Pause Source Mapping
+         * @description Take the mapping out of its agent's plan, until a version is approved again. The rows it sent stay.
+         */
+        post: operations["pause_source_mapping_v1_source_mappings__source_mapping_id__pause_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/agent-plan-key": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read Agent Plan Key
+         * @description The fingerprint of the key that signs job plans. An agent takes no plan signed with another key.
+         */
+        get: operations["read_agent_plan_key_v1_agent_plan_key_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2377,6 +2488,20 @@ export interface components {
              * @description For a validated hierarchy batch: the hierarchy datasets with no validated batch yet. Levels, nodes and leaves load together once each has one
              */
             waiting_for?: string[];
+            /** @description The approved source mapping that a Bridge Agent ran for it; null for a file */
+            source?: components["schemas"]["BatchSourceOut"] | null;
+        };
+        /** BatchSourceOut */
+        BatchSourceOut: {
+            /**
+             * Mapping Id
+             * Format: uuid
+             */
+            mapping_id: string;
+            /** Version */
+            version: number;
+            /** @description The periods the batch replaces, whatever rows it has; null for master data */
+            window: components["schemas"]["WindowOut"] | null;
         };
         /**
          * Bucket
@@ -2591,6 +2716,20 @@ export interface components {
             seasonal_naive: components["schemas"]["PeriodValue"][];
         };
         Code: string;
+        /** ColumnSourceModel */
+        ColumnSourceModel: {
+            /**
+             * Kind
+             * @description column: its value. sum: its values added up over the grain. constant: `value` in every row. today: the database's current day, for a stock balance without history
+             * @enum {string}
+             */
+            kind: "column" | "sum" | "constant" | "today";
+            /**
+             * Value
+             * @description The column's name, or the constant; null for today
+             */
+            value?: string | null;
+        };
         /** CreatedAdjustmentOut */
         CreatedAdjustmentOut: {
             /**
@@ -2886,6 +3025,20 @@ export interface components {
         CursorPage_SeriesOut_: {
             /** Items */
             items: components["schemas"]["SeriesOut"][];
+            /** Next Cursor */
+            next_cursor: string | null;
+        };
+        /** CursorPage[SourceMappingOut] */
+        CursorPage_SourceMappingOut_: {
+            /** Items */
+            items: components["schemas"]["SourceMappingOut"][];
+            /** Next Cursor */
+            next_cursor: string | null;
+        };
+        /** CursorPage[SourceMappingVersionOut] */
+        CursorPage_SourceMappingVersionOut_: {
+            /** Items */
+            items: components["schemas"]["SourceMappingVersionOut"][];
             /** Next Cursor */
             next_cursor: string | null;
         };
@@ -3366,6 +3519,22 @@ export interface components {
              * @description Any of them. The codes of all filters together have a limit of about 30,000 characters
              */
             codes: string[];
+        };
+        /** FilterModel */
+        FilterModel: {
+            /** Column */
+            column: string;
+            /**
+             * Op
+             * @description ne keeps the rows where the column is null
+             * @enum {string}
+             */
+            op: "eq" | "ne" | "in" | "is_null";
+            /**
+             * Values
+             * @description One for eq and ne, up to 100 for in, none for is_null
+             */
+            values?: (string | number)[];
         };
         /**
          * FindingOut
@@ -4172,6 +4341,31 @@ export interface components {
              */
             batch_id: string | null;
         };
+        /** JobReportOut */
+        JobReportOut: {
+            /**
+             * Code
+             * @description `ok`, or why the run sent nothing
+             */
+            code: string;
+            /** Version */
+            version: number;
+            /**
+             * At
+             * Format: date-time
+             */
+            at: string;
+            /**
+             * Database Code
+             * @description The database's own error number
+             */
+            database_code: string | null;
+            /**
+             * Read Through
+             * @description The last period whose rows are committed
+             */
+            read_through: string | null;
+        };
         JsonValue: unknown;
         /** LeafModel */
         LeafModel: {
@@ -4414,6 +4608,11 @@ export interface components {
             options: components["schemas"]["OptionsIn"];
             grain: components["schemas"]["GrainIn"] | null;
         };
+        /**
+         * MappingStatus
+         * @enum {string}
+         */
+        MappingStatus: "draft" | "active" | "paused";
         /** MeOut */
         MeOut: {
             /**
@@ -4768,6 +4967,14 @@ export interface components {
             /** @description `csv`; `xlsx` for up to 1,048,575 rows under the header; `parquet` with typed columns */
             format: components["schemas"]["ExportFormat"];
         };
+        /** PlanKeyOut */
+        PlanKeyOut: {
+            /**
+             * Fingerprint
+             * @description For `horizon-agent trust`, on an agent enrolled before it was in the code
+             */
+            fingerprint: string;
+        };
         /**
          * PlanStatus
          * @enum {string}
@@ -5096,6 +5303,29 @@ export interface components {
              * @description From 0 to 1; null when it cannot be measured, and the others share it
              */
             value: number | null;
+        };
+        /**
+         * RelationModel
+         * @description A table or a view. What needs a join or an expression is a view that the customer's DBA makes.
+         */
+        RelationModel: {
+            /** Schema */
+            schema: string;
+            /** Name */
+            name: string;
+        };
+        /** RereadModel */
+        RereadModel: {
+            /**
+             * Periods
+             * @description The last periods, read again on each run
+             */
+            periods: number;
+            /**
+             * Full Every Days
+             * @description Everything is read again this often
+             */
+            full_every_days: number;
         };
         /** RolesIn */
         RolesIn: {
@@ -5492,6 +5722,19 @@ export interface components {
              */
             paused: boolean;
         };
+        /**
+         * ScheduleModel
+         * @description One of the two.
+         */
+        ScheduleModel: {
+            /** Every Minutes */
+            every_minutes?: number | null;
+            /**
+             * Daily At
+             * @description HH:MM on the clock of the agent's machine
+             */
+            daily_at?: string | null;
+        };
         /** ScheduleOut */
         ScheduleOut: {
             /** Scope */
@@ -5619,6 +5862,132 @@ export interface components {
             CY: number;
             /** Cz */
             CZ: number;
+        };
+        /** SourceGrainModel */
+        SourceGrainModel: {
+            /**
+             * Keys
+             * @description The canonical key columns
+             */
+            keys: string[];
+            /**
+             * Bucket
+             * @description The length of a period: day, week, month
+             * @enum {string}
+             */
+            bucket: "day" | "week" | "month";
+        };
+        /** SourceMappingIn */
+        SourceMappingIn: {
+            /** Name */
+            name: string;
+            /**
+             * Agent Id
+             * Format: uuid
+             * @description The Bridge Agent that reads the source. A mapping keeps its agent
+             */
+            agent_id: string;
+            mapping: components["schemas"]["SourceMappingModel"];
+        };
+        /** SourceMappingModel */
+        SourceMappingModel: {
+            /**
+             * Source
+             * @description The name the customer's IT gave the database on the agent's machine. Its address, user and password stay there
+             */
+            source: string;
+            /** Dataset */
+            dataset: string;
+            relation: components["schemas"]["RelationModel"];
+            /**
+             * Columns
+             * @description Canonical column → where it comes from
+             */
+            columns: {
+                [key: string]: components["schemas"]["ColumnSourceModel"];
+            };
+            /**
+             * Filters
+             * @description All of them hold for a row that is read
+             */
+            filters?: components["schemas"]["FilterModel"][];
+            /** @description Required for a dataset with periods */
+            grain?: components["schemas"]["SourceGrainModel"] | null;
+            /** @description Without one, each run reads the last periods and the full read finds the rest */
+            watermark?: components["schemas"]["WatermarkModel"] | null;
+            /**
+             * History From
+             * @description The first day of the first period to read
+             */
+            history_from?: string | null;
+            /** @description By default the last 35 days, 5 weeks or 2 months, and everything every 7 days */
+            reread?: components["schemas"]["RereadModel"] | null;
+            schedule: components["schemas"]["ScheduleModel"];
+            /**
+             * Text Dates
+             * @description The dates are text, YYYYMMDD
+             * @default false
+             */
+            text_dates: boolean;
+            /**
+             * Time Zone
+             * @description An IANA zone: on its calendar an instant with a time zone is a day
+             */
+            time_zone?: string | null;
+        };
+        /** SourceMappingOut */
+        SourceMappingOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Name */
+            name: string;
+            /**
+             * Agent Id
+             * Format: uuid
+             */
+            agent_id: string;
+            /** Dataset */
+            dataset: string;
+            /** @description draft until a version is approved; active while its agent runs it; paused until one is approved again */
+            status: components["schemas"]["MappingStatus"];
+            /** Latest Version */
+            latest_version: number;
+            /**
+             * Approved Version
+             * @description The one the agent runs while the mapping is active
+             */
+            approved_version: number | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** @description As the agent reported it; null before the first */
+            last_run: components["schemas"]["JobReportOut"] | null;
+        };
+        /** SourceMappingVersionOut */
+        SourceMappingVersionOut: {
+            /** Version */
+            version: number;
+            /**
+             * Sha256
+             * @description Of the mapping's canonical JSON; the approval in the audit log names it
+             */
+            sha256: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Approved At
+             * @description Its last approval
+             */
+            approved_at: string | null;
+            mapping: components["schemas"]["SourceMappingModel"];
         };
         /**
          * StockBalancesOut
@@ -5834,6 +6203,25 @@ export interface components {
              */
             raised_at: string;
         };
+        /**
+         * WatermarkModel
+         * @description A column that grows each time a row changes. It tells the agent which periods to read again.
+         */
+        WatermarkModel: {
+            /** Column */
+            column: string;
+            /**
+             * Kind
+             * @description time: a date or a timestamp. number: a whole number
+             * @enum {string}
+             */
+            kind: "time" | "number";
+            /**
+             * Overlap
+             * @description How far before the last mark to look again: hours, 24 by default, or units, 10,000 by default
+             */
+            overlap?: number | null;
+        };
         /** WebhookDeliveryOut */
         WebhookDeliveryOut: {
             /**
@@ -5935,6 +6323,21 @@ export interface components {
              * @description The new secret, shown once. The one it replaces signs too for 24 hours
              */
             secret: string;
+        };
+        /** WindowOut */
+        WindowOut: {
+            /**
+             * First
+             * Format: date
+             * @description The first day of the first period
+             */
+            first: string;
+            /**
+             * Last
+             * Format: date
+             * @description The first day of the last period
+             */
+            last: string;
         };
     };
     responses: never;
@@ -6158,7 +6561,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Identity provider unavailable */
+            /** @description Job plans unavailable; Identity provider unavailable */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -6166,7 +6569,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "identity_unavailable";
+                        code?: "agent_plans_unavailable" | "identity_unavailable";
                     };
                 };
             };
@@ -8181,6 +8584,880 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
                         code?: "identity_unavailable";
+                    };
+                };
+            };
+        };
+    };
+    list_source_mappings_v1_source_mappings_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CursorPage_SourceMappingOut_"];
+                };
+            };
+            /** @description Invalid cursor */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "invalid_cursor";
+                    };
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "unauthenticated";
+                    };
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "forbidden";
+                    };
+                };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "request_too_large";
+                    };
+                };
+            };
+            /** @description Request validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "validation_failed";
+                    };
+                };
+            };
+            /** @description Too many requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "rate_limited";
+                    };
+                };
+            };
+            /** @description Tenant context missing */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "tenant_context_missing";
+                    };
+                };
+            };
+            /** @description Identity provider unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "identity_unavailable";
+                    };
+                };
+            };
+        };
+    };
+    create_source_mapping_v1_source_mappings_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Retry with the same key to get the first answer again (09-api-design §3.4) */
+                "Idempotency-Key"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SourceMappingIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SourceMappingOut"];
+                };
+            };
+            /** @description Invalid Idempotency-Key */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "invalid_idempotency_key";
+                    };
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "unauthenticated";
+                    };
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "forbidden";
+                    };
+                };
+            };
+            /** @description Agent not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "agent_not_found";
+                    };
+                };
+            };
+            /** @description Idempotency-Key in use; Source mapping limit reached */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "idempotency_key_in_use" | "source_mapping_limit_reached";
+                    };
+                };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "request_too_large";
+                    };
+                };
+            };
+            /** @description Idempotency-Key reused with another request; Invalid agent; Invalid grain; Invalid source mapping; Request validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "idempotency_key_reused" | "invalid_agent" | "invalid_grain" | "invalid_source_mapping" | "validation_failed";
+                    };
+                };
+            };
+            /** @description Too many requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "rate_limited";
+                    };
+                };
+            };
+            /** @description Internal error; Tenant context missing */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "idempotent_response_too_large" | "tenant_context_missing";
+                    };
+                };
+            };
+            /** @description Identity provider unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "identity_unavailable";
+                    };
+                };
+            };
+        };
+    };
+    list_source_mapping_versions_v1_source_mappings__source_mapping_id__versions_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string | null;
+            };
+            header?: never;
+            path: {
+                source_mapping_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CursorPage_SourceMappingVersionOut_"];
+                };
+            };
+            /** @description Invalid cursor */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "invalid_cursor";
+                    };
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "unauthenticated";
+                    };
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "forbidden";
+                    };
+                };
+            };
+            /** @description Source mapping not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "source_mapping_not_found";
+                    };
+                };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "request_too_large";
+                    };
+                };
+            };
+            /** @description Request validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "validation_failed";
+                    };
+                };
+            };
+            /** @description Too many requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "rate_limited";
+                    };
+                };
+            };
+            /** @description Tenant context missing */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "tenant_context_missing";
+                    };
+                };
+            };
+            /** @description Identity provider unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "identity_unavailable";
+                    };
+                };
+            };
+        };
+    };
+    add_source_mapping_version_v1_source_mappings__source_mapping_id__versions_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                source_mapping_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SourceMappingModel"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SourceMappingVersionOut"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "unauthenticated";
+                    };
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "forbidden";
+                    };
+                };
+            };
+            /** @description Source mapping not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "source_mapping_not_found";
+                    };
+                };
+            };
+            /** @description Source mapping limit reached */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "source_mapping_limit_reached";
+                    };
+                };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "request_too_large";
+                    };
+                };
+            };
+            /** @description Invalid grain; Invalid source mapping; Request validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "invalid_grain" | "invalid_source_mapping" | "validation_failed";
+                    };
+                };
+            };
+            /** @description Too many requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "rate_limited";
+                    };
+                };
+            };
+            /** @description Tenant context missing */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "tenant_context_missing";
+                    };
+                };
+            };
+            /** @description Identity provider unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "identity_unavailable";
+                    };
+                };
+            };
+        };
+    };
+    approve_source_mapping_v1_source_mappings__source_mapping_id__versions__version__approve_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                source_mapping_id: string;
+                version: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SourceMappingOut"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "unauthenticated";
+                    };
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "forbidden";
+                    };
+                };
+            };
+            /** @description Agent not found; Source mapping not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "agent_not_found" | "source_mapping_not_found";
+                    };
+                };
+            };
+            /** @description Dataset already fed by another mapping; Source mapping limit reached */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "source_mapping_conflict" | "source_mapping_limit_reached";
+                    };
+                };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "request_too_large";
+                    };
+                };
+            };
+            /** @description Invalid agent; Request validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "invalid_agent" | "validation_failed";
+                    };
+                };
+            };
+            /** @description Too many requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "rate_limited";
+                    };
+                };
+            };
+            /** @description Tenant context missing */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "tenant_context_missing";
+                    };
+                };
+            };
+            /** @description Job plans unavailable; Identity provider unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "agent_plans_unavailable" | "identity_unavailable";
+                    };
+                };
+            };
+        };
+    };
+    pause_source_mapping_v1_source_mappings__source_mapping_id__pause_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                source_mapping_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SourceMappingOut"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "unauthenticated";
+                    };
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "forbidden";
+                    };
+                };
+            };
+            /** @description Source mapping not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "source_mapping_not_found";
+                    };
+                };
+            };
+            /** @description Source mapping limit reached */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "source_mapping_limit_reached";
+                    };
+                };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "request_too_large";
+                    };
+                };
+            };
+            /** @description Request validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "validation_failed";
+                    };
+                };
+            };
+            /** @description Too many requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "rate_limited";
+                    };
+                };
+            };
+            /** @description Tenant context missing */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "tenant_context_missing";
+                    };
+                };
+            };
+            /** @description Job plans unavailable; Identity provider unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "agent_plans_unavailable" | "identity_unavailable";
+                    };
+                };
+            };
+        };
+    };
+    read_agent_plan_key_v1_agent_plan_key_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanKeyOut"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "unauthenticated";
+                    };
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "forbidden";
+                    };
+                };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "request_too_large";
+                    };
+                };
+            };
+            /** @description Too many requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "rate_limited";
+                    };
+                };
+            };
+            /** @description Job plans unavailable; Identity provider unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "agent_plans_unavailable" | "identity_unavailable";
                     };
                 };
             };

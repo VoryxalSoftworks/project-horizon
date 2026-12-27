@@ -41,6 +41,9 @@ One API serves our own web app, customer integrations and partners. **The web ap
 ├── /connectors, /connectors/{id}/runs
 ├── /agents                         (GET list; POST, tenant admins: a Bridge Agent and its one-time enrolment code)
 │   └── /{id}:revoke                (POST, tenant admins)
+├── /source-mappings                (GET list; POST, tenant admins: which table feeds which dataset, 03 §3.4)
+│   └── /{id}/versions (GET, POST), /{id}/versions/{version}:approve, /{id}:pause
+├── /agent-plan-key                 (GET, the fingerprint of the key that signs job plans)
 ├── /datasets, /uploads, /uploads/{id}:complete, /uploads/{id}/mappings/{dataset}, /uploads/{id}:ingest
 ├── /batches/{id}, /batches/{id}/dq-report, /batches/{id}/dq-report/series
 ├── /demand-snapshots/{id}/rows, /inventory-snapshots
@@ -114,6 +117,8 @@ The contract declares them (`horizon.core.http.contract`). Each `/v1` operation 
 | Code | Status | Title | Defined in |
 |---|---|---|---|
 | `agent_not_found` | 404 | Agent not found | `modules.ingestion.domain.agents` |
+| `agent_plan_not_found` | 404 | No job plan | `modules.ingestion.domain.agent_plans` |
+| `agent_plans_unavailable` | 503 | Job plans unavailable | `modules.ingestion.domain.agent_plans` |
 | `agent_refused` | 401 | Agent not recognised | `modules.ingestion.domain.agents` |
 | `already_ingested` | 409 | Upload already ingested | `modules.ingestion.domain.errors` |
 | `api_key_limit_reached` | 409 | API key limit reached | `modules.identity.domain.keys` |
@@ -162,7 +167,10 @@ The contract declares them (`horizon.core.http.contract`). Each `/v1` operation 
 | `invalid_plan` | 422 | Invalid plan | `modules.billing.domain.usage` |
 | `invalid_run_request` | 422 | Invalid forecast run request | `modules.forecasting.domain.errors` |
 | `invalid_slug` | 422 | Invalid slug | `modules.tenancy.domain.errors` |
+| `invalid_source_mapping` | 422 | Invalid source mapping | `modules.ingestion.domain.source_mappings` |
 | `invalid_tenant_name` | 422 | Invalid tenant name | `modules.tenancy.domain.errors` |
+| `invalid_window` | 422 | Invalid window | `modules.ingestion.domain.source_mappings` |
+| `job_not_approved` | 409 | Job not approved | `modules.ingestion.domain.source_mappings` |
 | `mapping_not_found` | 404 | Mapping not found | `modules.ingestion.domain.errors` |
 | `model_weights_unavailable` | 503 | Model weights unavailable | `modules.forecasting.domain.errors` |
 | `export_expired` | 410 | Export expired | `modules.forecasting.domain.exports` |
@@ -227,6 +235,9 @@ The contract declares them (`horizon.core.http.contract`). Each `/v1` operation 
 | `serving_busy` | 503 | Serving store busy | `core.http.errors` |
 | `serving_unavailable` | 503 | Serving store unavailable | `core.http.errors` |
 | `snapshot_not_projected` | 409 | Demand snapshot not loaded | `modules.ingestion.domain.errors` |
+| `source_mapping_conflict` | 409 | Dataset already fed by another mapping | `modules.ingestion.domain.source_mappings` |
+| `source_mapping_limit_reached` | 409 | Source mapping limit reached | `modules.ingestion.domain.source_mappings` |
+| `source_mapping_not_found` | 404 | Source mapping not found | `modules.ingestion.domain.source_mappings` |
 | `tenancy_error` | 400 | Tenancy request rejected | `modules.tenancy.domain.errors` |
 | `tenant_context_missing` | 500 | Tenant context missing | `core.unit_of_work` |
 | `tenant_grant_rejected` | 403 | Tenant grant rejected | `core.grants` |
