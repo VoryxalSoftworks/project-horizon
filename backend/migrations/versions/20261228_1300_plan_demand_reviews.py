@@ -8,8 +8,8 @@
 - All go with their plan version. `subject_rt` reads who and when.
 
 Revision ID: 8d3f5b1c7e64
-Revises: 6b9e2d4f7a18
-Create Date: 2026-12-28 11:00:00
+Revises: d4a7c1e93f56
+Create Date: 2026-12-28 13:00:00
 """
 
 from collections.abc import Sequence
@@ -19,7 +19,7 @@ from alembic import op
 from horizon.core.tenant_tables import tenant_isolation_statements
 
 revision: str = "8d3f5b1c7e64"
-down_revision: str | Sequence[str] | None = "6b9e2d4f7a18"
+down_revision: str | Sequence[str] | None = "d4a7c1e93f56"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

@@ -64,8 +64,8 @@ class Reviews:
         )
         if status != "pending":
             await self.admin.execute(
-                "UPDATE planning.adjustments SET status = $3, series = 1, delta = 1, basis = 'consensus', ended_at = now() "
-                "WHERE plan_version_id = $1 AND seq = $2",
+                "UPDATE planning.adjustments SET status = $3, series = 1, delta = 1, basis = 'consensus', "
+                "shares = '{}', ended_at = now() WHERE plan_version_id = $1 AND seq = $2",
                 id_of(path),
                 seq,
                 status,
