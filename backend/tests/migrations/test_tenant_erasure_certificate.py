@@ -233,8 +233,10 @@ def test_an_erasure_from_before_is_looked_at_too(migrated: str, connect: Connect
         await offboard.fetch(CERTIFY)
 
     async def after(admin: asyncpg.Connection, offboard: Bound) -> None:
-        rows = await admin.fetch("SELECT tenant_id, kind, due_at < now() + interval '2 days' AS due FROM core.due_work")
-        assert [tuple(row) for row in rows] == [(ACME, "erased-records", True)]
+        rows = await admin.fetch(  # the other tenant is active, and a later migration enrols it in a daily job
+            "SELECT kind, due_at < now() + interval '2 days' AS due FROM core.due_work WHERE tenant_id = $1", ACME
+        )
+        assert [tuple(row) for row in rows] == [("erased-records", True)]
 
     on(connect, migrated, before)
     command.downgrade(alembic_config(), "9d3b6c1e8f47")
