@@ -43,6 +43,46 @@ tests:
               summary: "A tenant's audit log has not been checked against its digests for more than 30 hours"
               runbook: docs/04-operations/audit-integrity.md#4-alerts
 
+  - name: addresses that are not cleared, while the log is sealed
+    interval: 1h
+    input_series:
+      - series: 'horizon_audit_seal_last_success_seconds{tenant_id="a"}'
+        values: '3600+3600x300'
+      - series: 'horizon_audit_clear_last_success_seconds{tenant_id="a"}'
+        values: '3600+3600x300'
+      - series: 'horizon_audit_seal_last_success_seconds{tenant_id="stopped"}'
+        values: '3600+3600x300'
+      - series: 'horizon_audit_clear_last_success_seconds{tenant_id="stopped"}'
+        values: '3600 _x300'
+      - series: 'horizon_audit_seal_last_success_seconds{tenant_id="never"}'
+        values: '3600+3600x300'
+      - series: 'horizon_audit_seal_last_success_seconds{tenant_id="erased"}'
+        values: '3600 _x300'  # its daily audit ended
+      - series: 'horizon_audit_clear_last_success_seconds{tenant_id="erased"}'
+        values: '3600 _x300'
+    alert_rule_test:
+      - { eval_time: 72h, alertname: AuditAddressesLate, exp_alerts: [] }
+      - eval_time: 200h  # after the 7 days of the other alert's window too
+        alertname: AuditAddressesLate
+        exp_alerts:
+          - exp_labels: { severity: sev2, tenant_id: stopped }
+            exp_annotations:
+              summary: "A tenant's audit log has kept addresses past their 6 months for up to 3 days"
+              runbook: docs/04-operations/audit-integrity.md#4-alerts
+      - { eval_time: 29h, alertname: AuditAddressesNeverCleared, exp_alerts: [] }
+      - eval_time: 31h
+        alertname: AuditAddressesNeverCleared
+        exp_alerts:
+          - exp_labels: { severity: sev2, tenant_id: never }
+            exp_annotations: &never
+              summary: "A tenant's audit log is sealed and its addresses past 6 months are not cleared"
+              runbook: docs/04-operations/audit-integrity.md#4-alerts
+      - eval_time: 280h  # when the first alert ends, this one goes on
+        alertname: AuditAddressesNeverCleared
+        exp_alerts:
+          - { exp_labels: { severity: sev2, tenant_id: never }, exp_annotations: *never }
+          - { exp_labels: { severity: sev2, tenant_id: stopped }, exp_annotations: *never }
+
   - name: a worker that restarts and never seals again still fires
     interval: 15m
     input_series:

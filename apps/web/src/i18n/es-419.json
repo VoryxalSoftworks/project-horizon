@@ -573,6 +573,7 @@
   "admin.audit.targetId": "Código de lo que cambió",
   "admin.audit.ip": "Dirección IP",
   "admin.audit.browser": "Navegador",
+  "admin.audit.cleared": "Se eliminó 6 meses después del evento",
   "admin.audit.request": "Código de la solicitud",
   "admin.audit.sameTarget": "Ver todo con este código",
   "admin.audit.sameActor": "Ver todo de quien hizo esto",

@@ -77,7 +77,10 @@ _EVENTS = Retention(RecordClass.TECHNICAL, "7 days after delivery", EnforcedBy.W
 POSTGRESQL: Mapping[str, Retention] = {
     "audit.dropped_months": _NO_TENANT,
     "audit.events": Retention(
-        RecordClass.EVIDENCE, "5 years after its month", EnforcedBy.FUNCTION, "audit.drop_expired_month"
+        RecordClass.EVIDENCE,
+        "5 years after its month; address and browser, 6 months after the event",
+        EnforcedBy.FUNCTION,
+        "audit.drop_expired_month",
     ),
     "audit.month_holds": _NO_TENANT,
     "billing.subscriptions": _CONFIGURATION,

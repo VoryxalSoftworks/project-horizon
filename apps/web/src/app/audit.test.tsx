@@ -39,6 +39,7 @@ function event(change: Partial<AuditEvent>): AuditEvent {
     trace_id: null,
     ip: "203.0.113.7",
     user_agent: "Browser/1.0",
+    address_cleared: false,
     ...change,
   };
 }
@@ -215,6 +216,22 @@ describe("the audit log screen", () => {
       expect(asked.at(-1)?.get("target_id")).toBe("u-1");
     });
     expect(screen.getByLabelText(ptBR["admin.audit.target"])).toHaveValue("u-1");
+  });
+
+  it("says that an address was removed, and not that there never was one", async () => {
+    const without = { ip: null, user_agent: null };
+    answer = () =>
+      page([
+        event({ ...without, address_cleared: true }),
+        event({ ...without, id: "e2", action: "mapping.saved" }),
+      ]);
+    open();
+    fireEvent.click(within(await rowWith(ptBR["admin.action.mapping.saved"])).getByRole("button"));
+    expect(screen.queryByText(ptBR["admin.audit.cleared"])).not.toBeInTheDocument();
+    fireEvent.click(
+      within(await rowWith(ptBR["admin.action.upload.requested"])).getByRole("button"),
+    );
+    expect(screen.getAllByText(ptBR["admin.audit.cleared"])).toHaveLength(2);
   });
 
   it("reads a page at a time, and again after a failure", async () => {

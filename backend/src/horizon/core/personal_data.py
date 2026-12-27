@@ -135,7 +135,7 @@ USER_DATA: tuple[UserData, ...] = (
         ("occurred_at", "actor_type", "actor_id", "action", "target_type", "target_id", "details", "ip", "user_agent"),
         OnDeletion.KEEP,
         reason="Append-only and sealed: removing an event would look like tampering. It holds ids, never a name",
-        kept_for="5 years",
+        kept_for="5 years; address and browser, 6 months",
     ),
     UserData(
         "core.outbox",
@@ -162,7 +162,11 @@ USER_DATA: tuple[UserData, ...] = (
 
 # Columns that hold no user's personal data: by table, every column of a type that could.
 OTHER_COLUMNS: Mapping[str, tuple[str, ...]] = {
-    "audit.events": ("actor_type", "action", "target_type", "request_id", "trace_id"),
+    # The proof is a hash with a random salt, which goes with the address (08 §10).
+    "audit.events": (
+        *("actor_type", "action", "target_type", "request_id", "trace_id"),
+        *("address_salt", "address_proof"),
+    ),
     "billing.subscriptions": ("plan",),
     "billing.usage_daily": ("meter",),
     "billing.usage_warnings": ("meter",),
