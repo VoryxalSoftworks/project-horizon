@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 
 from horizon.modules.catalog.api import read_hierarchy_lines_in
 from horizon.modules.planning.domain.edits import Change, Edit, Lines, Span, overlap
-from horizon.modules.planning.domain.grid import OUTSIDE, Hierarchy, step
+from horizon.modules.planning.domain.grid import OUTSIDE, Filter, Hierarchy, step
 from horizon.modules.planning.domain.locks import Locks
 from horizon.modules.planning.infrastructure import adjustments_table
 from horizon.modules.planning.infrastructure.grid_loads_table import RunPeriods
@@ -52,18 +52,18 @@ async def _meeting(
 ) -> list[Edit]:
     if not edits:
         return []
-    lines = await _lines(connection, hierarchies, [change, *(edit.change for edit in edits)])
+    lines = await lines_above(connection, hierarchies, [change.scope, *(edit.change.scope for edit in edits)])
     return [edit for edit in edits if overlap(change, edit.change, lines)]
 
 
-async def _lines(
-    connection: AsyncConnection, hierarchies: Mapping[Hierarchy, UUID], changes: Sequence[Change]
+async def lines_above(
+    connection: AsyncConnection, hierarchies: Mapping[Hierarchy, UUID], scopes: Sequence[Sequence[Filter]]
 ) -> dict[Hierarchy, Lines]:
-    """The nodes above every code that these edits name."""
+    """The nodes above every code that these scopes name."""
     found = {hierarchy: Lines({}, {}) for hierarchy in Hierarchy}
     for hierarchy, version_id in hierarchies.items():
         members, nodes = set[str](), set[str]()
-        for one in (one for change in changes for one in change.scope if one.at.hierarchy is hierarchy):
+        for one in (one for scope in scopes for one in scope if one.at.hierarchy is hierarchy):
             (members if one.at.level == 1 else nodes).update(one.codes)
         nodes.discard(OUTSIDE)
         if members or nodes:

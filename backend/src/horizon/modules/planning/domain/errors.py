@@ -172,3 +172,36 @@ class AdjustmentsPending(RetryLater, PlanningError):
     code = "adjustments_pending"
     status = 409
     title = "Edits are still being applied"
+
+
+class CommentNotFound(PlanningError):
+    """No such comment of the plan version, or it was deleted."""
+
+    code = "comment_not_found"
+    status = 404
+    title = "Comment not found"
+
+
+class InvalidComment(PlanningError):
+    """The comment has no text, or too much, is on nothing or on two things, or names people in no place of it."""
+
+    code = "invalid_comment"
+    status = 422
+    title = "Invalid comment"
+
+
+class UnknownMention(PlanningError):
+    """Somebody who is mentioned is no active member of the tenant who may see the plan. Whether they are somebody
+    elsewhere is not said."""
+
+    code = "unknown_mention"
+    status = 422
+    title = "Nobody to mention"
+
+
+class TooManyComments(PlanningError):
+    """The plan version, or the comment that this one replies to, has as many as it can have."""
+
+    code = "too_many_comments"
+    status = 409
+    title = "Too many comments"
