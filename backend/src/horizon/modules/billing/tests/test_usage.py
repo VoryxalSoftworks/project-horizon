@@ -2,8 +2,12 @@ from datetime import UTC, date, datetime
 
 import pytest
 
+from horizon.core.permissions import DEMAND_PLANNER, MATRIX, ROLES, SUPPLY_PLANNER
 from horizon.modules.billing.domain import usage
 from horizon.modules.billing.domain.usage import (
+    PLANS,
+    SEAT_PERMISSIONS,
+    SEAT_ROLES,
     InvalidPlan,
     LimitState,
     Meter,
@@ -49,12 +53,33 @@ def test_a_negotiated_limit_replaces_the_plans() -> None:
     assert Subscription("enterprise", 400_000, since).limit(Meter.ACTIVE_SERIES) == 400_000
 
 
+def test_the_roles_that_take_a_seat() -> None:
+    assert SEAT_ROLES == {DEMAND_PLANNER, SUPPLY_PLANNER}  # pricing §2: the others are unlimited
+    assert not any(MATRIX[role] & SEAT_PERMISSIONS for role in ROLES - SEAT_ROLES)
+
+
+def test_each_plan_includes_seats_and_no_plan_limits_storage() -> None:
+    since = datetime(2026, 12, 1, tzinfo=UTC)
+    assert {name: plan.limits[Meter.PLANNER_SEATS] for name, plan in PLANS.items()} == {
+        "essencial": 3,
+        "profissional": 10,
+        "enterprise": 30,
+    }
+    extra = Subscription("essencial", None, since, planner_seats_limit=5)
+    assert (extra.limit(Meter.PLANNER_SEATS), extra.limit(Meter.ACTIVE_SERIES)) == (5, 5_000)
+    assert all(Subscription(name, 1, since, None, 1).limit(Meter.STORAGE_BYTES) is None for name in PLANS)
+    assert check_limit(Meter.STORAGE_BYTES, 10**15, None) is LimitState.OK
+    assert check_limit(Meter.PLANNER_SEATS, 300, 3) is LimitState.LIMIT_REACHED  # never blocked
+
+
 def test_plans_are_checked() -> None:
     check_plan("essencial", None)
     with pytest.raises(InvalidPlan):
         check_plan("gold", None)
     with pytest.raises(InvalidPlan):
         check_plan("enterprise", 0)
+    with pytest.raises(InvalidPlan):
+        check_plan("enterprise", None, planner_seats_limit=0)
 
 
 def test_the_daily_start_counts_the_utc_day_that_ended() -> None:

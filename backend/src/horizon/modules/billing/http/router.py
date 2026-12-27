@@ -1,4 +1,4 @@
-"""HTTP routes of the billing module: the tenant's usage against its plan (issue #113)."""
+"""HTTP routes of the billing module: the tenant's usage against its plan (issues #113 and #319)."""
 
 from __future__ import annotations
 
@@ -31,7 +31,7 @@ class _Model(BaseModel):
 
 class DayOut(_Model):
     day: date
-    quantity: int
+    quantity: int = Field(description="Active series, planner seats, or bytes, by the meter")
 
 
 class WarningOut(_Model):
@@ -44,7 +44,9 @@ class WarningOut(_Model):
 class MeterOut(_Model):
     meter: Meter
     peak: int | None = Field(description="The month's largest daily record: what the plan's limit is compared with")
-    limit: int | None = Field(description="The plan's limit, or the negotiated one; null without a plan")
+    limit: int | None = Field(
+        description="The plan's limit, or the tenant's own; null without a plan, and for storage, which has none"
+    )
     state: LimitState
     days: list[DayOut]
     warnings: list[WarningOut]
@@ -60,7 +62,9 @@ class UsageOut(_Model):
 @raises()
 async def read_usage(identity: Identity, database: Database, month: Month = None) -> UsageOut:
     """The month's usage per meter: each day's record, the peak, the plan's limit and where the peak stands.
-    Records are counted once a day and never change. Active series warn at 80 % and 100 % and never block."""
+    Records are counted once a day and never change; a day that could not be counted has none. Active series and
+    planner seats warn at 80 % and 100 % and never block. Storage is the bytes in the lake and an estimate of those in
+    ClickHouse, and has no limit."""
     first = date.fromisoformat(f"{month}-01") if month else datetime.now(UTC).date().replace(day=1)
     report = await service.usage_report(database, identity.tenant, first)
     return UsageOut(

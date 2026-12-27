@@ -71,4 +71,6 @@ def test_the_contracts_period_reaches_the_plan(
     monkeypatch.setattr(admin, "_set_plan", put)
     option = ["--frozen-plan-years", *given] if given else []
     assert admin.main(["set-plan", "--tenant", str(TENANT), "--plan", "enterprise", *option]) == 0
-    assert seen == [(TENANT, "enterprise", None, expected)]
+    assert seen == [(TENANT, "enterprise", None, expected, None)]
+    assert admin.main(["set-plan", "--tenant", str(TENANT), "--plan", "enterprise", "--planner-seats-limit", "40"]) == 0
+    assert seen[1:] == [(TENANT, "enterprise", None, None, 40)]

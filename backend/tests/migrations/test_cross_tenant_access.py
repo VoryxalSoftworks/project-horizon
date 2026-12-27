@@ -623,7 +623,8 @@ async def fill(world: World) -> None:
     world.inputs["event_id"] = str(uuid.uuid4())  # a pending one for the attacks
     async with world.work.transaction(acme) as connection:
         await write_event(connection, acme, uuid.UUID(world.inputs["event_id"]), "tests.happened", {})
-    await run("billing.usage.record")
+    for meter in ("record", "record_seats", "record_storage"):
+        await run(f"billing.usage.{meter}")
     world.ids["agent_id"] = (await ask("POST /v1/agents", 201))["agent_id"]
     world.ids["key_id"] = (await ask("POST /v1/api-keys", 201))["id"]
     await ask(

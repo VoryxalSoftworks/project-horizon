@@ -11,7 +11,7 @@ refuse to start with the ClickHouse administrator (`horizon.core.clickhouse.chec
     python -m horizon.entrypoints.admin clickhouse-identities --tenant <id> [--tenant <id> ...] [--tenants-file F]
         [--retire-previous]
     python -m horizon.entrypoints.admin set-plan --tenant <id> --plan essencial [--active-series-limit N]
-        [--frozen-plan-years N|plan]
+        [--planner-seats-limit N] [--frozen-plan-years N|plan]
     python -m horizon.entrypoints.admin billing-enroll --tenant <id> [--tenant <id> ...] [--tenants-file F]
     python -m horizon.entrypoints.admin projection-retention-enroll --tenant <id> [...] [--tenants-file F]
     python -m horizon.entrypoints.admin retention-preview --tenant <id>
@@ -58,7 +58,7 @@ for an enrolled tenant: creating a tenant enrols it, and `audit-enroll` does it 
 `clickhouse-identities` also creates or rotates the retention user, the one that deletes projection rows.
 
 Creating a tenant also enrols it in the daily usage job (issue #113); `billing-enroll` does it for tenants made
-before it, and `set-plan` puts a tenant on a plan (pricing §3), with a negotiated active series limit if given,
+before it, and `set-plan` puts a tenant on a plan (pricing §3), with limits of its own if given,
 and the years its contract keeps frozen plans (`plan`: the plan's own period; not given: as recorded).
 Creating a tenant also enrols it in the weekly retention passes: of the projections (issue #281), and of old forecast
 runs and frozen plans (issue #463); `projection-retention-enroll` does it for tenants made before them. The last two
@@ -231,6 +231,7 @@ async def _set_plan(
     plan: str,
     active_series_limit: int | None,
     frozen_plan_years: int | Literal["plan"] | None,
+    planner_seats_limit: int | None = None,
 ) -> None:
     engine = create_database_engine(settings)
     unit_of_work, context = UnitOfWork(engine), operator_context(tenant_id)
@@ -241,6 +242,7 @@ async def _set_plan(
             context,
             plan,
             active_series_limit=active_series_limit,
+            planner_seats_limit=planner_seats_limit,
             frozen_plan_years=frozen_plan_years,
             actor=Actor.operator("set-plan"),
             now=datetime.now(UTC),
@@ -693,6 +695,7 @@ def _billing_command(arguments: argparse.Namespace) -> int:
                     arguments.plan,
                     arguments.active_series_limit,
                     arguments.frozen_plan_years,
+                    arguments.planner_seats_limit,
                 )
             )
             print(f"tenant {arguments.tenant} is on {arguments.plan}")
@@ -898,6 +901,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     plan.add_argument("--tenant", type=UUID, required=True, help="the tenant id")
     plan.add_argument("--plan", required=True, choices=sorted(billing.PLANS), help="the plan (pricing §3)")
     plan.add_argument("--active-series-limit", type=int, help="a negotiated limit in place of the plan's")
+    plan.add_argument(
+        "--planner-seats-limit",
+        type=int,
+        help="how many planner seats, extra ones included, in place of the plan's; left out, it is the plan's again",
+    )
     plan.add_argument(
         "--frozen-plan-years",
         type=_years,

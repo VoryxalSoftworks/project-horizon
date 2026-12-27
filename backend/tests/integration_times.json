@@ -11,6 +11,7 @@
   "test_clickhouse_projections.py": 98,
   "test_inventory_health.py": 86,
   "test_forecast_exports.py": 78,
+  "test_usage_storage.py": 75,
   "test_schedules.py": 72,
   "test_plan_copies.py": 67,
   "test_audit_addresses.py": 60,

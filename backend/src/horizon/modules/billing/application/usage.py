@@ -1,4 +1,4 @@
-"""Plans, daily usage records and limit warnings (issue #113, 08-multi-tenancy-and-security §9).
+"""Plans, daily usage records and limit warnings (issues #113 and #319, 08-multi-tenancy-and-security §9).
 
 The daily job (`billing.workflows.daily_usage`) counts each meter for the day that ended and records it with
 `record_daily_usage`, which also raises the month's warnings. Warnings are recorded and audited
@@ -75,27 +75,29 @@ async def set_plan(
     plan: str,
     *,
     active_series_limit: int | None,
+    planner_seats_limit: int | None = None,
     frozen_plan_years: int | Literal["plan"] | None = None,
     actor: audit.Actor,
     now: datetime,
 ) -> Subscription:
-    """Put the tenant on `plan`, with a negotiated active series limit or the plan's, and enrol it in the daily
-    usage job. `frozen_plan_years` is how long the contract keeps frozen plans; "plan" goes back to the plan's period,
-    and None keeps what is recorded, so that a change of something else never shortens it. Retention deletes no frozen
-    plan for 30 days after any call."""
+    """Put the tenant on `plan`, with limits of its own for active series and planner seats or the plan's (None), and
+    enrol it in the daily usage job. `frozen_plan_years` is how long the contract keeps frozen plans; "plan" goes back
+    to the plan's period, and None keeps what is recorded, so that a change of something else never shortens it.
+    Retention deletes no frozen plan for 30 days after any call."""
     years = None if frozen_plan_years == "plan" else frozen_plan_years
-    check_plan(plan, active_series_limit, years)
+    check_plan(plan, active_series_limit, years, planner_seats_limit)
     async with unit_of_work.transaction(context) as connection:
         if frozen_plan_years is None:
             recorded = await usage_tables.get_subscription(connection)
             years = None if recorded is None else recorded.frozen_plan_years
         subscription = await usage_tables.put_subscription(
-            connection, context.tenant_id, plan, active_series_limit, years
+            connection, context.tenant_id, plan, active_series_limit, planner_seats_limit, years
         )
         await put_due(connection, context.tenant_id, DAILY_KIND, DAILY_ITEM, next_daily_start(now))
         details: dict[str, str | int | None] = {
             "plan": plan,
             "active_series_limit": active_series_limit,
+            "planner_seats_limit": planner_seats_limit,
             "frozen_plan_years": years,
         }
         await audit.record(
@@ -122,8 +124,8 @@ async def record_daily_usage(
         kept = await usage_tables.record_day(connection, context.tenant_id, meter, day, quantity)
         subscription = await usage_tables.get_subscription(connection)
         raised: list[int] = []
-        if subscription is not None:
-            limit = subscription.limit(meter)
+        limit = None if subscription is None else subscription.limit(meter)
+        if limit is not None:
             month = month_start(day)
             for threshold in thresholds_reached(kept, limit):
                 if await usage_tables.raise_warning(
