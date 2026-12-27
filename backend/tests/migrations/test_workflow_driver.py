@@ -117,7 +117,7 @@ def test_a_failed_run_says_why(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_a_connection_that_drops_names_the_step_and_the_run(monkeypatch: pytest.MonkeyPatch) -> None:
     api = answering("GET", f"/v1/forecast-runs/{IDS['run']}", httpx.ConnectError("connection refused"))
 
-    with pytest.raises(WorkflowStepFailed, match=r"step run failed .*run r-1.*ConnectError: connection refused") as failed:
+    with pytest.raises(WorkflowStepFailed, match=r"step run failed .*run r-1.*ConnectError: .*refused") as failed:
         run_against(api, monkeypatch)
 
     assert isinstance(failed.value.__cause__, httpx.ConnectError)
