@@ -1,4 +1,4 @@
-"""`tools/check.py --changed`: only the checks that a branch's changes touch (issues #380 and #411)."""
+"""`tools/check.py --changed`: only the checks that a branch's changes touch (issues #380, #411 and #527)."""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ import re
 import subprocess
 import sys
 import threading
+from collections import Counter
 from pathlib import Path
 
 import pytest
@@ -44,6 +45,47 @@ def test_a_test_its_helper_and_a_file_it_names_select_it(repo: Path) -> None:
     assert check.touched_tests(["backend/tests/deep/support_x.py"], repo) == ["tests/deep/test_reads.py"]
     assert check.touched_tests(["docs/03-engineering/canonical-contracts.md"], repo) == ["tests/deep/test_reads.py"]
     assert check.touched_tests(["backend/tests/test_deleted.py", f"{SRC}/unused.py"], repo) == []
+
+
+@pytest.mark.parametrize(
+    ("source", "selected"),
+    [
+        ("from workflow import BACKTEST\n", True),
+        ("import workflow\n", True),
+        ("from migrations import workflow\n", True),
+        ("from tests.migrations.workflow import BACKTEST\n", True),
+        ('PATH = "core/http/workflow.py"\n', True),  # loaded by its path
+        ("from temporalio import workflow\n", False),
+        ("from horizon.core.workflows.conventions import workflow_id\n", False),
+        ("def test_a_workflow_ends() -> None: ...  # the workflow of conftest\n", False),
+    ],
+)
+def test_a_helper_selects_the_tests_that_import_it_and_not_its_name_elsewhere(
+    tmp_path: Path, source: str, selected: bool) -> None:
+    test = tmp_path / "backend/tests/migrations/test_one.py"
+    test.parent.mkdir(parents=True)
+    test.write_text(source, encoding="utf-8")
+    chosen = check.touched_tests(["backend/tests/migrations/workflow.py"], tmp_path)
+    assert chosen == (["tests/migrations/test_one.py"] if selected else [])
+
+
+def test_no_test_file_imports_a_name_that_two_directories_have() -> None:
+    """pytest keeps one module of a name, so the order of the files would decide which one an import finds."""
+    files = [*(ROOT / "backend/tests").rglob("*.py"), *(ROOT / "backend/src/horizon/modules").glob("**/tests/*.py")]
+    by_name = [file for file in files if "conftest" in check.imports(file.read_text(encoding="utf-8"))]
+    assert by_name == [], "import what tests share from a module with a name of its own"
+    helpers = Counter(file.stem for file in files if file.name not in ("__init__.py", "conftest.py")
+                      and not file.name.startswith("test_"))
+    assert [name for name, count in helpers.items() if count > 1] == []
+
+
+def test_the_files_of_two_directories_are_collected_together() -> None:
+    """In this order, `from conftest import ...` in the first file found the `conftest` of the second."""
+    files = ["tests/migrations/test_grant_runs_purge.py", "tests/synthetic/test_profiles.py"]
+    collected = subprocess.run([sys.executable, "-m", "pytest", "-q", "--collect-only", "-m", "", *files],
+                               cwd=ROOT / "backend", check=False, capture_output=True, text=True, encoding="utf-8")
+    assert collected.returncode == 0, collected.stdout[-2000:]
+    assert all(f"{file}::" in collected.stdout for file in files)
 
 
 @pytest.mark.parametrize("name", ["backend/uv.lock", "backend/pyproject.toml", "backend/tests/migrations/conftest.py"])

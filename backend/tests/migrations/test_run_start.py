@@ -10,7 +10,7 @@ from dataclasses import replace
 from typing import Any
 
 import pytest
-from conftest import connect_as
+from local_database import connect_as
 from test_backtest_runs import WEEKS, history, week
 from test_demand_snapshots import committed
 from test_forecast_runs import AS_OF, HORIZON, RUN_SETTINGS, manifest, released
