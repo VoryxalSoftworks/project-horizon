@@ -124,4 +124,4 @@ Horizon processes this data for the customer, who answers for it. No command her
 1. **Within 2 working days**, forward the request to the customer's contact for data protection or, without one, to their tenant admin. Send it by a channel already on file, and note the date in the register.
 2. Tell the requester that Horizon is not the controller and that the request was passed on (LGPD art. 18, § 4, I ⚖️). Name the customer only if the requester already did. Otherwise ask the lawyer: that a company is a customer is confidential.
 3. If nobody knows which customer it concerns, ask the requester which company they dealt with. Do not search the tenants' data for them.
-4. Help the customer when they ask, on their written instruction: they correct their master data by a new upload.
+4. Help the customer when they ask, on their written instruction: they correct their master data by a new upload, and a tenant admin deletes a comment on a plan.

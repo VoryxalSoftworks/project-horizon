@@ -49,9 +49,18 @@ _BUSINESS_RECORD = "The customer's business record. Without the account and the 
 _RECORD_LIFE = "As long as the record"
 
 
-def _author(table: str, column: str, purpose: str, *, at: str = "created_at", kept_for: str = _RECORD_LIFE) -> UserData:
+def _author(
+    table: str,
+    column: str,
+    purpose: str,
+    *,
+    at: str = "created_at",
+    kept_for: str = _RECORD_LIFE,
+    more: tuple[str, ...] = (),
+) -> UserData:
+    exports = (at, "id", *more)
     return UserData(
-        table, (column,), purpose, f"{column} = :user", (at, "id"), OnDeletion.KEEP, None, _BUSINESS_RECORD, kept_for
+        table, (column,), purpose, f"{column} = :user", exports, OnDeletion.KEEP, None, _BUSINESS_RECORD, kept_for
     )
 
 
@@ -106,7 +115,7 @@ USER_DATA: tuple[UserData, ...] = (
         ("user_id",),
         "What the user was told",
         "user_id = :user",
-        ("created_at", "id", "kind", "run_id", "scope", "in_app", "read_at"),
+        ("created_at", "id", "kind", "run_id", "plan_version_id", "comment_id", "scope", "in_app", "read_at"),
         OnDeletion.DELETE,
     ),
     UserData(
@@ -124,6 +133,15 @@ USER_DATA: tuple[UserData, ...] = (
     _author("planning.plan_versions", "published_by", "Plan versions the user published", at="published_at"),
     _author("planning.plan_versions", "frozen_by", "Plan versions the user froze", at="frozen_at"),
     _author("planning.adjustments", "created_by", "Plan edits the user made"),
+    _author("planning.comments", "created_by", "Comments on plans the user wrote", more=("plan_version_id",)),
+    UserData(
+        "planning.comment_mentions",
+        ("user_id",),
+        "Comments on plans that mention the user",
+        "user_id = :user",
+        ("created_at", "comment_id"),
+        OnDeletion.DELETE,
+    ),
     _author("identity.api_keys", "created_by", "API keys the user created"),
     _author("webhooks.endpoints", "created_by", "Webhook endpoints the user created"),
     _author("tenancy.member_changes", "requested_by", "Membership changes the user asked for"),
@@ -257,6 +275,8 @@ OTHER_COLUMNS: Mapping[str, tuple[str, ...]] = {
         *("operation", "scope", "demand_type", "reason", "status", "error_code"),
         *("rule", "basis"),
     ),
+    # The text is the customer's record, as the reason of an edit is. Its author or a tenant admin deletes it.
+    "planning.comments": ("scope", "scope_key", "demand_type", "body"),
     "planning.expired_plans": ("scope",),
     "planning.grid_load_failures": ("code",),
     "planning.grid_loads": ("kind", "bucket", "demand_types"),

@@ -42,4 +42,5 @@ ADR-0021 asks to be revisited when operator commands read or change more than me
 - **Negative:** within a tenant, `subject_rt` could reach any user's rows; the command, not the database, limits it to one.
 - **Negative:** tenant admins read their audit log, so an employer sees that a request was made. The runbook tells the requester first.
 - **Negative:** a realm imported before the setting needs it turned on (infra/keycloak/README.md).
+- **Comments on plans** (#108): the text is the customer's record, as the reason of an edit is. It names nobody: a mention is a row of its own, which a deletion takes.
 - **Follow-ups:** the legal points marked in the runbook, with a lawyer (#121). Revisit self-service if requests become frequent.

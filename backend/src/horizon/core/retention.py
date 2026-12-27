@@ -146,6 +146,12 @@ POSTGRESQL: Mapping[str, Retention] = {
     "notifications.preferences": _MEMBER,
     "planning.adjustment_folds": _PLAN,
     "planning.adjustments": _PLAN,
+    "planning.comment_mentions": Retention(
+        RecordClass.PERSONAL, "With its comment", EnforcedBy.CASCADE, "planning.comments"
+    ),
+    "planning.comments": Retention(
+        RecordClass.BUSINESS, "With its plan version", EnforcedBy.CASCADE, "planning.plan_versions"
+    ),
     "planning.expired_plans": _until_erased(RecordClass.EVIDENCE),
     "planning.grid_load_failures": _PLAN,
     "planning.grid_loads": Retention(
