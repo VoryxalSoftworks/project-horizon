@@ -25,8 +25,9 @@ from horizon.modules.catalog.api import (
     read_member_names_in,
     read_node_names_in,
 )
+from horizon.modules.planning.application.overlaps import locks_around
 from horizon.modules.planning.domain.demand_types import DemandType, demand_type_of
-from horizon.modules.planning.domain.edits import Progress
+from horizon.modules.planning.domain.edits import Change, Operation, Progress, Span
 from horizon.modules.planning.domain.errors import GridLoadFailed, GridNotReady, PlanVersionNotFound
 from horizon.modules.planning.domain.grid import (
     OUTSIDE,
@@ -35,11 +36,14 @@ from horizon.modules.planning.domain.grid import (
     GridRow,
     Hierarchy,
     Level,
+    LockPage,
+    LockRow,
     NoRanges,
     RangePage,
     RangeRow,
     columns,
     has_ranges,
+    step,
 )
 from horizon.modules.planning.domain.versions import PlanStatus
 from horizon.modules.planning.infrastructure import adjustments_table, grid_loads_table, grid_reads, versions_table
@@ -145,6 +149,42 @@ async def query_ranges(
     cursor = encode_cursor(digest, [found[-1].code]) if more else None
     measured = min(max(plan.tested - shown.skipped, 0), shown.length)
     return RangePage(plan.demand_type, None, shown.starts, measured, rows, cursor)
+
+
+async def query_locks(
+    unit_of_work: UnitOfWork,
+    serving: Serving,
+    context: TenantContext,
+    version_id: UUID,
+    query: GridQuery,
+    page: PageParams,
+    *,
+    start_load: StartLoad,
+) -> LockPage:
+    """How many series of the rows that `query_grid` answers to the same arguments are locked: those rows only that have
+    one. Raises what `query_grid` raises."""
+    plan = await ready(unit_of_work, context, version_id, query, start_load)
+    shown = columns(query, plan.run.first, plan.run.periods, plan.run.bucket)
+    _, after = _place(version_id, query, page)
+    if not shown.length:
+        return LockPage(plan.demand_type, shown.starts, (), plan.progress.seq)
+    places = Span(shown.skipped, shown.length)
+    first, last = (
+        step(plan.run.first, place, plan.run.bucket) for place in (shown.skipped, shown.skipped + shown.length - 1)
+    )
+    # What a lock has to meet to show here: only its scope and periods are looked at.
+    asked = Change(Operation.LOCK, 0.0, plan.query.conditions, first, last, plan.query.demand_type)
+    async with unit_of_work.transaction(context) as connection:
+        held = await locks_around(
+            connection, version_id, plan.versions, asked, plan.run, places, up_to=plan.progress.seq
+        )
+    if held is None:
+        return LockPage(plan.demand_type, shown.starts, (), plan.progress.seq)
+    found = await grid_reads.read_locked(
+        serving, context, plan.query, plan.source, plan.versions, after, page.limit, shown, held
+    )
+    rows = tuple(LockRow(row.code, row.whole, row.partly) for row in found)
+    return LockPage(plan.demand_type, shown.starts, rows, plan.progress.seq)
 
 
 def _range(

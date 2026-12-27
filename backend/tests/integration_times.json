@@ -4,6 +4,7 @@
   "test_backtest_runs.py": 151,
   "test_inventory_retention.py": 148,
   "test_projection_retention.py": 143,
+  "test_plan_locks.py": 160,
   "test_forecast_runs.py": 141,
   "test_snapshot_retention.py": 135,
   "test_plan_rules.py": 130,

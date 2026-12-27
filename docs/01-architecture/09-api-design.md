@@ -99,9 +99,9 @@ Pages are keyset pages over a unique, non-null key, backed by an index that lead
 ```json
 {
   "type": "https://docs.horizon.app/errors/scope-locked",
-  "title": "Scope is fully locked",
+  "title": "The scope is locked",
   "status": 409,
-  "detail": "All 214 leaves in the selected scope are locked for 2027-03.",
+  "detail": "every cell of this scope is locked in these periods",
   "instance": "/v1/plan-versions/pv_01JF…/adjustments",
   "code": "scope_locked",
   "correlation_id": "c_7f3a…"
@@ -207,8 +207,11 @@ The contract declares them (`horizon.core.http.contract`). Each `/v1` operation 
 | `grid_not_ready` | 409 | The grid is being prepared | `modules.planning.domain.errors` |
 | `invalid_adjustment` | 422 | Invalid adjustment | `modules.planning.domain.errors` |
 | `invalid_grid_query` | 422 | Invalid grid query | `modules.planning.domain.errors` |
+| `locks_exceed_total` | 409 | The locked cells have more than this total | `modules.planning.domain.errors` |
 | `nothing_to_spread` | 422 | Nothing to spread the edit over | `modules.planning.domain.errors` |
 | `periods_gone` | 422 | The plan no longer has these periods | `modules.planning.domain.errors` |
+| `scope_locked` | 409 | The scope is locked | `modules.planning.domain.errors` |
+| `too_many_locks` | 409 | Too many locks | `modules.planning.domain.errors` |
 | `plan_version_not_found` | 404 | Plan version not found | `modules.planning.domain.errors` |
 | `plan_version_wrong_state` | 409 | Plan version is in another state | `modules.planning.domain.errors` |
 | `planning_error` | 400 | Planning request rejected | `modules.planning.domain.errors` |
@@ -401,6 +404,8 @@ The edits of a plan version ([planning engine §3](05-planning-engine.md#3-event
 5. `GET …/adjustments` lists the edits, the newest first, with how each ended. `grid:query` answers `consensus` beside `values`, with the `seq` it has and whether later edits are `pending`.
 6. `POST /v1/plan-versions/{plan_version_id}:copy` (#433), with a `name`, makes a new draft with the edits of this version, in any state, and answers `201` with it. A `run_id` puts them on another run: the published one of the same scope, else `409 run_not_published` or `422 run_of_another_scope`. Send an `Idempotency-Key`. The edits are applied in the background, as above. `409 adjustments_pending` while this version has edits to apply.
 7. `GET …/carried-adjustments` reports on the edits of such a draft: those that failed, those shared by another `basis` than in the earlier version, and those whose effect, `delta`, differs from `delta_before`, that of the earlier version, by more than `threshold` of it (0.1 by default). `409 adjustments_pending` until all of them are applied ([planning engine §5.4](05-planning-engine.md#54-replay-on-a-new-base)).
+8. `POST …/locks` (#506) locks cells: `scope`, `first`, `last` and `demand_type` as of an edit, `base_seq` and a `reason`. It answers `202` with an event of the same list, `lock`. `POST …/locks/{lock_id}:unlock`, with a `reason`, takes it away, and `GET …/locks` lists those in force. An edit leaves locked cells as they are: `409 scope_locked` when it has no other, and `409 locks_exceed_total` for a total under what they have, which the problem adds as `locked` ([planning engine §5.6](05-planning-engine.md#56-locks)).
+9. `POST /v1/plan-versions/{plan_version_id}/grid:locks` takes a request of `grid:query`, its cursor included, and answers how many series of each cell are `locked`, and how many are `partly`, in some of the forecast's periods that the column adds up. Only rows with one are in it. It is a request of its own, so the numbers do not wait for it.
 
 Later: imports for agents and connectors with load modes (`full` / `incremental` / `append`) and multipart URLs for large files, and small pushes (≤ 10,000 rows) as JSON (`POST /v1/imports:inline`).
 

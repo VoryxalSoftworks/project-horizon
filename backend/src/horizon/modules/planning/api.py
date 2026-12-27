@@ -1,7 +1,8 @@
 """Public interface of the planning module: plan versions and their lifecycle (05-planning-engine §2, issue #29), and
-the grid of one (issues #414 and #418) and its edits (issue #431). `GRID_WORKFLOWS` and `GridActivities` run on the
-projection queue. `exported_plan` and `read_plan_rows` are what the export of one takes from here (issue #314).
-`PlanRetentionWorkflow` deletes frozen plans past their period every week (issue #463); `preview_plans` says which.
+the grid of one (issues #414 and #418), its edits (issue #431) and its locks (issue #506). `GRID_WORKFLOWS` and
+`GridActivities` run on the projection queue. `exported_plan` and `read_plan_rows` are what the export of one takes from
+here (issue #314). `PlanRetentionWorkflow` deletes frozen plans past their period every week (issue #463);
+`preview_plans` says which.
 
 This is the only file other modules may import (repository-structure §2, enforced by import-linter).
 Every public function takes a `TenantContext`.
@@ -19,6 +20,7 @@ from horizon.modules.planning.http.edits import router as edits_router
 from horizon.modules.planning.http.exports import exported_plan
 from horizon.modules.planning.http.grid import ranges_router
 from horizon.modules.planning.http.grid import router as grid_router
+from horizon.modules.planning.http.locks import router as locks_router
 from horizon.modules.planning.http.router import creation_router, router
 from horizon.modules.planning.workflows.edits import PlanEditsWorkflow
 from horizon.modules.planning.workflows.grid_activities import GridActivities
@@ -43,6 +45,7 @@ __all__: list[str] = [
     "enroll_plan_retention",
     "exported_plan",
     "grid_router",
+    "locks_router",
     "preview_plans",
     "ranges_router",
     "read_plan_rows",
