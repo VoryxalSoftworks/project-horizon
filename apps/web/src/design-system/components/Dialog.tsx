@@ -20,7 +20,7 @@ export interface DialogProps {
   onOpenChange?: (open: boolean) => void;
 }
 
-/** A modal dialog: focus moves in, stays in, and returns to the trigger on close (Radix). */
+/** A modal dialog: focus moves in, stays in, and returns to the trigger on close (Radix). It is over a `SidePanel`. */
 export function Dialog({
   trigger,
   initialFocus,
@@ -35,10 +35,10 @@ export function Dialog({
     <RadixDialog.Root {...root}>
       {trigger !== undefined && <RadixDialog.Trigger asChild>{trigger}</RadixDialog.Trigger>}
       <RadixDialog.Portal>
-        <RadixDialog.Overlay className="fixed inset-0 bg-overlay" />
+        <RadixDialog.Overlay className="fixed inset-0 z-40 bg-overlay" />
         <RadixDialog.Content
           className={cx(
-            "fixed top-1/2 left-1/2 w-[min(32rem,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2",
+            "fixed top-1/2 left-1/2 z-40 w-[min(32rem,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2",
             "max-h-[calc(100vh-2rem)] overflow-auto",
             "rounded-card border border-line-subtle bg-surface p-6 text-fg shadow-lg",
             "focus:outline-none",

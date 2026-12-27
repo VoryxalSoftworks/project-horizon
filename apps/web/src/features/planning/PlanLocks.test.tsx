@@ -105,6 +105,7 @@ async function api(request: Request, me: Me): Promise<Response> {
     if (pathname === ROOT) return Response.json(made, { headers: { ETag: '"1"' } });
     return planApi(pathname, made) ?? apiFor(me)(request);
   }
+  if (path === "/grid:comments") return Response.json({ periods: [], rows: [] });
   const body = (await request.clone().json()) as Record<string, unknown>;
   if (path === "/grid:query") {
     const found = answer(body as unknown as GridQuery, pageSize);
@@ -249,6 +250,13 @@ afterEach(() => {
   localStorage.clear();
   vi.restoreAllMocks();
 });
+
+/** The buttons of the bar that change a lock: the one of the comments is always there. */
+const locking = () =>
+  within(bar())
+    .getAllByRole("button")
+    .map(({ textContent }) => textContent)
+    .filter((name) => name !== ptBR["planning.comment.title"]);
 
 describe("the marks", () => {
   it.each(["", "?ranges=true"])(
@@ -525,7 +533,7 @@ describe("locking", () => {
     await toCell();
     await marked();
     expect(within(await locksCard()).queryByRole("button")).not.toBeInTheDocument();
-    expect(within(bar()).queryByRole("button")).not.toBeInTheDocument();
+    expect(locking()).toEqual([]);
     press("l");
     press("u");
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
@@ -547,7 +555,7 @@ describe("locking", () => {
     );
     await closed();
     await waitFor(() => {
-      expect(within(bar()).queryByRole("button")).not.toBeInTheDocument();
+      expect(locking()).toEqual([]);
     });
     expect(barSays()).toHaveTextContent(/: travada$/);
   });

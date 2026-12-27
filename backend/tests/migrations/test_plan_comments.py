@@ -186,6 +186,34 @@ def test_a_comment_is_on_a_cell_or_an_edit(grid: Run) -> None:
     grid(scenario)
 
 
+def test_one_comment_is_read(grid: Run) -> None:
+    async def scenario(g: Grid) -> None:
+        plan = await planned(g)
+        p = People(plan)
+        ana = await p.member("ana")
+
+        async def one(comment: str, *roles: str) -> httpx.Response:
+            return await p.ask("GET", f"comments/{comment}", "user-1", *(roles or ("viewer",)))
+
+        thread = await p.write(f"{WORDS} @[1]", mentions=[ana], cell=cell(I0))
+        answer = await p.write(WORDS, reply_to=thread)
+        # As the lists have them; a reply names the comment that says what it is on.
+        assert (await one(thread)).json() == (await p.read())[0]
+        assert (await one(answer)).json() == (await p.replies(thread))[0]
+        assert (await one(answer)).json()["reply_to"] == thread
+        refused(await one(str(uuid.uuid4())), 404, "comment_not_found")
+
+        # One that was deleted is there, without its words, for as long as something replies to it.
+        assert (await p.ask("DELETE", f"comments/{thread}")).status_code == 204
+        left = (await one(thread)).json()
+        assert (left["text"], left["mentions"], left["replies"]) == (None, [], 1)
+        assert (await p.ask("DELETE", f"comments/{answer}")).status_code == 204
+        for gone in (thread, answer):
+            refused(await one(gone), 404, "comment_not_found")
+
+    grid(scenario)
+
+
 def test_a_cell_is_the_same_by_any_path(grid: Run) -> None:
     async def scenario(g: Grid) -> None:
         plan = await planned(g)
@@ -284,6 +312,7 @@ def test_no_comment_crosses_tenants(grid: Run) -> None:
             ("POST", "comments", {"text": "x", "cell": cell()}),
             ("POST", "comments", {"text": "x", "reply_to": made}),
             ("POST", "comments:query", {}),
+            ("GET", f"comments/{made}", None),
             ("GET", f"comments/{made}/replies", None),
             ("DELETE", f"comments/{made}", None),
             ("GET", "people?q=an", None),

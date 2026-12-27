@@ -6,6 +6,9 @@ import type { Edit } from "./edits";
 import { levelLabel } from "./messages";
 import type { Levels } from "./view";
 
+/** What the words are of: an edit, or the cells of a comment. */
+type Cells = Pick<Edit, "scope" | "first" | "last" | "demand_type">;
+
 const CODES = 3; // of a level that are named; the others are counted
 
 /** An edit in words, for a table and for a sentence. The API has codes, without the names of what they are of, and no
@@ -23,7 +26,7 @@ export function useEditWords(levels: Levels) {
         id: edit.created_by === me.user_id ? "planning.edits.you" : "planning.edits.other",
       }),
     /** "Product: Family REF, SUC; Location: State SP". */
-    where: (edit: Edit) =>
+    where: (edit: Cells) =>
       edit.scope.length === 0
         ? intl.formatMessage({ id: "planning.edits.whole" })
         : edit.scope
@@ -47,14 +50,14 @@ export function useEditWords(levels: Levels) {
               ),
             )
             .join("; "),
-    periods: (edit: Edit) =>
+    periods: (edit: Cells) =>
       edit.first === edit.last
         ? day(edit.first)
         : intl.formatMessage(
             { id: "planning.edits.periods" },
             { first: day(edit.first), last: day(edit.last) },
           ),
-    demand: (edit: Edit) =>
+    demand: (edit: Cells) =>
       edit.demand_type === null
         ? undefined
         : intl.formatMessage({ id: `data.value.${edit.demand_type}` }),
@@ -90,8 +93,8 @@ export function useEditWords(levels: Levels) {
   };
   return {
     ...words,
-    /** The numbers that an edit is about. */
-    numbers: (edit: Edit) =>
+    /** The numbers that an edit, or a comment, is about. */
+    numbers: (edit: Cells) =>
       [words.where(edit), words.periods(edit), words.demand(edit)]
         .filter((one) => one !== undefined)
         .join("; "),

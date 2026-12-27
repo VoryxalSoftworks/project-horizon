@@ -1334,7 +1334,8 @@ export interface paths {
         put?: never;
         /**
          * Submit Plan Version
-         * @description Send a draft to review. Its edits are applied first: `409 adjustments_pending` until they are.
+         * @description Send a draft to review. Its edits are applied first: `409 adjustments_pending` until they are. One with a demand
+         *     review goes when its last owner signs it off: `409 demand_review_open`.
          */
         post: operations["submit_plan_version_v1_plan_versions__plan_version_id__submit_post"];
         delete?: never;
@@ -1354,7 +1355,7 @@ export interface paths {
         put?: never;
         /**
          * Reopen Plan Version
-         * @description Send a version under review back to draft.
+         * @description Send a version under review back to draft. The owners of its demand review, if it has one, sign again.
          */
         post: operations["reopen_plan_version_v1_plan_versions__plan_version_id__reopen_post"];
         delete?: never;
@@ -1657,6 +1658,32 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/plan-versions/{plan_version_id}/comments/{comment_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Plan Comment
+         * @description One comment or reply, such as the one that a notice is about: what it is on, or the comment that it replies to
+         *     (`reply_to`). `404 comment_not_found` once it was deleted, unless something replies to it.
+         */
+        get: operations["get_plan_comment_v1_plan_versions__plan_version_id__comments__comment_id__get"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete Plan Comment
+         * @description Delete one's own comment, or as a tenant admin (`users.manage`) anybody's. Its text and its mentions are gone at
+         *     once. While something replies to it, its place stays, without them.
+         */
+        delete: operations["delete_plan_comment_v1_plan_versions__plan_version_id__comments__comment_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/plan-versions/{plan_version_id}/comments/{comment_id}/replies": {
         parameters: {
             query?: never;
@@ -1672,27 +1699,6 @@ export interface paths {
         put?: never;
         post?: never;
         delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/plan-versions/{plan_version_id}/comments/{comment_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        /**
-         * Delete Plan Comment
-         * @description Delete one's own comment, or as a tenant admin (`users.manage`) anybody's. Its text and its mentions are gone at
-         *     once. While something replies to it, its place stays, without them.
-         */
-        delete: operations["delete_plan_comment_v1_plan_versions__plan_version_id__comments__comment_id__delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -1733,6 +1739,51 @@ export interface paths {
         get: operations["find_plan_people_v1_plan_versions__plan_version_id__people_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/plan-versions/{plan_version_id}/demand-review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read Demand Review */
+        get: operations["read_demand_review_v1_plan_versions__plan_version_id__demand_review_get"];
+        /**
+         * Set Demand Review
+         * @description Give a draft a demand review, or change its owners and deadline. The plan then goes to review when every owner
+         *     has signed it off, and no other way. Other owners start a new round: everybody signs again. Another deadline alone
+         *     keeps the sign-offs.
+         */
+        put: operations["set_demand_review_v1_plan_versions__plan_version_id__demand_review_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/plan-versions/{plan_version_id}/demand-review:sign-off": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Sign Off Demand Review
+         * @description Sign off the plan as one of its owners, with the numbers it has after its edit `seq`. The last owner to sign
+         *     sends it to review. An edit after `seq` makes it `409 demand_review_stale`, and makes the sign-offs before it count
+         *     no more. `409 adjustments_pending` while edits are being applied.
+         */
+        post: operations["sign_off_demand_review_v1_plan_versions__plan_version_id__demand_review_sign_off_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3655,6 +3706,62 @@ export interface components {
          * @enum {string}
          */
         DeliveryStatus: "pending" | "delivered" | "failed";
+        /** DemandReviewIn */
+        DemandReviewIn: {
+            /**
+             * Owners
+             * @description The user ids of those who sign the plan off, all of them: active members who may approve stages
+             */
+            owners: string[];
+            /**
+             * Due At
+             * Format: date-time
+             * @description The deadline, with its time zone: in the future, within a year
+             */
+            due_at: string;
+        };
+        /** DemandReviewOut */
+        DemandReviewOut: {
+            /**
+             * Plan Version Id
+             * Format: uuid
+             */
+            plan_version_id: string;
+            /**
+             * Plan Status
+             * @description The plan version's `status`: in_review once every owner has signed off
+             */
+            plan_status: string;
+            /**
+             * Due At
+             * Format: date-time
+             */
+            due_at: string;
+            /**
+             * Overdue
+             * @description Whether the deadline has passed and the plan is still a draft
+             */
+            overdue: boolean;
+            /**
+             * Round
+             * @description Grows when the owners change or the plan goes back to draft: all sign again
+             */
+            round: number;
+            /**
+             * Seq
+             * @description The plan's newest edit, 0 without any: what a sign-off names
+             */
+            seq: number;
+            /** Owners */
+            owners: components["schemas"]["ReviewOwnerOut"][];
+            /** @description Who set the owners or the deadline last */
+            set_by: components["schemas"]["PersonOut"];
+            /**
+             * Set At
+             * Format: date-time
+             */
+            set_at: string;
+        };
         /**
          * DemandRowOut
          * @description One period of one series, as the tenant sent it and the checks accepted it.
@@ -5913,6 +6020,21 @@ export interface components {
              */
             full_every_days: number;
         };
+        /** ReviewOwnerOut */
+        ReviewOwnerOut: {
+            /** User Id */
+            user_id: string;
+            /**
+             * Email
+             * @description null for one who is no member of the tenant any more, or whose address only their identity provider has
+             */
+            email: string | null;
+            /**
+             * Signed At
+             * @description When they signed off the plan as it is now; null until they do
+             */
+            signed_at: string | null;
+        };
         /** RolesIn */
         RolesIn: {
             /**
@@ -6448,6 +6570,14 @@ export interface components {
             CY: number;
             /** Cz */
             CZ: number;
+        };
+        /** SignOffIn */
+        SignOffIn: {
+            /**
+             * Seq
+             * @description The `seq` of the numbers that the owner saw
+             */
+            seq: number;
         };
         /** SourceGrainModel */
         SourceGrainModel: {
@@ -18019,7 +18149,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Edits are still being applied; Plan version is in another state */
+            /** @description Edits are still being applied; The demand review is not signed off; Plan version is in another state */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -18027,7 +18157,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "adjustments_pending" | "plan_version_wrong_state";
+                        code?: "adjustments_pending" | "demand_review_open" | "plan_version_wrong_state";
                     };
                 };
             };
@@ -20460,12 +20590,9 @@ export interface operations {
             };
         };
     };
-    list_plan_comment_replies_v1_plan_versions__plan_version_id__comments__comment_id__replies_get: {
+    get_plan_comment_v1_plan_versions__plan_version_id__comments__comment_id__get: {
         parameters: {
-            query?: {
-                limit?: number;
-                cursor?: string | null;
-            };
+            query?: never;
             header?: never;
             path: {
                 plan_version_id: string;
@@ -20481,19 +20608,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["CursorPage_CommentOut_"];
-                };
-            };
-            /** @description Invalid cursor */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"] & {
-                        /** @enum {string} */
-                        code?: "invalid_cursor";
-                    };
+                    "application/json": components["schemas"]["CommentOut"];
                 };
             };
             /** @description Authentication required */
@@ -20612,6 +20727,140 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "unauthenticated";
+                    };
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "forbidden";
+                    };
+                };
+            };
+            /** @description Comment not found; Plan version not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "comment_not_found" | "plan_version_not_found";
+                    };
+                };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "request_too_large";
+                    };
+                };
+            };
+            /** @description Request validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "validation_failed";
+                    };
+                };
+            };
+            /** @description Too many requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "rate_limited";
+                    };
+                };
+            };
+            /** @description Tenant context missing */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "tenant_context_missing";
+                    };
+                };
+            };
+            /** @description Identity provider unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "identity_unavailable";
+                    };
+                };
+            };
+        };
+    };
+    list_plan_comment_replies_v1_plan_versions__plan_version_id__comments__comment_id__replies_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string | null;
+            };
+            header?: never;
+            path: {
+                plan_version_id: string;
+                comment_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CursorPage_CommentOut_"];
+                };
+            };
+            /** @description Invalid cursor */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "invalid_cursor";
+                    };
+                };
             };
             /** @description Authentication required */
             401: {
@@ -20961,6 +21210,425 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
                         code?: "identity_unavailable";
+                    };
+                };
+            };
+        };
+    };
+    read_demand_review_v1_plan_versions__plan_version_id__demand_review_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                plan_version_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    /** @description The plan version's revision, for If-Match */
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DemandReviewOut"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "unauthenticated";
+                    };
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "forbidden";
+                    };
+                };
+            };
+            /** @description Demand review not found; Plan version not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "demand_review_not_found" | "plan_version_not_found";
+                    };
+                };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "request_too_large";
+                    };
+                };
+            };
+            /** @description Request validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "validation_failed";
+                    };
+                };
+            };
+            /** @description Too many requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "rate_limited";
+                    };
+                };
+            };
+            /** @description Tenant context missing */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "tenant_context_missing";
+                    };
+                };
+            };
+            /** @description Identity provider unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "identity_unavailable";
+                    };
+                };
+            };
+        };
+    };
+    set_demand_review_v1_plan_versions__plan_version_id__demand_review_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                plan_version_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DemandReviewIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    /** @description The plan version's revision, for If-Match */
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DemandReviewOut"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "unauthenticated";
+                    };
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "forbidden";
+                    };
+                };
+            };
+            /** @description Plan version not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "plan_version_not_found";
+                    };
+                };
+            };
+            /** @description Plan version is in another state */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "plan_version_wrong_state";
+                    };
+                };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "request_too_large";
+                    };
+                };
+            };
+            /** @description Invalid demand review; Nobody to own the review; Request validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "invalid_demand_review" | "unknown_review_owner" | "validation_failed";
+                    };
+                };
+            };
+            /** @description Too many requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "rate_limited";
+                    };
+                };
+            };
+            /** @description Tenant context missing */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "tenant_context_missing";
+                    };
+                };
+            };
+            /** @description Identity provider unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "identity_unavailable";
+                    };
+                };
+            };
+        };
+    };
+    sign_off_demand_review_v1_plan_versions__plan_version_id__demand_review_sign_off_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The ETag of the version the change was made from (09-api-design §3.5) */
+                "If-Match"?: string | null;
+            };
+            path: {
+                plan_version_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SignOffIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    /** @description The plan version's revision, for If-Match */
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DemandReviewOut"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "unauthenticated";
+                    };
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "forbidden";
+                    };
+                };
+            };
+            /** @description Demand review not found; Plan version not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "demand_review_not_found" | "plan_version_not_found";
+                    };
+                };
+            };
+            /** @description Edits are still being applied; The plan changed since it was read; Plan version is in another state */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "adjustments_pending" | "demand_review_stale" | "plan_version_wrong_state";
+                    };
+                };
+            };
+            /** @description Resource changed meanwhile */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "precondition_failed";
+                    };
+                };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "request_too_large";
+                    };
+                };
+            };
+            /** @description Request validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "validation_failed";
+                    };
+                };
+            };
+            /** @description If-Match required */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "precondition_required";
+                    };
+                };
+            };
+            /** @description Too many requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "rate_limited";
+                    };
+                };
+            };
+            /** @description Tenant context missing */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "tenant_context_missing";
+                    };
+                };
+            };
+            /** @description Identity provider unavailable; Background work unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "identity_unavailable" | "workflows_unavailable";
                     };
                 };
             };
