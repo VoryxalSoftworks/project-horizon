@@ -96,7 +96,7 @@ def _requests(manifest: str) -> tuple[float, float]:
 def test_every_environment_renders_every_role(env: str) -> None:
     manifests = rendered(env)
 
-    for role in ROLES:
+    for role in (*ROLES, "scheduler"):
         assert ("Deployment", f"horizon-{role}") in manifests, role
     assert ("Service", "horizon-api") in manifests
     assert ("Service", "horizon-web") in manifests
@@ -239,6 +239,55 @@ def test_worker_pods_outlive_the_shutdown_window(env: str) -> None:
 
 
 @pytest.mark.parametrize("env", ("preview", *DEPLOYED))
+def test_the_scheduler_runs_the_apis_image_with_its_own_secret(env: str) -> None:
+    manifests = rendered(env)
+    scheduler = manifests[("Deployment", "horizon-scheduler")]
+
+    assert 'command: ["python", "-m", "horizon.entrypoints.scheduler"]' in scheduler
+    image = re.compile(r"^\s+image: (\S+)$", re.MULTILINE)
+    assert image.findall(scheduler) == image.findall(manifests[("Deployment", "horizon-api")])
+    sources = re.findall(r"(secretRef|configMapRef):\n\s+name: (\S+)", scheduler)
+    assert sources == [("secretRef", "horizon-scheduler") if env in DEPLOYED else ("configMapRef", "horizon-services")]
+
+
+@pytest.mark.parametrize("env", DEPLOYED)
+def test_a_deployed_scheduler_without_its_secret_does_not_render(env: str) -> None:
+    result = _render(env, "--set-json=scheduler.envFrom=[]")
+
+    assert result.returncode != 0
+    assert "scheduler.envFrom must name the scheduler's Secret" in result.stderr
+
+
+@pytest.mark.parametrize("env", ("preview", *DEPLOYED))
+def test_the_scheduler_runs_two_replicas(env: str) -> None:
+    assert re.search(r"^  replicas: 2$", rendered(env)[("Deployment", "horizon-scheduler")], re.MULTILINE)
+
+
+def _scheduler_source(path: str, pattern: str) -> str:
+    found = re.search(pattern, (ROOT / "backend/src/horizon" / path).read_text(encoding="utf-8"), re.MULTILINE)
+    assert found, pattern
+    return found.group(1)
+
+
+@pytest.mark.parametrize("env", ("preview", *DEPLOYED))
+def test_the_scheduler_outlives_a_start_in_progress(env: str) -> None:
+    scheduler = rendered(env)[("Deployment", "horizon-scheduler")]
+    tick = float(_scheduler_source("entrypoints/scheduler.py", r"^TICK_SECONDS = ([\d.]+)$"))
+    start = float(_scheduler_source("core/schedules.py", r"^START_TIMEOUT = timedelta\(seconds=(\d+)\)"))
+
+    grace = re.search(r"terminationGracePeriodSeconds: (\d+)", scheduler)
+    assert grace
+    assert int(grace.group(1)) >= start + 30 and int(grace.group(1)) > tick  # and 30 s to write the results
+
+
+@pytest.mark.parametrize("env", ("preview", *DEPLOYED))
+def test_the_scheduler_is_ready_when_a_tick_has_worked(env: str) -> None:
+    name = _scheduler_source("entrypoints/scheduler.py", r'^READY_FILE = Path\(tempfile.gettempdir\(\)\) / "([\w-]+)"')
+
+    assert f'command: ["test", "-f", "/tmp/{name}"]' in rendered(env)[("Deployment", "horizon-scheduler")]
+
+
+@pytest.mark.parametrize("env", ("preview", *DEPLOYED))
 def test_migrations_run_as_a_pre_upgrade_hook_with_the_migration_role(env: str) -> None:
     manifests = rendered(env)
     job = manifests[("Job", "horizon-migrations")]
@@ -267,11 +316,11 @@ def test_preview_runs_on_local_defaults() -> None:
 def test_preview_reads_the_service_addresses_of_its_workflow_check() -> None:
     manifests = rendered("preview")
 
-    for name in ("Deployment/horizon-api", "Deployment/horizon-worker", "Job/horizon-migrations"):
-        kind, _, resource = name.partition("/")
+    deployments = [("Deployment", f"horizon-{role}") for role in ("api", "worker", "scheduler")]
+    for kind, resource in (*deployments, ("Job", "horizon-migrations")):
         assert re.search(
             r"envFrom:\s*\n\s*- configMapRef:\s*\n\s*name: horizon-services", manifests[(kind, resource)]
-        ), name
+        ), resource
 
 
 @pytest.mark.parametrize("env", ["dev", "staging", "production"])

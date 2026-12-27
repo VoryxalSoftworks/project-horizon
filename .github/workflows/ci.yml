@@ -464,8 +464,12 @@ jobs:
             --atomic --wait --timeout 6m
       - run: bash infra/scripts/smoke.sh horizon horizon preview ${{ github.sha }}
       - run: bash infra/scripts/preview-workflow.sh check horizon horizon-api
+      - name: Schedule a forecast run, and stop one of the two schedulers (#279)
+        run: bash infra/scripts/preview-workflow.sh schedule horizon horizon-api
       - name: The Phase 0 path in a browser
         run: bash infra/scripts/preview-workflow.sh browser horizon
+      - name: The scheduler started the run at its time
+        run: bash infra/scripts/preview-workflow.sh scheduled horizon horizon-api
       - uses: actions/upload-artifact@v4
         if: failure()  # synthetic data and users, gone with the job
         with:

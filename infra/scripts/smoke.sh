@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 # Deployment verification: every role of the release is rolled out, healthy and serves the expected build.
 #   smoke.sh <namespace> <release> <expected-environment> [expected-commit]
-# The release is the `horizon` chart (infra/helm/horizon): <release>-api, <release>-worker and <release>-web.
+# The release is the `horizon` chart (infra/helm/horizon): <release>-api, <release>-worker, <release>-web and
+# <release>-scheduler, whose pods are ready once a tick of theirs has worked.
 set -euo pipefail
 ns="$1"; release="$2"; want_env="$3"; want_commit="${4:-}"
 
-for role in api worker web; do
+for role in api worker web scheduler; do
   kubectl -n "$ns" rollout status "deploy/$release-$role" --timeout=300s
 done
 
@@ -31,12 +32,14 @@ echo "api version: $version"
 grep -q "\"environment\":\"$want_env\"" <<<"$version" || { echo "api: wrong environment"; exit 1; }
 if [ -n "$want_commit" ]; then grep -q "\"commit\":\"$want_commit\"" <<<"$version" || { echo "api: wrong commit"; exit 1; }; fi
 
-# worker: every task queue's container is ready and has not restarted.
-kubectl -n "$ns" wait pod -l "app.kubernetes.io/name=horizon-worker,app.kubernetes.io/instance=$release" \
-  --for=condition=Ready --timeout=120s
-restarts="$(kubectl -n "$ns" get pod -l "app.kubernetes.io/name=horizon-worker,app.kubernetes.io/instance=$release" \
-  -o jsonpath='{range .items[*].status.containerStatuses[*]}{.restartCount}{"\n"}{end}' | sort -n | tail -1)"
-[ "${restarts:-0}" = 0 ] || { echo "worker: a container restarted ($restarts)"; exit 1; }
+# worker and scheduler: every container is ready (the worker has one for each task queue) and has not restarted.
+for role in worker scheduler; do
+  pods="app.kubernetes.io/name=horizon-$role,app.kubernetes.io/instance=$release"
+  kubectl -n "$ns" wait pod -l "$pods" --for=condition=Ready --timeout=120s
+  restarts="$(kubectl -n "$ns" get pod -l "$pods" \
+    -o jsonpath='{range .items[*].status.containerStatuses[*]}{.restartCount}{"\n"}{end}' | sort -n | tail -1)"
+  [ "${restarts:-0}" = 0 ] || { echo "$role: a container restarted ($restarts)"; exit 1; }
+done
 
 # web: serves the app, and the expected commit.
 forward "$release-web" 18081
@@ -49,4 +52,4 @@ web_version="$(curl -fsS http://127.0.0.1:18081/version.json)"
 echo "web version: $web_version"
 if [ -n "$want_commit" ]; then grep -q "\"commit\":\"$want_commit\"" <<<"$web_version" || { echo "web: wrong commit"; exit 1; }; fi
 
-echo "smoke checks passed for $release in $ns ($want_env): api, worker, web"
+echo "smoke checks passed for $release in $ns ($want_env): api, worker, web, scheduler"

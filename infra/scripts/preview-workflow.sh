@@ -5,7 +5,10 @@
 #   preview-workflow.sh services     start the services, migrate, create a tenant; needs no cluster, so both run at once
 #   preview-workflow.sh join         join the services to the cluster's network
 #   preview-workflow.sh check <ns> <api-release>   sign a planner of the tenant in, run the workflow through the API
+#   preview-workflow.sh schedule <ns> <api-release>   schedule that workflow's scope (#279), and stop one scheduler
 #   preview-workflow.sh browser <ns> the same path in a browser, in a tenant of its own (apps/web/e2e, #87)
+#   preview-workflow.sh scheduled <ns> <api-release>  the scheduler that is left started the run; after `browser`, whose
+#                                time is most of the wait
 #   preview-workflow.sh logs <ns>    the API's and the workers' logs, after a failure
 #   preview-workflow.sh down         delete the cluster, stop the services and drop their data
 # Run from the repository root, with uv and the backend's dev group (the driver and the synthetic generator);
@@ -16,6 +19,20 @@ services=(postgres clickhouse valkey minio temporal keycloak)
 work="${RUNNER_TEMP:-/tmp}/horizon-preview"
 compose() { docker compose -p "$project" -f infra/docker/compose.yaml "$@"; }
 # The runner reaches the services on the local stack's ports, with the local stack's defaults.
+scheduler_pods() { kubectl -n "$1" get pod -l app.kubernetes.io/name=horizon-scheduler -o name; }
+# api_and_token <ns> <api-release>: the API on port 18081 until the script ends, and a planner of the tenant signed in
+# now: the realm's access tokens last five minutes.
+api_and_token() {
+  kubectl -n "$1" port-forward "svc/$2" 18081:80 >"$work/pf.log" 2>&1 &
+  pf=$!; trap 'kill $pf 2>/dev/null || true' EXIT
+  for _ in $(seq 1 30); do curl -fsS http://127.0.0.1:18081/healthz >/dev/null 2>&1 && break; sleep 1; done
+  (cd backend/tests/core/http && uv run --project ../../.. --no-sync python keycloak_token.py \
+    --tenant "$(cat "$work/tenant")" --roles planning-admin --out "$work/token")
+}
+scheduled_start() {
+  uv run --project backend --no-sync python backend/tests/migrations/scheduled_start.py "$1" \
+    --api-url http://127.0.0.1:18081 --token-file "$work/token" "${@:2}"
+}
 backend() { HORIZON_ENVIRONMENT=ci uv run --project backend --no-sync "$@"; }
 
 case "${1:-}" in
@@ -58,16 +75,26 @@ case "${1:-}" in
     ns="$2"; release="$3"
     kubectl -n "$ns" rollout status deploy/horizon-worker --timeout=300s
     kubectl -n "$ns" wait pod -l app.kubernetes.io/name=horizon-worker --for=condition=Ready --timeout=120s
-    kubectl -n "$ns" port-forward "svc/$release" 18081:80 >"$work/pf.log" 2>&1 &
-    pf=$!; trap 'kill $pf 2>/dev/null || true' EXIT
-    for _ in $(seq 1 30); do curl -fsS http://127.0.0.1:18081/healthz >/dev/null 2>&1 && break; sleep 1; done
-    # Signed in now: the realm's access tokens last five minutes.
-    (cd backend/tests/core/http && uv run --project ../../.. --no-sync python keycloak_token.py \
-      --tenant "$(cat "$work/tenant")" --roles planning-admin --out "$work/token")
+    api_and_token "$ns" "$release"
     # The pre-signed URLs name the storage as the cluster sees it (minio:9000); the runner reaches it on 9900.
     uv run --project backend --no-sync python backend/tests/migrations/workflow.py \
       --api-url http://127.0.0.1:18081 --token-file "$work/token" \
       --extract "$work/synthetic/erp/SD2.csv" --storage-address 127.0.0.1:9900
+    ;;
+  schedule)
+    ns="$2"; release="$3"
+    api_and_token "$ns" "$release"
+    scheduled_start save --tenant "$(cat "$work/tenant")" >"$work/scheduled-run"
+    # A replica that is told to stop ends by itself, well before it would be killed (120 s).
+    pod="$(scheduler_pods "$ns" | head -1)"
+    SECONDS=0
+    kubectl -n "$ns" delete "$pod" --timeout=60s
+    echo "$pod stopped in ${SECONDS}s; run $(cat "$work/scheduled-run") is scheduled"
+    ;;
+  scheduled)
+    ns="$2"; release="$3"
+    api_and_token "$ns" "$release"
+    scheduled_start wait --run "$(cat "$work/scheduled-run")"
     ;;
   browser)
     ns="$2"
@@ -87,6 +114,8 @@ case "${1:-}" in
     ns="$2"
     kubectl -n "$ns" get pods -o wide || true
     kubectl -n "$ns" describe pod -l app.kubernetes.io/name=horizon-worker || true  # restarts, OOM kills
+    kubectl -n "$ns" describe pod -l app.kubernetes.io/name=horizon-scheduler || true
+    kubectl -n "$ns" logs -l app.kubernetes.io/name=horizon-scheduler --prefix --tail=200 || true
     kubectl -n "$ns" logs job/horizon-migrations --tail=200 || true  # kept only when it failed
     kubectl -n "$ns" logs deploy/horizon-api --tail=200 || true
     kubectl -n "$ns" describe pod -l app=edge || true
@@ -100,7 +129,7 @@ case "${1:-}" in
     rm -rf "$work"
     ;;
   *)
-    echo "usage: $0 cluster | services | join | check <namespace> <api-release> | browser <namespace> | logs <namespace> | down" >&2
+    echo "usage: $0 cluster | services | join | check <namespace> <api-release> | schedule <namespace> <api-release> | browser <namespace> | scheduled <namespace> <api-release> | logs <namespace> | down" >&2
     exit 2
     ;;
 esac
