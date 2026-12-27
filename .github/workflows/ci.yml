@@ -356,6 +356,8 @@ jobs:
             echo "::endgroup::"
           done
       - uses: azure/setup-helm@v4
+        with:
+          version: v4.3.3
       - uses: actions/setup-python@v5  # hosted images ship pip; a self-hosted runner may not
         with:
           python-version: "3.12"
@@ -452,6 +454,8 @@ jobs:
       - run: kind load docker-image horizon-api:ci horizon-worker:ci horizon-web:ci --name preview
       - run: bash infra/scripts/preview-workflow.sh join
       - uses: azure/setup-helm@v4  # hosted images ship helm; a self-hosted runner may not
+        with:
+          version: v4.3.3  # as _deploy.yml
       - run: |
           kubectl create namespace horizon --dry-run=client -o yaml | kubectl apply -f -
           kubectl -n horizon apply -f infra/environments/preview/workflow.yaml
@@ -461,7 +465,7 @@ jobs:
             -f infra/environments/preview/api.values.yaml \
             -f infra/environments/preview/worker.values.yaml \
             -f infra/environments/preview/web.values.yaml \
-            --atomic --wait --timeout 6m
+            --force-conflicts --atomic --wait --timeout 6m
       - run: bash infra/scripts/smoke.sh horizon horizon preview ${{ github.sha }}
       - name: The webhooks worker's network policy holds (#510)
         run: bash infra/scripts/preview-workflow.sh network horizon

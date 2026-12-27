@@ -63,6 +63,7 @@ MAILS_AT_ONCE = 10  # per process, each of another tenant: a tenant sends one ma
 COUNTS_AT_ONCE = 10  # per process: a tenant starts three, and listing a large tenant's lake takes a minute
 WEBHOOKS_AT_ONCE = 50  # likewise: each request waits for a customer's server, for 10 seconds at most
 
+READY_AFTER_SECONDS = 3.0  # a worker that Temporal refuses, its namespace say, has ended by then
 READY_RETRY_SECONDS = 5.0  # between looks at a database that does not answer yet
 # Secrets that no worker uses: the api's and the gateway's.
 _NEVER_A_WORKERS = ("cache_url", "gateway_agent_ca_key", "plan_key")
@@ -357,7 +358,9 @@ def ready_file(task_queue: str) -> Path:
 
 
 async def _say_ready(engine: AsyncEngine, ready: Path) -> None:
-    """Make the ready file once a query has worked. Until then the worker runs, and its activities retry."""
+    """Make the ready file once the worker has run for a moment and a query has worked. Until then the worker runs, and
+    its activities retry."""
+    await asyncio.sleep(READY_AFTER_SECONDS)
     while True:
         try:
             async with engine.connect() as connection:
@@ -413,8 +416,6 @@ def _stop_on_signals(stop: asyncio.Event) -> None:
 async def run_worker(settings: Settings, task_queue: str) -> None:
     registration = registration_of(task_queue)
     refuse_other_credentials(settings, task_queue)  # checked in main too; kept here for callers that skip it
-    ready = ready_file(task_queue)
-    ready.unlink(missing_ok=True)  # a container that restarts finds the /tmp of the one before
     if registration.sends_mail and not settings.mail_configured:
         raise SettingsError(
             "invalid configuration: the notifications worker sends mail; "
@@ -469,7 +470,7 @@ async def run_worker(settings: Settings, task_queue: str) -> None:
             stop = asyncio.Event()
             _stop_on_signals(stop)
             logger.info("worker started", extra={"task_queue": task_queue, "namespace": settings.temporal_namespace})
-            saying = asyncio.create_task(_say_ready(unit_of_work.engine, ready))
+            saying = asyncio.create_task(_say_ready(unit_of_work.engine, ready_file(task_queue)))
             try:
                 await serve(worker, stop)
             finally:
@@ -491,6 +492,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="horizon.entrypoints.worker")
     parser.add_argument("--task-queue", default=DEFAULT_TASK_QUEUE, choices=sorted([*REGISTRY, *LAZY_REGISTRY]))
     args = parser.parse_args(argv)
+    ready = ready_file(args.task_queue)
+    ready.unlink(missing_ok=True)  # a container that restarts finds the /tmp of one that was killed
     try:
         role = REGISTRY[args.task_queue].database_role if args.task_queue in REGISTRY else WORKER
         settings = load_settings(local_database_role=role)
@@ -510,6 +513,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     except Exception:  # unreachable server, failed worker: one JSON line, then the orchestrator restarts the pod
         logger.exception("worker failed")
         return 1
+    finally:
+        ready.unlink(missing_ok=True)  # not ready while the next one starts
     return 0
 
 

@@ -580,7 +580,6 @@ def test_a_worker_is_ready_after_temporal_the_grant_key_and_the_database(
     from horizon.core.settings import load_settings
 
     ready = tmp_path / "ready"
-    ready.touch()  # of the container before this one
     seen: list[tuple[str, bool]] = []
 
     class Connection:
@@ -613,6 +612,7 @@ def test_a_worker_is_ready_after_temporal_the_grant_key_and_the_database(
                 await asyncio.sleep(0)
 
     monkeypatch.setattr(worker_module, "ready_file", lambda _queue: ready)
+    monkeypatch.setattr(worker_module, "READY_AFTER_SECONDS", 0)
     monkeypatch.setattr(worker_module, "READY_RETRY_SECONDS", 0)
     monkeypatch.setattr(worker_module, "create_database_engine", lambda _settings: Engine())
     monkeypatch.setattr(TenantGrants, "check_key", check_key)
@@ -624,6 +624,31 @@ def test_a_worker_is_ready_after_temporal_the_grant_key_and_the_database(
 
     assert seen == [("grant key", False), ("temporal", False), ("database", False), ("database", False)]
     assert ready.exists()
+
+
+def test_a_worker_that_ends_or_does_not_start_is_not_ready(
+    deployed: None, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import horizon.entrypoints.worker as worker_module
+
+    ready = tmp_path / "ready"
+    monkeypatch.setattr(worker_module, "ready_file", lambda _queue: ready)
+    own = _COMMON | {"HORIZON_PG_USER": "worker_rt"}
+
+    ready.touch()  # of a container that was killed
+    assert _started(monkeypatch, "horizon-default", own | _LAKE) == (2, False)
+    assert not ready.exists()
+
+    async def lost(_settings: object, _queue: str) -> None:
+        ready.touch()
+        raise RuntimeError("lost the server")
+
+    for name in _LAKE:
+        monkeypatch.delenv(name)
+    assert _started(monkeypatch, "horizon-default", own)[0] == 0
+    monkeypatch.setattr(worker_module, "run_worker", lost)
+    assert main(["--task-queue", "horizon-default"]) == 1
+    assert not ready.exists()
 
 
 def test_each_queue_has_a_ready_file_of_its_own() -> None:

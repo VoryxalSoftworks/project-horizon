@@ -134,7 +134,8 @@ else:
   stopped)
     ns="$2"; release="$3"
     bash infra/scripts/stop-workers.sh stop "$ns" "$release"
-    helm upgrade "$release" infra/helm/horizon --namespace "$ns" --reuse-values --atomic --wait --timeout 6m >/dev/null
+    helm upgrade "$release" infra/helm/horizon --namespace "$ns" --reuse-values --force-conflicts \
+      --atomic --wait --timeout 6m >/dev/null
     for worker in audit projection; do
       # Not `rollout status` alone, which is content with a Deployment that wants no pod.
       ready="$(kubectl -n "$ns" get deployment "$release-worker-$worker" -o jsonpath='{.spec.replicas} {.status.readyReplicas}')"

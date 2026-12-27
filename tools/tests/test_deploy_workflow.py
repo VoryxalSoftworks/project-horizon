@@ -114,6 +114,18 @@ def test_workers_that_must_not_overlap_stop_before_the_upgrade() -> None:
     assert set(workers.group(1).split()) <= _own_workers()
 
 
+def test_helm_takes_the_replicas_back_from_the_stop() -> None:
+    """Helm 4 applies on the server, where `kubectl scale` then owns the replicas: without the flag the upgrade is
+    refused. The `preview` job proves it with the same version."""
+    script = (ROOT / "infra/scripts/preview-workflow.sh").read_text(encoding="utf-8")
+    texts = (text("_deploy.yml"), text("ci.yml"), script)
+
+    for upgrades in (re.findall(r"^ +helm upgrade (?:.*\\\n)*.*$", source, re.MULTILINE) for source in texts):
+        assert len(upgrades) == 1 and "--force-conflicts" in upgrades[0]
+    versions = re.findall(r"uses: azure/setup-helm@v4.*\n +with:\n +version: (v4\.\S+)", texts[0] + texts[1])
+    assert len(versions) == 3 and len(set(versions)) == 1
+
+
 def test_a_failed_deploy_starts_them_again() -> None:
     deploy = text("_deploy.yml")
     last = _steps(deploy[deploy.index("\n  deploy:\n") :])[-1]

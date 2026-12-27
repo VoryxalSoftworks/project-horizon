@@ -552,7 +552,7 @@ def test_the_migration_job_ends_before_the_deploy_gives_up(env: str) -> None:
     deploy = (ROOT / ".github/workflows/_deploy.yml").read_text(encoding="utf-8")
     deadline = re.search(r"activeDeadlineSeconds: (\d+)", job)
     wait = re.search(r"^WAIT_SECONDS = ([\d.]+)", source, re.MULTILINE)
-    helm = re.search(r"--atomic --wait --timeout (\d+)m", deploy)
+    helm = re.search(r"--force-conflicts --atomic --wait --timeout (\d+)m", deploy)
     whole = re.search(r"^  deploy:\n(?:.*\n)*?    timeout-minutes: (\d+)$", deploy, re.MULTILINE)
     assert deadline and wait and helm and whole
 

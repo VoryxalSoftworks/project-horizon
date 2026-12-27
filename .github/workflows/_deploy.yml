@@ -122,6 +122,8 @@ jobs:
           cluster-id: ${{ vars.OKE_CLUSTER_ID }}
       # --- every substrate -----------------------------------------------------
       - uses: azure/setup-helm@v4
+        with:
+          version: v4.3.3  # `--force-conflicts` is of Helm 4
       - name: Registry pull secret
         env:
           GHCR_PULL_TOKEN: ${{ secrets.GHCR_PULL_TOKEN }}
@@ -134,6 +136,7 @@ jobs:
         run: bash infra/scripts/stop-workers.sh stop horizon horizon
       # Every role in one release: the migration Job runs first (a pre-upgrade hook), then the roles roll out
       # together, and a failure anywhere rolls all of them back (infra/helm/horizon).
+      # `--force-conflicts`: Helm takes the replicas back from the `kubectl scale` of the step before, which owns them.
       - name: Helm upgrade (atomic, rolls back on failure)
         run: |
           helm upgrade --install horizon infra/helm/horizon --namespace horizon \
@@ -145,7 +148,7 @@ jobs:
             --set worker.image.digest="${{ inputs.worker_digest }}" \
             --set web.image.digest="${{ inputs.web_digest }}" \
             --set api.image.tag="${{ github.sha }}" --set worker.image.tag="${{ github.sha }}" --set web.image.tag="${{ github.sha }}" \
-            --atomic --wait --timeout 10m
+            --force-conflicts --atomic --wait --timeout 10m
       - name: Smoke checks
         run: bash infra/scripts/smoke.sh horizon horizon "${{ inputs.environment }}" "${{ github.sha }}"
       # Whatever failed or was cancelled, and whatever Helm rolled back: those two workers run again.

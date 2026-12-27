@@ -57,7 +57,7 @@ Before the first deploy to an environment, a person makes these in its secret st
 - `HORIZON_TENANT_KEY_PATTERN` is a name and comes from the values, as the size of the database pool does.
 - **Database connections:** up to 5 for each replica of a worker of its own, 10 for `webhooks`, 15 for `projection`.
 
-A worker that finds a credential that is not its own does not start, and its last log line names the variable.
+A worker that finds a credential that is not its own does not start, and its last log line names the variable. **One swap it cannot see:** the lake's bucket or key given to the audit worker, or the audit bucket's to another, since the variables have the same names. The store refuses what the other identity may not do, and the worker's activities fail (§5.3).
 
 ## 3. What each worker may connect to
 
@@ -82,7 +82,7 @@ The chart gives each worker of its own a NetworkPolicy: nothing connects to it, 
 `_deploy.yml` does this on every deploy, to every environment:
 
 1. **Stop** the audit and projection workers (`infra/scripts/stop-workers.sh stop`) and wait until their pods are gone. An old audit worker that seals after a migration can lock a wrong digest for years, and an old projection worker can write over a plan's locked cells.
-2. **`helm upgrade`**: the migration Job, which first waits for ClickHouse (below), then every Deployment at the new version, those two with their replicas.
+2. **`helm upgrade`**: the migration Job, which first waits for ClickHouse (below), then every Deployment at the new version, those two with their replicas, which `--force-conflicts` (Helm 4) takes back from the stop.
 3. **If the deploy fails or is cancelled**, `stop-workers.sh start` gives both back the replicas that they had, unless Helm already did.
 
 Their work waits in Temporal meanwhile, usually 1 to 3 minutes: a planner's edit is applied once the deploy ends. The other workers of a queue of their own stop only while their own Deployment changes, and the shared pod is replaced gradually.
@@ -90,6 +90,7 @@ Their work waits in Temporal meanwhile, usually 1 to 3 minutes: a planner's edit
 **The wait for ClickHouse.** An insert that a stopped projection worker had sent goes on without it, for up to 10 minutes. The migration Job (`clickhouse_migrate --wait-for-inserts`) takes the inserts into that worker's tables that run when it starts, on every replica, and waits until those have ended. Usually there is none. Inserts of the other workers, and later ones, are not waited for. It ends no query.
 
 - It fails before any migration when an insert still runs after 4 minutes, and when ClickHouse or a replica does not answer. Its message says how many are left and for how long. Run the deploy again once they have ended; to see them, as the ClickHouse administrator: `SELECT query_id, user, elapsed FROM system.processes WHERE query_kind = 'Insert'`.
+- Its ClickHouse administrator needs `SELECT` on `system.processes` and, on a cluster, `REMOTE`. Without one the wait fails; it never reads a part as nothing.
 - A new ClickHouse table that this worker writes goes in `PROJECTION_TABLES` (`horizon.core.clickhouse_inserts`); a test names one that is missing.
 
 **When something goes wrong:**
