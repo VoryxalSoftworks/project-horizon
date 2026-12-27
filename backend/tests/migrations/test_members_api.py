@@ -36,6 +36,7 @@ from horizon.modules.tenancy import api as tenancy
 __all__ = ["admin"]  # the fixture
 pytestmark = pytest.mark.integration
 
+SYNC = audit.Actor.operator("members-sync")
 PASSWORD = "Synthetic-" + secrets.token_urlsafe(12)
 
 
@@ -324,7 +325,8 @@ def test_a_member_of_another_tenant_is_not_found_or_changed(migrated: str, admin
         other, other_organization = await asyncio.to_thread(new_tenant, admin)
         theirs = await asyncio.to_thread(admin.user, other_organization, roles=("viewer",))
         async with operator() as (work, directory):
-            assert await tenancy.sync_members(work, operator_context(other.id), directory=directory) == 1
+            synced = await tenancy.sync_members(work, operator_context(other.id), actor=SYNC, directory=directory)
+            assert synced.members == 1
             async with work.transaction(operator_context(other.id)) as connection:
                 member_id = (await connection.execute(text("SELECT id FROM tenancy.members"))).scalar_one()
 
@@ -362,7 +364,7 @@ def test_nobody_changes_or_removes_themselves_and_only_an_admin_manages(
 ) -> None:
     async def scenario(stack: Stack) -> None:
         async with operator() as (work, directory):
-            await tenancy.sync_members(work, operator_context(stack.tenant.id), directory=directory)
+            await tenancy.sync_members(work, operator_context(stack.tenant.id), actor=SYNC, directory=directory)
         mine = await stack.member(stack.admin_user.email)
         assert mine is not None and mine["roles"] == ["tenant-admin"]
         path = f"/v1/members/{mine['id']}"
@@ -462,3 +464,37 @@ def test_the_members_client_holds_only_organization_and_user_roles(admin: Any) -
         "query-organizations",
         "manage-users",
     }
+
+
+def test_the_list_follows_the_real_identity_provider(migrated: str, admin: Any) -> None:  # noqa: ANN401, F811
+    """A member of the customer's own provider, and a user disabled and one removed in the console (issue #511), read by
+    each of the two clients that may: the worker's and the operator's."""
+    tenant, organization_id = new_tenant(admin)
+    organization = admin.get(f"/organizations/{organization_id}")
+    organization["domains"] = [{"name": f"{organization['alias']}.example.test"}]
+    admin._http.put(f"/organizations/{organization_id}", json=organization).raise_for_status()
+    alias = admin.identity_provider(organization_id)
+    stays, leaves = (admin.user(organization_id, roles=("viewer",)) for _ in range(2))
+
+    async def sync(*, as_worker: bool) -> tuple[tenancy.Synced, dict[str, tuple[str, list[str]]]]:
+        async with operator(changes_roles=as_worker) as (work, directory):
+            synced = await tenancy.sync_members(work, operator_context(tenant.id), actor=SYNC, directory=directory)
+            async with work.transaction(operator_context(tenant.id)) as connection:
+                rows = await connection.execute(text("SELECT user_id, state, roles FROM tenancy.members"))
+                return synced, {row.user_id: (row.state, list(row.roles)) for row in rows}
+
+    synced, listed = asyncio.run(sync(as_worker=True))
+    assert (synced.members, listed) == (2, {stays.id: ("active", ["viewer"]), leaves.id: ("active", ["viewer"])})
+
+    federated = admin.customer_user(organization_id, tenant.id)
+    with support.Browser() as browser:
+        signed_in = browser.sign_in(federated, scope="openid organization", parameters={"kc_idp_hint": alias})
+    assert signed_in.tokens is not None, signed_in.page
+    came = admin.broker_user(alias, federated)
+    admin._http.delete(f"/organizations/{organization_id}/members/{leaves.id}").raise_for_status()
+    admin._http.put(f"/users/{stays.id}", json={"enabled": False}).raise_for_status()
+
+    synced, listed = asyncio.run(sync(as_worker=False))
+    assert (synced.members, synced.corrections) == (2, 3)
+    assert listed == {stays.id: ("disabled", ["viewer"]), came: ("active", [])}
+    assert asyncio.run(sync(as_worker=True))[0].corrections == 0

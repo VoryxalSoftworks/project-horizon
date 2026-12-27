@@ -1,0 +1,92 @@
+# `promtool test rules members.test.yaml`. Time starts at the Unix epoch, so a comparison at hour 1 is the value 3600.
+rule_files: [members.yaml]
+evaluation_interval: 15m
+tests:
+  - name: healthy nights fire nothing
+    interval: 15m
+    input_series:
+      - series: 'horizon_members_sync_last_success_seconds{pod="a"}'
+        values: '3600x96 90000x96'  # at hour 1, then at hour 25
+      - series: 'horizon_members_sync_runs_total{pod="a",outcome="corrected"}'
+        values: '0+1x192'
+      - series: 'horizon_members_sync_runs_total{pod="a",outcome="failed"}'
+        values: '0x192'
+      - series: 'horizon_members_sync_runs_total{pod="a",outcome="refused"}'
+        values: '0x192'
+      - series: 'horizon_members_sync_admins_lost_total{pod="a"}'
+        values: '0x192'
+    alert_rule_test:
+      - { eval_time: 47h, alertname: MembersSyncAbsent, exp_alerts: [] }
+      - { eval_time: 47h, alertname: MembersSyncFailing, exp_alerts: [] }
+      - { eval_time: 47h, alertname: MembersSyncRefused, exp_alerts: [] }
+      - { eval_time: 47h, alertname: TenantWithoutAdmin, exp_alerts: [] }
+
+  - name: the worker is gone after a night, and a new pod that compares ends it
+    interval: 15m
+    input_series:
+      - series: 'horizon_members_sync_last_success_seconds{pod="a"}'
+        values: '3600x20 _x200'
+      - series: 'horizon_members_sync_last_success_seconds{pod="b"}'
+        values: '_x159 144000x60'  # at hour 40
+    alert_rule_test:
+      - { eval_time: 31h, alertname: MembersSyncAbsent, exp_alerts: [] }
+      - eval_time: 32h
+        alertname: MembersSyncAbsent
+        exp_alerts:
+          - exp_labels: { severity: sev2 }
+            exp_annotations:
+              summary: "No tenant's members were compared with the identity provider in the last 30 hours"
+              runbook: docs/04-operations/members-sync.md#41-memberssyncabsent
+      - { eval_time: 41h, alertname: MembersSyncAbsent, exp_alerts: [] }
+
+  - name: nothing was ever compared
+    interval: 15m
+    input_series:
+      - series: 'horizon_members_sync_runs_total{pod="a",outcome="corrected"}'
+        values: '0x192'
+    alert_rule_test:
+      - eval_time: 1h
+        alertname: MembersSyncAbsent
+        exp_alerts:
+          - exp_labels: { severity: sev2 }
+            exp_annotations:
+              summary: "No tenant's members were compared with the identity provider in the last 30 hours"
+              runbook: docs/04-operations/members-sync.md#41-memberssyncabsent
+
+  - name: one of each at hour 2, on one of two pods, for a day
+    interval: 15m
+    input_series:
+      - series: 'horizon_members_sync_runs_total{pod="a",outcome="failed"}'
+        values: '0x7 1x192'
+      - series: 'horizon_members_sync_runs_total{pod="b",outcome="failed"}'
+        values: '0x199'
+      - series: 'horizon_members_sync_runs_total{pod="a",outcome="refused"}'
+        values: '0x7 1x192'
+      - series: 'horizon_members_sync_admins_lost_total{pod="a"}'
+        values: '0x7 1x192'
+    alert_rule_test:
+      - { eval_time: 1h, alertname: MembersSyncFailing, exp_alerts: [] }
+      - eval_time: 3h
+        alertname: MembersSyncFailing
+        exp_alerts:
+          - exp_labels: { severity: sev3 }
+            exp_annotations:
+              summary: "The members of a tenant could not be compared with the identity provider today; its list is as it was"
+              runbook: docs/04-operations/members-sync.md#42-memberssyncfailing
+      - eval_time: 3h
+        alertname: MembersSyncRefused
+        exp_alerts:
+          - exp_labels: { severity: sev2 }
+            exp_annotations:
+              summary: "A tenant's list of members would change too much: nothing was changed, and an operator must look"
+              runbook: docs/04-operations/members-sync.md#43-memberssyncrefused
+      - eval_time: 3h
+        alertname: TenantWithoutAdmin
+        exp_alerts:
+          - exp_labels: { severity: sev2 }
+            exp_annotations:
+              summary: "A tenant lost its last tenant admin in the identity provider: nobody there can manage its members"
+              runbook: docs/04-operations/members-sync.md#44-tenantwithoutadmin
+      - { eval_time: 27h, alertname: MembersSyncFailing, exp_alerts: [] }
+      - { eval_time: 27h, alertname: MembersSyncRefused, exp_alerts: [] }
+      - { eval_time: 27h, alertname: TenantWithoutAdmin, exp_alerts: [] }

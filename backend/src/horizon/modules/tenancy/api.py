@@ -13,7 +13,9 @@ same adapter); `set-member-roles` calls it.
 operator command `reset-second-factor`.
 Invitations and the changes a tenant admin asks for (issue #77, ADR-0023) are requested through `members_router` and
 made by the identity worker: `member_activities` on `IDENTITY_TASK_QUEUE`, with a `MembersDirectory`. `sync_members`
-fills a tenant's list of members for the operator command `members-sync`.
+corrects a tenant's list of members by the identity provider's (issue #511): the same worker does it every day
+(`members_sync_activities`), started by the scheduler with `start_due_members_sync` for each `SYNC_KIND` row of
+`core.due_work`, which `enroll_members_sync` writes; so does the operator command `members-sync`.
 `close_tenant` and `reopen_tenant` (`ClosingDirectory`, the same adapter) end and restore a tenant's access for the
 operator commands `tenant-close` and `tenant-reopen` (ADR-0026).
 `preview_erasure` and `erase_tenant` erase a closed tenant once its waiting period is over (`ErasedStore`,
@@ -64,9 +66,10 @@ from horizon.modules.tenancy.application.erasure import (
 )
 from horizon.modules.tenancy.application.flags import feature_flags, flag_enabled, set_flag
 from horizon.modules.tenancy.application.mail_contact import mail_contact
-from horizon.modules.tenancy.application.member_changes import MembersDirectory, sync_members
+from horizon.modules.tenancy.application.member_changes import MembersDirectory
 from horizon.modules.tenancy.application.member_count import count_active_members
 from horizon.modules.tenancy.application.member_roles import RoleDirectory, set_member_roles
+from horizon.modules.tenancy.application.members_sync import Synced, sync_members
 from horizon.modules.tenancy.application.organizations import (
     IdentityProviderRefused,
     Organization,
@@ -100,6 +103,7 @@ from horizon.modules.tenancy.domain.errors import (
     LastTenantAdmin,
     ManagedMember,
     MemberNotFound,
+    MembersSyncRefused,
     OrganizationConflict,
     RolesShared,
     TenancyError,
@@ -113,6 +117,7 @@ from horizon.modules.tenancy.domain.errors import (
 )
 from horizon.modules.tenancy.domain.flags import Flag
 from horizon.modules.tenancy.domain.members import MailContact, Member
+from horizon.modules.tenancy.domain.members_sync import SYNC_KIND
 from horizon.modules.tenancy.domain.tenant import Tenant, TenantStatus
 from horizon.modules.tenancy.http.members import router as members_router
 from horizon.modules.tenancy.http.router import router
@@ -121,8 +126,11 @@ from horizon.modules.tenancy.infrastructure.erased_stores import ClickHouseStore
 from horizon.modules.tenancy.infrastructure.keycloak_organizations import KeycloakOrganizations
 from horizon.modules.tenancy.workflows.member_activities import member_activities
 from horizon.modules.tenancy.workflows.member_change import IDENTITY_TASK_QUEUE, MemberChangeWorkflow
+from horizon.modules.tenancy.workflows.members_sync import MembersSyncWorkflow
+from horizon.modules.tenancy.workflows.members_sync_activities import members_sync_activities
+from horizon.modules.tenancy.workflows.members_sync_starter import enroll_members_sync, start_due_members_sync
 
-WORKFLOWS: list[type] = [MemberChangeWorkflow]
+WORKFLOWS: list[type] = [MemberChangeWorkflow, MembersSyncWorkflow]
 
 __all__: list[str] = [
     "Certificate",
@@ -172,15 +180,18 @@ __all__: list[str] = [
     "MemberDirectory",
     "MemberNotFound",
     "MembersDirectory",
+    "MembersSyncRefused",
     "Organization",
     "OrganizationConflict",
     "OrganizationDirectory",
     "OrganizationExists",
     "RoleDirectory",
     "RolesShared",
+    "SYNC_KIND",
     "SecondFactorDirectory",
     "SecondFactorReset",
     "SubjectDirectory",
+    "Synced",
     "TemporalWorkflows",
     "TenancyError",
     "Tenant",
@@ -201,6 +212,7 @@ __all__: list[str] = [
     "create_tenant",
     "deactivate_user",
     "delete_user",
+    "enroll_members_sync",
     "erase_tenant",
     "export_user",
     "feature_flags",
@@ -212,6 +224,7 @@ __all__: list[str] = [
     "mail_contact",
     "member_activities",
     "members_router",
+    "members_sync_activities",
     "preview_erasure",
     "read_colleagues",
     "refuse_erased",
@@ -222,6 +235,7 @@ __all__: list[str] = [
     "router",
     "set_flag",
     "set_member_roles",
+    "start_due_members_sync",
     "sync_members",
     "who_can",
 ]

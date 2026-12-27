@@ -23,6 +23,7 @@ Starting is not doing: each kind of work runs on a worker of its queue. The kind
 | `daily-audit` | `horizon-audit` |
 | `notification-mail` | `horizon-notifications` |
 | `webhook-delivery` | `horizon-webhooks` |
+| `members-sync` | `horizon-identity` |
 | `erased-records` | none: the scheduler does it itself |
 
 The charts deploy a worker for each queue ([the workers](workers.md)). Work of a queue whose worker is down starts, waits and ends at its own time limit, and the scheduler counts it as started: `WorkerQueueUnserved` tells of it.

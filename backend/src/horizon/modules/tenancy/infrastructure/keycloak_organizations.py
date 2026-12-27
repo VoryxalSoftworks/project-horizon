@@ -318,6 +318,12 @@ class KeycloakOrganizations:
             if len(page) < _PAGE:
                 return found
 
+    async def count_members(self, organization_id: str) -> int:
+        count = _json(await self._request("GET", f"/organizations/{organization_id}/members/count"))
+        if not isinstance(count, int) or isinstance(count, bool):
+            raise IdentityProviderRefused("the identity provider answered a count with something else")
+        return count
+
     async def is_federated(self, user_id: UUID) -> bool:
         response = await self._request("GET", f"/users/{user_id}/federated-identity", allowed=(404,))
         if response.status_code == 404:

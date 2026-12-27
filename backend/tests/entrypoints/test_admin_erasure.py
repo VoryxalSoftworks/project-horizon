@@ -157,6 +157,7 @@ def test_an_erasure_never_skips_a_store_that_is_not_set(
         (["projection-redrive", "--tenant", str(TENANT), "--run", str(CLOSING)], "_redrive"),
         (["outbox-redrive", "--tenant", str(TENANT)], "_redrive_outbox"),
         (["audit-enroll", "--tenant", str(TENANT)], "_enroll_audit"),
+        (["members-sync-enroll", "--tenant", str(TENANT)], "_enroll_members_sync"),
     ],
 )
 def test_a_refusal_for_an_erased_tenant_is_told_and_exits_1(

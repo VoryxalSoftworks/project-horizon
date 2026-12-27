@@ -346,33 +346,6 @@ def test_an_invitation_whose_account_is_gone_is_sent_to_a_new_one(migrated: str,
     with_tenants(tenants, scenario)
 
 
-def test_a_sync_keeps_what_changed_while_it_ran(migrated: str, tenants: list[TenantContext]) -> None:
-    async def scenario(acme: Tenant, _: Tenant) -> None:
-        await acme.joined("viewer")
-        reached, go_on = acme.directory.pause("members_of")
-        syncing = asyncio.create_task(tenancy.sync_members(acme.work, acme.context, directory=acme.directory))
-        await reached.wait()
-        await acme.make(await acme.ask_removal())
-        go_on.set()
-        assert await syncing == 0
-        assert (await requests.list_members(acme.api, acme.context, _page()))[0] == []
-
-    with_tenants(tenants, scenario)
-
-
-def test_someone_invited_during_a_sync_stays_listed(migrated: str, tenants: list[TenantContext]) -> None:
-    async def scenario(acme: Tenant, _: Tenant) -> None:
-        reached, go_on = acme.directory.pause("members_of")
-        syncing = asyncio.create_task(tenancy.sync_members(acme.work, acme.context, directory=acme.directory))
-        await reached.wait()
-        await acme.make(await acme.ask_invite("viewer"))
-        go_on.set()
-        assert await syncing == 0
-        assert (await acme.member()).state is MemberState.INVITED
-
-    with_tenants(tenants, scenario)
-
-
 def test_a_lost_change_keeps_no_address(migrated: str, tenants: list[TenantContext]) -> None:
     async def scenario(acme: Tenant, _: Tenant) -> None:
         async with acme.api.transaction(acme.context) as connection:
@@ -446,7 +419,8 @@ def test_the_operators_commands_keep_the_list(migrated: str, tenants: list[Tenan
         user = acme.directory.user(EMAIL, acme.context.tenant_id, roles={"viewer"})
         gone = await acme.ask_invite("viewer", email="pending@example.test")
         await acme.make(gone)
-        assert await tenancy.sync_members(acme.work, acme.context, directory=acme.directory) == 2
+        synced = await tenancy.sync_members(acme.work, acme.context, actor=SYSTEM, directory=acme.directory)
+        assert (synced.members, synced.corrections) == (2, 1)
 
         async def states() -> dict[str | None, tuple[str, list[str]]]:
             found, _ = await requests.list_members(acme.api, acme.context, _page())

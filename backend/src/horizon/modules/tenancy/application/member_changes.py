@@ -26,7 +26,6 @@ from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncConnection
 
-from horizon.core.ids import uuid7
 from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
 from horizon.modules.audit.api import Actor, record
@@ -82,6 +81,10 @@ class MembersDirectory(MemberDirectory, RoleDirectory, Protocol):
         """The language of the user's mail."""
         ...
 
+    async def count_members(self, organization_id: str) -> int:
+        """How many members the organization has, by the identity provider's own count."""
+        ...
+
     async def is_federated(self, user_id: UUID) -> bool:
         """Whether the user signs in through a tenant's identity provider."""
         ...
@@ -135,41 +138,6 @@ async def fail_change(unit_of_work: UnitOfWork, context: TenantContext, change_i
         if await members_table.get_change(connection, change_id) is None:
             raise MemberChangeNotFound("no such change")
         await members_table.finish_change(connection, change_id, error_code=error_code)
-
-
-async def sync_members(unit_of_work: UnitOfWork, context: TenantContext, *, directory: MembersDirectory) -> int:
-    """Make the tenant's list of members the identity provider's, for a tenant whose members came another way (an
-    operator, its own identity provider). Pending invitations stay. How many members it found. Raises
-    `TenantNotFound`, `OrganizationConflict` or `IdentityProviderUnavailable`."""
-    organization = await _organization(context, directory)
-    async with unit_of_work.transaction(context) as connection:
-        known = await members_table.member_users(connection)
-    found = {str(account.id): account for account in await directory.members_of(organization.id)}
-    listed = 0
-    for user_id in sorted(known | found.keys()):
-        async with unit_of_work.transaction(context) as connection:
-            await lock_user(connection, UUID(user_id), idle_seconds=IDLE_SECONDS)
-            # Read again under the lock: they may have been changed or removed since the list was made.
-            try:
-                member_of = {each.id for each in await directory.organizations_of(UUID(user_id))}
-            except UserNotFound:
-                member_of = set()
-            if organization.id not in member_of:
-                await members_table.delete_member(connection, user_id)
-                continue
-            account = found.get(user_id) or await directory.get_account(UUID(user_id))
-            member = Member(
-                id=uuid7(),
-                user_id=user_id,
-                email=account.email,
-                locale=None,
-                roles=await directory.roles_of(UUID(user_id)),
-                state=MemberState.ACTIVE if account.enabled else MemberState.DISABLED,
-                expires_at=None,
-            )
-            await members_table.write_member(connection, context.tenant_id, member)
-            listed += 1
-    return listed
 
 
 async def _organization(context: TenantContext, directory: MembersDirectory) -> Organization:

@@ -193,6 +193,7 @@ The contract declares them (`horizon.core.http.contract`). Each `/v1` operation 
 | `not_found` | 404 | Not found | `core.http.errors` |
 | `last_tenant_admin` | 409 | Last tenant admin | `modules.tenancy.domain.errors` |
 | `managed_member` | 409 | Managed member | `modules.tenancy.domain.errors` |
+| `members_sync_refused` | 409 | Members not compared | `modules.tenancy.domain.errors` |
 | `member_change_not_found` | 404 | Member change not found | `modules.tenancy.domain.errors` |
 | `member_changed` | 409 | Member changed meanwhile | `modules.tenancy.domain.errors` |
 | `member_exists` | 409 | Already a member | `modules.tenancy.domain.errors` |

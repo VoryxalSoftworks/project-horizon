@@ -20,6 +20,7 @@ from horizon.entrypoints.worker import LAZY_REGISTRY, REGISTRY, Resources, main,
 from horizon.modules.ingestion import api as ingestion
 from horizon.modules.notifications import api as notifications
 from horizon.modules.tenancy import api as tenancy
+from horizon.modules.tenancy.workflows.members_sync import MembersSyncWorkflow
 from horizon.modules.webhooks import api as webhooks
 
 
@@ -39,6 +40,13 @@ def test_only_the_identity_queue_holds_the_members_client() -> None:
     assert (registration.database_role, registration.uses_lake) == (IDENTITY, False)
     with pytest.raises(RuntimeError, match="members client"):
         registration.activity_factories[0](Resources(None, None))  # type: ignore[arg-type]
+
+
+def test_only_the_identity_queue_compares_members() -> None:
+    queues = [*REGISTRY, *LAZY_REGISTRY]
+    assert [queue for queue in queues if MembersSyncWorkflow in registration_of(queue).workflows] == [
+        tenancy.IDENTITY_TASK_QUEUE
+    ]
 
 
 def test_only_the_notifications_queue_sends_mail() -> None:
