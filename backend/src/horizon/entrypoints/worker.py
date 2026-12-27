@@ -2,16 +2,20 @@
 
 `python -m horizon.entrypoints.worker [--task-queue NAME]`. SIGTERM or SIGINT stops polling for new work
 and gives running activities `HORIZON_WORKER_SHUTDOWN_SECONDS` to finish, so a rollout never cuts one off;
-Temporal retries any that don't. The process refuses to start without Temporal settings.
+Temporal retries any that don't. The process refuses to start without Temporal settings, and outside the local
+environments with a credential that is not its queue's (`refuse_other_credentials`). `ready_file` exists once it has
+used the grant key, reached Temporal and run a query as its database role: the readiness probe looks for it.
 """
 
 from __future__ import annotations
 
 import argparse
 import asyncio
+import contextlib
 import logging
 import signal
 import sys
+import tempfile
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
@@ -21,6 +25,8 @@ from pathlib import Path
 from typing import Any, Protocol
 
 import httpx
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncEngine
 from temporalio.worker import Worker
 
 from horizon.core.clickhouse import ClickHouse, Serving, TenantIdentities, check_runtime
@@ -29,7 +35,7 @@ from horizon.core.db_roles import AUDITOR, IDENTITY, WORKER
 from horizon.core.grants import tenant_grants_from_settings
 from horizon.core.logging import configure_logging
 from horizon.core.platform.object_storage import ObjectStorage
-from horizon.core.settings import Settings, SettingsError, load_settings, refuse_job_credentials
+from horizon.core.settings import ENV_PREFIX, Settings, SettingsError, load_settings, refuse_job_credentials
 from horizon.core.telemetry import configure_telemetry
 from horizon.core.temporal import build_runtime, connect, tenant_keys
 from horizon.core.tenancy import TenantContext
@@ -56,6 +62,12 @@ IDENTITY_TIMEOUT = 10.0  # seconds per call to the identity provider's admin API
 MAILS_AT_ONCE = 10  # per process, each of another tenant: a tenant sends one mail at a time
 COUNTS_AT_ONCE = 10  # per process: a tenant starts three, and listing a large tenant's lake takes a minute
 WEBHOOKS_AT_ONCE = 50  # likewise: each request waits for a customer's server, for 10 seconds at most
+
+READY_RETRY_SECONDS = 5.0  # between looks at a database that does not answer yet
+# Secrets that no worker uses: the api's and the gateway's.
+_NEVER_A_WORKERS = ("cache_url", "gateway_agent_ca_key", "plan_key")
+_LAKE_CREDENTIALS = ("s3_access_key", "s3_secret_key")
+_CLICKHOUSE_CREDENTIALS = ("ch_url", "ch_key")
 
 # Every activity verifies a signed tenant grant: without the key to check it, the worker runs nothing.
 _NO_GRANTS = "invalid configuration: the worker verifies tenant grants; set HORIZON_KEY_SERVICE and HORIZON_GRANT_KEY"
@@ -104,6 +116,8 @@ class Registration:
     # from here; deployed, the worker's own credentials decide.
     database_role: str = WORKER
     uses_lake: bool = True
+    # Whether the queue's worker may hold ClickHouse's address and key.
+    uses_clickhouse: bool = True
     # Whether the queue's worker holds the realm's members client, which no other runtime may (ADR-0023).
     manages_members: bool = False
     # Whether the queue's worker sends mail: only it may hold the mail server's password.
@@ -176,6 +190,8 @@ REGISTRY: dict[str, Registration] = {
             lambda resources: grant_runs_purge.purge_activities(resources.unit_of_work),
             _outbox_activities,
         ],
+        uses_lake=False,
+        uses_clickhouse=False,
     ),
     billing.BILLING_TASK_QUEUE: Registration(
         workflows=billing.WORKFLOWS,
@@ -184,7 +200,10 @@ REGISTRY: dict[str, Registration] = {
     ),
     # The audit worker (08 §10): a process of its own, as `audit_rt` and with the audit bucket's identity.
     audit.AUDIT_TASK_QUEUE: Registration(
-        workflows=audit.WORKFLOWS, activity_factories=[_audit_activities], database_role=AUDITOR
+        workflows=audit.WORKFLOWS,
+        activity_factories=[_audit_activities],
+        database_role=AUDITOR,
+        uses_clickhouse=False,
     ),
     # The identity worker (ADR-0023): a process of its own, as `identity_rt` and with the realm's members client.
     tenancy.IDENTITY_TASK_QUEUE: Registration(
@@ -192,6 +211,7 @@ REGISTRY: dict[str, Registration] = {
         activity_factories=[_identity_activities],
         database_role=IDENTITY,
         uses_lake=False,
+        uses_clickhouse=False,
         manages_members=True,
     ),
     # The notifications worker (08 §9.1): a process of its own, which alone holds the mail server's password.
@@ -200,6 +220,7 @@ REGISTRY: dict[str, Registration] = {
         activity_factories=[_mail_activities],
         max_concurrent_activities=MAILS_AT_ONCE,
         uses_lake=False,
+        uses_clickhouse=False,
         sends_mail=True,
     ),
     # The webhooks worker (08 §9.2): a process of its own, which calls addresses that customers chose.
@@ -208,6 +229,7 @@ REGISTRY: dict[str, Registration] = {
         activity_factories=[_webhook_activities],
         max_concurrent_activities=WEBHOOKS_AT_ONCE,
         uses_lake=False,
+        uses_clickhouse=False,
         sends_webhooks=True,
     ),
     ingestion.INGEST_TASK_QUEUE: Registration(
@@ -304,6 +326,50 @@ def registration_of(task_queue: str) -> Registration:
     return REGISTRY[task_queue] if task_queue in REGISTRY else LAZY_REGISTRY[task_queue]()
 
 
+def refuse_other_credentials(settings: Settings, task_queue: str) -> None:
+    """Refuse, outside the local environments, any credential that is not the queue's: each worker has a Secret of its
+    own (docs/04-operations/workers.md), and one pointed at another's stops here. Names the variables, never a value."""
+    registration = registration_of(task_queue)
+    # The run workflow publishes after the projection load, and the load needs ClickHouse.
+    check_runtime(settings, needs_projections=task_queue in {FORECAST_TASK_QUEUE, PROJECTION_QUEUE})
+    refuse_job_credentials(  # secrets of other runtimes
+        settings, manages_members=registration.manages_members, sends_mail=registration.sends_mail
+    )
+    if settings.is_local:
+        return
+    foreign = [*_NEVER_A_WORKERS]
+    if not registration.uses_lake:
+        foreign += _LAKE_CREDENTIALS
+    if not registration.uses_clickhouse:
+        foreign += _CLICKHOUSE_CREDENTIALS
+    held = [f"{ENV_PREFIX}{name.upper()}" for name in foreign if getattr(settings, name) is not None]
+    if held:
+        raise SettingsError(f"the worker of {task_queue} has no use for {', '.join(held)}; give it a Secret of its own")
+    if settings.pg_user != registration.database_role:
+        raise SettingsError(
+            f"the worker of {task_queue} connects as {registration.database_role}; {ENV_PREFIX}PG_USER is not that role"
+        )
+
+
+def ready_file(task_queue: str) -> Path:
+    """In /tmp, which the containers of a pod share: a name for each queue. The chart's probe names it."""
+    return Path(tempfile.gettempdir()) / f"horizon-worker-ready-{task_queue}"
+
+
+async def _say_ready(engine: AsyncEngine, ready: Path) -> None:
+    """Make the ready file once a query has worked. Until then the worker runs, and its activities retry."""
+    while True:
+        try:
+            async with engine.connect() as connection:
+                await connection.execute(text("SELECT 1"))
+        except Exception as exc:  # the type only: a driver's message may name the server and the user
+            logger.warning("not ready: the database does not answer", extra={"error": type(exc).__name__})
+            await asyncio.sleep(READY_RETRY_SECONDS)
+        else:
+            ready.touch()
+            return
+
+
 class _Runnable(Protocol):
     async def run(self) -> None: ...
     async def shutdown(self) -> None: ...
@@ -346,11 +412,9 @@ def _stop_on_signals(stop: asyncio.Event) -> None:
 
 async def run_worker(settings: Settings, task_queue: str) -> None:
     registration = registration_of(task_queue)
-    # The run workflow publishes after the projection load, and the load needs ClickHouse.
-    check_runtime(settings, needs_projections=task_queue in {FORECAST_TASK_QUEUE, PROJECTION_QUEUE})
-    refuse_job_credentials(  # secrets of other runtimes
-        settings, manages_members=registration.manages_members, sends_mail=registration.sends_mail
-    )
+    refuse_other_credentials(settings, task_queue)  # checked in main too; kept here for callers that skip it
+    ready = ready_file(task_queue)
+    ready.unlink(missing_ok=True)  # a container that restarts finds the /tmp of the one before
     if registration.sends_mail and not settings.mail_configured:
         raise SettingsError(
             "invalid configuration: the notifications worker sends mail; "
@@ -370,7 +434,7 @@ async def run_worker(settings: Settings, task_queue: str) -> None:
     resources: Resources | None = None
     http = httpx.AsyncClient(timeout=IDENTITY_TIMEOUT) if registration.manages_members else None
     if registration.activity_factories:
-        projected = settings.clickhouse_configured
+        projected = settings.clickhouse_configured and registration.uses_clickhouse
         resources = Resources(
             unit_of_work,
             ObjectStorage.from_settings(settings) if registration.uses_lake else None,
@@ -405,7 +469,13 @@ async def run_worker(settings: Settings, task_queue: str) -> None:
             stop = asyncio.Event()
             _stop_on_signals(stop)
             logger.info("worker started", extra={"task_queue": task_queue, "namespace": settings.temporal_namespace})
-            await serve(worker, stop)
+            saying = asyncio.create_task(_say_ready(unit_of_work.engine, ready))
+            try:
+                await serve(worker, stop)
+            finally:
+                saying.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await saying
     finally:
         await unit_of_work.engine.dispose()
         if http is not None:
@@ -428,6 +498,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             raise SettingsError("invalid configuration: the worker needs Temporal; set HORIZON_TEMPORAL_ADDRESS")
         if tenant_grants_from_settings(settings) is None:
             raise SettingsError(_NO_GRANTS)
+        refuse_other_credentials(settings, args.task_queue)
     except SettingsError as exc:
         print(exc, file=sys.stderr)
         return 2
