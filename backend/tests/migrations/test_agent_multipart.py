@@ -179,8 +179,12 @@ def test_an_upload_in_parts_is_open_while_its_last_url_works_and_ends_after_thre
         assert (await parts.url(1)).status_code == 201
         busy = await ask_upload(gateway, agent, 10)
         assert (busy.status_code, busy.json()["code"]) == (429, "quota_exceeded")
+        assert (await parts.url(2)).status_code == 201  # it is the open one
         await parts.post(f"/{parts.id}:abort")
         assert (await ask_upload(gateway, agent, 10)).status_code == 201
+
+        resumed = await parts.url(1)  # left, and another took its place
+        assert (resumed.status_code, resumed.json()["code"]) == (429, "quota_exceeded")
 
         await change(acme, "created_at = now() - interval '73 hours'")
         old = await parts.url(1)

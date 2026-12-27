@@ -221,6 +221,7 @@ def _upload(row: RowMapping) -> Upload:
         run_attempt=row["run_attempt"],
         part_size=row["part_size"],
         multipart_id=row["multipart_id"],
+        url_expires_at=row["url_expires_at"],
     )
 
 

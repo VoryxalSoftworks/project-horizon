@@ -158,10 +158,15 @@ class Usage:
 
 def check_quotas(quotas: AgentQuotas, usage: Usage, size: int, now: datetime) -> None:
     """Raise `QuotaExceeded` when an upload of `size` bytes would pass a quota; it then records nothing."""
-    if usage.open_uploads >= quotas.open_uploads:
-        raise QuotaExceeded("open_uploads", retry_after=int(BUSY_RETRY.total_seconds()))
+    check_open_uploads(quotas, usage)
     if usage.bytes_today + size > quotas.daily_bytes:
         raise QuotaExceeded("daily_bytes", retry_after=seconds_to_midnight(now))
+
+
+def check_open_uploads(quotas: AgentQuotas, usage: Usage) -> None:
+    """Raise `QuotaExceeded` when the tenant may not have one more open upload."""
+    if usage.open_uploads >= quotas.open_uploads:
+        raise QuotaExceeded("open_uploads", retry_after=int(BUSY_RETRY.total_seconds()))
 
 
 def seconds_to_midnight(now: datetime) -> int:

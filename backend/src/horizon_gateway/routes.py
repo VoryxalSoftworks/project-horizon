@@ -314,13 +314,16 @@ async def create_upload(
 async def request_part(
     upload_id: UUID,
     number: Annotated[int, Path(ge=1, le=ingestion.MAX_PARTS)],
+    request: Request,
     session: Session,
     database: Database,
     lake: Lake,
 ) -> PartTicketOut:
     """A URL for one part of an upload in parts. Asking again gives another: a part sent twice replaces itself.
-    `409 upload_expired` when the upload is too old to go on with."""
-    part = await ingestion.request_part(database, lake, session.context, upload_id, number)
+    `409 upload_expired` when the upload is too old to go on with, `429 quota_exceeded` when it was left for a while and
+    the tenant has no open upload to spare."""
+    quotas = request.app.state.quotas
+    part = await ingestion.request_part(database, lake, session.context, upload_id, number, quotas=quotas)
     return PartTicketOut(url=part.url, headers=dict(part.headers), expires_at=part.expires_at)
 
 

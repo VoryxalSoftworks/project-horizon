@@ -42,16 +42,14 @@ type Progress struct {
 	ETags    []string          `json:"etags,omitempty"`     // what the store answered for each part that arrived
 	URL      string            `json:"url,omitempty"`
 	Headers  map[string]string `json:"headers,omitempty"`
-	Expires  time.Time         `json:"expires,omitzero"`
 	Sent     bool              `json:"sent,omitempty"` // the whole file arrived
 }
 
 type ticket struct {
-	UploadID  string            `json:"upload_id"`
-	URL       string            `json:"url"`
-	Headers   map[string]string `json:"headers"`
-	PartSize  int64             `json:"part_size"`
-	ExpiresAt time.Time         `json:"expires_at"`
+	UploadID string            `json:"upload_id"`
+	URL      string            `json:"url"`
+	Headers  map[string]string `json:"headers"`
+	PartSize int64             `json:"part_size"`
 }
 
 type upload struct {
@@ -73,6 +71,22 @@ type LakeProblem struct {
 
 func (p *LakeProblem) Error() string {
 	return fmt.Sprintf("send the file: the upload URL answered %d", p.Status)
+}
+
+// FileError is a file that this machine could not read. It does not say which: the name is the customer's.
+type FileError struct{ Err error }
+
+func (e *FileError) Error() string { return "read the file: " + e.Err.Error() }
+
+// Unwrap is the cause, without the path.
+func (e *FileError) Unwrap() error { return e.Err }
+
+func unreadable(err error) error {
+	var path *fs.PathError
+	if errors.As(err, &path) {
+		err = path.Err
+	}
+	return &FileError{Err: err}
 }
 
 var (
@@ -101,22 +115,29 @@ func Later(err error) (time.Duration, bool) {
 	var p *Problem
 	var lake *LakeProblem
 	var rejected *Rejection
+	var file *FileError
 	switch {
 	case errors.As(err, &p):
 		busy := p.Status == http.StatusTooManyRequests || p.Status == http.StatusRequestTimeout || p.Status >= 500
 		return p.RetryAfter, busy || p.Code == "" || Refused(err)
 	case errors.As(err, &lake):
 		return lake.RetryAfter, true
-	case errors.As(err, &rejected), errors.Is(err, fs.ErrNotExist):
+	case errors.As(err, &rejected), errors.As(err, &file), errors.Is(err, fs.ErrNotExist):
 		return 0, false
 	}
 	return 0, err != nil // nothing answered
 }
 
-// Faulty says whether the gateway answered that it failed on this request, rather than being busy or away.
+// Faulty says whether the trouble may be with this file, rather than with a gateway or a store that is busy or away: the
+// gateway answered that it failed, the store (or a proxy that looks inside) refused the bytes, or the copy cannot be read.
 func Faulty(err error) bool {
 	var p *Problem
-	return errors.Is(err, errStartOver) ||
+	var lake *LakeProblem
+	var file *FileError
+	if errors.As(err, &lake) {
+		return lake.Status < 500 && lake.Status != http.StatusTooManyRequests && lake.Status != http.StatusRequestTimeout
+	}
+	return errors.Is(err, errStartOver) || errors.As(err, &file) ||
 		errors.As(err, &p) && p.Code != "" && p.Status >= 500 && p.Status != http.StatusServiceUnavailable
 }
 
@@ -126,6 +147,11 @@ func Faulty(err error) bool {
 func (c *Client) Send(ctx context.Context, f File, progress *Progress, save func() error) (*Batch, error) {
 	fresh := progress.UploadID == ""
 	batch, err := c.send(ctx, f, progress, save)
+	// The URL of a whole file ends after some minutes, and only the store's clock says when: this machine's may be wrong.
+	var refused *LakeProblem
+	if !fresh && progress.PartSize == 0 && errors.As(err, &refused) && refused.Status == http.StatusForbidden {
+		err = errStartOver
+	}
 	if errors.Is(err, errStartOver) {
 		*progress = Progress{}
 		if err := save(); err != nil {
@@ -209,7 +235,7 @@ func (c *Client) request(ctx context.Context, f File, progress *Progress, save f
 	if t.PartSize > 0 && (f.Size-1)/t.PartSize >= maxParts {
 		return errors.New("the gateway asked for more parts than a file may have")
 	}
-	*progress = Progress{UploadID: t.UploadID, PartSize: t.PartSize, URL: t.URL, Headers: t.Headers, Expires: t.ExpiresAt}
+	*progress = Progress{UploadID: t.UploadID, PartSize: t.PartSize, URL: t.URL, Headers: t.Headers}
 	return save()
 }
 
@@ -268,9 +294,6 @@ func (c *Client) whole(ctx context.Context, f File, progress *Progress, save fun
 	if progress.Sent {
 		return nil
 	}
-	if !time.Now().Before(progress.Expires) {
-		return errStartOver
-	}
 	data, err := slice(f.Path, 0, f.Size)
 	if err != nil {
 		return err
@@ -291,12 +314,12 @@ func (c *Client) whole(ctx context.Context, f File, progress *Progress, save fun
 func slice(path string, start, length int64) ([]byte, error) {
 	file, err := os.Open(path) // #nosec G304 -- a file the operator named, or the agent's own copy
 	if err != nil {
-		return nil, err
+		return nil, unreadable(err)
 	}
 	defer file.Close()
 	data := make([]byte, length)
 	if _, err := io.ReadFull(io.NewSectionReader(file, start, length), data); err != nil {
-		return nil, fmt.Errorf("read the file: %w", err)
+		return nil, unreadable(err)
 	}
 	return data, nil
 }

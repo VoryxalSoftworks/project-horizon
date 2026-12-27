@@ -36,6 +36,7 @@ type file struct {
 	size    int
 	parts   map[int]string
 	content string
+	ends    time.Time
 	arrived bool
 	aborted bool
 	expired bool
@@ -112,13 +113,13 @@ func (u *Uploads) serve(w http.ResponseWriter, r *http.Request, body map[string]
 	case "create":
 		id = strconv.Itoa(len(u.files) + 1)
 		size, _ := body["size"].(float64)
-		u.files[id] = &file{size: int(size), parts: map[int]string{}}
+		u.files[id] = &file{size: int(size), parts: map[int]string{}, ends: time.Now().Add(u.Lifetime)}
 		if body["in_parts"] == true {
 			answer(w, `{"upload_id":%q,"part_size":%d,"expires_at":%q}`, id, u.PartSize, time.Now().Add(time.Hour).Format(time.RFC3339))
 			return
 		}
 		answer(w, `{"upload_id":%q,"url":%q,"headers":{"If-None-Match":"*"},"expires_at":%q}`, id,
-			u.server.URL+"/"+id+"?signature=secret", time.Now().Add(u.Lifetime).Format(time.RFC3339Nano))
+			u.server.URL+"/"+id+"?signature=secret", time.Now().Add(-time.Hour).Format(time.RFC3339)) // this machine's clock is wrong
 	case "complete":
 		if !f.arrived && !f.aborted {
 			etags, _ := body["etags"].([]any)
@@ -165,6 +166,10 @@ func (u *Uploads) store(w http.ResponseWriter, r *http.Request) {
 	}
 	u.calls = append(u.calls, call)
 	f := u.files[id]
+	if !inParts && time.Now().After(f.ends) {
+		w.WriteHeader(http.StatusForbidden)
+		return
+	}
 	if !inParts && f.arrived {
 		w.WriteHeader(http.StatusPreconditionFailed)
 		return

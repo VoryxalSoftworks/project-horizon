@@ -175,6 +175,12 @@ class Upload:
     batch: UploadBatch | None = None  # None until it is ingested
     part_size: int | None = None  # set when the file arrives in parts
     multipart_id: str | None = None  # the store's id of the unfinished upload, from the first part on
+    url_expires_at: datetime | None = None  # when the URL of the last part ends
+
+    def open(self, now: datetime) -> bool:
+        """Whether a file may still arrive with a URL that was handed out: it then counts against the tenant's quota."""
+        until = self.url_expires_at or self.created_at + UPLOAD_URL_TTL
+        return self.status is UploadStatus.AWAITING_FILE and now < until
 
 
 @dataclass(frozen=True, slots=True)

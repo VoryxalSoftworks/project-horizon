@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"math/rand/v2"
 	"os"
+	"slices"
 	"time"
 
 	"github.com/VoryxalSoftworks/project-horizon/apps/bridge-agent/internal/gateway"
@@ -20,7 +21,7 @@ const (
 	maxAsked = 24 * time.Hour
 	// lookEvery is how often the queue is looked at while nothing is due: a command may have added to it.
 	lookEvery = 10 * time.Second
-	// maxFaults is how often the gateway may fail on one extract before the others go first.
+	// maxFaults is how often one extract may be in trouble by itself before the other datasets stop waiting for it.
 	maxFaults    = 10
 	abortTimeout = 10 * time.Second
 )
@@ -32,11 +33,11 @@ func (a *Agent) Upload(ctx context.Context, path, contentType, dataset string) (
 	if err != nil {
 		return nil, err
 	}
-	waiting, err := a.Queue.List()
+	waiting, err := a.mine()
 	if err != nil {
 		return nil, err
 	}
-	extract := queue.Extract{Dataset: dataset, ContentType: contentType, Name: file.Name, Size: file.Size}
+	extract := queue.Extract{Owner: a.owner, Dataset: dataset, ContentType: contentType, Name: file.Name, Size: file.Size}
 	if len(waiting) == 0 {
 		batch, err := a.Client.Send(ctx, file, &extract.Progress, func() error { return nil })
 		if err == nil {
@@ -94,14 +95,13 @@ func (a *Agent) sendNext(ctx context.Context) (time.Duration, error) {
 	if err != nil {
 		return 0, err
 	}
-	waiting, err := a.Queue.List()
-	if err != nil || len(waiting) == 0 {
-		return lookEvery, err
+	waiting, err := a.mine()
+	if err != nil {
+		return 0, err
 	}
-	e := &waiting[0]
-	// A time further away than any wait means that the clock was set back.
-	if left := e.NotBefore.Sub(a.Queue.Now()); left > 0 && left <= maxAsked+time.Minute {
-		return min(left, lookEvery), nil
+	e, wait := a.due(waiting)
+	if e == nil {
+		return wait, nil
 	}
 	batch, err := a.Client.Send(ctx, e.File(), &e.Progress, func() error {
 		e.Failures = 0 // a step forward
@@ -115,35 +115,59 @@ func (a *Agent) sendNext(ctx context.Context) (time.Duration, error) {
 		return 0, nil // the agent stops: the next run goes on from here
 	}
 	asked, later := gateway.Later(err)
-	if !later {
+	var unread *gateway.FileError
+	switch {
+	case errors.Is(err, fs.ErrNotExist): // dropped by a command that needed the room, which logged it
 		a.abort(*e)
-		if errors.Is(err, fs.ErrNotExist) { // dropped by a command that needed the room, which logged it
-			return 0, a.Queue.Remove(e)
-		}
+		return 0, a.Queue.Remove(e)
+	case !later && !errors.As(err, &unread): // the agent's own copy may be readable again, so that is no refusal
+		a.abort(*e)
 		a.Log.Error("extract dropped: the gateway refuses it", "extract", e.ID, "dataset", e.Dataset, "bytes", e.Size,
 			"error", err)
 		return 0, a.Queue.Remove(e)
 	}
 	a.delay(e, asked)
 	if gateway.Faulty(err) {
-		e.Faults++
+		if e.Faults++; e.Faults == maxFaults {
+			a.Log.Error("an extract keeps failing; other datasets go before it", "extract", e.ID, "dataset", e.Dataset)
+		}
 	}
 	a.Log.Warn("extract not sent; trying again later", "extract", e.ID, "dataset", e.Dataset,
 		"next", e.NotBefore.UTC().Format(time.RFC3339), "error", err)
-	last := e.Faults >= maxFaults
-	if last {
-		e.Faults = 0
-	}
 	if err := a.Queue.Save(e); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return 0, err
 	}
-	if last && len(waiting) > 1 {
-		a.Log.Error("the gateway keeps failing on an extract; the others go first", "extract", e.ID, "dataset", e.Dataset)
-		if err := a.Queue.Postpone(e); err != nil {
-			return 0, err
+	return 0, nil
+}
+
+// mine is what waits and was read for this agent. After a new enrolment, a process that still runs with the certificate
+// before finds extracts of the new agent: it must not send them.
+func (a *Agent) mine() ([]queue.Extract, error) {
+	waiting, err := a.Queue.List()
+	return slices.DeleteFunc(waiting, func(e queue.Extract) bool { return e.Owner != a.owner }), err
+}
+
+// due is the extract to send now, or nil and how long to wait. That is the oldest one: while it has to wait, so do the
+// others, since a gateway that is busy or away is so for all. One that keeps failing by itself holds up only its own
+// dataset, where a later extract may replace the rows of an earlier one and must not be overtaken.
+func (a *Agent) due(waiting []queue.Extract) (*queue.Extract, time.Duration) {
+	next, held := lookEvery, map[string]bool{}
+	for i := range waiting {
+		e := &waiting[i]
+		if held[e.Dataset] {
+			continue
 		}
+		left := e.NotBefore.Sub(a.Queue.Now())
+		if left <= 0 || left > maxAsked+time.Minute { // further away than any wait: the clock was set back
+			return e, 0
+		}
+		next = min(next, left)
+		if e.Faults < maxFaults {
+			break
+		}
+		held[e.Dataset] = true
 	}
-	return min(e.NotBefore.Sub(a.Queue.Now()), lookEvery), nil
+	return nil, next
 }
 
 // delay sets when an extract is tried again: 5 s, twice as long after each failure up to 15 min, and never before the
@@ -160,7 +184,7 @@ func (a *Agent) delay(e *queue.Extract, asked time.Duration) {
 // store removes unfinished uploads after some days anyway.
 func (a *Agent) abort(extracts ...queue.Extract) {
 	for _, e := range extracts {
-		if e.Progress.PartSize == 0 {
+		if e.Progress.PartSize == 0 || e.Owner != a.owner {
 			continue
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), abortTimeout)

@@ -3,6 +3,7 @@ package queue
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -75,10 +76,7 @@ func TestExtractsWaitInTheOrderTheyWereReadAcrossARestart(t *testing.T) {
 	if e := again[0]; len(e.Progress.ETags) != 1 || e.Name != "client name.csv" || e.Dataset != "demand_history" {
 		t.Fatalf("%+v", e)
 	}
-	if err := f.Postpone(&again[0]); err != nil || f.contents() != "second third first" {
-		t.Fatal(err, f.contents())
-	}
-	if err := f.Remove(&again[1]); err != nil || f.contents() != "third first" {
+	if err := f.Remove(&again[1]); err != nil || f.contents() != "first third" {
 		t.Fatal(err, f.contents())
 	}
 }
@@ -90,9 +88,16 @@ func TestAFullQueueDropsTheOldestFirstAndSaysSo(t *testing.T) {
 			t.Fatal(dropped, err)
 		}
 	}
-	waiting, _ := f.List()
-	if err := f.Postpone(&waiting[0]); err != nil { // it is the oldest still
+	missing := Extract{Dataset: "demand_history", Size: 5}
+	if _, err := f.Add(filepath.Join(f.data, "missing"), missing); err == nil || f.contents() != "aaaaa bbbbb" {
+		t.Fatal("a copy that failed cost another extract", err, f.contents())
+	}
+	short := filepath.Join(f.data, "short")
+	if err := os.WriteFile(short, []byte("cc"), 0o600); err != nil {
 		t.Fatal(err)
+	}
+	if _, err := f.Add(short, missing); err == nil || f.contents() != "aaaaa bbbbb" {
+		t.Fatal("a copy that failed cost another extract", err, f.contents())
 	}
 	dropped, err := f.add("ccccc")
 	if err != nil || len(dropped) != 1 || f.contents() != "bbbbb ccccc" {
@@ -188,6 +193,41 @@ func TestADroppedExtractCannotBeSaved(t *testing.T) {
 		t.Fatal(entries, err)
 	}
 	if err := Forget(f.data); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The running agent saves how far an extract got while a command lists the queue.
+func TestTwoProcessesUseTheQueueAtOnce(t *testing.T) {
+	f := open(t, 1000)
+	if _, err := f.add("rows"); err != nil {
+		t.Fatal(err)
+	}
+	waiting, _ := f.List()
+	stop, done := make(chan struct{}), make(chan error, 1)
+	go func() {
+		other := New(f.data, 1000, 48*time.Hour, slog.New(slog.DiscardHandler))
+		for {
+			select {
+			case <-stop:
+				done <- nil
+				return
+			default:
+			}
+			if found, err := other.List(); err != nil || len(found) != 1 {
+				done <- fmt.Errorf("%d found: %w", len(found), err)
+				return
+			}
+		}
+	}()
+	for n := range 200 {
+		waiting[0].Failures = n
+		if err := f.Save(&waiting[0]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	close(stop)
+	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
 }

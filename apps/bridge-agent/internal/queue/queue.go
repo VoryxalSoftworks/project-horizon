@@ -21,8 +21,10 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/VoryxalSoftworks/project-horizon/apps/bridge-agent/internal/config"
@@ -44,6 +46,7 @@ var ErrTooLarge = errors.New("the extract is larger than the queue may be (buffe
 // Extract is one file that waits.
 type Extract struct {
 	ID          string           `json:"-"`
+	Owner       string           `json:"owner"` // the tenant and the agent that read it: nobody else may send it
 	Dataset     string           `json:"dataset"`
 	ContentType string           `json:"content_type"`
 	Name        string           `json:"name"`
@@ -80,7 +83,7 @@ func New(data string, maxBytes int64, maxAge time.Duration, log *slog.Logger) *Q
 
 // Forget removes every waiting extract: a new enrolment is a new agent, maybe of another tenant.
 func Forget(data string) error {
-	return os.RemoveAll(filepath.Join(data, folder))
+	return patiently(func() error { return os.RemoveAll(filepath.Join(data, folder)) })
 }
 
 // Add copies the file at source into the queue as extract e, and drops the oldest ones first when there is no room.
@@ -97,30 +100,30 @@ func (q *Queue) Add(source string, e Extract) ([]Extract, error) {
 	if err := os.MkdirAll(q.dir, 0o700); err != nil {
 		return nil, err
 	}
-	dropped, err := q.trim(e.Size)
-	if err != nil {
-		return dropped, err
-	}
 	work, err := os.MkdirTemp(q.dir, temporary)
 	if err != nil {
-		return dropped, err
+		return nil, err
 	}
 	defer os.RemoveAll(work) // gone already after a successful rename
 	if err := copyTo(filepath.Join(work, fileName), in, e.Size); err != nil {
-		return dropped, err
+		return nil, err
 	}
 	if e.Queued.IsZero() {
 		e.Queued = q.Now()
 	}
 	e.path = work
 	if err := q.Save(&e); err != nil {
+		return nil, err
+	}
+	dropped, err := q.trim(e.Size) // only now: a copy that fails costs no other extract
+	if err != nil {
 		return dropped, err
 	}
 	id, err := q.newID()
 	if err != nil {
 		return dropped, err
 	}
-	return dropped, os.Rename(work, filepath.Join(q.dir, id))
+	return dropped, patiently(func() error { return os.Rename(work, filepath.Join(q.dir, id)) })
 }
 
 func copyTo(path string, in io.Reader, size int64) error {
@@ -164,7 +167,7 @@ func (q *Queue) Save(e *Extract) error {
 	if err != nil {
 		return err
 	}
-	return config.WriteAtomic(filepath.Join(e.path, stateName), data, 0o600)
+	return patiently(func() error { return config.WriteAtomic(filepath.Join(e.path, stateName), data, 0o600) })
 }
 
 // List is what waits, in the order to send it.
@@ -182,7 +185,11 @@ func (q *Queue) List() ([]Extract, error) {
 			continue
 		}
 		e := Extract{path: filepath.Join(q.dir, entry.Name())}
-		data, err := os.ReadFile(filepath.Join(e.path, stateName)) // #nosec G304 -- inside the queue
+		var data []byte
+		err := patiently(func() (err error) {
+			data, err = os.ReadFile(filepath.Join(e.path, stateName)) // #nosec G304 -- inside the queue
+			return err
+		})
 		if err == nil {
 			err = json.Unmarshal(data, &e)
 		}
@@ -223,7 +230,7 @@ func (q *Queue) trim(room int64) ([]Extract, error) {
 	for _, e := range waiting {
 		total += e.Size
 	}
-	// The oldest is the one that waited longest, which is not the first to send once one was put back (Postpone).
+	// By the time each was read, which is not the order of the names when the clock was set back.
 	slices.SortStableFunc(waiting, func(a, b Extract) int { return cmp.Compare(a.Queued.UnixNano(), b.Queued.UnixNano()) })
 	var dropped []Extract
 	for _, e := range waiting {
@@ -276,24 +283,27 @@ func (q *Queue) Remove(e *Extract) error { return q.remove(e.path) }
 // remove renames the folder first, so that a delete that stops half-way never leaves half an extract in the queue.
 func (q *Queue) remove(path string) error {
 	gone := filepath.Join(q.dir, temporary+"gone-"+filepath.Base(path))
-	if err := os.Rename(path, gone); err != nil {
+	if err := patiently(func() error { return os.Rename(path, gone) }); err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil
 		}
 		return fmt.Errorf("remove an extract: %w", err)
 	}
-	return os.RemoveAll(gone)
+	return patiently(func() error { return os.RemoveAll(gone) })
 }
 
-// Postpone puts an extract behind the others. It keeps its age.
-func (q *Queue) Postpone(e *Extract) error {
-	next, err := q.newID()
-	if err != nil {
-		return err
+// patiently tries again for a second while Windows refuses because another process has the file open: the running agent and
+// a command read the same states, and a virus scanner reads everything. Other systems do not refuse.
+func patiently(step func() error) error {
+	err := step()
+	for try := 0; try < 20 && runtime.GOOS == "windows" && inUse(err); try++ {
+		time.Sleep(50 * time.Millisecond)
+		err = step()
 	}
-	if err := os.Rename(e.path, filepath.Join(q.dir, next)); err != nil {
-		return err
-	}
-	e.ID, e.path = next, filepath.Join(q.dir, next)
-	return nil
+	return err
+}
+
+func inUse(err error) bool {
+	const sharingViolation = syscall.Errno(32)
+	return errors.Is(err, fs.ErrPermission) || errors.Is(err, sharingViolation)
 }

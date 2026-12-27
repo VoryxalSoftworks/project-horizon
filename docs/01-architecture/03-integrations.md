@@ -128,10 +128,10 @@ sequenceDiagram
 **When it cannot be sent** (#328):
 
 - **What waits.** An extract that gets `429` or a `5xx`, or no answer, is kept in `queue/` in the agent's data folder. An answer that sending again cannot change, such as another `4xx` or a rejected file, drops it with an error in the log.
-- **Order.** The running agent sends one extract at a time, the oldest first, because a later one may replace the rows of an earlier one. If the gateway itself fails on one ten times, the others go first.
+- **Order.** The running agent sends one extract at a time, the oldest first, because a later one may replace the rows of an earlier one. One that keeps failing by itself, ten times, holds up only its own dataset after that.
 - **When it tries again.** After 5 seconds, then twice as long each time up to 15 minutes, and never before `Retry-After`. The wait is saved, so a restart does not shorten it.
 - **Bounds.** 5 GiB and 7 days, unless `buffer` in `agent.json` says otherwise. At a bound the oldest extract is dropped first, with a warning in the log. The rows then reach Horizon only when the source is read again.
-- **Customer data on disk.** The queue has the access list of the data folder: the agent's account, SYSTEM and administrators, or mode 0700 on Linux. The agent does not encrypt it: the key would be in the same folder. An extract is deleted once its batch is accepted. A new enrolment empties the queue, so no extract goes to another tenant.
+- **Customer data on disk.** The queue has the access list of the data folder: the agent's account, SYSTEM and administrators, or mode 0700 on Linux. The agent does not encrypt it: the key would be in the same folder. An extract is deleted once its batch is accepted. A new enrolment empties the queue, and each extract names the tenant and the agent it was read for, so none goes to another tenant.
 
 **Large files.** A file above 16 MiB goes in parts of 16 MiB. The agent asks for each part's URL when it is about to send it, and saves what the store answered. After a broken link or a restart it goes on from the first part that is missing, for up to 72 hours. The parts become one object, written once, when the agent completes the upload. Parts that are never joined are no object, and nothing reads them: the agent has the gateway delete them when it drops the extract, and the store removes any that are left after 7 days ([data platform §6](02-data-platform.md#6-data-lifecycle-and-retention)).
 

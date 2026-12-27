@@ -5,7 +5,7 @@
 All are null for a file that is sent whole. The gateway's role may change the last two and nothing else.
 
 Revision ID: 3d8b1f6c9a47
-Revises: 6b9e2d4f7a18
+Revises: d4a7c1e93f56
 Create Date: 2026-12-28 14:00:00
 """
 
@@ -16,7 +16,7 @@ from collections.abc import Sequence
 from alembic import op
 
 revision: str = "3d8b1f6c9a47"
-down_revision: str | Sequence[str] | None = "6b9e2d4f7a18"
+down_revision: str | Sequence[str] | None = "d4a7c1e93f56"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

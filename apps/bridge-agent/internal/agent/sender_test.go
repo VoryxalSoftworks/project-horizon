@@ -23,6 +23,8 @@ type sending struct {
 	g   *fakegateway.Gateway
 	now time.Time
 	log lines
+
+	dataset string
 }
 
 type lines struct {
@@ -42,7 +44,7 @@ func sender(t *testing.T) *sending {
 	gateway.PollEvery, gateway.PartsAbove = time.Millisecond, 8
 	t.Cleanup(func() { gateway.PollEvery, gateway.PartsAbove = polls, above })
 	g := fakegateway.Start(t)
-	s := &sending{Agent: enrolled(t, g), t: t, g: g, now: time.Now()}
+	s := &sending{Agent: enrolled(t, g), t: t, g: g, now: time.Now(), dataset: "demand_history"}
 	s.reopen()
 	return s
 }
@@ -64,7 +66,7 @@ func (s *sending) upload(content string) (*gateway.Batch, error) {
 	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 		s.t.Fatal(err)
 	}
-	return s.Upload(context.Background(), path, "text/csv", "demand_history")
+	return s.Upload(context.Background(), path, "text/csv", s.dataset)
 }
 
 func (s *sending) kept(content string) {
@@ -91,7 +93,12 @@ func (s *sending) waiting() int {
 }
 
 func (s *sending) taken() string {
-	return strings.ReplaceAll(strings.Join(s.g.Uploads.Taken(), " "), "demand_history: ", "")
+	var contents []string
+	for _, batch := range s.g.Uploads.Taken() {
+		_, content, _ := strings.Cut(batch, ": ")
+		contents = append(contents, content)
+	}
+	return strings.Join(contents, " ")
 }
 
 func always(status int, after string) func(string) (int, string) {
@@ -222,24 +229,81 @@ func TestAFinalRefusalRemovesTheExtractAndItsParts(t *testing.T) {
 	}
 }
 
-func TestAnExtractTheGatewayKeepsFailingOnLetsTheOthersPass(t *testing.T) {
-	s := sender(t)
-	s.g.Uploads.Answer = always(500, "")
-	s.kept("bad")
-	s.kept("good")
-	for range maxFaults {
+func TestAnExtractThatKeepsFailingHoldsUpOnlyItsOwnDataset(t *testing.T) {
+	for name, fail := range map[string]func(*fakegateway.Uploads, int){
+		"the gateway fails": func(u *fakegateway.Uploads, status int) { u.Answer = always(status, "") },
+		"the store refuses": func(u *fakegateway.Uploads, status int) { u.Store = func(string) int { return status * 4 / 5 } },
+	} {
+		s := sender(t)
+		s.g.Uploads.Answer = always(503, "")
+		s.kept("bad")
+		s.kept("newer")
+		s.dataset = "items"
+		s.kept("others")
+		s.g.Uploads.Answer = nil
+		fail(&s.g.Uploads, 500)
+		for range maxFaults {
+			s.now = s.now.Add(time.Hour)
+			s.next()
+		}
+		s.g.Uploads.Answer, s.g.Uploads.Store = nil, nil
+		s.next()
+		s.next()
+		if s.taken() != "others" || s.waiting() != 2 {
+			t.Fatalf("%s: sent %q, %d wait\n%s", name, s.taken(), s.waiting(), s.log.String())
+		}
 		s.now = s.now.Add(time.Hour)
 		s.next()
+		s.next()
+		if s.taken() != "others bad newer" {
+			t.Fatalf("%s: sent %q", name, s.taken())
+		}
 	}
-	s.g.Uploads.Answer = nil
-	s.next()
-	if s.taken() != "good" || s.waiting() != 1 {
-		t.Fatalf("sent %q, %d wait", s.taken(), s.waiting())
+}
+
+func TestAProcessWithTheCertificateBeforeSendsNothingOfTheNewAgent(t *testing.T) {
+	s := sender(t)
+	old := s.Agent
+	other := fakegateway.Start(t)
+	other.Names = "33333333-3333-4333-8333-333333333333:" + fakegateway.AgentID
+	settings := config.Config{Gateway: other.Server.URL, CABundle: other.CABundle}
+	if _, err := Enrol(context.Background(), s.Dir, settings, other.Code); err != nil {
+		t.Fatal(err)
 	}
-	s.now = s.now.Add(time.Hour)
+	s.reopen()
+	other.Uploads.Answer = always(503, "")
+	s.kept("rows of the new tenant")
+	s.now = s.now.Add(time.Minute)
+	if _, err := old.sendNext(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if s.taken() != "" || s.waiting() != 1 {
+		t.Fatalf("the process before sent %q, %d wait", s.taken(), s.waiting())
+	}
+	other.Uploads.Answer = nil
 	s.next()
-	if s.taken() != "good bad" {
-		t.Fatalf("sent %q", s.taken())
+	if len(other.Uploads.Taken()) != 1 || s.waiting() != 0 {
+		t.Fatalf("the new agent sent %v", other.Uploads.Taken())
+	}
+}
+
+func TestAFileThatCannotBeReadIsNotKeptAndNotNamed(t *testing.T) {
+	s := sender(t)
+	path := filepath.Join(t.TempDir(), "client name.csv")
+	if err := os.WriteFile(path, []byte("rows"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s.g.Uploads.Answer = func(call string) (int, string) {
+		if call == "create" {
+			_ = os.Truncate(path, 1)
+		}
+		return 0, ""
+	}
+	if _, err := s.Upload(context.Background(), path, "text/csv", "items"); err == nil || strings.Contains(err.Error(), "client") {
+		t.Fatal(err)
+	}
+	if s.waiting() != 0 || strings.Contains(s.log.String(), "client") {
+		t.Fatalf("%d wait\n%s", s.waiting(), s.log.String())
 	}
 }
 

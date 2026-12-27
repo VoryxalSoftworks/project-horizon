@@ -67,14 +67,14 @@ func Enrol(ctx context.Context, dir string, settings config.Config, code string)
 	if err := named(id, parsed.TenantID, parsed.AgentID); err != nil {
 		return nil, err
 	}
+	if err := queue.Forget(dir); err != nil { // read for the agent before, maybe of another tenant
+		return nil, fmt.Errorf("remove the waiting extracts of the agent before: %w", err)
+	}
 	if err := id.Save(dir); err != nil {
 		return nil, fmt.Errorf("save the identity: %w", err)
 	}
 	if err := plan.Forget(dir); err != nil {
 		return nil, fmt.Errorf("remove the plan of the agent before: %w", err)
-	}
-	if err := queue.Forget(dir); err != nil { // read for the agent before, maybe of another tenant
-		return nil, fmt.Errorf("remove the waiting extracts of the agent before: %w", err)
 	}
 	return id, config.Save(dir, settings)
 }
@@ -104,6 +104,8 @@ type Agent struct {
 	Updated func(version string)
 	// Queue holds the extracts that could not be sent yet.
 	Queue *queue.Queue
+	// owner is the tenant and the agent of the certificate: what waits for another one is not this agent's to send.
+	owner string
 	// Releases reads the release channel and downloads binaries.
 	Releases *http.Client
 }
@@ -118,12 +120,17 @@ func Open(dir, version string, log *slog.Logger) (*Agent, error) {
 	if err != nil {
 		return nil, err
 	}
+	tenant, agent, err := id.Subject()
+	if err != nil {
+		return nil, err
+	}
 	client, err := gateway.New(settings.Gateway, settings.CABundle, id)
 	if err != nil {
 		return nil, err
 	}
 	return &Agent{
-		Dir: dir, Settings: settings, Version: version, Client: client, Identity: id, Log: log, Now: time.Now,
+		owner: tenant + ":" + agent,
+		Dir:   dir, Settings: settings, Version: version, Client: client, Identity: id, Log: log, Now: time.Now,
 		Queue:    queue.New(dir, settings.Buffer.Bytes(), settings.Buffer.Age(), log),
 		Releases: &http.Client{Transport: &http.Transport{Proxy: http.ProxyFromEnvironment}, Timeout: 30 * time.Minute},
 	}, nil

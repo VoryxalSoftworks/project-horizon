@@ -31,13 +31,15 @@ from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
 from horizon.modules.audit.api import Actor
 from horizon.modules.ingestion.application.uploads import get_upload, record_request
-from horizon.modules.ingestion.domain.errors import InvalidParts, UploadExpired, UploadNotReady
+from horizon.modules.ingestion.domain.agents import AgentQuotas, check_open_uploads
+from horizon.modules.ingestion.domain.errors import InvalidParts, UploadExpired, UploadNotFound, UploadNotReady
 from horizon.modules.ingestion.domain.uploads import (
     CONTENT_TYPE_OF,
     MAX_PARTS,
     PART_SIZE,
     RESUME_TTL,
     UPLOAD_URL_TTL,
+    Upload,
     UploadStatus,
     check_upload,
     format_of,
@@ -45,7 +47,7 @@ from horizon.modules.ingestion.domain.uploads import (
     part_length,
     stored_name,
 )
-from horizon.modules.ingestion.infrastructure import tables
+from horizon.modules.ingestion.infrastructure import agents_table, tables
 
 logger = logging.getLogger("horizon.ingestion")
 
@@ -100,32 +102,62 @@ async def request_parts_in(
 
 
 async def request_part(
-    unit_of_work: UnitOfWork, storage: ObjectStorage, context: TenantContext, upload_id: UUID, number: int
+    unit_of_work: UnitOfWork,
+    storage: ObjectStorage,
+    context: TenantContext,
+    upload_id: UUID,
+    number: int,
+    *,
+    quotas: AgentQuotas,
 ) -> PartTicket:
-    """A URL for one part. The first one starts the multipart upload; of two requests that do, one keeps its own and the
-    other's is dropped."""
-    upload = await get_upload(unit_of_work, context, upload_id)
+    """A URL for one part. An upload that is gone on with after its last URL ended is one more open upload of the
+    tenant, within the same quota as a new one (`QuotaExceeded`); its bytes were counted when it was asked for.
+
+    The first part starts the multipart upload; of two requests that do, one keeps its own and the other's is
+    dropped."""
+    upload = await _reserve(unit_of_work, context, upload_id, number, quotas)
+    assert upload.part_size is not None
+    size = part_length(upload.size, upload.part_size, number)
+    lake, name = TenantLake(storage, context), stored_name(upload.file_format)
+    multipart_id = upload.multipart_id
+    if multipart_id is None:
+        started = await lake.start_parts(upload.id, name, content_type=CONTENT_TYPE_OF[upload.file_format])
+        async with unit_of_work.transaction(context) as conn:
+            multipart_id = await tables.set_multipart(conn, upload_id, started)
+        if started != multipart_id:
+            await lake.drop_parts(upload.id, name, started)
+    part = lake.presign_part(upload.id, name, multipart_id, number, size=size, expires=UPLOAD_URL_TTL)
+    return PartTicket(part.url, part.headers, part.expires_at)
+
+
+async def _reserve(
+    unit_of_work: UnitOfWork, context: TenantContext, upload_id: UUID, number: int, quotas: AgentQuotas
+) -> Upload:
+    """The upload, checked to take part `number` now, and counted as open for as long as that part's URL works."""
+    async with unit_of_work.transaction(context) as conn:
+        upload = await tables.read_upload(conn, upload_id)
+        if upload is not None and not upload.open(datetime.now(UTC)):
+            await agents_table.lock_quotas(conn, context.tenant_id)
+            upload = await tables.read_upload(conn, upload_id)  # another request may have opened it meanwhile
+        if upload is None:
+            raise UploadNotFound("no such upload")
+        _check_part(upload, number)
+        now = datetime.now(UTC)
+        if not upload.open(now):
+            used = await agents_table.usage(conn, upload_url_seconds=int(UPLOAD_URL_TTL.total_seconds()))
+            check_open_uploads(quotas, used)
+        await tables.set_url_expiry(conn, upload_id, now + UPLOAD_URL_TTL)
+    return upload
+
+
+def _check_part(upload: Upload, number: int) -> None:
     if upload.part_size is None:
         raise InvalidParts("the upload was not asked for in parts")
-    size = part_length(upload.size, upload.part_size, number)
+    part_length(upload.size, upload.part_size, number)  # it has such a part
     if upload.status is not UploadStatus.AWAITING_FILE:
         raise UploadNotReady(f"the upload is {upload.status.value}")
     if datetime.now(UTC) >= upload.created_at + RESUME_TTL:
         raise UploadExpired("the upload is too old to go on with: ask for a new one")
-    lake, name = TenantLake(storage, context), stored_name(upload.file_format)
-    started = None
-    if upload.multipart_id is None:
-        started = await lake.start_parts(upload.id, name, content_type=CONTENT_TYPE_OF[upload.file_format])
-    async with unit_of_work.transaction(context) as conn:
-        multipart_id = upload.multipart_id
-        if started is not None:
-            multipart_id = await tables.set_multipart(conn, upload_id, started)
-        assert multipart_id is not None
-        part = lake.presign_part(upload.id, name, multipart_id, number, size=size, expires=UPLOAD_URL_TTL)
-        await tables.set_url_expiry(conn, upload_id, part.expires_at)
-    if started is not None and started != multipart_id:
-        await lake.drop_parts(upload.id, name, started)
-    return PartTicket(part.url, part.headers, part.expires_at)
 
 
 async def join_parts(
