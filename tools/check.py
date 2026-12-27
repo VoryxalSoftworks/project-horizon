@@ -171,21 +171,24 @@ def touched_tests(changed: Iterable[str], root: Path = ROOT) -> list[str] | None
     files = [PurePosixPath(name) for name in changed]
     if any(name.name == "conftest.py" or str(name) in ("backend/pyproject.toml", "backend/uv.lock") for name in files):
         return None
-    modules, words = set(), set()
+    modules, words, helpers = set(), set(), set()
     for name in files:
         if name.suffix == ".py" and name.is_relative_to("backend/src"):
             module = name.relative_to("backend/src").with_suffix("")
             modules.add(".".join(module.parent.parts if module.name == "__init__" else module.parts))
-            continue
-        words.add(name.name)
-        if name.suffix == ".py" and name.is_relative_to("backend/tests"):  # a helper: tests import it by several paths
+        elif name.suffix == ".py" and name.is_relative_to("backend/tests"):  # a helper: tests import it by several paths
             path = name.relative_to("backend").with_suffix("").parts
             modules.update(".".join(path[start:]) for start in range(len(path)))
+            helpers.add(name.name)
+        else:
+            words.add(name.name)
+    named = re.compile(rf"(?<!\w)(?:{'|'.join(map(re.escape, sorted(helpers)))})") if helpers else None
     chosen = []
     for test in unit_test_files(root):
         source = (root / "backend" / test).read_text(encoding="utf-8")
         own = PurePosixPath("backend", test)
-        if own in files or any(word in source for word in words) or modules & imports(source):
+        if (own in files or any(word in source for word in words) or (named and named.search(source))
+                or modules & imports(source)):
             chosen.append(test)
     return chosen
 
