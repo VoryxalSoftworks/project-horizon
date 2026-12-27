@@ -1,5 +1,5 @@
 """Source mappings, their versions, the signed plans of agents and the last run of each mapping (migration
-20261226_2100_source_mappings), inside a tenant transaction. The API's role writes the first three, and of a version it
+20261226_2200_source_mappings), inside a tenant transaction. The API's role writes the first three, and of a version it
 may update only the marks of an approval. The gateway's role reads them and writes the runs."""
 
 from __future__ import annotations

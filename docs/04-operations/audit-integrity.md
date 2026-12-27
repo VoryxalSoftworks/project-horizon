@@ -19,7 +19,7 @@ python -m horizon.entrypoints.admin audit-check --tenant <id> [--tenants-file F]
 
 Both run as the audit worker: the `audit_rt` database role and the audit bucket's identity. `audit-check` prints one line per finding, `<tenant> <day> <kind> [<event id>]`, and exits with 1 when it finds anything. A tenant that fails is named on stderr; the others still run.
 
-The audit worker does both every day at 01:15 UTC for every enrolled tenant: it seals what is not sealed, then checks the last 35 days and the 7 that are about to lose their addresses, then clears the addresses and browsers of events older than 6 months ([data retention §6](data-retention.md#6-the-audit-log-and-usage-records)). Creating a tenant enrols it; `admin audit-enroll --tenant <id> [--tenants-file F]` enrols one made before. The commands above are for a missed day, or a longer period. Not deployed yet: a deployed environment needs the scheduler and a worker of the `horizon-audit` queue (`python -m horizon.entrypoints.worker --task-queue horizon-audit`) with the `audit_rt` role and the audit bucket's identity.
+The audit worker does both every day at 01:15 UTC for every enrolled tenant: it seals what is not sealed, then checks the last 35 days and the 7 that are about to lose their addresses, then clears the addresses and browsers of events older than 6 months ([data retention §6](data-retention.md#6-the-audit-log-and-usage-records)). Creating a tenant enrols it; `admin audit-enroll --tenant <id> [--tenants-file F]` enrols one made before. The commands above are for a missed day, or a longer period. Not deployed yet: the charts deploy the [scheduler](scheduler.md), and a deployed environment still needs a worker of the `horizon-audit` queue (`python -m horizon.entrypoints.worker --task-queue horizon-audit`) with the `audit_rt` role and the audit bucket's identity.
 
 A tenant's first day is the earlier of its first event's day and its first digest's day.
 
@@ -60,7 +60,7 @@ The rules are in `infra/observability/alerts/audit.yaml`. Loading them into an e
 | `AuditCheckMissing` | SEV2 | One tenant's log has not been checked for 30 hours | As above, then run `audit-check` for the last 35 days. |
 | `AuditAddressesLate` | SEV2 | One tenant's events may have kept addresses past their 6 months, for up to 3 days | Find the error of `audit.addresses.clear` in the tenant's `daily-audit` workflow. `audit addresses left for tomorrow` in the worker's log means that more than 1,000,000 were due: they go in the next days. |
 | `AuditAddressesNeverCleared` | SEV2 | The tenant's log is sealed, and no clearing succeeded for a week, or ever | As above |
-| `AuditRunsAbsent` | SEV2 | No tenant at all was sealed for 30 hours | Check that the scheduler and the audit worker run, and `horizon.scheduler.lag`. |
+| `AuditRunsAbsent` | SEV2 | No tenant at all was sealed for 30 hours | Check that the audit worker runs, and the [scheduler's alerts](scheduler.md#5-alerts). |
 | `AuditMismatch` | SEV1 | A daily check found something, of the `kind` named | The audit worker's log line `audit check found a mismatch` names the tenant, the day and the event. Go to §2. It fires again every day until the day leaves the 35 checked. |
 
 ## 5. Deploying API 0.24.0

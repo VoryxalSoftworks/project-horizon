@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Draft hypothesis, to be validated with design partners |
-| **Last reviewed** | 2026-12-19 |
+| **Last reviewed** | 2026-12-27 |
 | **Related** | [Vision](vision.md) · [Competitive analysis](competitive-analysis.md) · [Multi-tenancy](../01-architecture/08-multi-tenancy-and-security.md) |
 
 > All prices are **hypotheses** for discovery interviews. They are documented here because architecture depends on them: the value metric decides what the platform must meter, limit and report.
@@ -34,6 +34,11 @@ Why active series:
 - It does not punish adding users.
 
 **Planner seats** (users who can edit plans) are included per tier. **Contributor seats** (comment, add input in a restricted scope, approve) and **viewer seats** are unlimited.
+
+How the platform counts planner seats (#319), once a day:
+- A seat is an active member with a role that can edit a plan: demand planner or supply planner. Someone with both is one seat.
+- Tenant admins and planning admins configure and edit no plan, so they take no seat. Neither do contributors, approvers and viewers, API keys, disabled members, and people invited who have not accepted.
+- What a plan includes is compared with the month's largest daily count.
 
 ## 3. Tiers (hypothesis)
 
@@ -73,13 +78,13 @@ These requirements feed the [metering design](../01-architecture/08-multi-tenanc
 | Meter | Unit | Source of truth | Granularity |
 |---|---|---|---|
 | Active series | count (monthly peak) | Published forecast runs and their history, in ClickHouse | Daily record (UTC), append-only |
-| Planner seats | count of users with an editing role | PostgreSQL identity tables | Real time |
+| Planner seats | count of users with an editing role (§2) | The list of members, in PostgreSQL | Daily record (UTC), append-only |
 | Copilot questions | count of user-initiated conversation turns | Copilot service | Per event |
 | Copilot tokens | input / output tokens | LLM gateway | Per event (cost control, not billed) |
 | Compute minutes | core-minutes per workflow | Temporal + Ray metrics | Per run (cost control, not billed) |
-| Storage | GB in lake + ClickHouse | Daily job | Daily |
+| Storage | bytes in lake + ClickHouse; an estimate on the ClickHouse side, so not one to charge by | The lake's listing and ClickHouse's table sizes | Daily record (UTC), append-only |
 
-**Limits are soft first.** At 80 % and again at 100 % of a limit, admins get a warning (once each a month). Hard blocks apply only to copilot questions and to new connector creation, and only past 100 %, so a warning always comes first. Nothing ever blocks running the existing forecast.
+**Limits are soft first.** At 80 % and again at 100 % of a limit, admins get a warning (once each a month). Storage has no limit in any plan. Hard blocks apply only to copilot questions and to new connector creation, and only past 100 %, so a warning always comes first. Nothing ever blocks running the existing forecast.
 
 ## 6. Partners
 

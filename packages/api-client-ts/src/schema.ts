@@ -459,7 +459,9 @@ export interface paths {
         /**
          * Read Usage
          * @description The month's usage per meter: each day's record, the peak, the plan's limit and where the peak stands.
-         *     Records are counted once a day and never change. Active series warn at 80 % and 100 % and never block.
+         *     Records are counted once a day and never change; a day that could not be counted has none. Active series and
+         *     planner seats warn at 80 % and 100 % and never block. Storage is the bytes in the lake and an estimate of those in
+         *     ClickHouse, and has no limit.
          */
         get: operations["read_usage_v1_usage_get"];
         put?: never;
@@ -3279,7 +3281,10 @@ export interface components {
              * Format: date
              */
             day: string;
-            /** Quantity */
+            /**
+             * Quantity
+             * @description Active series, planner seats, or bytes, by the meter
+             */
             quantity: number;
         };
         /**
@@ -4716,7 +4721,7 @@ export interface components {
          * Meter
          * @enum {string}
          */
-        Meter: "active_series";
+        Meter: "active_series" | "planner_seats" | "storage_bytes";
         /** MeterOut */
         MeterOut: {
             meter: components["schemas"]["Meter"];
@@ -4727,7 +4732,7 @@ export interface components {
             peak: number | null;
             /**
              * Limit
-             * @description The plan's limit, or the negotiated one; null without a plan
+             * @description The plan's limit, or the tenant's own; null without a plan, and for storage, which has none
              */
             limit: number | null;
             state: components["schemas"]["LimitState"];

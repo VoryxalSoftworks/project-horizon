@@ -13,15 +13,31 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from enum import StrEnum
 
+from horizon.core.permissions import MATRIX, Permission
 from horizon.modules.billing.domain.errors import BillingError
 
 
 class Meter(StrEnum):
     ACTIVE_SERIES = "active_series"
+    PLANNER_SEATS = "planner_seats"
+    STORAGE_BYTES = "storage_bytes"  # the lake and ClickHouse together; no plan limits it
 
+
+# A planner seat is a user who can edit a plan (pricing §2): who holds one of these. Configuring, commenting, adding an
+# input, approving and reading take none. A new role with one of them takes a seat by itself.
+SEAT_PERMISSIONS = frozenset(
+    {
+        Permission.OVERRIDES_EDIT,
+        Permission.CONSENSUS_EDIT,
+        Permission.INVENTORY_POLICIES_MANAGE,
+        Permission.RECOMMENDATIONS_MANAGE,
+    }
+)
+SEAT_ROLES = frozenset(role for role, granted in MATRIX.items() if granted & SEAT_PERMISSIONS)
 
 # Meters whose limit blocks past 100 % (pricing §5: copilot questions, new connectors). None is metered yet; they
-# join this set when they are. Active series never blocks: it never stops a forecast.
+# join this set when they are. Active series never blocks: it never stops a forecast. Neither do seats: they never stop
+# an invitation.
 HARD_METERS: frozenset[Meter] = frozenset()
 
 WARNING_AT = 80  # percent of a limit
@@ -35,16 +51,17 @@ DAILY_AT = time(3, 0)  # UTC: the day before is over everywhere in Brazil (UTC-2
 @dataclass(frozen=True, slots=True)
 class Plan:
     name: str
-    limits: Mapping[Meter, int]
+    limits: Mapping[Meter, int]  # a meter that is not here has no limit
 
 
-# The pricing §3 hypothesis. A subscription may set a negotiated active series limit (Enterprise).
+# The pricing §3 hypothesis. A subscription may set its own: a negotiated active series limit, or seats sold beyond the
+# plan's.
 PLANS: Mapping[str, Plan] = {
     plan.name: plan
     for plan in (
-        Plan("essencial", {Meter.ACTIVE_SERIES: 5_000}),
-        Plan("profissional", {Meter.ACTIVE_SERIES: 50_000}),
-        Plan("enterprise", {Meter.ACTIVE_SERIES: 250_000}),
+        Plan("essencial", {Meter.ACTIVE_SERIES: 5_000, Meter.PLANNER_SEATS: 3}),
+        Plan("profissional", {Meter.ACTIVE_SERIES: 50_000, Meter.PLANNER_SEATS: 10}),
+        Plan("enterprise", {Meter.ACTIVE_SERIES: 250_000, Meter.PLANNER_SEATS: 30}),
     )
 }
 
@@ -72,11 +89,12 @@ class Subscription:
     active_series_limit: int | None  # negotiated; None: the plan's
     since: datetime
     frozen_plan_years: int | None = None  # what the contract says; None: the plan's period (02-data-platform §6)
+    planner_seats_limit: int | None = None  # with the extra seats sold; None: the plan's
 
-    def limit(self, meter: Meter) -> int:
-        if meter is Meter.ACTIVE_SERIES and self.active_series_limit is not None:
-            return self.active_series_limit
-        return PLANS[self.plan].limits[meter]
+    def limit(self, meter: Meter) -> int | None:
+        """The subscription's own limit, or the plan's; None for a meter without one."""
+        own = {Meter.ACTIVE_SERIES: self.active_series_limit, Meter.PLANNER_SEATS: self.planner_seats_limit}.get(meter)
+        return PLANS[self.plan].limits.get(meter) if own is None else own
 
 
 @dataclass(frozen=True, slots=True)
@@ -87,17 +105,24 @@ class UsageWarning:
     raised_at: datetime
 
 
-def check_plan(plan: str, active_series_limit: int | None, frozen_plan_years: int | None = None) -> None:
+def check_plan(
+    plan: str,
+    active_series_limit: int | None,
+    frozen_plan_years: int | None = None,
+    planner_seats_limit: int | None = None,
+) -> None:
     if plan not in PLANS:
         raise InvalidPlan(f"a plan is one of {sorted(PLANS)}")
     if active_series_limit is not None and active_series_limit < 1:
         raise InvalidPlan("a negotiated active series limit is positive")
+    if planner_seats_limit is not None and planner_seats_limit < 1:
+        raise InvalidPlan("a planner seats limit is positive")
     if frozen_plan_years is not None and frozen_plan_years not in FROZEN_PLAN_YEARS:
         raise InvalidPlan("a contract keeps frozen plans for 2 to 100 years")
 
 
 def check_limit(meter: Meter, usage: int, limit: int | None) -> LimitState:
-    """Where `usage` stands against `limit` (None: no plan, nothing to compare)."""
+    """Where `usage` stands against `limit` (None: no plan, or a meter without a limit: nothing to compare)."""
     if limit is None:
         return LimitState.OK
     if usage >= limit:

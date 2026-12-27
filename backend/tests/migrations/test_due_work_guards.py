@@ -74,6 +74,7 @@ def test_leases_and_due_times_follow_the_database_s_clock(migrated: str, tenants
         async with work.engine.begin() as connection:
             await put_due(connection, acme.tenant_id, KIND, "due", now - timedelta(minutes=1))
             await put_due(connection, acme.tenant_id, KIND, "later", now + timedelta(hours=1))
+        assert timedelta(0) < await due_lag(work.engine) < timedelta(minutes=5)
         sent: list[Any] = []
         event.listen(work.engine.sync_engine, "before_cursor_execute", lambda *args: sent.append(args[3]))
         given: list[datetime] = []
@@ -92,7 +93,7 @@ def test_leases_and_due_times_follow_the_database_s_clock(migrated: str, tenants
         assert found["later"]["leased_until"] is None
         # No statement of the tick sent a time of the replica's: each took the database's own.
         assert all(params.get("now") is None for params in sent if isinstance(params, dict) and "now" in params)
-        assert timedelta(0) < await due_lag(work.engine) < timedelta(minutes=5)
+        assert await due_lag(work.engine) == timedelta(0)  # held back, the row is not late: `stuck_work` counts it
 
     with_api(tenants, scenario)
 

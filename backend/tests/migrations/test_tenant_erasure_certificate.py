@@ -25,7 +25,8 @@ async def erased(admin: asyncpg.Connection, offboard: Bound, days_ago: int = 8) 
     await two_tenants(admin)
     await admin.execute(
         "INSERT INTO billing.usage_daily (tenant_id, meter, day, quantity) "
-        "VALUES ($1, 'active_series', current_date - 20, 5)",
+        "SELECT $1, meter, current_date - 20, 5 "
+        "FROM unnest(ARRAY['active_series', 'planner_seats', 'storage_bytes']) meter",
         ACME,
     )
     await admin.execute(
@@ -105,7 +106,7 @@ def test_what_is_kept_goes_when_its_time_is_over_and_the_tenant_last(migrated: s
             assert not await over(api)
             assert await over(Bound(api.connection, GLOBEX))  # no erasure of it began: there is nothing to look at
             assert await status(admin, GLOBEX) == "active"
-            assert await usage() == 1
+            assert await usage() == 3  # one of each meter
 
             await admin.execute("SET session_replication_role = replica")  # six years later
             await admin.execute("UPDATE billing.usage_daily SET day = day - 2200")
@@ -114,7 +115,7 @@ def test_what_is_kept_goes_when_its_time_is_over_and_the_tenant_last(migrated: s
             await admin.execute(
                 "INSERT INTO tenancy.retention_holds (tenant_id, reference) VALUES ($1, 'CASE-1')", ACME
             )
-            assert not await over(api) and await usage() == 1
+            assert not await over(api) and await usage() == 3
             await admin.execute("DELETE FROM tenancy.retention_holds")
             assert not await over(api) and await usage() == 0  # its events are still there
             await admin.execute("SET session_replication_role = replica")  # their month is dropped, for all tenants

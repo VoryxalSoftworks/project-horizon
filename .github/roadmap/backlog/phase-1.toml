@@ -1074,6 +1074,20 @@ acceptance = [
 ]
 prereqs = ["p1-metering"]
 
+# #511
+[[issue]]
+key = "p1-members-daily-sync"
+milestone = "m1-customer-platform"
+area = "platform"
+title = "tenancy: compare the list of members with the identity provider every day"
+outcome = "The list of members of each tenant follows the identity provider within a day, also for those who came through the customer's own provider or were changed in its console, so that planner seats are not counted too low."
+acceptance = [
+  "The identity worker compares each tenant's members and roles daily, and corrects the list",
+  "A failure of one tenant does not stop the others, and changes nothing by halves",
+  "Only the identity worker holds the credential of the identity provider",
+]
+prereqs = ["p1-metering-seats-storage"]
+
 [[issue]]
 key = "p1-admin-console"
 milestone = "m1-customer-platform"

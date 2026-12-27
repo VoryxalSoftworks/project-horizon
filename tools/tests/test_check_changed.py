@@ -54,7 +54,7 @@ def test_what_every_test_depends_on_selects_all(repo: Path, name: str) -> None:
 @pytest.mark.parametrize(
     ("changed", "areas"),
     [
-        ([f"{SRC}/schedules.py"], {"backend", "tools"}),
+        ([f"{SRC}/grants.py"], {"backend", "tools"}),
         (["docs/README.md"], {"docs", "tools"}),
         (["apps/web/src/main.tsx"], {"web", "tools"}),
         ([".github/workflows/ci.yml"], {"backend", "web", "infra", "agent", "tools"}),  # on no list: it may be anything
@@ -135,7 +135,7 @@ def ran(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, list[str]]]:
 
 
 def test_the_option_narrows_the_unit_tests_and_nothing_else(ran: list, monkeypatch: pytest.MonkeyPatch, capsys) -> None:
-    monkeypatch.setattr(check, "changed_files", lambda: [f"{SRC}/schedules.py"])
+    monkeypatch.setattr(check, "changed_files", lambda: [f"{SRC}/grants.py"])
     monkeypatch.setattr(check, "without_own_version", lambda changed: changed)
     monkeypatch.setattr(check, "touched_tests", lambda changed: ["tests/test_api.py"])
     assert check.main(["--changed"]) == 0

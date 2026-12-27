@@ -8,3 +8,11 @@ global:
 migrations:
   envFrom:
     - secretRef: { name: horizon-migrations }
+# The scheduler's own Secret, never the api's (docs/04-operations/scheduler.md §2). External Secrets creates it (#67).
+scheduler:
+  envFrom:
+    - secretRef: { name: horizon-scheduler }
+  # Within the Horizon row of the capacity budget (13-hosting-substrates-and-sandbox §5.1), both replicas.
+  resources:
+    requests: { cpu: 15m, memory: 160Mi }  # 147 MiB measured, with 400 starts behind it
+    limits: { memory: 384Mi }
