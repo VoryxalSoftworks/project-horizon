@@ -56,7 +56,7 @@ variable "agent_plan_signers" {
 }
 
 variable "tenant_key_roles" {
-  description = "IAM role ARNs that may use tenant keys, by runtime: `api`, `workers` (every worker but the audit worker) and `audit_worker` make and unwrap data keys; `gateway`, the ingestion gateway, only makes them. A role need not exist yet: the keys match it by name."
+  description = "IAM role ARNs that may use tenant keys, by runtime: `api`, `workers` (every worker but the audit worker; Terraform cannot tell if one is missing) and `audit_worker` make and unwrap data keys; `gateway`, the ingestion gateway, only makes them. A role need not exist yet: the keys match it by name."
   type = object({
     api          = string
     workers      = list(string)

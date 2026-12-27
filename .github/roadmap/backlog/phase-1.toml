@@ -1547,6 +1547,21 @@ acceptance = [
 ]
 prereqs = ["p0-tenant-kms-keys"]
 
+# #524, found in #395
+[[issue]]
+key = "p1-redrive-tenant-key"
+milestone = "m1-cloud"
+area = "security"
+title = "security: an identity on AWS for the re-drive of projections"
+outcome = "`admin projection-redrive` works on AWS with no more access than it needs. The command starts a workflow, so it makes a data key under the tenant's key, but no operator role may use tenant keys: 08 §6 says the operator job that creates them cannot use them, and Terraform's `tenant_key_roles` names runtimes only. As it stands, KMS would refuse the command. Found in the review of #395."
+acceptance = [
+  "08 §4.3 says which identity runs `projection-redrive` on AWS, and it is not the operator job that creates tenant keys",
+  "That identity gets `kms:GenerateDataKey` on tenant keys, `kms:GenerateMac` on the grant key and nothing more in KMS, unless a test shows that a re-drive needs it, with the conditions of #395",
+  "`tools/tests/test_tenant_keys.py` states what the identity may do",
+  "The plan says whether another operator command seals or opens a payload, and covers it if one does",
+]
+prereqs = ["p1-tenant-key-roles"]
+
 # #396
 [[issue]]
 key = "p1-lake-tenant-keys"

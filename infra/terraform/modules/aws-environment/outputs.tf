@@ -46,7 +46,7 @@ output "tenant_key_pattern" {
 }
 
 output "tenant_key_policy" {
-  description = "HORIZON_TENANT_KEY_POLICY of the operator job. Null until every role that uses the keys is named: a key keeps the policy it was made with."
+  description = "HORIZON_TENANT_KEY_POLICY of the operator job. Null until tenant_key_roles is set: a key keeps the policy it was made with, so name every role first."
   value       = var.tenant_key_roles == null ? null : data.aws_iam_policy_document.tenant_key.json
 }
 

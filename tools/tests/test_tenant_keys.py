@@ -54,9 +54,7 @@ def actions(statement: str) -> set[str]:
 
 def conditions(statement: str) -> dict[str, tuple[str, str]]:
     """Condition key → (operator, values)."""
-    found = re.findall(
-        r'condition \{\s*test\s*= "([^"]+)"[^\n]*\s*variable\s*= "([^"]+)"\s*values\s*= (.+)', statement
-    )
+    found = re.findall(r'condition \{\s*test\s*= "([^"]+)"[^\n]*\s*variable\s*= "([^"]+)"\s*values\s*= (.+)', statement)
     assert len(found) == statement.count("condition {")
     return {variable: (test, values) for test, variable, values in found}
 
@@ -102,7 +100,24 @@ def test_each_runtimes_role_is_in_the_list_of_what_it_may_do() -> None:
         assert sorted(named) == sorted(role for role, may in ROLES.items() if may == allowed)
 
 
-def test_no_key_can_be_made_before_every_role_is_named() -> None:
+def test_the_roles_are_single_roles_and_the_gateways_is_its_own() -> None:
+    """`ArnEquals` matches wildcards, and a role in both lists would open payloads for the gateway."""
+    declared = block((MODULE / "variables.tf").read_text(encoding="utf-8"), 'variable "tenant_key_roles"')
+    arn = re.search(r'can\(regex\("([^"]+)", arn\)\)', declared)
+
+    assert arn and declared.count("validation {") == 2
+    for one in ("horizon-dev-gateway", "path/horizon-dev-worker_x"):
+        assert re.search(arn.group(1), f"arn:aws:iam::123456789012:role/{one}")
+    for refused in ("role/*", "role/horizon-?", "root", "user/someone", "role/"):
+        assert not re.search(arn.group(1), f"arn:aws:iam::123456789012:{refused}"), refused
+    checked = re.search(r"for arn in concat\((.+)\) :", declared)
+    assert checked and set(re.findall(r"var\.tenant_key_roles\.(\w+)", checked.group(1))) == set(ROLES)
+    others = re.search(r"!contains\(concat\((.+)\), var\.tenant_key_roles\.gateway\)", declared)
+    assert others and set(re.findall(r"var\.tenant_key_roles\.(\w+)", others.group(1))) == set(ROLES) - {"gateway"}
+    assert "length(var.tenant_key_roles.workers) > 0" in declared
+
+
+def test_no_key_can_be_made_before_the_roles_are_named() -> None:
     """A key keeps the policy it was made with, and the operator job that makes it needs this output."""
     outputs = (MODULE / "outputs.tf").read_text(encoding="utf-8")
     declared = block((MODULE / "variables.tf").read_text(encoding="utf-8"), 'variable "tenant_key_roles"')
