@@ -3,6 +3,7 @@
 
 - `horizon.audit.seal.last_success` and `horizon.audit.check.last_success`: when the tenant's last seal and check
   finished, in Unix seconds. They stop advancing when a run fails or never starts, so their age is the alert.
+- `horizon.audit.clear.last_success`: when no address older than 6 months was left to clear, or a hold kept them.
 - `horizon.audit.check.findings`: what checks found, by kind. It names no tenant: the log line of a finding does.
 
 The gauges carry the tenant's id, unlike the platform's other metrics: one tenant whose seal stops must not hide
@@ -24,11 +25,11 @@ from horizon.core.auditing import not_audited
 from horizon.core.tenancy import TENANT_ID_ATTRIBUTE, TenantContext, current_tenant
 from horizon.core.unit_of_work import UnitOfWork
 from horizon.modules.audit.application.integrity import SealBlocked, check_period, last_closed_day, seal_pending
-from horizon.modules.audit.application.retention import drop_expired_month
+from horizon.modules.audit.application.retention import clear_addresses, drop_expired_month
 from horizon.modules.audit.domain.integrity import FindingKind
 from horizon.modules.audit.domain.schedule import CHECKED_DAYS
 from horizon.modules.audit.infrastructure.digests import DigestStore
-from horizon.modules.audit.workflows.daily_audit import CHECK, DROP_MONTH, SEAL, AuditInput
+from horizon.modules.audit.workflows.daily_audit import CHECK, CLEAR, DROP_MONTH, SEAL, AuditInput
 
 logger = logging.getLogger("horizon.audit")
 
@@ -50,6 +51,11 @@ class AuditActivities:
         )
         self._checked = meter.create_gauge(
             "horizon.audit.check.last_success", unit="s", description="When the tenant's last check finished"
+        )
+        self._cleared = meter.create_gauge(
+            "horizon.audit.clear.last_success",
+            unit="s",
+            description="When the tenant last had no address past its 6 months, or was on hold",
         )
         self._findings = meter.create_counter(
             "horizon.audit.check.findings", description="Audit days or events that do not match their digest"
@@ -92,6 +98,18 @@ class AuditActivities:
         self._checked.set(now.timestamp(), {TENANT_ID_ATTRIBUTE: str(context.tenant_id)})
         return len(findings)
 
+    @activity.defn(name=CLEAR)
+    @not_audited("the log's own retention, daily for every tenant: the events themselves show it")
+    async def clear(self, arg: AuditInput) -> int:
+        """Clear the addresses and browsers of events older than 6 months; of how many events."""
+        context, now = _tenant(), datetime.now(UTC)
+        done = await clear_addresses(self._unit_of_work, context, clock=now)
+        if done.more:
+            logger.warning("audit addresses left for tomorrow", extra={"tenant_id": str(context.tenant_id)})
+        else:
+            self._cleared.set(now.timestamp(), {TENANT_ID_ATTRIBUTE: str(context.tenant_id)})
+        return done.cleared
+
     @activity.defn(name=DROP_MONTH)
     @not_audited("a month belongs to every tenant: audit.dropped_months records it")
     async def drop_month(self, arg: AuditInput) -> str:
@@ -104,4 +122,4 @@ class AuditActivities:
 
 def worker_activities(unit_of_work: UnitOfWork, digests: DigestStore) -> Sequence[Callable[..., Any]]:
     activities = AuditActivities(unit_of_work, digests)
-    return [activities.seal, activities.check, activities.drop_month]
+    return [activities.seal, activities.check, activities.clear, activities.drop_month]

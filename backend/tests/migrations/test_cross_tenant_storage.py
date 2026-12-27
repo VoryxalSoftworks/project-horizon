@@ -300,6 +300,7 @@ DEFINERS = {
     "forecasting.expire_runs": "SELECT expired FROM forecasting.expire_runs(10, now())",
     "planning.expire_frozen_plans": "SELECT expired FROM planning.expire_frozen_plans(10, now())",
     "core.redrive_outbox": "SELECT coalesce(sum(redriven), 0) FROM core.redrive_outbox(NULL)",
+    "audit.clear_addresses": "SELECT cleared FROM audit.clear_addresses(10, now())",
     "ingestion.remove_demand_snapshots": (
         f"SELECT count(*) FROM ingestion.remove_demand_snapshots('{GRAIN}'::jsonb, 26, 10)"  # noqa: S608 - a constant
     ),
@@ -358,6 +359,8 @@ def test_functions_with_their_owners_rights_act_on_the_bound_tenant_only(migrate
             "forecasting.runs SET status = 'completed', finished_at = now() - interval '500 days'",
             "planning.plan_versions SET status = 'frozen', frozen_at = now() - interval '3 years', based_on = NULL",
             "billing.usage_daily SET day = current_date - 3000",
+            "audit.events SET occurred_at = now() - interval '7 months', ip = '192.0.2.1', "
+            "address_salt = sha256('salt'), address_proof = sha256('proof')",
             f"ingestion.agents SET id = '{AGENT}', status = 'active'",
             "billing.subscriptions SET plan = 'essencial', updated_at = now() - interval '60 days'",
         ):

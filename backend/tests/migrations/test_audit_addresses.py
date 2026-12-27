@@ -5,20 +5,36 @@ rest: on a migrated throwaway database and the local stack's audit bucket. Run `
 from __future__ import annotations
 
 import asyncio
-from datetime import UTC, datetime, timedelta
+from calendar import monthrange
+from datetime import UTC, date, datetime, time, timedelta
+from typing import Any
 from uuid import UUID
 
+import asyncpg
 import pytest
-from test_audit_integrity import Connect, as_owner
-from test_ingestion import new_tenant, runtime
+from alembic import command
+from sqlalchemy.exc import DBAPIError
+from temporalio.client import Client, WorkflowFailureError
+from temporalio.exceptions import ApplicationError
+from test_audit_integrity import Connect, as_owner, check, seal
+from test_daily_audit import daily_run, with_audit_worker
+from test_ingestion import ACTOR, new_tenant, runtime
+from test_migrations import alembic_config
 
-from horizon.core.db_roles import API, AUDITOR, OWNER, WORKER
+from horizon.core.db_roles import API, AUDITOR, OWNER, RUNTIME_ROLES, WORKER
 from horizon.core.ids import uuid7
 from horizon.core.tenancy import TenantContext
+from horizon.core.unit_of_work import UnitOfWork
 from horizon.modules.audit.api import Actor, record
-from horizon.modules.audit.domain.address import covered_proof, proof_holds
+from horizon.modules.audit.application.integrity import SealBlocked
+from horizon.modules.audit.application.retention import AddressClearing, clear_addresses
+from horizon.modules.audit.domain.address import ADDRESS_MONTHS, address_due, covered_proof, proof_holds
+from horizon.modules.audit.domain.chain import event_hash
 from horizon.modules.audit.domain.event import ActorType, Event, HashFormat
+from horizon.modules.audit.domain.integrity import Finding, FindingKind
+from horizon.modules.audit.infrastructure.digests import DigestStore
 from horizon.modules.audit.infrastructure.events_table import read_between
+from horizon.modules.tenancy.application.retention_hold import hold_retention, release_retention
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("local_lake")]
 
@@ -30,6 +46,13 @@ COLUMNS += ", request_id, trace_id, ip, user_agent"
 
 def now() -> datetime:
     return datetime.now(UTC)
+
+
+def six_months_before(moment: datetime) -> datetime:
+    """The newest time whose address may be gone at `moment`."""
+    years, month = divmod(moment.month - 1 - ADDRESS_MONTHS, 12)
+    year, month = moment.year + years, month + 1
+    return moment.replace(year=year, month=month, day=min(moment.day, monthrange(year, month)[1]))
 
 
 def visit(tenant: TenantContext, at: datetime, ip: str | None = IP, browser: str | None = BROWSER) -> tuple[UUID, str]:
@@ -51,6 +74,24 @@ async def events_of(tenant: TenantContext) -> dict[UUID, Event]:
     async with runtime(AUDITOR) as (work, _), work.transaction(tenant) as connection:
         found = await read_between(connection, datetime(2000, 1, 1, tzinfo=UTC), datetime(2100, 1, 1, tzinfo=UTC))
     return {event.id: event for event in found}
+
+
+async def clear(tenant: TenantContext, **limits: int) -> AddressClearing:
+    async with runtime(AUDITOR) as (work, _):
+        return await clear_addresses(work, tenant, clock=now(), **limits)
+
+
+def cleared(events: int) -> AddressClearing:
+    return AddressClearing(events, held=False, more=False)
+
+
+async def with_addresses(tenant: TenantContext) -> set[UUID]:
+    return {event.id for event in (await events_of(tenant)).values() if event.ip is not None}
+
+
+def due_day(days: int = 2) -> datetime:
+    """Noon of a day whose events were due `days` ago, or more."""
+    return datetime.combine((six_months_before(now()) - days * ONE_DAY).date(), time(12), UTC)
 
 
 def test_no_writer_chooses_the_salt(migrated: str, tenants: list[TenantContext], connect: Connect) -> None:
@@ -116,3 +157,333 @@ def test_the_database_and_the_check_compute_the_same_proof(migrated: str, connec
             await owner.close()
 
     asyncio.run(scenario())
+
+
+def test_the_address_goes_six_months_after_the_event_and_not_before(
+    migrated: str, tenants: list[TenantContext], connect: Connect
+) -> None:
+    async def scenario() -> None:
+        acme, globex = await new_tenant(tenants, "acme"), await new_tenant(tenants, "globex")
+        edge = six_months_before(now())
+        old, due, soon, _ = await visited(
+            connect, migrated, acme, edge - 90 * ONE_DAY, edge, edge + timedelta(minutes=5), now()
+        )
+        await visited(connect, migrated, globex, edge - ONE_DAY)
+        before = await events_of(acme)
+
+        assert await clear(acme) == cleared(2)
+
+        after = await events_of(acme)
+        for event_id in (old, due):
+            event = after[event_id]
+            assert event.ip is event.user_agent is event.address_salt is None and event.address_cleared
+            assert event_hash(acme.tenant_id, event) == event_hash(acme.tenant_id, before[event_id])
+            assert event.request_id == before[event_id].request_id  # only an old event loses it
+        assert after[soon] == before[soon] and len(await with_addresses(acme)) == 2
+        assert len(await with_addresses(globex)) == 1  # each tenant's own run
+        assert await clear(acme) == cleared(0)
+
+    asyncio.run(scenario())
+
+
+def test_the_two_calendars_agree_and_nothing_is_early(migrated: str, connect: Connect) -> None:
+    async def scenario() -> None:
+        owner = await connect(OWNER, migrated)
+        try:
+            await owner.execute("SET timezone = 'UTC'")
+            assert await owner.fetchval(
+                "SELECT audit.address_retention() = make_interval(months => $1)", ADDRESS_MONTHS
+            )
+            rows = await owner.fetch(
+                "SELECT t AS moment, t + audit.address_retention() AS due, t - audit.address_retention() AS cut "
+                "FROM generate_series('2027-01-01 23:59:59.5Z'::timestamptz, '2029-01-01Z', '1 day') t"
+            )
+        finally:
+            await owner.close()
+        for row in rows:  # with ends of months, and the leap year 2028
+            assert address_due(row["moment"]) == row["due"]
+            assert address_due(row["cut"]) <= row["moment"]
+
+    asyncio.run(scenario())
+
+
+def test_a_hold_keeps_the_addresses_of_its_tenant_only_and_a_release_lets_the_overdue_go(
+    migrated: str, tenants: list[TenantContext], connect: Connect
+) -> None:
+    async def scenario() -> None:
+        acme, globex = await new_tenant(tenants, "acme"), await new_tenant(tenants, "globex")
+        for tenant in (acme, globex):
+            await visited(connect, migrated, tenant, due_day())
+        async with runtime(API) as (api, _):
+            await hold_retention(api, acme, "CASE-1", actor=ACTOR)
+            assert await clear(acme) == AddressClearing(0, held=True, more=False)
+            assert await clear(globex) == cleared(1)
+            assert len(await with_addresses(acme)) == 1
+            await release_retention(api, acme, actor=ACTOR)
+        assert await clear(acme) == cleared(1)
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("committed", [True, False])
+def test_a_hold_made_meanwhile(migrated: str, tenants: list[TenantContext], connect: Connect, committed: bool) -> None:
+    async def scenario() -> None:
+        acme = await new_tenant(tenants, "acme")
+        await visited(connect, migrated, acme, due_day())
+        api = await connect(API, migrated)
+        try:
+            hold = api.transaction()
+            await hold.start()
+            await api.execute("SELECT set_config('app.tenant_id', $1, true)", str(acme.tenant_id))
+            await api.execute(
+                "INSERT INTO tenancy.retention_holds (tenant_id, reference) VALUES ($1, 'CASE-1')", acme.tenant_id
+            )
+            running = asyncio.create_task(clear(acme))
+            await asyncio.sleep(0.5)
+            assert not running.done()  # it waits for the hold to be made, or not
+            await (hold.commit() if committed else hold.rollback())
+            assert await running == (AddressClearing(0, held=True, more=False) if committed else cleared(1))
+        finally:
+            await api.close()
+
+    asyncio.run(scenario())
+
+
+def test_batches_have_an_end_and_two_passes_at_once_clear_each_event_once(
+    migrated: str, tenants: list[TenantContext], connect: Connect
+) -> None:
+    async def scenario() -> None:
+        acme = await new_tenant(tenants, "acme")
+        ids = await visited(connect, migrated, acme, *(due_day() + n * timedelta(minutes=1) for n in range(7)))
+        assert await clear(acme, batch=2, most=4) == AddressClearing(4, held=False, more=True)
+        assert await with_addresses(acme) == set(ids[4:])  # the oldest went first
+        done = await asyncio.gather(clear(acme, batch=2), clear(acme, batch=2))
+        assert sum(one.cleared for one in done) == 3 and not any(one.more for one in done)
+
+    asyncio.run(scenario())
+
+
+def test_only_the_audit_worker_may_clear(migrated: str, connect: Connect) -> None:
+    async def scenario() -> None:
+        owner = await connect(OWNER, migrated)
+        try:
+            allowed = await owner.fetch(
+                "SELECT r.rolname FROM pg_roles r WHERE (r.rolname = ANY($1::text[])) AND "
+                "has_function_privilege(r.oid, 'audit.clear_addresses(integer, timestamptz)', 'EXECUTE')",
+                list(RUNTIME_ROLES),
+            )
+            assert [row["rolname"] for row in allowed] == [AUDITOR]
+            for name in ("clear_addresses(integer, timestamptz)", "address_retention()", "prove_address()"):
+                assert not await owner.fetchval(
+                    "SELECT has_function_privilege('public', $1, 'EXECUTE')", f"audit.{name}"
+                )
+            changes = await owner.fetch(
+                "SELECT r.rolname, c.relname FROM pg_roles r, pg_class c WHERE r.rolname = ANY($1::text[]) "
+                "AND c.relnamespace = 'audit'::regnamespace AND c.relkind IN ('r', 'p') "
+                "AND (has_table_privilege(r.oid, c.oid, 'UPDATE, DELETE, TRUNCATE') "
+                "OR has_any_column_privilege(r.oid, c.oid, 'UPDATE'))",
+                list(RUNTIME_ROLES),
+            )
+            assert changes == []
+        finally:
+            await owner.close()
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize(
+    ("call", "message"),
+    [
+        ("clear_addresses(10, now() + interval '25 hours')", "clocks"),
+        ("clear_addresses(10, now() - interval '25 hours')", "clocks"),
+        ("clear_addresses(10, NULL)", "clocks"),
+        ("clear_addresses(0, now())", "max_rows"),
+        ("clear_addresses(NULL, now())", "max_rows"),
+    ],
+)
+def test_the_clocks_must_agree(
+    migrated: str, tenants: list[TenantContext], connect: Connect, call: str, message: str
+) -> None:
+    async def scenario() -> None:
+        acme = await new_tenant(tenants, "acme")
+        await visited(connect, migrated, acme, due_day())
+        async with runtime(AUDITOR) as (work, _):
+            with pytest.raises(DBAPIError, match=message):
+                async with work.transaction(acme) as connection:
+                    await connection.exec_driver_sql(f"SELECT audit.{call}")
+        assert len(await with_addresses(acme)) == 1
+
+    asyncio.run(scenario())
+
+
+def test_the_earlier_clock_counts_and_a_tenant_must_be_bound(
+    migrated: str, tenants: list[TenantContext], connect: Connect
+) -> None:
+    async def scenario() -> None:
+        acme = await new_tenant(tenants, "acme")
+        await visited(connect, migrated, acme, six_months_before(now()) - timedelta(hours=1))
+        async with runtime(AUDITOR) as (work, _):
+            behind = await clear_addresses(work, acme, clock=now() - timedelta(hours=20))
+            ahead = await clear_addresses(work, acme, clock=now() + timedelta(hours=20))
+            assert (behind, ahead) == (cleared(0), cleared(1))
+        auditor = await connect(AUDITOR, migrated)
+        try:
+            with pytest.raises(asyncpg.InsufficientPrivilegeError, match="no tenant is bound"):
+                await auditor.execute("SELECT audit.clear_addresses(10, now())")
+            async with auditor.transaction(isolation="repeatable_read"):
+                await auditor.execute("SELECT set_config('app.tenant_id', $1, true)", str(acme.tenant_id))
+                with pytest.raises(asyncpg.PostgresError, match="read committed"):
+                    await auditor.execute("SELECT audit.clear_addresses(10, now())")
+        finally:
+            await auditor.close()
+
+    asyncio.run(scenario())
+
+
+CHANGES = {
+    "actor_type": "'system'",
+    "actor_id": "'u-2'",
+    "action": "'upload.completed'",
+    "target_type": "'batch'",
+    "target_id": "'up-2'",
+    "details": "'{\"rows\": 2}'",
+    "request_id": "'req-2'",
+    "trace_id": "repeat('1', 32)",
+    "address_proof": "sha256('x')",
+    "hash_format": "1",
+}
+
+
+def test_a_cleared_event_still_proves_the_rest(migrated: str, tenants: list[TenantContext], connect: Connect) -> None:
+    async def scenario() -> None:
+        acme = await new_tenant(tenants, "acme")
+        noon = due_day()
+        ids = await visited(
+            connect, migrated, acme, *(noon + n * timedelta(minutes=1) for n in range(len(CHANGES) + 1))
+        )
+        day = noon.date()
+        await seal(acme, noon + ONE_DAY)
+        assert await check(acme, day, day, now()) == []
+        assert await clear(acme) == cleared(len(ids))
+        assert await check(acme, day, day, now()) == []
+
+        for event_id, (column, value) in zip(ids, CHANGES.items(), strict=False):
+            await as_owner(
+                connect,
+                migrated,
+                acme,
+                f"UPDATE audit.events SET {column} = {value} WHERE id = '{event_id}'",  # noqa: S608
+            )
+        found = await check(acme, day, day, now())
+        assert found == [Finding(acme.tenant_id, day, FindingKind.CHANGED, event_id) for event_id in ids[:-1]]
+
+    asyncio.run(scenario())
+
+
+def test_a_half_cleared_month_has_no_finding(migrated: str, tenants: list[TenantContext], connect: Connect) -> None:
+    async def scenario() -> None:
+        acme = await new_tenant(tenants, "acme")
+        edge = six_months_before(now())
+        times = [edge + n * timedelta(hours=7) for n in range(-6, 7) if n != 0]
+        await visited(connect, migrated, acme, *times)
+        await seal(acme, times[-1] + 2 * ONE_DAY)
+        assert await clear(acme) == cleared(6)
+        assert len(await with_addresses(acme)) == 6
+        assert await check(acme, times[0].date(), times[-1].date(), now()) == []
+
+    asyncio.run(scenario())
+
+
+def test_the_daily_run_clears_though_seal_and_check_fail(
+    migrated: str, connect: Connect, tenants: list[TenantContext], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def scenario(api: UnitOfWork, client: Client, digests: DigestStore, acme: TenantContext) -> None:
+        await visited(connect, migrated, acme, six_months_before(now()) - timedelta(hours=1))
+
+        async def broken(*_: object, **__: object) -> None:
+            raise SealBlocked("the digests are not to be read")
+
+        monkeypatch.setattr("horizon.modules.audit.workflows.activities.seal_pending", broken)
+        monkeypatch.setattr("horizon.modules.audit.workflows.activities.check_period", not_retried)
+        with pytest.raises(WorkflowFailureError):
+            await daily_run(api, client, acme, date(2026, 12, 17))
+        assert await with_addresses(acme) == set()
+
+    async def not_retried(*_: object, **__: object) -> None:
+        raise ApplicationError("the check cannot run", non_retryable=True)
+
+    with_audit_worker(tenants, scenario)
+
+
+def test_what_is_due_is_found_by_its_index(migrated: str, tenants: list[TenantContext], connect: Connect) -> None:
+    async def scenario() -> None:
+        acme = await new_tenant(tenants, "acme")
+        await visited(connect, migrated, acme, *(due_day() - n * timedelta(minutes=1) for n in range(400)))
+        await clear(acme, batch=390, most=390)
+        owner = await connect(OWNER, migrated)
+        try:
+            await owner.execute("ANALYZE audit.events")
+            async with owner.transaction():
+                await owner.execute("SELECT set_config('app.tenant_id', $1, true)", str(acme.tenant_id))
+                await owner.execute("SET LOCAL enable_seqscan = off")  # the table is small here
+                plan = await owner.fetch(
+                    "EXPLAIN SELECT occurred_at, id FROM audit.events WHERE tenant_id = $1 "
+                    "AND address_salt IS NOT NULL AND occurred_at <= now() ORDER BY occurred_at, id LIMIT 5000",
+                    acme.tenant_id,
+                )
+            settings = await owner.fetch(
+                "SELECT c.reloptions FROM pg_class c JOIN pg_inherits i ON i.inhrelid = c.oid "
+                "WHERE i.inhparent = 'audit.events'::regclass"
+            )
+        finally:
+            await owner.close()
+        # The partition's part of ix_events_address, as PostgreSQL names it. The primary key's ends in _pkey.
+        assert "Scan using events_2026_12_tenant_id_occurred_at_id_idx on events_2026_12" in str(plan)
+        vacuumed = {"autovacuum_vacuum_scale_factor=0", "autovacuum_vacuum_threshold=0"}
+        assert len(settings) == 121 and all(set(row["reloptions"]) == vacuumed for row in settings)
+
+    asyncio.run(scenario())
+
+
+BEFORE = "9d3b6c1e8f47"
+
+
+def test_the_migration_proves_the_events_there_are(
+    migrated: str, tenants: list[TenantContext], connect: Connect
+) -> None:
+    async def fetch(query: str) -> list[Any]:
+        owner = await connect(OWNER, migrated)
+        try:
+            return list(await owner.fetch(query))
+        finally:
+            await owner.close()
+
+    async def before() -> TenantContext:
+        acme = await new_tenant(tenants, "acme")
+        await visited(connect, migrated, acme, due_day())
+        return acme
+
+    definitions = (
+        "SELECT p.oid::regprocedure::text, regexp_replace(p.prosrc, '\\s+', ' ', 'g') FROM pg_proc p "
+        "WHERE p.pronamespace IN ('audit'::regnamespace, 'tenancy'::regnamespace) ORDER BY 1"
+    )
+    acme = asyncio.run(before())
+    command.downgrade(alembic_config(), BEFORE)
+    old = asyncio.run(fetch(definitions))
+    command.upgrade(alembic_config(), "head")
+
+    async def after() -> None:
+        [event] = [event for event in (await events_of(acme)).values() if event.ip is not None]
+        assert event.hash_format is HashFormat.PLAIN and proof_holds(event)
+        [created] = [event for event in (await events_of(acme)).values() if event.ip is None]
+        assert created.hash_format is HashFormat.PLAIN and created.address_proof is None
+        [new] = await visited(connect, migrated, acme, now())
+        assert (await events_of(acme))[new].hash_format is HashFormat.PROOF
+
+    asyncio.run(after())
+    command.downgrade(alembic_config(), BEFORE)
+    assert asyncio.run(fetch(definitions)) == old
+    command.upgrade(alembic_config(), "head")
+    assert asyncio.run(clear(acme)) == cleared(1)
+    with pytest.raises(DBAPIError, match="look like tampering"):
+        command.downgrade(alembic_config(), BEFORE)
