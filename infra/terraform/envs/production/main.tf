@@ -72,6 +72,6 @@ output "tenant_key_policy" {
 }
 
 output "tenant_keys_policy_arns" {
-  description = "`use`: attached to the api, worker and audit worker workload roles; `seal`: to the ingestion gateway's; `provision`: to the operator job that creates tenants."
+  description = "`use`: attached to the api, worker and audit worker workload roles; `seal`: to the ingestion gateway's and the re-drive job's; `provision`: to the operator job that creates tenants."
   value       = module.environment.tenant_keys_policy_arns
 }
