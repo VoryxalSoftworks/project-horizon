@@ -35,7 +35,7 @@ async def people(tenant: Tenant, *names: str, role: str = "tenant-admin") -> lis
         tenant.directory.user(f"{name}@example.test", tenant.context.tenant_id, roles={role, "viewer"})
         for name in names
     ]
-    await tenancy.sync_members(tenant.work, tenant.context, directory=tenant.directory)
+    await tenancy.sync_members(tenant.work, tenant.context, actor=SYSTEM, directory=tenant.directory)
     return users
 
 
@@ -83,8 +83,10 @@ def admins(tenant: Tenant) -> list[User]:
 
 
 async def actions(tenant: Tenant, user: User) -> list[str]:
+    """What the log has on the user, but for the comparison that listed them (`people`)."""
     found, _ = await audit.list_events(tenant.api, tenant.context, audit.EventFilter(), PageParams(100, None))
-    return [each.action for each in found if each.target_id == str(user.id)]
+    recorded = [each.action for each in found if each.target_id == str(user.id)]
+    return [action for action in recorded if action != "member.list_corrected"]
 
 
 def let_them_meet(directory: InMemoryDirectory, users: list[User]) -> None:
@@ -344,7 +346,7 @@ def test_changes_of_every_kind_at_once_all_end(migrated: str, tenants: list[Tena
                 *(operate(acme, what, user)() for user in users for what in ("demote", "remove")),
                 *(acme.make(change) for change in (*accepts, again)),
                 deactivate(acme, users[0]),
-                tenancy.sync_members(acme.work, acme.context, directory=acme.directory),
+                tenancy.sync_members(acme.work, acme.context, actor=SYSTEM, directory=acme.directory),
             )
         assert outcomes[8:11] == [ChangeStatus.DONE] * 3
         assert admins(acme)

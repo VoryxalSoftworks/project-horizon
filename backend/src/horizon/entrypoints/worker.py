@@ -161,7 +161,8 @@ def _audit_activities(resources: Resources) -> Sequence[Callable[..., Any]]:
 def _identity_activities(resources: Resources) -> Sequence[Callable[..., Any]]:
     if resources.members is None:
         raise RuntimeError("the identity worker needs the realm's members client (Registration.manages_members)")
-    return tenancy.member_activities(resources.unit_of_work, resources.members)
+    work, members = resources.unit_of_work, resources.members
+    return [*tenancy.member_activities(work, members), *tenancy.members_sync_activities(work, members)]
 
 
 def _mail_activities(resources: Resources) -> Sequence[Callable[..., Any]]:

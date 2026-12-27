@@ -4,7 +4,7 @@ identity worker and the operator's member commands (`identity_rt`) write the res
 
 from __future__ import annotations
 
-from collections.abc import Collection
+from collections.abc import Collection, Sequence
 from typing import Any
 from uuid import UUID
 
@@ -216,21 +216,47 @@ async def count_active(connection: AsyncConnection, roles: frozenset[str]) -> in
     return int((await connection.execute(query)).scalar_one())
 
 
-async def member_users(connection: AsyncConnection) -> frozenset[str]:
-    return frozenset((await connection.execute(select(members.c.user_id))).scalars())
+async def all_members(connection: AsyncConnection) -> list[Member]:
+    """The tenant's whole list, for the comparison with the identity provider (`members_sync`)."""
+    return [_member(row) for row in await connection.execute(select(members))]
 
 
-async def write_member(connection: AsyncConnection, tenant_id: UUID, member: Member) -> None:
-    """Add or update the member of a user, as the identity provider has them. A pending invitation stays as it is."""
-    values = {"email": member.email, "roles": sorted(member.roles), "state": member.state.value}
+async def delete_members(connection: AsyncConnection, user_ids: Collection[str]) -> None:
+    """Forget these members, as `delete_member`."""
+    if user_ids:
+        await connection.execute(delete(members).where(members.c.user_id.in_(user_ids)))
+
+
+async def clear_addresses(connection: AsyncConnection, user_ids: Collection[str]) -> None:
+    """Free the addresses of these members, before they are written new ones."""
+    if user_ids:
+        await connection.execute(update(members).where(members.c.user_id.in_(user_ids)).values(email=null()))
+
+
+async def put_members(connection: AsyncConnection, tenant_id: UUID, corrected: Sequence[Member]) -> None:
+    """Add these members, or replace what the list has of them. The caller holds the lock on each user."""
+    if not corrected:
+        return
+    statement = insert(members)
+    kept = ("email", "locale", "roles", "state", "expires_at")
     await connection.execute(
-        insert(members)
-        .values(tenant_id=tenant_id, id=member.id, user_id=member.user_id, locale=member.locale, **values)
-        .on_conflict_do_update(
+        statement.on_conflict_do_update(
             index_elements=["tenant_id", "user_id"],
-            set_={**values, "updated_at": func.now()},
-            where=members.c.state != MemberState.INVITED.value,
-        )
+            set_={**{name: statement.excluded[name] for name in kept}, "updated_at": func.now()},
+        ),
+        [
+            {
+                "tenant_id": tenant_id,
+                "id": each.id,
+                "user_id": each.user_id,
+                "email": each.email,
+                "locale": each.locale,
+                "roles": sorted(each.roles),
+                "state": each.state.value,
+                "expires_at": each.expires_at,
+            }
+            for each in corrected
+        ],
     )
 
 

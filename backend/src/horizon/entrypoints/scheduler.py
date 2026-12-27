@@ -118,6 +118,10 @@ def starters(unit_of_work: UnitOfWork, client: Client, grants: TenantGrants) -> 
         del due_at  # the starter reads what is due
         return await webhooks.start_due_webhooks(client, grants, runs, unit_of_work, context, item_id, now)
 
+    async def members_sync(context: TenantContext, item_id: str, due_at: datetime, now: datetime) -> datetime | None:
+        del item_id  # a tenant has one row
+        return await tenancy.start_due_members_sync(client, grants, runs, context, due_at, now)
+
     async def erased_records(context: TenantContext, item_id: str, due_at: datetime, now: datetime) -> datetime | None:
         del item_id, due_at  # one row a tenant; the function goes by the database's clock
         return await tenancy.expire_erased_records(unit_of_work, context, now)
@@ -131,6 +135,7 @@ def starters(unit_of_work: UnitOfWork, client: Client, grants: TenantGrants) -> 
         planning.PLAN_RETENTION_KIND: plan_retention,
         notifications.MAIL_KIND: notification_mail,
         webhooks.WEBHOOK_KIND: webhook_delivery,
+        tenancy.SYNC_KIND: members_sync,
         tenancy.ERASED_RECORDS_KIND: erased_records,
         idempotency_purge.KIND: idempotency_purge.purge_starter(unit_of_work, client, grants),
         grant_runs_purge.KIND: grant_runs_purge.purge_starter(unit_of_work, client, grants),

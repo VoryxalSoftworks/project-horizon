@@ -451,6 +451,7 @@ def test_an_erased_tenant_takes_no_more_writes_of_operators(
             commands._enroll(settings, [acme]),
             commands._enroll_retention(settings, [acme]),
             commands._enroll_audit(settings, [acme]),
+            commands._enroll_members_sync(settings, [acme]),
             commands._redrive_outbox(settings, acme, None),
             commands._redrive(settings, acme, uuid4()),
             commands._refuse_erased(settings, [acme]),  # clickhouse-identities

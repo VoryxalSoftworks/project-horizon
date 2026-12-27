@@ -1,0 +1,36 @@
+# Alerts on the daily comparison of members with the identity provider (ADR-0023, 12-observability §3; issue #511).
+# Prometheus rules; `members.test.yaml` tests them with `promtool test rules`, which the `infra` job of ci runs.
+# No metric names a tenant: the log line of the identity worker does. Each tenant is compared once a day, between 22:00
+# and 02:00 UTC, with 2 hours more to retry, so 30 hours without a comparison is a missed night.
+groups:
+  - name: members-sync
+    rules:
+      - alert: MembersSyncAbsent
+        # The first part reads days back, so it fires for a worker that is gone too; the second when none ever worked.
+        expr: >-
+          time() - max(max_over_time(horizon_members_sync_last_success_seconds[7d])) > 30 * 3600
+          or absent_over_time(horizon_members_sync_last_success_seconds[30h])
+        for: 15m
+        labels: { severity: sev2 }
+        annotations:
+          summary: "No tenant's members were compared with the identity provider in the last 30 hours"
+          runbook: docs/04-operations/members-sync.md#41-memberssyncabsent
+      - alert: MembersSyncFailing
+        # A day back, so that it stays until the next night has shown whether it is over.
+        expr: sum(increase(horizon_members_sync_runs_total{outcome="failed"}[1d])) > 0
+        labels: { severity: sev3 }
+        annotations:
+          summary: "The members of a tenant could not be compared with the identity provider today; its list is as it was"
+          runbook: docs/04-operations/members-sync.md#42-memberssyncfailing
+      - alert: MembersSyncRefused
+        expr: sum(increase(horizon_members_sync_runs_total{outcome="refused"}[1d])) > 0
+        labels: { severity: sev2 }
+        annotations:
+          summary: "A tenant's list of members would change too much: nothing was changed, and an operator must look"
+          runbook: docs/04-operations/members-sync.md#43-memberssyncrefused
+      - alert: TenantWithoutAdmin
+        expr: sum(increase(horizon_members_sync_admins_lost_total[1d])) > 0
+        labels: { severity: sev2 }
+        annotations:
+          summary: "A tenant lost its last tenant admin in the identity provider: nobody there can manage its members"
+          runbook: docs/04-operations/members-sync.md#44-tenantwithoutadmin

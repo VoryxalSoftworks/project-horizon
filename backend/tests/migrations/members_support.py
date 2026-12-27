@@ -64,13 +64,17 @@ class InMemoryDirectory:
         return self.users[user_id]
 
     async def organization_of_tenant(self, tenant_id: UUID) -> tenancy.Organization | None:
+        self._call("organization_of_tenant")
         return self.organizations.get(tenant_id)
 
     async def organizations_of(self, user_id: UUID) -> list[tenancy.Organization]:
+        self._call("organizations_of")
+        await self._pause("organizations_of")
         held = self._user(user_id).organizations
         return [each for each in self.organizations.values() if each.id in held]
 
     async def roles_of(self, user_id: UUID) -> frozenset[str]:
+        self._call("roles_of")
         return frozenset(self._user(user_id).roles)
 
     async def grant_roles(self, user_id: UUID, roles: frozenset[str]) -> None:
@@ -103,6 +107,7 @@ class InMemoryDirectory:
         return found[0] if found else None
 
     async def get_account(self, user_id: UUID) -> Account:
+        self._call("get_account")
         user = self._user(user_id)
         return Account(user.id, user.email, user.enabled)
 
@@ -125,7 +130,12 @@ class InMemoryDirectory:
         self._call("mail_access_link")
         self._user(user_id).links += 1
 
+    async def count_members(self, organization_id: str) -> int:
+        self._call("count_members")
+        return sum(organization_id in user.organizations for user in self.users.values())
+
     async def members_of(self, organization_id: str) -> list[Account]:
+        self._call("members_of")
         found = [
             Account(user.id, user.email, user.enabled)
             for user in self.users.values()
