@@ -38,13 +38,26 @@ async def locks_around(
 ) -> Held | None:
     """The locks that the edit has to leave alone: those in force after the event `up_to`. None when none meets it, and
     then the edit is worked out as if there were no locks at all."""
-    locks = await adjustments_table.locks_in_force(connection, version_id, up_to, change.first, change.last)
-    met = await _meeting(connection, hierarchies, change, locks)
+    met = await locks_near(connection, version_id, hierarchies, change, up_to=up_to)
     if not met:
         return None
     found = Locks.of([lock.change for lock in met])
     starts = (step(run.first, places.skipped + place, run.bucket) for place in range(places.length))
     return Held(found, tuple(found.at(start) for start in starts))
+
+
+async def locks_near(
+    connection: AsyncConnection,
+    version_id: UUID,
+    hierarchies: Mapping[Hierarchy, UUID],
+    change: Change,
+    *,
+    up_to: int | None,
+) -> list[Edit]:
+    """The locks in force after the event `up_to`, or now, whose scope and periods meet the change's, in order: all
+    that hold a cell of it, and maybe some that have no series there."""
+    locks = await adjustments_table.locks_in_force(connection, version_id, up_to, change.first, change.last)
+    return await _meeting(connection, hierarchies, change, locks)
 
 
 async def _meeting(

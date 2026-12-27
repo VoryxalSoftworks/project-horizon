@@ -32,7 +32,7 @@ from horizon.modules.planning.domain.errors import (
     TooManyLocks,
 )
 from horizon.modules.planning.domain.grid import Bucket, Filter, Hierarchy, Level
-from horizon.modules.planning.domain.locks import MAX_LOCKS, Locks, check_room
+from horizon.modules.planning.domain.locks import MAX_LOCKS, Locks, check_room, named
 
 JAN, FEB, MAR = date(2027, 1, 4), date(2027, 2, 1), date(2027, 3, 1)
 ITEM, BRAND = Level(Hierarchy.PRODUCT, 1), Level(Hierarchy.PRODUCT, 2)
@@ -185,3 +185,9 @@ def test_a_lock_holds_the_periods_that_are_left() -> None:
     for own, start in ((Bucket.WEEK, MAR), (Bucket.MONTH, JAN)):
         with pytest.raises(PeriodsGone):
             check_periods(lock(first=JAN, last=FEB), Bucket.WEEK, start, 4, own)
+
+
+def test_the_bits_name_the_locks() -> None:
+    assert named(["a", "b", "c"], 0b101) == ["a", "c"]
+    assert named(["a", "b", "c"], 0) == []
+    assert named(range(200), 1 << 199) == [199]

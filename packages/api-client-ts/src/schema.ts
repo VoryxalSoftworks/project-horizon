@@ -1593,6 +1593,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/plan-versions/{plan_version_id}/locks:query": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Query Plan Locks
+         * @description The version's locks in force that hold any of these cells, at whatever level they were made: those that have a
+         *     series of the scope in one of the periods. They are all in one answer, since a version has at most 200.
+         */
+        post: operations["query_plan_locks_v1_plan_versions__plan_version_id__locks_query_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/plan-versions/{plan_version_id}/comments": {
         parameters: {
             query?: never;
@@ -5147,6 +5168,36 @@ export interface components {
              * @description By period: how many others are locked in some of the forecast's own periods that it adds up
              */
             partly: number[];
+        };
+        /** LocksOut */
+        LocksOut: {
+            /** @description As in the grid */
+            demand_type: components["schemas"]["DemandType"] | null;
+            /**
+             * Items
+             * @description The newest first
+             */
+            items: components["schemas"]["AdjustmentOut"][];
+        };
+        /** LocksQueryIn */
+        LocksQueryIn: {
+            /**
+             * Scope
+             * @description As of an edit: a series passes all of them. Empty: the whole plan
+             */
+            scope: components["schemas"]["ScopeIn"][];
+            /**
+             * First
+             * @description Only the plan's periods that start on this day or later
+             */
+            first?: string | null;
+            /**
+             * Last
+             * @description Only the plan's periods that start on this day or before
+             */
+            last?: string | null;
+            /** @description Needed when the plan's series are of several demand types */
+            demand_type?: components["schemas"]["DemandType"] | null;
         };
         /** MappingIn */
         MappingIn: {
@@ -20105,6 +20156,140 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
                         code?: "identity_unavailable" | "workflows_unavailable";
+                    };
+                };
+            };
+        };
+    };
+    query_plan_locks_v1_plan_versions__plan_version_id__locks_query_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                plan_version_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LocksQueryIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LocksOut"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "unauthenticated";
+                    };
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "forbidden";
+                    };
+                };
+            };
+            /** @description Plan version not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "plan_version_not_found";
+                    };
+                };
+            };
+            /** @description The grid could not be prepared; The grid is being prepared */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "grid_load_failed" | "grid_not_ready";
+                    };
+                };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "request_too_large";
+                    };
+                };
+            };
+            /** @description Demand type required; Invalid adjustment; Invalid grid query; Request validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "demand_type_required" | "invalid_adjustment" | "invalid_grid_query" | "validation_failed";
+                    };
+                };
+            };
+            /** @description Too many requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "rate_limited";
+                    };
+                };
+            };
+            /** @description Tenant context missing */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "tenant_context_missing";
+                    };
+                };
+            };
+            /** @description Identity provider unavailable; Serving store busy; Serving store unavailable; Background work unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "identity_unavailable" | "serving_busy" | "serving_unavailable" | "workflows_unavailable";
                     };
                 };
             };

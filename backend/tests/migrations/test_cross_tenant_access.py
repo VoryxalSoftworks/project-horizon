@@ -174,6 +174,7 @@ BODIES: dict[str, dict[str, Any]] = {
     "PUT /v1/plan-versions/{plan_version_id}/demand-review": {"owners": ["user-8"], "due_at": SOON},
     "POST /v1/plan-versions/{plan_version_id}/demand-review:sign-off": {"seq": 0},
     "POST /v1/plan-versions/{plan_version_id}/locks": {"scope": [], "base_seq": 0, "reason": "A test"},
+    "POST /v1/plan-versions/{plan_version_id}/locks:query": {"scope": []},
     "POST /v1/plan-versions/{plan_version_id}/locks/{lock_id}:unlock": {"reason": "A test"},
     "POST /v1/plan-versions/{plan_version_id}/adjustments": {**EDIT, "base_seq": 1, "reason": "A test"},
     "POST /v1/plan-versions/{plan_version_id}/adjustments:preview": EDIT,

@@ -17,6 +17,7 @@ from horizon.core.http.serving import query_serving
 from horizon.core.tenancy import TenantContext
 from horizon.modules.planning.domain.edits import Progress
 from horizon.modules.planning.domain.grid import OUTSIDE, Columns, Filter, GridQuery, Hierarchy, Level
+from horizon.modules.planning.domain.locks import Locks
 from horizon.modules.planning.infrastructure.lock_reads import MEMBER, Held, covering
 
 type Bounds = tuple[float, float]  # the low one and the high one
@@ -115,12 +116,7 @@ def _by_row(
         )
         params |= {"shown_level": query.shown.level - 1, "shown_version": versions[query.shown.hierarchy]}
     page_of_skus = run.by_code and query.shown == Level(Hierarchy.PRODUCT, 1) and after != OUTSIDE
-    where = []
-    if query.demand_type is not None:
-        where.append("demand_type = {demand_type:String}")
-        params["demand_type"] = query.demand_type.value
-    for place, one in enumerate(query.conditions):
-        where.append(condition(one, versions, f"c{place}", params))
+    where = _wanted(query, versions, params)
     if page_of_skus and after is not None:
         where.append("item_code > {after:String}")  # a range of the table's order, which the pair below is not
         params["after"], after = after, None
@@ -157,6 +153,16 @@ def _by_row(
         f"GROUP BY code ORDER BY {order} LIMIT {{limit:UInt32}}{settings}"
     )
     return sql, params
+
+
+def _wanted(query: GridQuery, versions: Mapping[Hierarchy, UUID], params: dict[str, Value]) -> list[str]:
+    """What a series has to pass to be in the query."""
+    where = []
+    if query.demand_type is not None:
+        where.append("demand_type = {demand_type:String}")
+        params["demand_type"] = query.demand_type.value
+    where += [condition(one, versions, f"c{place}", params) for place, one in enumerate(query.conditions)]
+    return where
 
 
 def condition(one: Filter, versions: Mapping[Hierarchy, UUID], name: str, params: dict[str, Value]) -> str:
@@ -246,6 +252,25 @@ async def read_locked(
             partly = tuple(one - other for one, other in zip(some, whole, strict=True))
             found.append(Locked(str(row["code"]), tuple(whole), partly))
     return found
+
+
+async def read_covering(
+    serving: Serving,
+    context: TenantContext,
+    query: GridQuery,
+    run: Run,
+    versions: Mapping[Hierarchy, UUID],
+    locks: Locks,
+) -> int:
+    """Which of the locks cover any series of the query's conditions, as a number with a bit for each."""
+    params: dict[str, Value] = {"run": run.id}
+    joins, covers = covering(locks, versions, params)
+    where = ["run_id = {run:UUID}", "first_lag = 1", *_wanted(query, versions, params)]
+    sql = (
+        f"SELECT toString(groupBitOr({covers})) AS covered FROM {run.forecast_table}{joins} WHERE {' AND '.join(where)}"  # noqa: E501, S608 - fixed pieces
+    )
+    (row,) = await query_serving(serving, context, sql, params)
+    return int(str(row["covered"]))
 
 
 async def read_errors(
