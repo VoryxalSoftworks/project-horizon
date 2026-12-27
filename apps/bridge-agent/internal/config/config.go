@@ -1,7 +1,8 @@
 // Package config holds the agent's settings and where it keeps its state.
 //
-// The data folder holds two files: agent.json (these settings, no secret) and identity.pem (the agent's private
-// key and its certificate chain, readable by the service account and administrators only).
+// The data folder holds agent.json (these settings, no secret), identity.pem (the agent's private key and its
+// certificate chain, readable by the service account and administrators only) and plan.json (the last job plan the agent
+// took, as it was signed).
 package config
 
 import (
@@ -26,6 +27,13 @@ type Config struct {
 	// inspect TLS with their own CA. Empty: the system's roots.
 	CABundle string `json:"ca_bundle,omitempty"`
 	Update   Update `json:"update"`
+	// PlanKeys are the fingerprints of the keys that may sign this agent's job plan. They come from the enrolment code or
+	// from `horizon-agent trust`, never from the gateway.
+	PlanKeys []string `json:"plan_keys,omitempty"`
+	// TenantID and AgentID are who this agent is, from the same code. The gateway signs the certificate, so what the
+	// certificate says is compared with these: the gateway cannot make this agent take another one's plan.
+	TenantID string `json:"tenant_id,omitempty"`
+	AgentID  string `json:"agent_id,omitempty"`
 }
 
 // Update says when and to what the agent updates itself.

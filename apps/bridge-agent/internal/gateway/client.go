@@ -23,9 +23,13 @@ import (
 	"time"
 
 	"github.com/VoryxalSoftworks/project-horizon/apps/bridge-agent/internal/identity"
+	"github.com/VoryxalSoftworks/project-horizon/apps/bridge-agent/internal/plan"
 )
 
-const maxAnswer = 1 << 20 // an answer of the gateway is small JSON
+const (
+	maxAnswer = 1 << 20 // an answer of the gateway is small JSON
+	maxPlan   = 4 << 20 // but for a plan, of up to 50 mappings
+)
 
 // Problem is an error the gateway answered (RFC 9457): its status, code and detail.
 type Problem struct {
@@ -143,7 +147,30 @@ func (c *Client) Heartbeat(ctx context.Context, version string) error {
 	return c.call(ctx, http.MethodPost, "/agent/v1/heartbeat", map[string]string{"version": version}, nil)
 }
 
+// Plan is the agent's job plan as Horizon signed it, not checked yet. Nil when it is the version the agent has (0: none),
+// or when nothing was approved for this agent.
+func (c *Client) Plan(ctx context.Context, known int64) (*plan.Signed, error) {
+	path := "/agent/v1/plan"
+	if known > 0 {
+		path += "?known=" + strconv.FormatInt(known, 10)
+	}
+	var signed plan.Signed
+	err := c.callUpTo(ctx, maxPlan, http.MethodGet, path, nil, &signed)
+	var problem *Problem
+	if errors.As(err, &problem) && problem.Code == "agent_plan_not_found" {
+		return nil, nil
+	}
+	if err != nil || signed.Document == "" {
+		return nil, err
+	}
+	return &signed, nil
+}
+
 func (c *Client) call(ctx context.Context, method, path string, in, out any) error {
+	return c.callUpTo(ctx, maxAnswer, method, path, in, out)
+}
+
+func (c *Client) callUpTo(ctx context.Context, limit int64, method, path string, in, out any) error {
 	var body io.Reader
 	if in != nil {
 		data, err := json.Marshal(in)
@@ -163,7 +190,7 @@ func (c *Client) call(ctx context.Context, method, path string, in, out any) err
 		return err
 	}
 	defer res.Body.Close()
-	data, err := io.ReadAll(io.LimitReader(res.Body, maxAnswer))
+	data, err := io.ReadAll(io.LimitReader(res.Body, limit))
 	if err != nil {
 		return err
 	}

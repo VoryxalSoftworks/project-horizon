@@ -13,6 +13,7 @@ import (
 	"github.com/VoryxalSoftworks/project-horizon/apps/bridge-agent/internal/config"
 	"github.com/VoryxalSoftworks/project-horizon/apps/bridge-agent/internal/gateway"
 	"github.com/VoryxalSoftworks/project-horizon/apps/bridge-agent/internal/identity"
+	"github.com/VoryxalSoftworks/project-horizon/apps/bridge-agent/internal/plan"
 	"github.com/VoryxalSoftworks/project-horizon/apps/bridge-agent/internal/update"
 )
 
@@ -47,7 +48,14 @@ func Enrol(ctx context.Context, dir string, settings config.Config, code string)
 	if err != nil {
 		return nil, err
 	}
-	chain, err := client.Enrol(ctx, code, csr)
+	parsed := plan.ParseCode(code)
+	if parsed.Key != "" { // for this machine only: whoever runs the gateway must not choose them
+		if settings.PlanKeys, err = plan.Trust(nil, parsed.Key, ""); err != nil {
+			return nil, err
+		}
+		settings.TenantID, settings.AgentID = parsed.TenantID, parsed.AgentID
+	}
+	chain, err := client.Enrol(ctx, parsed.Gateway, csr)
 	if err != nil {
 		return nil, err
 	}
@@ -55,10 +63,28 @@ func Enrol(ctx context.Context, dir string, settings config.Config, code string)
 	if err != nil {
 		return nil, err
 	}
+	if err := named(id, parsed.TenantID, parsed.AgentID); err != nil {
+		return nil, err
+	}
 	if err := id.Save(dir); err != nil {
 		return nil, fmt.Errorf("save the identity: %w", err)
 	}
+	if err := plan.Forget(dir); err != nil {
+		return nil, fmt.Errorf("remove the plan of the agent before: %w", err)
+	}
 	return id, config.Save(dir, settings)
+}
+
+// named checks who a certificate that the gateway signed is for. An empty id is one that this machine was not told.
+func named(id *identity.Identity, tenant, agent string) error {
+	t, a, err := id.Subject()
+	if err != nil {
+		return err
+	}
+	if tenant != "" && t != tenant || agent != "" && a != agent {
+		return errors.New("the gateway answered a certificate for another agent")
+	}
+	return nil
 }
 
 // Agent is an enrolled agent at work.
@@ -158,6 +184,13 @@ func (a *Agent) Rotate(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	tenant, agent, err := a.Identity.Subject()
+	if err != nil {
+		return err
+	}
+	if err := named(id, tenant, agent); err != nil {
+		return err
+	}
 	if err := id.Save(a.Dir); err != nil {
 		return fmt.Errorf("save the new identity: %w", err)
 	}
@@ -165,6 +198,39 @@ func (a *Agent) Rotate(ctx context.Context) error {
 	a.Client.SetIdentity(id)
 	a.Log.Info("certificate rotated", "expires", id.Leaf.NotAfter.UTC().Format(time.RFC3339))
 	return nil
+}
+
+// Plan gets the agent's job plan, checks it, and keeps it. When the gateway has nothing newer, cannot be reached, or
+// answers a plan that this agent does not take, the answer is the last one taken. Nil when nothing was approved yet.
+func (a *Agent) Plan(ctx context.Context) (*plan.Plan, error) {
+	if a.Settings.TenantID == "" || a.Settings.AgentID == "" || len(a.Settings.PlanKeys) == 0 {
+		return nil, errors.New("this agent was enrolled before job plans: run `horizon-agent trust` once")
+	}
+	holder := plan.Holder{TenantID: a.Settings.TenantID, AgentID: a.Settings.AgentID, Keys: a.Settings.PlanKeys}
+	last, _, err := plan.Load(a.Dir, holder)
+	if err != nil {
+		return nil, err
+	}
+	var known int64
+	if last != nil {
+		known = last.Version
+	}
+	signed, err := a.Client.Plan(ctx, known)
+	if err == nil && signed == nil {
+		return last, nil
+	}
+	var taken *plan.Plan
+	if err == nil {
+		taken, err = plan.Take(a.Dir, *signed, holder)
+	}
+	if err == nil {
+		return taken, nil
+	}
+	if last == nil || gateway.Refused(err) {
+		return nil, err
+	}
+	a.Log.Warn("no newer job plan could be taken; going on with the last one", "error", err, "version", last.Version)
+	return last, nil
 }
 
 // CheckUpdate applies a newer signed release when the customer's settings allow it now.
