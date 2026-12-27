@@ -25,13 +25,17 @@ from test_upload_routes import until
 
 from horizon.core.db_roles import API, INGEST, WORKER
 from horizon.core.http.pagination import PageParams
+from horizon.core.platform.key_service import DataKey, KeyServiceError
+from horizon.core.platform.local_keys import LocalKeyService
 from horizon.core.settings import load_settings
 from horizon.core.temporal import connect
 from horizon.core.tenancy import TenantContext
+from horizon.core.workflows.conventions import workflow_id
 from horizon.core.workflows.interceptor import TenantGrantInterceptor
 from horizon.core.workflows.runs import GrantRuns
 from horizon.modules.audit import api as audit
 from horizon.modules.ingestion import api as ingestion
+from horizon.modules.ingestion.workflows.uploads import INSPECT_KIND
 from horizon_gateway.app import create_app
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("local_lake")]
@@ -165,6 +169,62 @@ def test_an_agents_file_goes_from_upload_to_a_committed_batch(
     assert batch["status"] == "committed" and batch["rows"] == sd2.count(b"\n") - 1 and batch["problems"] == 0
     by_agent = {(e.action, e.actor_type.value) for e in events if e.actor_id == agent_id}
     assert by_agent == {("upload.requested", "agent"), ("batch.created", "agent")}
+
+
+def test_the_gateway_starts_workflows_without_opening_a_data_key(
+    migrated: str, tenants: list[TenantContext], agent_ca: TestCA, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """On AWS the gateway's role may make data keys and unwrap none (08 §6). No worker runs here: a worker unwraps."""
+    sealed: list[str] = []
+    make = LocalKeyService.generate_data_key
+
+    async def generate(self: LocalKeyService, key_ref: str) -> DataKey:
+        sealed.append(key_ref)
+        return await make(self, key_ref)
+
+    async def refuse(_self: LocalKeyService, _key_ref: str, _wrapped: bytes) -> bytes:
+        raise KeyServiceError("AccessDeniedException")
+
+    async def scenario() -> tuple[TenantContext, list[int], list[ingestion.Run]]:
+        acme = await new_tenant(tenants, "acme")
+        certificate = await enrolled(agent_ca, acme)
+        monkeypatch.setattr(LocalKeyService, "generate_data_key", generate)
+        monkeypatch.setattr(LocalKeyService, "decrypt_data_key", refuse)
+        settings = load_settings(local_database_role=INGEST).model_copy(update={"gateway_agent_ca": agent_ca.pem})
+        app = create_app(settings)
+        temporal = await connect(load_settings())
+        async with (
+            app.router.lifespan_context(app),
+            httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://gateway") as http,
+        ):
+            gateway = Gateway(http, agent_ca, settings.gateway_client_cert_header)
+            ticket = await ask_upload(gateway, certificate, 10)
+            assert ticket.status_code == 201, ticket.text
+            upload_id = ticket.json()["upload_id"]
+
+            async def complete() -> int:
+                path = f"/agent/v1/uploads/{upload_id}:complete"
+                return (await http.post(path, headers=gateway.as_agent(certificate))).status_code
+
+            def inspection(key: str) -> str:
+                return workflow_id(str(acme.tenant_id), INSPECT_KIND, key)
+
+            answers = [await complete(), await complete()]  # the second finds the first one's workflow running
+            await temporal.get_workflow_handle(inspection(upload_id)).terminate()
+            answers.append(await complete())  # finds it ended, and starts the next attempt
+            await temporal.get_workflow_handle(inspection(f"{upload_id}.r2")).describe()  # raises if it never started
+
+            started = app.state.tenant_workflows
+            starter = ingestion.TemporalStarter(started.client, started.grants, started.runs)
+            batch = uuid.uuid4()
+            staging = [await starter.start_staging(acme, uuid.UUID(upload_id), batch, 1) for _ in range(2)]
+        return acme, answers, staging
+
+    acme, answers, staging = asyncio.run(scenario())
+
+    assert answers == [202, 202, 202]
+    assert staging == [ingestion.Run.STARTED, ingestion.Run.RUNNING]
+    assert set(sealed) == {f"local-tenant-{acme.tenant_id}"}
 
 
 def x509_agent(certificate: x509.Certificate) -> str:
