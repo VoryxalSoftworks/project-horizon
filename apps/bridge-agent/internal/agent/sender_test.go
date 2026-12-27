@@ -265,7 +265,9 @@ func TestAProcessWithTheCertificateBeforeSendsNothingOfTheNewAgent(t *testing.T)
 	s := sender(t)
 	old := s.Agent
 	other := fakegateway.Start(t)
-	other.Names = "33333333-3333-4333-8333-333333333333:" + fakegateway.AgentID
+	const tenant = "33333333-3333-4333-8333-333333333333"
+	other.Names = tenant + ":" + fakegateway.AgentID
+	other.Code = strings.Replace(other.Code, fakegateway.TenantID, tenant, 1)
 	settings := config.Config{Gateway: other.Server.URL, CABundle: other.CABundle}
 	if _, err := Enrol(context.Background(), s.Dir, settings, other.Code); err != nil {
 		t.Fatal(err)

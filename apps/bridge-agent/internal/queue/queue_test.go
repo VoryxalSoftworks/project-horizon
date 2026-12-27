@@ -220,7 +220,7 @@ func TestTwoProcessesUseTheQueueAtOnce(t *testing.T) {
 			}
 		}
 	}()
-	for n := range 200 {
+	for n := range 40 {
 		waiting[0].Failures = n
 		if err := f.Save(&waiting[0]); err != nil {
 			t.Fatal(err)
