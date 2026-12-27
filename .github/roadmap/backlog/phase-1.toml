@@ -1657,3 +1657,18 @@ acceptance = [
   "In the grid, `U` on a cell that other locks hold shows those locks alone, in place of the whole list",
 ]
 prereqs = ["p1-plan-locks-screen"]
+
+# #528
+[[issue]]
+key = "p1-plan-comments-delete"
+milestone = "m1-planning"
+area = "frontend"
+title = "frontend: delete a comment in the planning grid"
+outcome = "Whoever wrote a comment on a plan by mistake deletes it from the panel, and a tenant admin deletes anybody's. Left out of #509, whose criteria do not name it."
+acceptance = [
+  "The author of a comment or a reply deletes it from the panel, and so does whoever has `users.manage`; nobody else is offered it",
+  "It asks first, and says that the text and the mentions are gone for good",
+  "A comment with replies keeps its place, without its text; the mark of the cell follows",
+  "Works by keyboard, and the focus does not get lost with the comment",
+]
+prereqs = ["p1-plan-comments-screen"]
