@@ -1,0 +1,157 @@
+# `promtool test rules scheduler.test.yaml`. Time starts at the Unix epoch, so a tick at minute 1 is the value 60.
+rule_files: [scheduler.yaml]
+evaluation_interval: 1m
+tests:
+  - name: a healthy day, with a backlog of a few minutes at each full hour, fires nothing
+    interval: 1m
+    input_series:
+      - series: 'horizon_scheduler_lag_seconds{pod="a"}'
+        values: '0x58 120 240 0x58 120 240 0x60'
+      - series: 'horizon_scheduler_last_tick_seconds{pod="a"}'
+        values: '0+60x180'
+      - series: 'horizon_scheduler_starts_total{pod="a"}'
+        values: '0+20x180'
+      - series: 'horizon_scheduler_failures_total{pod="a"}'
+        values: '0x180'
+      - series: 'horizon_scheduler_stuck{pod="a",kind="daily-audit"}'
+        values: '0x180'
+    alert_rule_test:
+      - { eval_time: 60m, alertname: SchedulerLate, exp_alerts: [] }
+      - { eval_time: 170m, alertname: SchedulerLate, exp_alerts: [] }
+      - { eval_time: 170m, alertname: SchedulerStalled, exp_alerts: [] }
+      - { eval_time: 170m, alertname: SchedulerStartsFailing, exp_alerts: [] }
+      - { eval_time: 170m, alertname: SchedulerFailures, exp_alerts: [] }
+      - { eval_time: 170m, alertname: SchedulerWorkStuck, exp_alerts: [] }
+
+  - name: work that starts late fires, once for both replicas
+    interval: 1m
+    input_series:
+      - series: 'horizon_scheduler_lag_seconds{pod="a"}'
+        values: '0x9 0+60x60'
+      - series: 'horizon_scheduler_lag_seconds{pod="b"}'
+        values: '0x9 0+60x60'
+    alert_rule_test:
+      - { eval_time: 24m, alertname: SchedulerLate, exp_alerts: [] }
+      - eval_time: 27m
+        alertname: SchedulerLate
+        exp_alerts:
+          - exp_labels: { severity: sev2 }
+            exp_annotations:
+              summary: "Scheduled work starts more than 10 minutes late"
+              runbook: docs/04-operations/scheduler.md#51-schedulerlate
+
+  - name: one replica killed in the middle of a tick pages nobody
+    interval: 1m
+    input_series:
+      - series: 'horizon_scheduler_lag_seconds{pod="a"}'  # killed at minute 10
+        values: '0x9 _x60'
+      - series: 'horizon_scheduler_last_tick_seconds{pod="a"}'
+        values: '0+60x9 _x60'
+      - series: 'horizon_scheduler_lag_seconds{pod="b"}'  # sees the rows of the other until their lease ends
+        values: '0x9 0+60x11 0x49'
+      - series: 'horizon_scheduler_last_tick_seconds{pod="b"}'
+        values: '0+60x70'
+    alert_rule_test:
+      - { eval_time: 21m, alertname: SchedulerLate, exp_alerts: [] }
+      - { eval_time: 22m, alertname: SchedulerLate, exp_alerts: [] }
+      - { eval_time: 30m, alertname: SchedulerLate, exp_alerts: [] }
+      - { eval_time: 30m, alertname: SchedulerStalled, exp_alerts: [] }
+
+  - name: a database that is down, whose replicas go on without finishing a tick
+    interval: 1m
+    input_series:
+      - series: 'horizon_scheduler_lag_seconds{pod="a"}'  # keeps its last value
+        values: '0x60'
+      - series: 'horizon_scheduler_last_tick_seconds{pod="a"}'
+        values: '0+60x10 600x50'
+    alert_rule_test:
+      - { eval_time: 20m, alertname: SchedulerStalled, exp_alerts: [] }
+      - { eval_time: 30m, alertname: SchedulerLate, exp_alerts: [] }
+      - eval_time: 22m
+        alertname: SchedulerStalled
+        exp_alerts:
+          - exp_labels: { severity: sev2 }
+            exp_annotations:
+              summary: "No replica of the scheduler has finished a tick in the last 10 minutes: no scheduled work starts"
+              runbook: docs/04-operations/scheduler.md#52-schedulerstalled
+
+  - name: every replica is gone
+    interval: 1m
+    input_series:
+      - series: 'horizon_scheduler_last_tick_seconds{pod="a"}'
+        values: '0+60x10 _x60'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: SchedulerStalled
+        exp_alerts:
+          - exp_labels: { severity: sev2 }
+            exp_annotations:
+              summary: "No replica of the scheduler has finished a tick in the last 10 minutes: no scheduled work starts"
+              runbook: docs/04-operations/scheduler.md#52-schedulerstalled
+
+  - name: no replica ever finished a tick
+    interval: 1m
+    input_series:
+      - series: 'up{job="other"}'
+        values: '1x60'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: SchedulerStalled
+        exp_alerts:
+          - exp_labels: { severity: sev2 }
+            exp_annotations:
+              summary: "No replica of the scheduler has finished a tick in the last 10 minutes: no scheduled work starts"
+              runbook: docs/04-operations/scheduler.md#52-schedulerstalled
+
+  - name: Temporal is down, so nearly every start fails
+    interval: 1m
+    input_series:
+      - series: 'horizon_scheduler_starts_total{pod="a"}'
+        values: '0+20x30 600x40'
+      - series: 'horizon_scheduler_failures_total{pod="a"}'
+        values: '0x30 0+2x40'
+      - series: 'horizon_scheduler_failures_total{pod="b"}'
+        values: '0x30 0+2x40'
+    alert_rule_test:
+      - { eval_time: 30m, alertname: SchedulerStartsFailing, exp_alerts: [] }
+      - eval_time: 60m
+        alertname: SchedulerStartsFailing
+        exp_alerts:
+          - exp_labels: { severity: sev2 }
+            exp_annotations:
+              summary: "Most scheduled starts fail: Temporal, the key service or the database refuses them"
+              runbook: docs/04-operations/scheduler.md#53-schedulerstartsfailing
+
+  - name: one tenant whose start keeps failing pages nobody, and reaches the queue
+    interval: 1m
+    input_series:
+      - series: 'horizon_scheduler_lag_seconds{pod="a"}'  # a row that waits after a failure is not late
+        values: '0x240'
+      - series: 'horizon_scheduler_starts_total{pod="a"}'
+        values: '0+20x240'
+      - series: 'horizon_scheduler_failures_total{pod="a"}'  # after 10, 20, 40 and 80 minutes
+        values: '0x9 1x9 2x19 3x39 4x79 5x79'
+      - series: 'horizon_scheduler_stuck{pod="a",kind="daily-usage"}'
+        values: '0x39 1x200'
+      - series: 'horizon_scheduler_stuck{pod="b",kind="daily-usage"}'
+        values: '0x39 1x200'
+      - series: 'horizon_scheduler_stuck{pod="a",kind="daily-audit"}'
+        values: '0x240'
+    alert_rule_test:
+      - { eval_time: 60m, alertname: SchedulerLate, exp_alerts: [] }
+      - { eval_time: 60m, alertname: SchedulerStartsFailing, exp_alerts: [] }
+      - eval_time: 30m
+        alertname: SchedulerFailures
+        exp_alerts:
+          - exp_labels: { severity: sev3 }
+            exp_annotations:
+              summary: "Scheduled starts have been failing for 15 minutes"
+              runbook: docs/04-operations/scheduler.md#54-schedulerfailures
+      - { eval_time: 200m, alertname: SchedulerFailures, exp_alerts: [] }  # it fails once a day by then: the next one tells
+      - eval_time: 200m
+        alertname: SchedulerWorkStuck
+        exp_alerts:
+          - exp_labels: { severity: sev3, kind: daily-usage }
+            exp_annotations:
+              summary: "Scheduled work of the kind daily-usage failed to start at least 3 times in a row and still waits"
+              runbook: docs/04-operations/scheduler.md#55-schedulerworkstuck
