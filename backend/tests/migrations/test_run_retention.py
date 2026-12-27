@@ -411,9 +411,11 @@ def test_a_new_reference_to_a_run_or_a_plan_must_be_known_to_retention(migrated:
             "forecasting.run_accuracy.run_id",
             "forecasting.run_pins.run_id",
             "forecasting.run_projections.run_id",
-            "notifications.notices.run_id",  # deleted after 90 days
+            "notifications.notices.plan_version_id",  # deleted after 90 days
+            "notifications.notices.run_id",  # as above
             "planning.adjustment_folds.plan_version_id",
             "planning.adjustments.plan_version_id",
+            "planning.comments.plan_version_id",  # goes with the plan
             "planning.expired_plans.plan_version_id",
             "planning.grid_load_failures.plan_version_id",
             "planning.grid_loads.target_id",
@@ -433,6 +435,8 @@ def test_a_new_reference_to_a_run_or_a_plan_must_be_known_to_retention(migrated:
             "planning.adjustment_folds > planning.adjustments",
             "planning.adjustments > planning.adjustments",
             "planning.adjustments > planning.plan_versions",
+            "planning.comments > planning.adjustments",
+            "planning.comments > planning.plan_versions",
             "planning.grid_load_failures > planning.plan_versions",
             "planning.plan_version_hierarchies > planning.plan_versions",
             "planning.plan_versions > forecasting.run_pins",
