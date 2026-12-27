@@ -4,16 +4,19 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass, field
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
 from horizon.core.auditing import audited_actions
+from horizon.core.clickhouse import ClickHouse
 from horizon.core.db_roles import IDENTITY
+from horizon.core.platform.object_storage import ObjectStorage
 from horizon.core.workflows.conventions import DEFAULT_TASK_QUEUE
 from horizon.core.workflows.grant_runs_purge import GrantRunsPurgeWorkflow
 from horizon.core.workflows.sample import SampleWorkflow, greet
-from horizon.entrypoints.worker import LAZY_REGISTRY, REGISTRY, Resources, main, registration_of, serve
+from horizon.entrypoints.worker import LAZY_REGISTRY, REGISTRY, Resources, main, ready_file, registration_of, serve
 from horizon.modules.ingestion import api as ingestion
 from horizon.modules.notifications import api as notifications
 from horizon.modules.tenancy import api as tenancy
@@ -428,3 +431,227 @@ class _ExportResources:
     clickhouse: object = None
     identities: object = None
     code_version = "test"
+
+
+# What each worker's Secret names in a deployed environment (docs/04-operations/workers.md §2), with synthetic values.
+_COMMON = {
+    "HORIZON_ENVIRONMENT": "staging",
+    "HORIZON_PG_HOST": "postgres.example.test",
+    "HORIZON_PG_PASSWORD": "synthetic",
+    "HORIZON_TEMPORAL_ADDRESS": "temporal.example.test:7233",
+    "HORIZON_TEMPORAL_NAMESPACE": "horizon-staging",
+    "HORIZON_TEMPORAL_TLS_CERT": "synthetic",
+    "HORIZON_TEMPORAL_TLS_KEY": "synthetic",
+    "HORIZON_KEY_SERVICE": "aws-kms",
+    "HORIZON_KMS_REGION": "sa-east-1",
+    "HORIZON_GRANT_KEY": "alias/horizon-staging-grants",
+    "HORIZON_TENANT_KEY_PATTERN": "alias/horizon-staging-tenant-{tenant_id}",
+}
+_LAKE = {"HORIZON_S3_ACCESS_KEY": "synthetic", "HORIZON_S3_SECRET_KEY": "synthetic"}
+_CLICKHOUSE = {
+    "HORIZON_CH_URL": "https://clickhouse.example.test:8443",
+    "HORIZON_CH_KEY": "alias/horizon-staging-clickhouse",
+}
+_MAIL = {
+    "HORIZON_SMTP_HOST": "mail.example.test",
+    "HORIZON_SMTP_FROM": "no-reply@example.test",
+    "HORIZON_SMTP_USER": "horizon",
+    "HORIZON_SMTP_PASSWORD": "synthetic",
+    "HORIZON_SMTP_STARTTLS": "true",
+    "HORIZON_WEB_URL": "https://app.example.test/",
+}
+_MEMBERS = {"HORIZON_KEYCLOAK_MEMBERS_SECRET": "synthetic"}
+_OWN: dict[str, tuple[str, dict[str, str]]] = {
+    "horizon-default": ("worker_rt", {}),
+    "horizon-billing": ("worker_rt", _LAKE | _CLICKHOUSE),
+    "horizon-audit": ("audit_rt", _LAKE),
+    "horizon-notifications": ("worker_rt", _MAIL),
+    "horizon-webhooks": ("worker_rt", {}),
+    "horizon-identity": ("identity_rt", _MEMBERS),
+}
+_SECRETS = [
+    _LAKE,
+    _CLICKHOUSE,
+    _MAIL,
+    _MEMBERS,
+    {"HORIZON_CACHE_URL": "redis://:synthetic@cache.example.test:6379/0"},
+    {"HORIZON_GATEWAY_AGENT_CA": "synthetic", "HORIZON_GATEWAY_AGENT_CA_KEY": "synthetic"},
+    {"HORIZON_PLAN_KEY": "alias/horizon-staging-plans"},
+    {"HORIZON_KEYCLOAK_PROVISIONER_SECRET": "synthetic"},
+    {"HORIZON_CH_ADMIN_USER": "synthetic", "HORIZON_CH_ADMIN_PASSWORD": "synthetic"},
+]
+
+
+def _started(monkeypatch: pytest.MonkeyPatch, queue: str, variables: dict[str, str]) -> tuple[int, bool]:
+    """The exit code of the deployed worker's process, and whether it got as far as running."""
+    import horizon.entrypoints.worker as worker_module
+
+    ran: list[str] = []
+
+    async def run(_settings: object, task_queue: str) -> None:
+        ran.append(task_queue)
+
+    monkeypatch.setattr(worker_module, "run_worker", run)
+    monkeypatch.setattr(
+        worker_module, "configure_telemetry", lambda *_, **__: SimpleNamespace(log_handler=None, force_flush=None)
+    )
+    monkeypatch.setattr(worker_module, "configure_logging", lambda **_: None)
+    for name, value in variables.items():
+        monkeypatch.setenv(name, value)
+    return main(["--task-queue", queue]), bool(ran)
+
+
+@pytest.mark.parametrize("queue", _OWN)
+def test_a_worker_starts_with_its_own_secret(deployed: None, monkeypatch: pytest.MonkeyPatch, queue: str) -> None:
+    role, own = _OWN[queue]
+
+    assert _started(monkeypatch, queue, _COMMON | own | {"HORIZON_PG_USER": role}) == (0, True)
+
+
+@pytest.mark.parametrize(
+    ("queue", "foreign"),
+    [(queue, secret) for queue, (_, own) in _OWN.items() for secret in _SECRETS if not secret.items() <= own.items()],
+    ids=lambda value: value if isinstance(value, str) else next(reversed(value)),
+)
+def test_a_worker_refuses_credentials_that_are_not_its_queues(
+    deployed: None,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    queue: str,
+    foreign: dict[str, str],
+) -> None:
+    role, own = _OWN[queue]
+
+    assert _started(monkeypatch, queue, _COMMON | own | foreign | {"HORIZON_PG_USER": role}) == (2, False)
+    error = capsys.readouterr().err
+    assert any(name in error or name.removesuffix("USER") + "*" in error for name in foreign)
+    assert not any(value in error for value in foreign.values())
+
+
+@pytest.mark.parametrize("queue", _OWN)
+def test_a_worker_refuses_another_queues_database_role(
+    deployed: None, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], queue: str
+) -> None:
+    role, own = _OWN[queue]
+    other = "api_rt" if role == "worker_rt" else "worker_rt"
+
+    assert _started(monkeypatch, queue, _COMMON | own | {"HORIZON_PG_USER": other}) == (2, False)
+    error = capsys.readouterr().err
+    assert "HORIZON_PG_USER" in error and role in error and other not in error
+
+
+def test_the_queues_with_a_worker_of_their_own_declare_what_they_hold() -> None:
+    held = {
+        queue: (registration.database_role, registration.uses_lake, registration.uses_clickhouse)
+        for queue, registration in REGISTRY.items()
+        if queue in _OWN
+    }
+
+    assert held == {
+        queue: (role, _LAKE.items() <= own.items(), _CLICKHOUSE.items() <= own.items())
+        for queue, (role, own) in _OWN.items()
+    }
+
+
+def test_the_default_worker_opens_no_lake(monkeypatch: pytest.MonkeyPatch) -> None:
+    import horizon.entrypoints.worker as worker_module
+    from horizon.core.settings import load_settings
+
+    async def nothing(*_: object, **__: object) -> None:
+        return None
+
+    def opened(_settings: object) -> None:
+        raise AssertionError("the default queue opens no lake and no ClickHouse")
+
+    monkeypatch.setattr(worker_module, "connect", nothing)
+    monkeypatch.setattr(worker_module, "Worker", lambda _client, **_options: None)
+    monkeypatch.setattr(worker_module, "serve", nothing)
+    monkeypatch.setattr(ObjectStorage, "from_settings", opened)
+    monkeypatch.setattr(ClickHouse, "from_settings", opened)
+
+    asyncio.run(worker_module.run_worker(load_settings(), DEFAULT_TASK_QUEUE))
+
+
+def test_a_worker_is_ready_after_temporal_the_grant_key_and_the_database(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import horizon.entrypoints.worker as worker_module
+    from horizon.core.grants import TenantGrants
+    from horizon.core.settings import load_settings
+
+    ready = tmp_path / "ready"
+    seen: list[tuple[str, bool]] = []
+
+    class Connection:
+        async def __aenter__(self) -> Connection:
+            seen.append(("database", ready.exists()))
+            if len(seen) == 3:
+                raise ConnectionError("the database is down")
+            return self
+
+        async def __aexit__(self, *_: object) -> None: ...
+
+        async def execute(self, _statement: object) -> None: ...
+
+    class Engine:
+        def connect(self) -> Connection:
+            return Connection()
+
+        async def dispose(self) -> None: ...
+
+    async def check_key(_self: TenantGrants) -> None:
+        seen.append(("grant key", ready.exists()))
+
+    async def connect(_settings: object, **_: object) -> str:
+        seen.append(("temporal", ready.exists()))
+        return "client"
+
+    async def serve_until_ready(_worker: object, _stop: object) -> None:
+        async with asyncio.timeout(5):
+            while not ready.exists():
+                await asyncio.sleep(0)
+
+    monkeypatch.setattr(worker_module, "ready_file", lambda _queue: ready)
+    monkeypatch.setattr(worker_module, "READY_AFTER_SECONDS", 0)
+    monkeypatch.setattr(worker_module, "READY_RETRY_SECONDS", 0)
+    monkeypatch.setattr(worker_module, "create_database_engine", lambda _settings: Engine())
+    monkeypatch.setattr(TenantGrants, "check_key", check_key)
+    monkeypatch.setattr(worker_module, "connect", connect)
+    monkeypatch.setattr(worker_module, "Worker", lambda _client, **_options: None)
+    monkeypatch.setattr(worker_module, "serve", serve_until_ready)
+
+    asyncio.run(worker_module.run_worker(load_settings(), DEFAULT_TASK_QUEUE))
+
+    assert seen == [("grant key", False), ("temporal", False), ("database", False), ("database", False)]
+    assert ready.exists()
+
+
+def test_a_worker_that_ends_or_does_not_start_is_not_ready(
+    deployed: None, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import horizon.entrypoints.worker as worker_module
+
+    ready = tmp_path / "ready"
+    monkeypatch.setattr(worker_module, "ready_file", lambda _queue: ready)
+    own = _COMMON | {"HORIZON_PG_USER": "worker_rt"}
+
+    ready.touch()  # of a container that was killed
+    assert _started(monkeypatch, "horizon-default", own | _LAKE) == (2, False)
+    assert not ready.exists()
+
+    async def lost(_settings: object, _queue: str) -> None:
+        ready.touch()
+        raise RuntimeError("lost the server")
+
+    for name in _LAKE:
+        monkeypatch.delenv(name)
+    assert _started(monkeypatch, "horizon-default", own)[0] == 0
+    monkeypatch.setattr(worker_module, "run_worker", lost)
+    assert main(["--task-queue", "horizon-default"]) == 1
+    assert not ready.exists()
+
+
+def test_each_queue_has_a_ready_file_of_its_own() -> None:
+    queues = [*REGISTRY, *LAZY_REGISTRY]
+
+    assert len({ready_file(queue) for queue in queues}) == len(queues)

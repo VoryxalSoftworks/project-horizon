@@ -21,6 +21,7 @@ leave over the same OTLP endpoint as the rest of its telemetry.
 
 from __future__ import annotations
 
+import socket
 from dataclasses import dataclass, field, replace
 from datetime import timedelta
 from typing import TYPE_CHECKING
@@ -77,7 +78,9 @@ def runtime_telemetry(settings: Settings) -> TelemetryConfig:
         metric_periodicity=METRIC_PERIOD,
         histogram_bucket_overrides=LATENCY_BUCKETS,
     )
-    return TelemetryConfig(metrics=metrics)
+    # The core names no process: without this resource attribute, which Prometheus turns into the label `instance`, two
+    # replicas of a worker would write one series over each other.
+    return TelemetryConfig(metrics=metrics, global_tags={"service.instance.id": socket.gethostname()})
 
 
 def build_runtime(settings: Settings) -> Runtime:

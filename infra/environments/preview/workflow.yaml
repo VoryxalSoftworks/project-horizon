@@ -17,3 +17,12 @@ data:
   # Tokens name the issuer the runner signs in at; the keys come from inside the cluster.
   HORIZON_OIDC_ISSUER: http://127.0.0.1:8080/realms/horizon
   HORIZON_OIDC_JWKS_URL: http://keycloak:8080/realms/horizon/protocol/openid-connect/certs
+  HORIZON_SMTP_HOST: mailpit  # catches mail: nothing leaves the runner
+---
+# For the identity worker, after the ones above: it calls Keycloak's admin API, where the cluster finds it.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: horizon-services-identity
+data:
+  HORIZON_OIDC_ISSUER: http://keycloak:8080/realms/horizon

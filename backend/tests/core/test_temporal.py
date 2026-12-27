@@ -1,6 +1,7 @@
 """Temporal connection settings: dev server locally, in-cluster on sandbox, Temporal Cloud with mTLS."""
 
 import asyncio
+import socket
 from datetime import timedelta
 from pathlib import Path
 
@@ -144,6 +145,14 @@ def test_the_worker_runtime_exports_sdk_metrics_over_otlp_http(monkeypatch: pyte
     assert metrics.durations_as_seconds and metrics.metric_periodicity == timedelta(seconds=60)
     assert metrics.histogram_bucket_overrides is not None
     assert 30 in metrics.histogram_bucket_overrides["activity_schedule_to_start_latency"]  # the scaling threshold
+
+
+def test_the_metrics_of_two_replicas_are_two_series(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("HORIZON_OTLP_ENDPOINT", "http://127.0.0.1:4318")
+
+    assert runtime_telemetry(load_settings()).global_tags == {
+        "service.instance.id": socket.gethostname()  # a pod's name
+    }
 
 
 def test_the_runtime_is_built_with_the_exporter_from_settings(monkeypatch: pytest.MonkeyPatch) -> None:

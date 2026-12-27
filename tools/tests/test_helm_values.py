@@ -10,6 +10,7 @@ infra job sets it).
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import os
 import re
@@ -88,8 +89,12 @@ def _gib(value: str) -> float:
 
 
 def _requests(manifest: str) -> tuple[float, float]:
+    """What a Deployment asks for, all its replicas together."""
     pairs = re.findall(r"requests:\n\s+cpu: (\S+)\n\s+memory: (\S+)", manifest)
-    return sum(_cpu(c) for c, _ in pairs), sum(_gib(m) for _, m in pairs)
+    replicas = re.search(r"^  replicas: (\d+)$", manifest, re.MULTILINE)
+    assert replicas and pairs
+    count = int(replicas.group(1))
+    return count * sum(_cpu(c) for c, _ in pairs), count * sum(_gib(m) for _, m in pairs)
 
 
 @pytest.mark.parametrize("env", ("preview", *DEPLOYED))
@@ -208,7 +213,11 @@ def test_a_deployed_environment_without_a_limit_does_not_render(env: str) -> Non
 
 def test_sandbox_requests_fit_the_capacity_budget() -> None:
     doc = (ROOT / "docs/01-architecture/13-hosting-substrates-and-sandbox.md").read_text(encoding="utf-8")
-    row = re.search(r"^\| Horizon `api`.*?\| 1 each \| ([\d.]+) \| ([\d.]+) GiB \|", doc, re.MULTILINE)
+    row = re.search(
+        r"^\| Horizon `api`.*?\| 1 each \| ([\d.]+) \| ([\d.]+) GiB \|",
+        doc,
+        re.MULTILINE,
+    )
     assert row, "the Horizon row of the capacity budget (§5.1)"
     cpu_budget, memory_budget = float(row.group(1)), float(row.group(2))
     manifests = rendered("sandbox")
@@ -216,26 +225,255 @@ def test_sandbox_requests_fit_the_capacity_budget() -> None:
     pods = [text for (kind, _), text in manifests.items() if kind == "Deployment"]
     cpu, memory = (sum(values) for values in zip(*(_requests(text) for text in pods), strict=True))
 
-    assert cpu <= cpu_budget, cpu
-    assert memory <= memory_budget, memory
+    assert round(cpu, 3) <= cpu_budget, cpu
+    assert round(memory, 3) <= memory_budget, memory
+
+
+def test_the_budget_table_adds_up() -> None:
+    doc = (ROOT / "docs/01-architecture/13-hosting-substrates-and-sandbox.md").read_text(encoding="utf-8")
+    section = doc[doc.index("### 5.1 Capacity budget") : doc.index("### 5.2")]
+    allocatable = re.search(r"About ([\d.]+) vCPU and ([\d.]+) GiB of that is allocatable", section)
+    rows = re.findall(r"^\| (.+?) \| .+? \| ([\d.]+) \| ([\d.]+) GiB \|", section, re.MULTILINE)
+    total = re.search(
+        r"^\| \*\*Total\*\* \| +\| \*\*([\d.]+)\*\* \| \*\*([\d.]+) GiB\*\* \|",
+        section,
+        re.MULTILINE,
+    )
+    assert allocatable and total and len(rows) == 11, rows
+
+    for index, column in enumerate((1, 2), start=1):
+        said = float(total.group(index))
+        assert round(sum(float(row[column]) for row in rows), 3) == said
+        assert said <= round(0.8 * float(allocatable.group(index)), 3)
+
+
+# What each worker of its own is and holds (08-multi-tenancy-and-security §4.3, docs/04-operations/workers.md §2).
+DEDICATED = {
+    "horizon-worker-default": ("horizon-default", "horizon-worker-default"),
+    "horizon-worker-billing": ("horizon-billing", "horizon-worker-billing"),
+    "horizon-worker-audit": ("horizon-audit", "horizon-worker-audit"),
+    "horizon-worker-notifications": (
+        "horizon-notifications",
+        "horizon-worker-notifications",
+    ),
+    "horizon-worker-webhooks": ("horizon-webhooks", "horizon-worker-webhooks"),
+    "horizon-worker-identity": ("horizon-identity", "horizon-worker-identity"),
+    "horizon-worker-projection": ("horizon-projection-load", "horizon-worker"),
+}
+SHARED = [
+    "horizon-ingest",
+    "horizon-forecast",
+    "horizon-forecast-compute",
+    "horizon-forecast-export",
+]
+
+
+def _workers(manifests: dict[tuple[str, str], str]) -> dict[str, str]:
+    return {
+        name: text
+        for (kind, name), text in manifests.items()
+        if kind == "Deployment" and name.startswith("horizon-worker")
+    }
+
+
+def _queues(manifest: str) -> list[str]:
+    return re.findall(r'- "--task-queue"\n\s+- "([\w-]+)"', manifest)
 
 
 @pytest.mark.parametrize("env", ("preview", *DEPLOYED))
-def test_the_worker_runs_one_container_per_task_queue(env: str) -> None:
-    worker = rendered(env)[("Deployment", "horizon-worker")]
+def test_every_queue_has_exactly_one_worker(env: str) -> None:
+    workers = _workers(rendered(env))
 
-    queues = re.findall(r'- "--task-queue"\n\s+- "([\w-]+)"', worker)
-    assert queues and len(queues) == len(set(queues)), queues
+    # That these are the queues of the code: backend/tests/test_preview_manifest.py.
+    assert {name: _queues(text) for name, text in workers.items()} == {
+        "horizon-worker": SHARED,
+        **{name: [queue] for name, (queue, _) in DEDICATED.items()},
+    }
+
+
+@pytest.mark.parametrize("env", DEPLOYED)
+def test_each_worker_has_its_own_secret_and_no_other(env: str) -> None:
+    workers = _workers(rendered(env))
+
+    for name, text in workers.items():
+        secret = DEDICATED[name][1] if name in DEDICATED else "horizon-worker"
+        assert re.findall(r"(\w+Ref):\n\s+name: (\S+)", text) == [("secretRef", secret)] * len(_queues(text)), name
+        assert "valueFrom" not in text and "secretName" not in text, name
+    secrets = [secret for name, (_, secret) in DEDICATED.items() if name != "horizon-worker-projection"]
+    assert len(set(secrets)) == len(secrets) and "horizon-worker" not in secrets
+
+
+@pytest.mark.parametrize("env", DEPLOYED)
+def test_a_deployed_worker_without_its_secret_does_not_render(env: str) -> None:
+    result = _render(env, "--set=worker.dedicated.audit.secret=")
+
+    assert result.returncode != 0
+    assert "worker.dedicated.audit.secret must name the worker's Secret" in result.stderr
+
+
+@pytest.mark.parametrize("env", ("preview", *DEPLOYED))
+def test_each_worker_of_its_own_has_an_identity_of_its_own(env: str) -> None:
+    manifests = rendered(env)
+
+    for name in DEDICATED:
+        assert "automountServiceAccountToken: false" in manifests[("ServiceAccount", name)]
+        assert f"serviceAccountName: {name}\n" in manifests[("Deployment", name)]
+    accounts = {name for kind, name in manifests if kind == "ServiceAccount"}
+    assert accounts == set(DEDICATED)
+
+
+# What each worker of its own reaches besides DNS and what all of them need (docs/04-operations/workers.md §3).
+ALL_REACH = {"postgres", "temporal", "keyService", "collector"}
+ALSO_REACH = {
+    "default": set[str](),
+    "billing": {"objectStore", "clickhouse"},
+    "audit": {"objectStore"},
+    "notifications": {"mail"},
+    "webhooks": {"any public address"},
+    "identity": {"identityProvider"},
+    "projection": {"objectStore", "clickhouse"},
+}
+
+
+def _egress(manifest: str) -> dict[str, tuple[list[str], list[int]]]:
+    """What a NetworkPolicy lets out: the comment that names each rule → its address ranges and its ports."""
+    rules = re.split(r"^    # (.+)$", manifest[manifest.index("  egress:") :], flags=re.MULTILINE)[1:]
+    return {
+        name: (re.findall(r"cidr: ([\d./]+)", rule), [int(port) for port in re.findall(r"port: (\d+)", rule)])
+        for name, rule in zip(rules[::2], rules[1::2], strict=True)
+    }
+
+
+# A preview without a collector and with its key service in the process, as an environment with every address.
+EVERY_ADDRESS = [
+    f"--set=worker.network.destinations.{name}.cidrs={{192.168.7.{last}/32}}"
+    for last, name in enumerate(("collector", "keyService", "objectStore", "identityProvider"), start=1)
+]
+
+
+@pytest.mark.parametrize("env", ("preview", *DEPLOYED))
+def test_a_worker_reaches_what_it_needs_and_nothing_else(env: str) -> None:
+    manifests = rendered(env, *EVERY_ADDRESS)
+
+    policies = {name for kind, name in manifests if kind == "NetworkPolicy"}
+    assert policies == set(DEDICATED)
+    for name in policies:
+        text = manifests[("NetworkPolicy", name)]
+        assert "policyTypes: [Ingress, Egress]" in text and "ingress:" not in text  # nothing connects to a worker
+        assert f"podSelector:\n    matchLabels:\n      app.kubernetes.io/name: {name}\n" in text
+        egress = _egress(text)
+        assert set(egress) == {"DNS"} | ALL_REACH | ALSO_REACH[name.removeprefix("horizon-worker-")], name
+        assert egress["DNS"] == ([], [53, 53]) and text.count("k8s-app: kube-dns") == 1
+        assert all(ranges and len(ports) == 1 for rule, (ranges, ports) in egress.items() if rule != "DNS"), name
+
+
+@pytest.mark.parametrize("env", ("preview", *DEPLOYED))
+def test_only_the_webhooks_worker_reaches_the_internet(env: str) -> None:
+    manifests = rendered(env)
+    for name in DEDICATED:
+        for rule, (ranges, ports) in _egress(manifests[("NetworkPolicy", name)]).items():
+            public = [each for each in ranges if not ipaddress.ip_network(each).is_private]
+            if rule == "any public address":
+                assert (name, public, ports) == ("horizon-worker-webhooks", ["0.0.0.0/0"], [443])
+            elif rule == "mail":
+                assert name == "horizon-worker-notifications" and ports in ([587], [1025])
+            else:
+                assert public == [], (name, rule)
+
+
+def test_the_webhooks_worker_reaches_no_private_address_on_the_port_of_https() -> None:
+    policy = rendered("production")[("NetworkPolicy", "horizon-worker-webhooks")]
+    left_out = [ipaddress.ip_network(each) for each in re.findall(r"^\s+- ([\d.]+/\d+)", policy, re.MULTILINE)]
+
+    # One address of each range that horizon.modules.webhooks.domain.targets refuses, and of our own networks.
+    for address in (
+        "0.0.0.1", "10.30.0.1", "10.96.0.1", "10.244.0.1", "100.64.0.1", "127.0.0.1", "169.254.169.254",
+        "169.254.170.23", "172.16.0.1", "172.31.255.255", "192.0.0.1", "192.0.2.1", "192.168.0.1", "198.18.0.1",
+        "198.51.100.1", "203.0.113.1", "224.0.0.1", "240.0.0.1", "255.255.255.255",
+    ):  # fmt: skip
+        assert any(ipaddress.ip_address(address) in network for network in left_out), address
+    for address in ("1.1.1.1", "8.8.8.8"):
+        assert not any(ipaddress.ip_address(address) in network for network in left_out), address
+    private_https = [
+        each for ranges, ports in _egress(policy).values() if ports == [443] for each in ranges if each != "0.0.0.0/0"
+    ]
+    assert private_https == []
+
+
+@pytest.mark.parametrize("env", DEPLOYED)
+def test_no_worker_reaches_a_whole_private_network_on_the_port_of_https(env: str) -> None:
+    for name in DEDICATED:
+        for rule, (ranges, ports) in _egress(rendered(env)[("NetworkPolicy", name)]).items():
+            if 443 in ports and rule != "any public address":
+                assert all(ipaddress.ip_network(each).num_addresses <= 16 for each in ranges), (name, rule)
+
+
+def test_a_destination_without_an_address_is_refused() -> None:
+    unset = "--set=worker.network.destinations.postgres.cidrs=null"
+
+    assert "postgres" not in _egress(rendered("dev", unset)[("NetworkPolicy", "horizon-worker-default")])
+
+
+@pytest.mark.parametrize("env", ("dev", "staging", "production"))
+def test_a_service_of_the_vpc_is_looked_for_in_that_vpc(env: str) -> None:
+    source = (ROOT / f"infra/terraform/envs/{env}/main.tf").read_text(encoding="utf-8")
+    vpc = re.search(r'^\s+vpc_cidr\s+= "([\d./]+)"', source, re.MULTILINE)
+    assert vpc
+
+    egress = _egress(rendered(env)[("NetworkPolicy", "horizon-worker-billing")])
+    assert {rule: ranges for rule, (ranges, _) in egress.items() if rule != "DNS"} == {
+        rule: [vpc.group(1)] for rule in ("postgres", "temporal", "collector", "clickhouse")
+    }
+
+
+def test_the_network_plugin_on_aws_enforces_the_policies() -> None:
+    source = (ROOT / "infra/terraform/modules/aws-environment/main.tf").read_text(encoding="utf-8")
+
+    assert re.search(r'vpc-cni = \{[^}]*jsonencode\(\{ enableNetworkPolicy = "true" \}\)', source)
+
+
+@pytest.mark.parametrize("env", ("preview", *DEPLOYED))
+def test_a_deployment_selects_its_own_pods_only(env: str) -> None:
+    names = [
+        re.findall(r"app.kubernetes.io/name: (\S+)", text)
+        for (kind, _), text in rendered(env).items()
+        if kind == "Deployment"
+    ]
+
+    assert all(len(set(found)) == 1 for found in names)
+    assert len({found[0] for found in names}) == len(names)
+
+
+@pytest.mark.parametrize("env", ("preview", *DEPLOYED))
+def test_a_worker_is_ready_when_it_says_so(env: str) -> None:
+    source = (ROOT / "backend/src/horizon/entrypoints/worker.py").read_text(encoding="utf-8")
+    assert 'Path(tempfile.gettempdir()) / f"horizon-worker-ready-{task_queue}"' in source
+
+    for name, text in _workers(rendered(env)).items():
+        probed = re.findall(r'command: \["test", "-f", "/tmp/horizon-worker-ready-([\w-]+)"\]', text)
+        assert probed == _queues(text), name
+
+
+@pytest.mark.parametrize("env", ("preview", *DEPLOYED))
+def test_old_and_new_workers_of_a_queue_of_its_own_never_run_together(env: str) -> None:
+    for name, text in _workers(rendered(env)).items():
+        assert ("strategy: { type: Recreate }" in text) == (name in DEDICATED), name
+
+
+@pytest.mark.parametrize("env", ("staging", "production"))
+def test_a_lost_node_leaves_a_worker_of_every_queue(env: str) -> None:
+    for name, text in _workers(rendered(env)).items():
+        replicas = re.search(r"^  replicas: (\d+)$", text, re.MULTILINE)
+        assert replicas and int(replicas.group(1)) >= 2, name
 
 
 @pytest.mark.parametrize("env", ("preview", *DEPLOYED))
 def test_worker_pods_outlive_the_shutdown_window(env: str) -> None:
-    worker = rendered(env)[("Deployment", "horizon-worker")]
-
-    grace = re.search(r"terminationGracePeriodSeconds: (\d+)", worker)
-    shutdown = re.search(r'- name: HORIZON_WORKER_SHUTDOWN_SECONDS\n\s+value: "(\d+)"', worker)
-    assert grace and shutdown
-    assert int(grace.group(1)) > int(shutdown.group(1))
+    for name, worker in _workers(rendered(env)).items():
+        grace = re.search(r"terminationGracePeriodSeconds: (\d+)", worker)
+        shutdown = re.search(r'- name: HORIZON_WORKER_SHUTDOWN_SECONDS\n\s+value: "(\d+)"', worker)
+        assert grace and shutdown
+        assert int(grace.group(1)) > int(shutdown.group(1)), name
 
 
 @pytest.mark.parametrize("env", ("preview", *DEPLOYED))
@@ -294,12 +532,34 @@ def test_migrations_run_as_a_pre_upgrade_hook_with_the_migration_role(env: str) 
 
     assert re.search(r'helm.sh/hook: "?pre-install,pre-upgrade"?', job)
     assert re.search(r'helm.sh/hook-delete-policy: "?before-hook-creation,hook-succeeded"?', job)
-    assert "alembic upgrade head" in job
-    assert "python -m horizon.entrypoints.clickhouse_migrate" in job
+    command = re.search(r"- >-\n((?:\s+(?:&& )?(?:python|alembic) .+\n)+)", job)
+    assert command and [line.strip().removeprefix("&& ") for line in command.group(1).splitlines()] == [
+        "python -m horizon.entrypoints.clickhouse_migrate --wait-for-inserts",  # a failure here migrates nothing
+        "alembic upgrade head",
+        "python -m horizon.entrypoints.clickhouse_migrate",
+    ]
+    assert command.group(1).count("&&") == 2
     api_image = re.search(r"^\s+image: (\S+)$", manifests[("Deployment", "horizon-api")], re.MULTILINE)
     assert api_image and f"image: {api_image.group(1)}" in job  # the same build as the api
     if env in DEPLOYED:
         assert re.search(r"secretRef:\n\s+name: horizon-migrations", job)
+
+
+@pytest.mark.parametrize("env", DEPLOYED)
+def test_the_migration_job_ends_before_the_deploy_gives_up(env: str) -> None:
+    job = rendered(env)[("Job", "horizon-migrations")]
+    source = (ROOT / "backend/src/horizon/core/clickhouse_inserts.py").read_text(encoding="utf-8")
+    deploy = (ROOT / ".github/workflows/_deploy.yml").read_text(encoding="utf-8")
+    deadline = re.search(r"activeDeadlineSeconds: (\d+)", job)
+    wait = re.search(r"^WAIT_SECONDS = ([\d.]+)", source, re.MULTILINE)
+    helm = re.search(r"--force-conflicts --atomic --wait --timeout (\d+)m", deploy)
+    whole = re.search(r"^  deploy:\n(?:.*\n)*?    timeout-minutes: (\d+)$", deploy, re.MULTILINE)
+    assert deadline and wait and helm and whole
+
+    assert int(deadline.group(1)) - float(wait.group(1)) >= 300  # the migrations keep their own time
+    assert int(deadline.group(1)) < int(helm.group(1)) * 60
+    # The stop of two workers (2 minutes each), the Job, the rollout and its rollback, and 10 minutes for the rest.
+    assert int(whole.group(1)) >= 4 + 3 * int(helm.group(1)) + 10
 
 
 @pytest.mark.parametrize("env", DEPLOYED)
@@ -316,10 +576,12 @@ def test_preview_runs_on_local_defaults() -> None:
 def test_preview_reads_the_service_addresses_of_its_workflow_check() -> None:
     manifests = rendered("preview")
 
-    deployments = [("Deployment", f"horizon-{role}") for role in ("api", "worker", "scheduler")]
+    names = ["horizon-api", "horizon-scheduler", *_workers(manifests)]
+    deployments = [("Deployment", name) for name in names]
     for kind, resource in (*deployments, ("Job", "horizon-migrations")):
         assert re.search(
-            r"envFrom:\s*\n\s*- configMapRef:\s*\n\s*name: horizon-services", manifests[(kind, resource)]
+            r"envFrom:\s*\n\s*- configMapRef:\s*\n\s*name: horizon-services",
+            manifests[(kind, resource)],
         ), resource
 
 

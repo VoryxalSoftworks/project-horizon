@@ -1,4 +1,4 @@
-# sandbox: one container per task queue (horizon.entrypoints.worker).
+# sandbox: one container per task queue of the shared pod, and the queues with a worker of their own.
 worker:
   replicaCount: 1
   envFrom:
@@ -7,9 +7,38 @@ worker:
     - { name: horizon-ingest }
     - { name: horizon-forecast }
     - { name: horizon-forecast-compute }
-    - { name: horizon-projection-load }
     - { name: horizon-forecast-export }
   # Within the Horizon row of the capacity budget (13-hosting-substrates-and-sandbox §5.1) with the api and web.
   defaultResources:
-    requests: { cpu: 50m, memory: 256Mi }
+    requests: { cpu: 40m, memory: 256Mi }
     limits: { memory: 1Gi }
+  # The queues with a worker of their own, each with its Secret (docs/04-operations/workers.md §2).
+  dedicatedDefaults:
+    # 143 to 157 MiB measured, idle. Requests within the Horizon row of the capacity budget (13 §5.1).
+    replicaCount: 1
+    resources:
+      requests: { cpu: 10m, memory: 160Mi }
+      limits: { memory: 384Mi }
+  dedicated:
+    billing:
+      resources:
+        requests: { cpu: 10m, memory: 160Mi }
+        limits: { memory: 512Mi }
+    audit:
+      resources:
+        requests: { cpu: 10m, memory: 160Mi }
+        limits: { memory: 512Mi }
+    projection:
+      replicaCount: 1
+      resources:
+        requests: { cpu: 40m, memory: 256Mi }
+        limits: { memory: 1Gi }
+  # Services with a port of their own: the range of the pods (infra/terraform/modules/oci-compact-environment). The addresses of `keyService`,
+  # `objectStore` and `identityProvider` are set before the first deploy (docs/04-operations/workers.md §3).
+  network:
+    destinations:
+      postgres: { cidrs: [10.244.0.0/16] }
+      temporal: { cidrs: [10.244.0.0/16] }
+      collector: { cidrs: [10.244.0.0/16] }
+      clickhouse: { cidrs: [10.244.0.0/16] }
+      mail: { cidrs: [0.0.0.0/0] }  # a provider's, on the port of mail only

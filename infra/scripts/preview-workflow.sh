@@ -4,18 +4,22 @@
 #   preview-workflow.sh cluster      create the kind cluster
 #   preview-workflow.sh services     start the services, migrate, create a tenant; needs no cluster, so both run at once
 #   preview-workflow.sh join         join the services to the cluster's network
+#   preview-workflow.sh network <ns>   the webhooks worker reaches the database, and not the cache (#510)
+#   preview-workflow.sh before <ns> <api-release>  a webhook, and a member whom the identity worker invites (#510)
 #   preview-workflow.sh check <ns> <api-release>   sign a planner of the tenant in, run the workflow through the API
 #   preview-workflow.sh schedule <ns> <api-release>   schedule that workflow's scope (#279), and stop one scheduler
 #   preview-workflow.sh browser <ns> the same path in a browser, in a tenant of its own (apps/web/e2e, #87)
 #   preview-workflow.sh scheduled <ns> <api-release>  the scheduler that is left started the run; after `browser`, whose
 #                                time is most of the wait
+#   preview-workflow.sh queues <ns>  every queue with a worker of its own has finished a workflow (#510); after `check`
+#   preview-workflow.sh stopped <ns> <release>  the deploy's stop of two workers, and the upgrade that starts them (#510)
 #   preview-workflow.sh logs <ns>    the API's and the workers' logs, after a failure
 #   preview-workflow.sh down         delete the cluster, stop the services and drop their data
 # Run from the repository root, with uv and the backend's dev group (the driver and the synthetic generator);
 # `browser` also with pnpm, the web app's dependencies and Playwright's Chromium.
 set -euo pipefail
 project=horizon-preview
-services=(postgres clickhouse valkey minio temporal keycloak)
+services=(postgres clickhouse valkey minio temporal mailpit keycloak)
 work="${RUNNER_TEMP:-/tmp}/horizon-preview"
 compose() { docker compose -p "$project" -f infra/docker/compose.yaml "$@"; }
 # The runner reaches the services on the local stack's ports, with the local stack's defaults.
@@ -23,14 +27,14 @@ compose() { docker compose -p "$project" -f infra/docker/compose.yaml "$@"; }
 first_scheduler() {
   kubectl -n "$1" get pod -l app.kubernetes.io/name=horizon-scheduler -o jsonpath='pod/{.items[0].metadata.name}'
 }
-# api_and_token <ns> <api-release>: the API on port 18081 until the script ends, and a planner of the tenant signed in
-# now: the realm's access tokens last five minutes.
+# api_and_token <ns> <api-release> [role]: the API on port 18081 until the script ends, and a new user of the tenant,
+# a planner unless the role says otherwise, signed in now: the realm's access tokens last five minutes.
 api_and_token() {
   kubectl -n "$1" port-forward "svc/$2" 18081:80 >"$work/pf.log" 2>&1 &
   pf=$!; trap 'kill $pf 2>/dev/null || true' EXIT
   for _ in $(seq 1 30); do curl -fsS http://127.0.0.1:18081/healthz >/dev/null 2>&1 && break; sleep 1; done
   (cd backend/tests/core/http && uv run --project ../../.. --no-sync python keycloak_token.py \
-    --tenant "$(cat "$work/tenant")" --roles planning-admin --out "$work/token")
+    --tenant "$(cat "$work/tenant")" --roles "${3:-planning-admin}" --out "$work/token")
 }
 scheduled_start() {
   uv run --project backend --no-sync python backend/tests/migrations/scheduled_start.py "$1" \
@@ -57,7 +61,7 @@ case "${1:-}" in
     compose down -v --remove-orphans
     rm -rf "$work" && mkdir -p "$work"
     # The services publish the local stack's ports: say which one another process holds, rather than time out.
-    for port in 5432 6379 7233 8080 8123 8233 9000 9900 9901; do
+    for port in 1025 5432 6379 7233 8025 8080 8123 8233 9000 9900 9901; do
       if (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null; then
         echo "port $port is in use on this runner (a local stack, or another job's services)" >&2
         exit 1
@@ -74,11 +78,30 @@ case "${1:-}" in
     sed -n 's/^tenant created: \([0-9a-f-]*\) .*/\1/p' <<<"$created" >"$work/tenant"
     backend python -m horizon.synthetic --profile tiny --out "$work/synthetic" --overwrite
     ;;
+  network)
+    # The pod has Python and no shell tools. A refused packet is dropped, so the forbidden connection times out.
+    kubectl -n "$2" exec deploy/horizon-worker-webhooks -- python -c '
+import socket, sys
+socket.create_connection(("postgres", 5432), timeout=5).close()
+address = socket.gethostbyname("valkey")
+try:
+    socket.create_connection((address, 6379), timeout=3).close()
+except OSError:
+    print("the webhooks worker reaches the database and not the cache")
+else:
+    sys.exit("the webhooks worker reached the cache: is its NetworkPolicy enforced?")
+'
+    ;;
+  before)
+    api_and_token "$2" "$3" tenant-admin
+    uv run --project backend --no-sync python backend/tests/migrations/queues.py before \
+      --tenant "$(cat "$work/tenant")" --api-url http://127.0.0.1:18081 --token-file "$work/token"
+    ;;
   check)
     ns="$2"; release="$3"
-    kubectl -n "$ns" rollout status deploy/horizon-worker --timeout=300s
-    kubectl -n "$ns" wait pod -l app.kubernetes.io/name=horizon-worker --for=condition=Ready --timeout=120s
     api_and_token "$ns" "$release"
+    # The planner is in the tenant's list of members, where the notifications worker finds the address of its mail.
+    backend python -m horizon.entrypoints.admin members-sync --tenant "$(cat "$work/tenant")"
     # The pre-signed URLs name the storage as the cluster sees it (minio:9000); the runner reaches it on 9900.
     uv run --project backend --no-sync python backend/tests/migrations/workflow.py \
       --api-url http://127.0.0.1:18081 --token-file "$work/token" \
@@ -99,6 +122,27 @@ case "${1:-}" in
     api_and_token "$ns" "$release"
     scheduled_start wait --run "$(cat "$work/scheduled-run")"
     ;;
+  queues)
+    HORIZON_ENVIRONMENT=ci uv run --project backend --no-sync python backend/tests/migrations/queues.py after \
+      --tenant "$(cat "$work/tenant")"
+    # The most memory each has used, to compare with the requests and limits of the values.
+    for worker in default billing audit notifications webhooks identity projection; do
+      peak="$(kubectl -n "$2" exec "deploy/horizon-worker-$worker" -- cat /sys/fs/cgroup/memory.peak || echo 0)"
+      echo "memory peak of $worker: $((peak / 1048576)) MiB"
+    done
+    ;;
+  stopped)
+    ns="$2"; release="$3"
+    bash infra/scripts/stop-workers.sh stop "$ns" "$release"
+    helm upgrade "$release" infra/helm/horizon --namespace "$ns" --reuse-values --force-conflicts \
+      --atomic --wait --timeout 6m >/dev/null
+    for worker in audit projection; do
+      # Not `rollout status` alone, which is content with a Deployment that wants no pod.
+      ready="$(kubectl -n "$ns" get deployment "$release-worker-$worker" -o jsonpath='{.spec.replicas} {.status.readyReplicas}')"
+      [ "$ready" = "1 1" ] || { echo "$release-worker-$worker did not come back (wanted, ready: $ready)" >&2; exit 1; }
+    done
+    echo "the audit and projection workers stopped, and the upgrade started them again"
+    ;;
   browser)
     ns="$2"
     kubectl -n "$ns" apply -f infra/environments/preview/edge.yaml
@@ -117,6 +161,7 @@ case "${1:-}" in
     ns="$2"
     kubectl -n "$ns" get pods -o wide || true
     kubectl -n "$ns" describe pod -l app.kubernetes.io/name=horizon-worker || true  # restarts, OOM kills
+    kubectl -n "$ns" describe pod -l app.kubernetes.io/component=worker || true  # those of one queue each
     kubectl -n "$ns" describe pod -l app.kubernetes.io/name=horizon-scheduler || true
     kubectl -n "$ns" logs -l app.kubernetes.io/name=horizon-scheduler --prefix --tail=200 || true
     kubectl -n "$ns" logs job/horizon-migrations --tail=200 || true  # kept only when it failed
@@ -125,6 +170,7 @@ case "${1:-}" in
     kubectl -n "$ns" logs deploy/edge --tail=100 || true
     kubectl -n "$ns" logs deploy/horizon-web --tail=100 || true
     kubectl -n "$ns" logs deploy/horizon-worker --all-containers --prefix --tail=200 || true
+    kubectl -n "$ns" logs -l app.kubernetes.io/component=worker --prefix --tail=200 --max-log-requests=20 || true
     ;;
   down)
     kind delete cluster --name preview || true
@@ -132,7 +178,7 @@ case "${1:-}" in
     rm -rf "$work"
     ;;
   *)
-    echo "usage: $0 cluster | services | join | check <namespace> <api-release> | schedule <namespace> <api-release> | browser <namespace> | scheduled <namespace> <api-release> | logs <namespace> | down" >&2
+    echo "usage: $0 cluster | services | join | network <namespace> | before <namespace> <api-release> | check <namespace> <api-release> | schedule <namespace> <api-release> | browser <namespace> | scheduled <namespace> <api-release> | queues <namespace> | stopped <namespace> <release> | logs <namespace> | down" >&2
     exit 2
     ;;
 esac

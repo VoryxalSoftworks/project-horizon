@@ -46,7 +46,11 @@ spec:
           workingDir: /app  # backend/pyproject.toml ([tool.alembic]) and backend/migrations
           command: ["sh", "-c"]
           args:
-            - alembic upgrade head && python -m horizon.entrypoints.clickhouse_migrate
+            # First what the stopped projection workers left running in ClickHouse (docs/04-operations/workers.md §4).
+            - >-
+              python -m horizon.entrypoints.clickhouse_migrate --wait-for-inserts
+              && alembic upgrade head
+              && python -m horizon.entrypoints.clickhouse_migrate
           env:
             - name: HORIZON_ENVIRONMENT
               value: {{ $environment | quote }}

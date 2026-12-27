@@ -67,8 +67,8 @@ The rules are in `infra/observability/alerts/audit.yaml`. Loading them into an e
 
 An audit worker from before 0.24.0 must not seal a day after the migration `b5f1d2c7a983`: its digest would hold hashes of new addresses that can be guessed.
 
-1. Stop the audit worker, and run no `audit-seal`.
-2. Run the migration, then deploy the new audit worker.
+1. The deploy stops the audit worker before the migration ([workers §4](workers.md#4-the-order-of-a-deploy)). Run no `audit-seal` meanwhile.
+2. It runs the migration, then starts the new audit worker.
 3. Its first run seals every old day once more (`reseal.json`), before it seals a new one. Until then an old day has only its first digest. The first address is due 6 months after the first event, so there is time to repeat a run that failed.
 4. Run `audit-seal` for each tenant whose erasure has begun: no daily run does it for them.
 

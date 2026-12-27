@@ -1,17 +1,23 @@
 """Apply the ClickHouse migrations (horizon.core.clickhouse_migrations) as the ClickHouse administrator.
 
-    python -m horizon.entrypoints.clickhouse_migrate
+    python -m horizon.entrypoints.clickhouse_migrate [--wait-for-inserts]
 
 `make migrate` runs it locally after the PostgreSQL migrations. Without ClickHouse settings it does nothing.
+
+`--wait-for-inserts` migrates nothing: it waits until the inserts that stopped projection workers left running have
+ended (horizon.core.clickhouse_inserts). A deploy's migration Job runs it first. It fails when they do not end in time
+and when ClickHouse does not answer or, outside the local environments, is not configured, so nothing is migrated.
 """
 
 from __future__ import annotations
 
+import argparse
 import asyncio
 import sys
 from collections.abc import Sequence
 
-from horizon.core.clickhouse import ClickHouse, Credentials, admin_credentials
+from horizon.core.clickhouse import ClickHouse, ClickHouseError, Credentials, admin_credentials
+from horizon.core.clickhouse_inserts import InsertsStillRunning, wait_for_inserts
 from horizon.core.clickhouse_migrations import MigrationError, migrate
 from horizon.core.db_roles import ADMIN
 from horizon.core.settings import SettingsError, load_settings
@@ -24,8 +30,17 @@ async def _migrate(clickhouse: ClickHouse, admin: Credentials, cluster: str | No
         await clickhouse.aclose()
 
 
+async def _wait(clickhouse: ClickHouse, admin: Credentials, cluster: str | None) -> int:
+    try:
+        return await wait_for_inserts(clickhouse, admin, cluster=cluster)
+    finally:
+        await clickhouse.aclose()
+
+
 def main(argv: Sequence[str] | None = None) -> int:
-    del argv
+    parser = argparse.ArgumentParser(prog="horizon.entrypoints.clickhouse_migrate")
+    parser.add_argument("--wait-for-inserts", action="store_true", help="wait for stopped workers' inserts only")
+    waits = parser.parse_args(argv).wait_for_inserts
     try:
         settings = load_settings(local_database_role=ADMIN)
     except SettingsError as error:
@@ -34,11 +49,24 @@ def main(argv: Sequence[str] | None = None) -> int:
     clickhouse = ClickHouse.from_settings(settings)
     admin = admin_credentials(settings)
     if clickhouse is None:
+        if waits and not settings.is_local:  # a deploy never goes on as if nothing ran
+            print("configuration: set HORIZON_CH_URL: running inserts cannot be looked for", file=sys.stderr)
+            return 2
         print("ClickHouse is not configured (HORIZON_CH_URL): nothing to migrate")
         return 0
     if admin is None:
         print("configuration: set HORIZON_CH_ADMIN_USER and HORIZON_CH_ADMIN_PASSWORD", file=sys.stderr)
         return 2
+    if waits:
+        try:
+            ended = asyncio.run(_wait(clickhouse, admin, settings.ch_cluster))
+        except (InsertsStillRunning, ClickHouseError) as error:  # neither holds a query's text
+            print(f"waiting for inserts, nothing was migrated: {error}", file=sys.stderr)
+            return 1
+        print(
+            f"ClickHouse {settings.ch_database}: {ended} insert(s) of the projection workers waited for, none is left"
+        )
+        return 0
     try:
         applied = asyncio.run(_migrate(clickhouse, admin, settings.ch_cluster))
     except MigrationError as error:

@@ -62,6 +62,7 @@ PREVIEW_READS = (
     "backend/src/*",
     "backend/tests/core/http/keycloak_support.py",
     "backend/tests/core/http/keycloak_token.py",
+    "backend/tests/migrations/queues.py",
     "backend/tests/migrations/scheduled_start.py",
     "backend/tests/migrations/workflow.py",
     "tools/keycloak_local.py",
@@ -70,9 +71,11 @@ PREVIEW_READS = (
 
 # What tools/tests/test_helm_values.py, which the `infra` job runs, reads of the backend.
 INFRA_READS = (
+    "backend/src/horizon/core/clickhouse_inserts.py",
     "backend/src/horizon/core/schedules.py",
     "backend/src/horizon/core/settings.py",
     "backend/src/horizon/entrypoints/scheduler.py",
+    "backend/src/horizon/entrypoints/worker.py",
 )
 
 # job -> (paths that cannot affect it, exceptions that can)

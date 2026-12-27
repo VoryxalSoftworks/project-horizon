@@ -1,4 +1,5 @@
-# One container per task queue, as deployed: upload, forecast run, compute, projection load and export.
+# The queues as deployed: the shared pod (upload, forecast run, compute and export), and a worker of its own for each
+# of the others. All of them read the same synthetic settings: `preview` is a local environment.
 worker:
   image:
     repository: horizon-worker
@@ -10,8 +11,40 @@ worker:
     - { name: horizon-ingest }
     - { name: horizon-forecast }
     - { name: horizon-forecast-compute }
-    - { name: horizon-projection-load }
     - { name: horizon-forecast-export }
   defaultResources:
     requests: { cpu: 100m, memory: 256Mi }
     limits: { memory: 1Gi }
+  # The queues with a worker of their own, each with its Secret (docs/04-operations/workers.md §2).
+  dedicatedDefaults:
+    replicaCount: 1
+    resources:
+      requests: { cpu: 25m, memory: 160Mi }
+      limits: { memory: 384Mi }
+  dedicated:
+    billing:
+      resources:
+        requests: { cpu: 25m, memory: 160Mi }
+        limits: { memory: 512Mi }
+    audit:
+      resources:
+        requests: { cpu: 25m, memory: 160Mi }
+        limits: { memory: 512Mi }
+    identity:
+      envFrom:
+        - configMapRef: { name: horizon-services }
+        - configMapRef: { name: horizon-services-identity }
+    projection:
+      replicaCount: 1
+      resources:
+        requests: { cpu: 100m, memory: 256Mi }
+        limits: { memory: 1Gi }
+  # The services are containers on kind's Docker network, whose range Docker picks. The key service is in the process.
+  network:
+    destinations:
+      postgres: { cidrs: [172.16.0.0/12] }
+      temporal: { cidrs: [172.16.0.0/12] }
+      clickhouse: { port: 8123, cidrs: [172.16.0.0/12] }
+      objectStore: { port: 9000, cidrs: [172.16.0.0/12] }
+      identityProvider: { port: 8080, cidrs: [172.16.0.0/12] }
+      mail: { port: 1025, cidrs: [172.16.0.0/12] }

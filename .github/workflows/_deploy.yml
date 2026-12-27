@@ -67,7 +67,9 @@ jobs:
     name: deploy (${{ inputs.environment }})
     needs: gate
     runs-on: ${{ github.event.repository.private && vars.HORIZON_RUNNER || 'ubuntu-latest' }}
-    timeout-minutes: 20
+    # The longest that a deploy may take and still give the two workers back: their stop (4), the migration Job (9), the
+    # rollout and its rollback (10 each), the smoke checks. Past it, only steps for a cancelled job run.
+    timeout-minutes: 45
     environment:
       name: ${{ inputs.environment }}
     permissions:
@@ -120,6 +122,8 @@ jobs:
           cluster-id: ${{ vars.OKE_CLUSTER_ID }}
       # --- every substrate -----------------------------------------------------
       - uses: azure/setup-helm@v4
+        with:
+          version: v4.3.3  # `--force-conflicts` is of Helm 4
       - name: Registry pull secret
         env:
           GHCR_PULL_TOKEN: ${{ secrets.GHCR_PULL_TOKEN }}
@@ -127,8 +131,12 @@ jobs:
           kubectl -n horizon create secret docker-registry ghcr-pull \
             --docker-server=ghcr.io --docker-username=horizon-deploy --docker-password="$GHCR_PULL_TOKEN" \
             --dry-run=client -o yaml | kubectl apply -f -
+      # Their old version must not run during the migrations or beside the new one (docs/04-operations/workers.md §4).
+      - name: Stop the audit and projection workers
+        run: bash infra/scripts/stop-workers.sh stop horizon horizon
       # Every role in one release: the migration Job runs first (a pre-upgrade hook), then the roles roll out
       # together, and a failure anywhere rolls all of them back (infra/helm/horizon).
+      # `--force-conflicts`: Helm takes the replicas back from the `kubectl scale` of the step before, which owns them.
       - name: Helm upgrade (atomic, rolls back on failure)
         run: |
           helm upgrade --install horizon infra/helm/horizon --namespace horizon \
@@ -140,6 +148,10 @@ jobs:
             --set worker.image.digest="${{ inputs.worker_digest }}" \
             --set web.image.digest="${{ inputs.web_digest }}" \
             --set api.image.tag="${{ github.sha }}" --set worker.image.tag="${{ github.sha }}" --set web.image.tag="${{ github.sha }}" \
-            --atomic --wait --timeout 10m
+            --force-conflicts --atomic --wait --timeout 10m
       - name: Smoke checks
         run: bash infra/scripts/smoke.sh horizon horizon "${{ inputs.environment }}" "${{ github.sha }}"
+      # Whatever failed or was cancelled, and whatever Helm rolled back: those two workers run again.
+      - name: Start the audit and projection workers again
+        if: failure() || cancelled()
+        run: bash infra/scripts/stop-workers.sh start horizon horizon

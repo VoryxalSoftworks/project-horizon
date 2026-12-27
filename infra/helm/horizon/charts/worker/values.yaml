@@ -11,13 +11,78 @@ image:
 tenantKeyPattern: ""
 envFrom: []
 replicaCount: 1
-# One container per task queue (python -m horizon.entrypoints.worker --task-queue <name>), each with its own
-# resources. A queue missing here has no workers in that environment.
+# The queues of the shared pod: one container per task queue (python -m horizon.entrypoints.worker --task-queue <name>),
+# each with its own resources, all with the Secret of `envFrom`. A queue is here or in `dedicated`, never in both.
 queues:
-  - { name: horizon-default }
+  - { name: horizon-ingest }
+  - { name: horizon-forecast }
+  - { name: horizon-forecast-compute }
+  - { name: horizon-forecast-export }
 defaultResources:
   requests: { cpu: 50m, memory: 128Mi }
   limits: { memory: 512Mi }
+# Queues with a worker of their own: a Deployment and a ServiceAccount named <release>-worker-<name>. All of them run in
+# every environment. `secret` is the one source of the worker's settings and credentials when deployed
+# (docs/04-operations/workers.md §2); the local environments read `envFrom`, their own or the shared one.
+dedicated:
+  default: { queue: horizon-default, secret: horizon-worker-default }
+  billing: { queue: horizon-billing, secret: horizon-worker-billing, egress: [objectStore, clickhouse] }
+  audit: { queue: horizon-audit, secret: horizon-worker-audit, egress: [objectStore] }
+  notifications: { queue: horizon-notifications, secret: horizon-worker-notifications, egress: [mail] }
+  # 50 requests at once, each waiting for a customer's server outside any transaction. The only worker that reaches the
+  # internet, since customers choose where (08-multi-tenancy-and-security §9.2).
+  webhooks:
+    { queue: horizon-webhooks, secret: horizon-worker-webhooks, publicHttps: true, poolSize: 5, poolOverflow: 5 }
+  identity: { queue: horizon-identity, secret: horizon-worker-identity, egress: [identityProvider] }
+  # Of its own to be stopped alone before a deploy (infra/scripts/stop-workers.sh). It has the shared pod's credentials
+  # and needs: each environment gives its replicas and resources.
+  projection:
+    queue: horizon-projection-load
+    secret: horizon-worker
+    egress: [objectStore, clickhouse]
+    poolSize: 10
+    poolOverflow: 5
+dedicatedDefaults:
+  replicaCount: 1
+  # Database connections a process keeps, and opens on demand.
+  poolSize: 2
+  poolOverflow: 3
+  resources:
+    requests: { cpu: 50m, memory: 192Mi }  # 143 to 157 MiB measured, idle
+    limits: { memory: 384Mi }
+# What a worker of its own may connect to: DNS, `egress` below, and the destinations that its `egress` names. Everything
+# else is refused, and so is every connection to it. Each environment says where a destination is; one without addresses
+# is refused too, so an address that is missing shows as a worker that fails, never as one that reaches too much.
+network:
+  egress: [postgres, temporal, keyService, collector]  # of every one of them
+  destinations:
+    postgres: { port: 5432, cidrs: [] }
+    temporal: { port: 7233, cidrs: [] }
+    collector: { port: 4318, cidrs: [] }
+    clickhouse: { port: 8443, cidrs: [] }
+    # On port 443 much else listens in a private network, the Kubernetes API included: single addresses, never a range.
+    keyService: { port: 443, cidrs: [] }  # and the token service that a pod's cloud identity needs (STS on AWS)
+    objectStore: { port: 443, cidrs: [] }
+    identityProvider: { port: 443, cidrs: [] }
+    mail: { port: 587, cidrs: [] }
+  # What `publicHttps` leaves out of the internet: every range that is not public (IANA's special-purpose registry).
+  # IPv6 is refused as a whole.
+  notPublic:
+    - 0.0.0.0/8
+    - 10.0.0.0/8
+    - 100.64.0.0/10
+    - 127.0.0.0/8
+    - 169.254.0.0/16  # the cloud's metadata service
+    - 172.16.0.0/12
+    - 192.0.0.0/24
+    - 192.0.2.0/24
+    - 192.88.99.0/24
+    - 192.168.0.0/16
+    - 198.18.0.0/15
+    - 198.51.100.0/24
+    - 203.0.113.0/24
+    - 224.0.0.0/4
+    - 240.0.0.0/4
 # Running activities get this long after SIGTERM (HORIZON_WORKER_SHUTDOWN_SECONDS); the pod's grace period is
 # longer, so a rollout never kills one mid-run.
 shutdownSeconds: 30
