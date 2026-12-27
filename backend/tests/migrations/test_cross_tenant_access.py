@@ -116,6 +116,7 @@ REFUSE_KEYS = {
     "POST /v1/notifications/{notification_id}:read",
     "POST /v1/notifications:read-all",
     "POST /v1/plan-versions/{plan_version_id}/comments:query",
+    "GET /v1/plan-versions/{plan_version_id}/comments/{comment_id}",
     "GET /v1/plan-versions/{plan_version_id}/comments/{comment_id}/replies",
     "DELETE /v1/plan-versions/{plan_version_id}/comments/{comment_id}",
     "POST /v1/plan-versions/{plan_version_id}/grid:comments",

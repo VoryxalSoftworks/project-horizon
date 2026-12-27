@@ -2,7 +2,7 @@
 openapi: 3.1.0
 info:
   title: Horizon API
-  version: 0.28.0
+  version: 0.29.0
 paths:
   /v1/agents:
     post:
@@ -15840,13 +15840,15 @@ paths:
       security:
       - bearerAuth: []
       x-permission: data.read
-  /v1/plan-versions/{plan_version_id}/comments/{comment_id}/replies:
+  /v1/plan-versions/{plan_version_id}/comments/{comment_id}:
     get:
       tags:
       - planning
-      summary: List Plan Comment Replies
-      description: The replies to a comment, the oldest first, without those that were deleted.
-      operationId: list_plan_comment_replies_v1_plan_versions__plan_version_id__comments__comment_id__replies_get
+      summary: Get Plan Comment
+      description: 'One comment or reply, such as the one that a notice is about: what it is on, or the comment that it replies to
+
+        (`reply_to`). `404 comment_not_found` once it was deleted, unless something replies to it.'
+      operationId: get_plan_comment_v1_plan_versions__plan_version_id__comments__comment_id__get
       parameters:
       - name: plan_version_id
         in: path
@@ -15862,45 +15864,13 @@ paths:
           type: string
           format: uuid
           title: Comment Id
-      - name: limit
-        in: query
-        required: false
-        schema:
-          type: integer
-          maximum: 1000
-          minimum: 1
-          default: 100
-          title: Limit
-      - name: cursor
-        in: query
-        required: false
-        schema:
-          anyOf:
-          - type: string
-            minLength: 1
-            maxLength: 1024
-          - type: 'null'
-          title: Cursor
       responses:
         '200':
           description: Successful Response
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/CursorPage_CommentOut_'
-        '400':
-          description: Invalid cursor
-          content:
-            application/problem+json:
-              schema:
-                allOf:
-                - $ref: '#/components/schemas/Problem'
-                - type: object
-                  properties:
-                    code:
-                      type: string
-                      enum:
-                      - invalid_cursor
+                $ref: '#/components/schemas/CommentOut'
         '401':
           description: Authentication required
           content:
@@ -16009,7 +15979,6 @@ paths:
       security:
       - bearerAuth: []
       x-permission: data.read
-  /v1/plan-versions/{plan_version_id}/comments/{comment_id}:
     delete:
       tags:
       - planning
@@ -16036,6 +16005,175 @@ paths:
       responses:
         '204':
           description: Successful Response
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '404':
+          description: Comment not found; Plan version not found
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - comment_not_found
+                      - plan_version_not_found
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - validation_failed
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+      security:
+      - bearerAuth: []
+      x-permission: data.read
+  /v1/plan-versions/{plan_version_id}/comments/{comment_id}/replies:
+    get:
+      tags:
+      - planning
+      summary: List Plan Comment Replies
+      description: The replies to a comment, the oldest first, without those that were deleted.
+      operationId: list_plan_comment_replies_v1_plan_versions__plan_version_id__comments__comment_id__replies_get
+      parameters:
+      - name: plan_version_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Plan Version Id
+      - name: comment_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Comment Id
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 1000
+          minimum: 1
+          default: 100
+          title: Limit
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            minLength: 1
+            maxLength: 1024
+          - type: 'null'
+          title: Cursor
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CursorPage_CommentOut_'
+        '400':
+          description: Invalid cursor
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - invalid_cursor
         '401':
           description: Authentication required
           content:
