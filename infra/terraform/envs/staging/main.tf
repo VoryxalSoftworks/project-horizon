@@ -29,6 +29,7 @@ variable "tenant_key_roles" {
     workers      = list(string)
     audit_worker = string
     gateway      = string
+    redrive      = string
   })
   default = null
 }

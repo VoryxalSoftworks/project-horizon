@@ -51,7 +51,7 @@ output "tenant_key_policy" {
 }
 
 output "tenant_keys_policy_arns" {
-  description = "Who may do what with tenant keys: `use` for the api, worker and audit worker workload roles, `seal` for the ingestion gateway's, `provision` for the operator job."
+  description = "Who may do what with tenant keys: `use` for the api, worker and audit worker workload roles, `seal` for the ingestion gateway's and the re-drive job's, `provision` for the operator job."
   value = {
     use       = aws_iam_policy.tenant_keys_use.arn
     seal      = aws_iam_policy.tenant_keys_seal.arn
