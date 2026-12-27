@@ -2,7 +2,7 @@
 // to the ingestion gateway, and sends the customer's data to Horizon (ADR-0012, ADR-0022).
 //
 //	horizon-agent enrol --gateway https://agents.example --code <code>   once, with the code a tenant admin made
-//	horizon-agent run                                                  heartbeat, rotation and updates
+//	horizon-agent run                                                  heartbeat, rotation, updates and waiting files
 //	horizon-agent upload --dataset demand_history sales.csv            send one file
 //	horizon-agent plan                                                 what Horizon may ask this agent to read
 //	horizon-agent trust <fingerprint>                                  another key that may sign that plan
@@ -51,7 +51,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	case "run":
 		err = serve(ctx, args[1:], log)
 	case "upload":
-		err = upload(ctx, args[1:], stdout)
+		err = upload(ctx, args[1:], stdout, log)
 	case "plan":
 		err = showPlan(ctx, args[1:], stdout, log)
 	case "trust":
@@ -210,23 +210,27 @@ func trust(args []string, stdout io.Writer) error {
 	return err
 }
 
-func upload(ctx context.Context, args []string, stdout io.Writer) error {
+func upload(ctx context.Context, args []string, stdout io.Writer, log *slog.Logger) error {
 	fs := flag.NewFlagSet("upload", flag.ContinueOnError)
 	dir := dirFlag(fs)
 	dataset := fs.String("dataset", "", "the canonical dataset, such as demand_history")
-	contentType := fs.String("content-type", "text/csv", "text/csv or the XLSX media type")
+	contentType := fs.String("content-type", "text/csv", "text/csv, or the media type of XLSX or Parquet")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	if fs.NArg() != 1 || *dataset == "" {
 		return errors.New("upload needs --dataset and one file")
 	}
-	a, err := agent.Open(*dir, version, slog.New(slog.DiscardHandler))
+	a, err := agent.Open(*dir, version, log)
 	if err != nil {
 		return err
 	}
-	batch, err := a.Client.Upload(ctx, fs.Arg(0), *contentType, *dataset)
+	batch, err := a.Upload(ctx, fs.Arg(0), *contentType, *dataset)
 	if err != nil {
+		return err
+	}
+	if batch == nil {
+		_, err = fmt.Fprintln(stdout, "kept: the file could not be sent now, and `horizon-agent run` sends it later")
 		return err
 	}
 	rows := "?"

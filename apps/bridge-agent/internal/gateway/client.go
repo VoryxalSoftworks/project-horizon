@@ -166,6 +166,18 @@ func (c *Client) Plan(ctx context.Context, known int64) (*plan.Signed, error) {
 	return &signed, nil
 }
 
+// retryAfter is the wait that an answer asks for, in seconds or until a date; 0 when it asks for none.
+func retryAfter(header http.Header) time.Duration {
+	value := header.Get("Retry-After")
+	if seconds, err := strconv.Atoi(value); err == nil {
+		return time.Duration(min(max(seconds, 0), 365*24*3600)) * time.Second
+	}
+	if at, err := http.ParseTime(value); err == nil {
+		return max(time.Until(at), 0)
+	}
+	return 0
+}
+
 func (c *Client) call(ctx context.Context, method, path string, in, out any) error {
 	return c.callUpTo(ctx, maxAnswer, method, path, in, out)
 }
@@ -197,9 +209,7 @@ func (c *Client) callUpTo(ctx context.Context, limit int64, method, path string,
 	if res.StatusCode >= 300 {
 		problem := &Problem{Status: res.StatusCode}
 		_ = json.Unmarshal(data, problem)
-		if seconds, err := strconv.Atoi(res.Header.Get("Retry-After")); err == nil {
-			problem.RetryAfter = time.Duration(seconds) * time.Second
-		}
+		problem.RetryAfter = retryAfter(res.Header)
 		return problem
 	}
 	if out == nil || len(data) == 0 {
