@@ -91,3 +91,32 @@ Their work waits in Temporal meanwhile, usually 1 to 3 minutes: a planner's edit
 - **A deploy that was killed** between the steps, such as one whose runner was lost, leaves both at 0. The next deploy starts them. To do it at once: `bash infra/scripts/stop-workers.sh start horizon horizon`.
 - **To stop another worker by hand:** `kubectl -n horizon scale deployment horizon-worker-<name> --replicas=0`. The next deploy starts it again.
 - **A release whose old worker of another queue must not run beside it** adds that worker to `workers` in the script, and says why there.
+
+## 5. Alerts
+
+The rules are in `infra/observability/alerts/workers.yaml`. The label `task_queue` says which worker; no metric names a tenant. The audit worker has [alerts of its own](audit-integrity.md#4-alerts) too.
+
+### 5.1 WorkerQueueUnserved
+
+SEV2. No process has polled the queue for 10 minutes. Its work waits in Temporal and ends at its own time limit, from 30 minutes on; the scheduler starts the daily work again the next day.
+
+1. `kubectl -n horizon get deployment,pods -l app.kubernetes.io/component=worker`; for the shared pod, `-l app.kubernetes.io/name=horizon-worker`. A Deployment at 0 was left by a deploy that was killed: §4.
+2. A pod that restarts: its last log line names the setting that is missing or refused (§2), Temporal or the grant key.
+3. A pod that runs and is not ready: its log says `not ready: the database does not answer`. Check the password of its role and PostgreSQL.
+4. Every queue at once: Temporal, or the metrics don't arrive. Check the collector and `HORIZON_OTLP_ENDPOINT`.
+
+### 5.2 WorkerQueueSlow
+
+SEV3. Of the work that a worker took in the last 10 minutes, 1 in 20 had waited over 5 minutes, for 15 minutes.
+
+1. At 01:15 UTC (audit) and 03:00 UTC (usage) every tenant falls due at once. If the wait shrinks by itself, nothing is wrong yet.
+2. Otherwise add a replica (`worker.dedicated.<name>.replicaCount`, or `worker.replicaCount` for the shared pod) and check the database's connections (§2). On sandbox there is no room for one: find what is slow instead.
+
+### 5.3 WorkerActivitiesFailing
+
+SEV2. In 15 minutes at least 10 activities of the queue failed, and more than worked.
+
+1. The worker's log has the error and the workflow. A dependency of that worker alone (§3) is the usual cause: the mail server, Keycloak, the object store, ClickHouse. A connection that times out may be an address missing in §3.
+2. Fix the cause. Activities are tried again by themselves until their time limit.
+
+A customer's endpoint that refuses a webhook is not a failed activity: `GET /v1/webhooks` and the delivery's log show it.

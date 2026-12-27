@@ -1,0 +1,47 @@
+# Alerts on the workers of every queue (docs/04-operations/workers.md §5, 12-observability §3; issue #510).
+# Prometheus rules; `workers.test.yaml` tests them with `promtool test rules`, which the `infra` job of ci runs.
+# They read the Temporal SDK's own metrics, which leave every worker once a minute. The queue is in every alert's labels,
+# a tenant in none. A customer's webhook that does not answer is no failed activity, so it pages nobody.
+groups:
+  - name: workers
+    rules:
+      - alert: WorkerQueueUnserved
+        # The first part is a worker that runs and does not poll. The others are queues that no process reports: one line
+        # each, since only a name given here can be missed. A deploy stops two workers for a few minutes.
+        expr: >-
+          max by (task_queue) (max_over_time(temporal_num_pollers[10m])) == 0
+          or absent_over_time(temporal_num_pollers{task_queue="horizon-audit"}[10m])
+          or absent_over_time(temporal_num_pollers{task_queue="horizon-billing"}[10m])
+          or absent_over_time(temporal_num_pollers{task_queue="horizon-default"}[10m])
+          or absent_over_time(temporal_num_pollers{task_queue="horizon-forecast"}[10m])
+          or absent_over_time(temporal_num_pollers{task_queue="horizon-forecast-compute"}[10m])
+          or absent_over_time(temporal_num_pollers{task_queue="horizon-forecast-export"}[10m])
+          or absent_over_time(temporal_num_pollers{task_queue="horizon-identity"}[10m])
+          or absent_over_time(temporal_num_pollers{task_queue="horizon-ingest"}[10m])
+          or absent_over_time(temporal_num_pollers{task_queue="horizon-notifications"}[10m])
+          or absent_over_time(temporal_num_pollers{task_queue="horizon-projection-load"}[10m])
+          or absent_over_time(temporal_num_pollers{task_queue="horizon-webhooks"}[10m])
+        for: 1m
+        labels: { severity: sev2 }
+        annotations:
+          summary: "No worker has polled the queue {{ $labels.task_queue }} for 10 minutes"
+          runbook: docs/04-operations/workers.md#51-workerqueueunserved
+      - alert: WorkerQueueSlow
+        expr: >-
+          histogram_quantile(0.95, sum by (task_queue, le) (
+          rate(temporal_activity_schedule_to_start_latency_seconds_bucket[10m]))) > 300
+        for: 15m
+        labels: { severity: sev3 }
+        annotations:
+          summary: "Work on the queue {{ $labels.task_queue }} waits more than 5 minutes for a worker"
+          runbook: docs/04-operations/workers.md#52-workerqueueslow
+      - alert: WorkerActivitiesFailing
+        # The latency's count has every attempt, failed ones too: more failed than worked is more than half of it.
+        expr: >-
+          sum by (task_queue) (increase(temporal_activity_execution_failed_total[15m])) >= 10
+          and sum by (task_queue) (increase(temporal_activity_execution_failed_total[15m]))
+          > sum by (task_queue) (increase(temporal_activity_execution_latency_seconds_count[15m])) / 2
+        labels: { severity: sev2 }
+        annotations:
+          summary: "Most activities of the queue {{ $labels.task_queue }} have failed for 15 minutes"
+          runbook: docs/04-operations/workers.md#53-workeractivitiesfailing

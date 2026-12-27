@@ -12,20 +12,20 @@
 
 The scheduler (`python -m horizon.entrypoints.scheduler`, the Deployment `horizon-scheduler`) reads what is due from `core.due_work` every 30 seconds and starts it, tenant by tenant. Without it, no scheduled forecast run, retention, daily audit, usage count, mail or webhook starts. Runs that people start themselves go on.
 
-Starting is not doing: each kind of work runs on a worker of its queue. The kinds, and whether the charts deploy that worker today:
+Starting is not doing: each kind of work runs on a worker of its queue. The kinds:
 
-| Kind (`core.due_work.kind`) | Queue | Worker deployed |
-|---|---|---|
-| `forecast-run` | `horizon-forecast` | Yes |
-| `projection-retention`, `run-retention`, `plan-retention` | `horizon-projection-load` | Yes |
-| `outbox-dispatch`, `idempotency-purge`, `grant-runs-purge` | `horizon-default` | No |
-| `daily-usage` | `horizon-billing` | No |
-| `daily-audit` | `horizon-audit` | No |
-| `notification-mail` | `horizon-notifications` | No |
-| `webhook-delivery` | `horizon-webhooks` | No |
-| `erased-records` | none: the scheduler does it itself | — |
+| Kind (`core.due_work.kind`) | Queue |
+|---|---|
+| `forecast-run` | `horizon-forecast` |
+| `projection-retention`, `run-retention`, `plan-retention` | `horizon-projection-load` |
+| `outbox-dispatch`, `idempotency-purge`, `grant-runs-purge` | `horizon-default` |
+| `daily-usage` | `horizon-billing` |
+| `daily-audit` | `horizon-audit` |
+| `notification-mail` | `horizon-notifications` |
+| `webhook-delivery` | `horizon-webhooks` |
+| `erased-records` | none: the scheduler does it itself |
 
-Work of a queue without a worker starts, waits and ends at its own time limit, and the scheduler counts it as started. [#510](https://github.com/VoryxalSoftworks/project-horizon/issues/510) deploys those workers.
+The charts deploy a worker for each queue ([the workers](workers.md)). Work of a queue whose worker is down starts, waits and ends at its own time limit, and the scheduler counts it as started: `WorkerQueueUnserved` tells of it.
 
 ## 2. Before the first deploy to an environment
 

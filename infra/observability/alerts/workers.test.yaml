@@ -1,0 +1,287 @@
+# `promtool test rules workers.test.yaml`. One sample a minute, as the SDK exports.
+rule_files: [workers.yaml]
+evaluation_interval: 1m
+tests:
+  - name: a healthy day, with a few activities that fail and are tried again, fires nothing
+    interval: 1m
+    input_series:
+      - series: 'temporal_num_pollers{task_queue="horizon-audit",poller_type="activity_task",instance="a"}'
+        values: '5x180'
+      - series: 'temporal_num_pollers{task_queue="horizon-billing",poller_type="activity_task",instance="a"}'
+        values: '5x180'
+      - series: 'temporal_num_pollers{task_queue="horizon-default",poller_type="activity_task",instance="a"}'
+        values: '5x180'
+      - series: 'temporal_num_pollers{task_queue="horizon-forecast",poller_type="activity_task",instance="a"}'
+        values: '5x180'
+      - series: 'temporal_num_pollers{task_queue="horizon-forecast-compute",poller_type="activity_task",instance="a"}'
+        values: '5x180'
+      - series: 'temporal_num_pollers{task_queue="horizon-forecast-export",poller_type="activity_task",instance="a"}'
+        values: '5x180'
+      - series: 'temporal_num_pollers{task_queue="horizon-identity",poller_type="activity_task",instance="a"}'
+        values: '5x180'
+      - series: 'temporal_num_pollers{task_queue="horizon-ingest",poller_type="activity_task",instance="a"}'
+        values: '5x180'
+      - series: 'temporal_num_pollers{task_queue="horizon-notifications",poller_type="activity_task",instance="a"}'
+        values: '5x180'
+      - series: 'temporal_num_pollers{task_queue="horizon-projection-load",poller_type="activity_task",instance="a"}'
+        values: '5x180'
+      - series: 'temporal_num_pollers{task_queue="horizon-webhooks",poller_type="activity_task",instance="a"}'
+        values: '5x180'
+      - series: 'temporal_activity_execution_latency_seconds_count{task_queue="horizon-webhooks",instance="a"}'
+        values: '0+20x180'
+      - series: 'temporal_activity_execution_failed_total{task_queue="horizon-webhooks",instance="a"}'
+        values: '0+1x180'
+      - series: 'temporal_activity_schedule_to_start_latency_seconds_bucket{task_queue="horizon-webhooks",instance="a",le="300"}'
+        values: '0+20x180'
+      - series: 'temporal_activity_schedule_to_start_latency_seconds_bucket{task_queue="horizon-webhooks",instance="a",le="1000"}'
+        values: '0+20x180'
+      - series: 'temporal_activity_schedule_to_start_latency_seconds_bucket{task_queue="horizon-webhooks",instance="a",le="+Inf"}'
+        values: '0+20x180'
+    alert_rule_test:
+      - { eval_time: 170m, alertname: WorkerQueueUnserved, exp_alerts: [] }
+      - { eval_time: 170m, alertname: WorkerQueueSlow, exp_alerts: [] }
+      - { eval_time: 170m, alertname: WorkerActivitiesFailing, exp_alerts: [] }
+
+  - name: a rollout of a minute, and a deploy that stops the audit worker for 6 minutes, fire nothing
+    interval: 1m
+    input_series:
+      - series: 'temporal_num_pollers{task_queue="horizon-billing",poller_type="activity_task",instance="a"}'
+        values: '5x180'
+      - series: 'temporal_num_pollers{task_queue="horizon-default",poller_type="activity_task",instance="a"}'
+        values: '5x180'
+      - series: 'temporal_num_pollers{task_queue="horizon-forecast",poller_type="activity_task",instance="a"}'
+        values: '5x180'
+      - series: 'temporal_num_pollers{task_queue="horizon-forecast-compute",poller_type="activity_task",instance="a"}'
+        values: '5x180'
+      - series: 'temporal_num_pollers{task_queue="horizon-forecast-export",poller_type="activity_task",instance="a"}'
+        values: '5x180'
+      - series: 'temporal_num_pollers{task_queue="horizon-identity",poller_type="activity_task",instance="a"}'
+        values: '5x180'
+      - series: 'temporal_num_pollers{task_queue="horizon-ingest",poller_type="activity_task",instance="a"}'
+        values: '5x180'
+      - series: 'temporal_num_pollers{task_queue="horizon-notifications",poller_type="activity_task",instance="a"}'
+        values: '5x180'
+      - series: 'temporal_num_pollers{task_queue="horizon-projection-load",poller_type="activity_task",instance="a"}'
+        values: '5x180'
+      - series: 'temporal_num_pollers{task_queue="horizon-webhooks",instance="a"}'
+        values: '5x30 _x150'
+      - series: 'temporal_num_pollers{task_queue="horizon-webhooks",instance="b"}'
+        values: '_x32 5x148'
+      - series: 'temporal_num_pollers{task_queue="horizon-audit",instance="a"}'
+        values: '5x30 _x150'
+      - series: 'temporal_num_pollers{task_queue="horizon-audit",instance="b"}'
+        values: '_x37 5x143'
+    alert_rule_test:
+      - { eval_time: 32m, alertname: WorkerQueueUnserved, exp_alerts: [] }
+      - { eval_time: 37m, alertname: WorkerQueueUnserved, exp_alerts: [] }
+      - { eval_time: 41m, alertname: WorkerQueueUnserved, exp_alerts: [] }
+      - { eval_time: 60m, alertname: WorkerQueueUnserved, exp_alerts: [] }
+
+  - name: a worker that is gone fires for its queue only
+    interval: 1m
+    input_series:
+      - series: 'temporal_num_pollers{task_queue="horizon-billing",poller_type="activity_task",instance="a"}'
+        values: '5x180'
+      - series: 'temporal_num_pollers{task_queue="horizon-default",poller_type="activity_task",instance="a"}'
+        values: '5x180'
+      - series: 'temporal_num_pollers{task_queue="horizon-forecast",poller_type="activity_task",instance="a"}'
+        values: '5x180'
+      - series: 'temporal_num_pollers{task_queue="horizon-forecast-compute",poller_type="activity_task",instance="a"}'
+        values: '5x180'
+      - series: 'temporal_num_pollers{task_queue="horizon-forecast-export",poller_type="activity_task",instance="a"}'
+        values: '5x180'
+      - series: 'temporal_num_pollers{task_queue="horizon-identity",poller_type="activity_task",instance="a"}'
+        values: '5x180'
+      - series: 'temporal_num_pollers{task_queue="horizon-ingest",poller_type="activity_task",instance="a"}'
+        values: '5x180'
+      - series: 'temporal_num_pollers{task_queue="horizon-notifications",poller_type="activity_task",instance="a"}'
+        values: '5x180'
+      - series: 'temporal_num_pollers{task_queue="horizon-projection-load",poller_type="activity_task",instance="a"}'
+        values: '5x180'
+      - series: 'temporal_num_pollers{task_queue="horizon-webhooks",poller_type="activity_task",instance="a"}'
+        values: '5x180'
+      - series: 'temporal_num_pollers{task_queue="horizon-audit",instance="a"}'
+        values: '5x30 _x150'
+    alert_rule_test:
+      - { eval_time: 39m, alertname: WorkerQueueUnserved, exp_alerts: [] }
+      - eval_time: 43m
+        alertname: WorkerQueueUnserved
+        exp_alerts:
+          - exp_labels: { severity: sev2, task_queue: horizon-audit }
+            exp_annotations:
+              summary: "No worker has polled the queue horizon-audit for 10 minutes"
+              runbook: docs/04-operations/workers.md#51-workerqueueunserved
+
+  - name: a queue that never had a worker, and one whose worker does not poll, fire
+    interval: 1m
+    input_series:
+      - series: 'temporal_num_pollers{task_queue="horizon-audit",poller_type="activity_task",instance="a"}'
+        values: '5x180'
+      - series: 'temporal_num_pollers{task_queue="horizon-default",poller_type="activity_task",instance="a"}'
+        values: '5x180'
+      - series: 'temporal_num_pollers{task_queue="horizon-forecast",poller_type="activity_task",instance="a"}'
+        values: '5x180'
+      - series: 'temporal_num_pollers{task_queue="horizon-forecast-compute",poller_type="activity_task",instance="a"}'
+        values: '5x180'
+      - series: 'temporal_num_pollers{task_queue="horizon-forecast-export",poller_type="activity_task",instance="a"}'
+        values: '5x180'
+      - series: 'temporal_num_pollers{task_queue="horizon-ingest",poller_type="activity_task",instance="a"}'
+        values: '5x180'
+      - series: 'temporal_num_pollers{task_queue="horizon-notifications",poller_type="activity_task",instance="a"}'
+        values: '5x180'
+      - series: 'temporal_num_pollers{task_queue="horizon-projection-load",poller_type="activity_task",instance="a"}'
+        values: '5x180'
+      - series: 'temporal_num_pollers{task_queue="horizon-webhooks",poller_type="activity_task",instance="a"}'
+        values: '5x180'
+      - series: 'temporal_num_pollers{task_queue="horizon-billing",instance="a"}'
+        values: '0x180'
+    alert_rule_test:
+      - eval_time: 60m
+        alertname: WorkerQueueUnserved
+        exp_alerts:
+          - exp_labels: { severity: sev2, task_queue: horizon-billing }
+            exp_annotations:
+              summary: "No worker has polled the queue horizon-billing for 10 minutes"
+              runbook: docs/04-operations/workers.md#51-workerqueueunserved
+          - exp_labels: { severity: sev2, task_queue: horizon-identity }
+            exp_annotations:
+              summary: "No worker has polled the queue horizon-identity for 10 minutes"
+              runbook: docs/04-operations/workers.md#51-workerqueueunserved
+
+  - name: work that waits for a worker fires after 15 minutes
+    interval: 1m
+    input_series:
+      - series: 'temporal_num_pollers{task_queue="horizon-audit",poller_type="activity_task",instance="a"}'
+        values: '5x180'
+      - series: 'temporal_num_pollers{task_queue="horizon-billing",poller_type="activity_task",instance="a"}'
+        values: '5x180'
+      - series: 'temporal_num_pollers{task_queue="horizon-default",poller_type="activity_task",instance="a"}'
+        values: '5x180'
+      - series: 'temporal_num_pollers{task_queue="horizon-forecast",poller_type="activity_task",instance="a"}'
+        values: '5x180'
+      - series: 'temporal_num_pollers{task_queue="horizon-forecast-compute",poller_type="activity_task",instance="a"}'
+        values: '5x180'
+      - series: 'temporal_num_pollers{task_queue="horizon-forecast-export",poller_type="activity_task",instance="a"}'
+        values: '5x180'
+      - series: 'temporal_num_pollers{task_queue="horizon-identity",poller_type="activity_task",instance="a"}'
+        values: '5x180'
+      - series: 'temporal_num_pollers{task_queue="horizon-ingest",poller_type="activity_task",instance="a"}'
+        values: '5x180'
+      - series: 'temporal_num_pollers{task_queue="horizon-notifications",poller_type="activity_task",instance="a"}'
+        values: '5x180'
+      - series: 'temporal_num_pollers{task_queue="horizon-projection-load",poller_type="activity_task",instance="a"}'
+        values: '5x180'
+      - series: 'temporal_num_pollers{task_queue="horizon-webhooks",poller_type="activity_task",instance="a"}'
+        values: '5x180'
+      - series: 'temporal_activity_execution_latency_seconds_count{task_queue="horizon-audit",instance="a"}'
+        values: '0+10x180'
+      - series: 'temporal_activity_execution_failed_total{task_queue="horizon-audit",instance="a"}'
+        values: '0x180'
+      - series: 'temporal_activity_schedule_to_start_latency_seconds_bucket{task_queue="horizon-audit",instance="a",le="300"}'
+        values: '0+1x180'
+      - series: 'temporal_activity_schedule_to_start_latency_seconds_bucket{task_queue="horizon-audit",instance="a",le="1000"}'
+        values: '0+10x180'
+      - series: 'temporal_activity_schedule_to_start_latency_seconds_bucket{task_queue="horizon-audit",instance="a",le="+Inf"}'
+        values: '0+10x180'
+    alert_rule_test:
+      - { eval_time: 14m, alertname: WorkerQueueSlow, exp_alerts: [] }
+      - eval_time: 40m
+        alertname: WorkerQueueSlow
+        exp_alerts:
+          - exp_labels: { severity: sev3, task_queue: horizon-audit }
+            exp_annotations:
+              summary: "Work on the queue horizon-audit waits more than 5 minutes for a worker"
+              runbook: docs/04-operations/workers.md#52-workerqueueslow
+
+  - name: most activities fail
+    interval: 1m
+    input_series:
+      - series: 'temporal_num_pollers{task_queue="horizon-audit",poller_type="activity_task",instance="a"}'
+        values: '5x180'
+      - series: 'temporal_num_pollers{task_queue="horizon-billing",poller_type="activity_task",instance="a"}'
+        values: '5x180'
+      - series: 'temporal_num_pollers{task_queue="horizon-default",poller_type="activity_task",instance="a"}'
+        values: '5x180'
+      - series: 'temporal_num_pollers{task_queue="horizon-forecast",poller_type="activity_task",instance="a"}'
+        values: '5x180'
+      - series: 'temporal_num_pollers{task_queue="horizon-forecast-compute",poller_type="activity_task",instance="a"}'
+        values: '5x180'
+      - series: 'temporal_num_pollers{task_queue="horizon-forecast-export",poller_type="activity_task",instance="a"}'
+        values: '5x180'
+      - series: 'temporal_num_pollers{task_queue="horizon-identity",poller_type="activity_task",instance="a"}'
+        values: '5x180'
+      - series: 'temporal_num_pollers{task_queue="horizon-ingest",poller_type="activity_task",instance="a"}'
+        values: '5x180'
+      - series: 'temporal_num_pollers{task_queue="horizon-notifications",poller_type="activity_task",instance="a"}'
+        values: '5x180'
+      - series: 'temporal_num_pollers{task_queue="horizon-projection-load",poller_type="activity_task",instance="a"}'
+        values: '5x180'
+      - series: 'temporal_num_pollers{task_queue="horizon-webhooks",poller_type="activity_task",instance="a"}'
+        values: '5x180'
+      - series: 'temporal_activity_execution_latency_seconds_count{task_queue="horizon-notifications",instance="a"}'
+        values: '0+3x180'
+      - series: 'temporal_activity_execution_failed_total{task_queue="horizon-notifications",instance="a"}'
+        values: '0+2x180'
+      - series: 'temporal_activity_schedule_to_start_latency_seconds_bucket{task_queue="horizon-notifications",instance="a",le="300"}'
+        values: '0+3x180'
+      - series: 'temporal_activity_schedule_to_start_latency_seconds_bucket{task_queue="horizon-notifications",instance="a",le="1000"}'
+        values: '0+3x180'
+      - series: 'temporal_activity_schedule_to_start_latency_seconds_bucket{task_queue="horizon-notifications",instance="a",le="+Inf"}'
+        values: '0+3x180'
+    alert_rule_test:
+      - eval_time: 60m
+        alertname: WorkerActivitiesFailing
+        exp_alerts:
+          - exp_labels: { severity: sev2, task_queue: horizon-notifications }
+            exp_annotations:
+              summary: "Most activities of the queue horizon-notifications have failed for 15 minutes"
+              runbook: docs/04-operations/workers.md#53-workeractivitiesfailing
+
+  - name: less than half fail, or only a few in all, and nothing fires
+    interval: 1m
+    input_series:
+      - series: 'temporal_num_pollers{task_queue="horizon-audit",poller_type="activity_task",instance="a"}'
+        values: '5x180'
+      - series: 'temporal_num_pollers{task_queue="horizon-billing",poller_type="activity_task",instance="a"}'
+        values: '5x180'
+      - series: 'temporal_num_pollers{task_queue="horizon-default",poller_type="activity_task",instance="a"}'
+        values: '5x180'
+      - series: 'temporal_num_pollers{task_queue="horizon-forecast",poller_type="activity_task",instance="a"}'
+        values: '5x180'
+      - series: 'temporal_num_pollers{task_queue="horizon-forecast-compute",poller_type="activity_task",instance="a"}'
+        values: '5x180'
+      - series: 'temporal_num_pollers{task_queue="horizon-forecast-export",poller_type="activity_task",instance="a"}'
+        values: '5x180'
+      - series: 'temporal_num_pollers{task_queue="horizon-identity",poller_type="activity_task",instance="a"}'
+        values: '5x180'
+      - series: 'temporal_num_pollers{task_queue="horizon-ingest",poller_type="activity_task",instance="a"}'
+        values: '5x180'
+      - series: 'temporal_num_pollers{task_queue="horizon-notifications",poller_type="activity_task",instance="a"}'
+        values: '5x180'
+      - series: 'temporal_num_pollers{task_queue="horizon-projection-load",poller_type="activity_task",instance="a"}'
+        values: '5x180'
+      - series: 'temporal_num_pollers{task_queue="horizon-webhooks",poller_type="activity_task",instance="a"}'
+        values: '5x180'
+      - series: 'temporal_activity_execution_latency_seconds_count{task_queue="horizon-webhooks",instance="a"}'
+        values: '0+10x180'
+      - series: 'temporal_activity_execution_failed_total{task_queue="horizon-webhooks",instance="a"}'
+        values: '0+4x180'
+      - series: 'temporal_activity_schedule_to_start_latency_seconds_bucket{task_queue="horizon-webhooks",instance="a",le="300"}'
+        values: '0+10x180'
+      - series: 'temporal_activity_schedule_to_start_latency_seconds_bucket{task_queue="horizon-webhooks",instance="a",le="1000"}'
+        values: '0+10x180'
+      - series: 'temporal_activity_schedule_to_start_latency_seconds_bucket{task_queue="horizon-webhooks",instance="a",le="+Inf"}'
+        values: '0+10x180'
+      - series: 'temporal_activity_execution_latency_seconds_count{task_queue="horizon-identity",instance="a"}'
+        values: '0x100 1 2 3 4 5x76'
+      - series: 'temporal_activity_execution_failed_total{task_queue="horizon-identity",instance="a"}'
+        values: '0x100 1 2 3 4 5x76'
+      - series: 'temporal_activity_schedule_to_start_latency_seconds_bucket{task_queue="horizon-identity",instance="a",le="300"}'
+        values: '0x100 1 2 3 4 5x76'
+      - series: 'temporal_activity_schedule_to_start_latency_seconds_bucket{task_queue="horizon-identity",instance="a",le="1000"}'
+        values: '0x100 1 2 3 4 5x76'
+      - series: 'temporal_activity_schedule_to_start_latency_seconds_bucket{task_queue="horizon-identity",instance="a",le="+Inf"}'
+        values: '0x100 1 2 3 4 5x76'
+    alert_rule_test:
+      - { eval_time: 60m, alertname: WorkerActivitiesFailing, exp_alerts: [] }
+      - { eval_time: 110m, alertname: WorkerActivitiesFailing, exp_alerts: [] }

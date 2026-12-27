@@ -4,6 +4,7 @@ worker entrypoint has one worker: in the shared pod (infra/environments/<env>/wo
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Any
 
@@ -48,3 +49,11 @@ def test_every_queue_the_worker_knows_has_one_worker(env: str) -> None:
     queues += [worker["queue"] for worker in defaults["dedicated"].values()]
 
     assert sorted(queues) == sorted([*REGISTRY, *LAZY_REGISTRY])
+
+
+def test_a_queue_without_a_worker_is_noticed() -> None:
+    rules = yaml.safe_load((ENVIRONMENTS.parent / "observability/alerts/workers.yaml").read_text(encoding="utf-8"))
+    (unserved,) = [rule for rule in rules["groups"][0]["rules"] if rule["alert"] == "WorkerQueueUnserved"]
+
+    watched = re.findall(r'absent_over_time\(temporal_num_pollers\{task_queue="([\w-]+)"\}', unserved["expr"])
+    assert sorted(watched) == sorted([*REGISTRY, *LAZY_REGISTRY])
