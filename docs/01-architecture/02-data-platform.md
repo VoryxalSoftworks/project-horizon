@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Accepted |
-| **Last reviewed** | 2026-12-25 |
+| **Last reviewed** | 2026-12-27 |
 | **Related** | [ADR-0004](../02-adr/0004-postgresql-system-of-record.md) · [ADR-0005](../02-adr/0005-clickhouse-and-parquet-lake.md) · [Integrations](03-integrations.md) |
 
 ---
@@ -568,6 +568,9 @@ The first production cell is sized from the result of this test ([infrastructure
 | PostgreSQL: `notifications.notices` | personal | 90 days | scheduled workflow `notification-mail` |
 | PostgreSQL: `planning.comment_mentions` | personal | With its comment | foreign key `planning.comments` |
 | PostgreSQL: `planning.comments` | business | With its plan version | foreign key `planning.plan_versions` |
+| PostgreSQL: `planning.demand_review_owners` | business | With its demand review | foreign key `planning.demand_reviews` |
+| PostgreSQL: `planning.demand_review_sign_offs` | business | With its owner's row | foreign key `planning.demand_review_owners` |
+| PostgreSQL: `planning.demand_reviews` | business | With its plan version | foreign key `planning.plan_versions` |
 | PostgreSQL: `planning.grid_loads` | technical | A run's: with it. A hierarchy's: until the tenant is erased | database function `forecasting.expire_runs` |
 | PostgreSQL: `platform.grant_runs` | technical | Until the grant expires | scheduled workflow `grant-runs-purge` |
 | PostgreSQL: `platform.idempotency_keys` | technical | 24 hours | scheduled workflow `idempotency-purge` |
