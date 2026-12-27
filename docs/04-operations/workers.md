@@ -76,3 +76,18 @@ The chart gives each worker of its own a NetworkPolicy: nothing connects to it, 
 - **Before the first deploy, set the addresses** of `keyService`, `objectStore` and `identityProvider` in `infra/environments/<env>/worker.values.yaml`. They are not known until the environment is provisioned. Give single addresses, such as those of the VPC endpoints, and not the network's range: the Kubernetes API answers on port 443 there too. Set `port` where a service has another one.
 - **An address that is missing is refused.** Without `keyService` no worker gets ready and the deploy rolls back. Without another, the worker's activities fail (§5.3).
 - **Sandbox enforces no NetworkPolicy** ([hosting §8.2](../01-architecture/13-hosting-substrates-and-sandbox.md#82-network)). On AWS the network plugin does since the Terraform change of [#510](https://github.com/VoryxalSoftworks/project-horizon/issues/510), once a person applies it.
+
+## 4. The order of a deploy
+
+`_deploy.yml` does this on every deploy, to every environment:
+
+1. **Stop** the audit and projection workers (`infra/scripts/stop-workers.sh stop`) and wait until their pods are gone. An old audit worker that seals after a migration can lock a wrong digest for years, and an old projection worker can write over a plan's locked cells.
+2. **`helm upgrade`**: the migration Job, then every Deployment at the new version, those two with their replicas.
+3. **If the deploy fails or is cancelled**, `stop-workers.sh start` gives both back the replicas that they had, unless Helm already did.
+
+Their work waits in Temporal meanwhile, usually 1 to 3 minutes: a planner's edit is applied once the deploy ends. The other workers of a queue of their own stop only while their own Deployment changes, and the shared pod is replaced gradually.
+
+- **After a deploy that failed**, the version before runs again, also when the migrations were applied. Migrations keep the version before working (expand and contract). When a release says that its old worker must not run after its migration, stop that worker by hand until a deploy works.
+- **A deploy that was killed** between the steps, such as one whose runner was lost, leaves both at 0. The next deploy starts them. To do it at once: `bash infra/scripts/stop-workers.sh start horizon horizon`.
+- **To stop another worker by hand:** `kubectl -n horizon scale deployment horizon-worker-<name> --replicas=0`. The next deploy starts it again.
+- **A release whose old worker of another queue must not run beside it** adds that worker to `workers` in the script, and says why there.

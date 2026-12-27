@@ -8,10 +8,19 @@ only, so the CI `workbot` job runs these without installing the backend.
 from __future__ import annotations
 
 import re
+import shutil
+import subprocess
+import sys
 from pathlib import Path
+
+import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOWS = ROOT / ".github/workflows"
+STOP = ROOT / "infra/scripts/stop-workers.sh"
+# On Windows `bash` may be WSL's, which sees other paths.
+BASH = None if sys.platform == "win32" else shutil.which("bash")
+needs_bash = pytest.mark.skipif(BASH is None, reason="needs bash (the CI workbot job runs these)")
 ROLES = ("api", "worker", "web")
 
 
@@ -67,10 +76,134 @@ def test_deploy_upgrades_every_role_in_one_atomic_release() -> None:
 def test_deploy_smoke_checks_every_role() -> None:
     smoke = (ROOT / "infra/scripts/smoke.sh").read_text(encoding="utf-8")
 
-    assert "for role in api worker web scheduler; do" in smoke and 'rollout status "deploy/$release-$role"' in smoke
+    assert 'for role in api "${workers[@]}" web scheduler; do' in smoke
+    assert 'rollout status "deploy/$release-$role"' in smoke
     assert 'forward "$release-api"' in smoke and 'forward "$release-web"' in smoke
-    assert "for role in worker scheduler; do" in smoke and "app.kubernetes.io/name=horizon-$role" in smoke
+    assert 'for role in "${workers[@]}" scheduler; do' in smoke and "app.kubernetes.io/name=horizon-$role" in smoke
     assert "bash infra/scripts/smoke.sh horizon horizon " in text("_deploy.yml")
+
+
+def _own_workers() -> set[str]:
+    """The names of the chart's workers of their own."""
+    values = (ROOT / "infra/helm/horizon/charts/worker/values.yaml").read_text(encoding="utf-8")
+    block = values[values.index("\ndedicated:\n") : values.index("\ndedicatedDefaults:\n")]
+    return set(re.findall(r"^  (\w+):", block, re.MULTILINE))
+
+
+def test_the_smoke_checks_know_every_worker() -> None:
+    own = re.search(r"^own=\(([\w ]+)\)", (ROOT / "infra/scripts/smoke.sh").read_text(encoding="utf-8"), re.MULTILINE)
+
+    assert own and set(own.group(1).split()) == _own_workers()
+
+
+def _steps(workflow: str) -> list[str]:
+    return re.split(r"^      - ", workflow[workflow.index("\n    steps:\n") :], flags=re.MULTILINE)[1:]
+
+
+def test_workers_that_must_not_overlap_stop_before_the_upgrade() -> None:
+    deploy = text("_deploy.yml")
+    steps = _steps(deploy[deploy.index("\n  deploy:\n") :])
+    stop, upgrade = (
+        next(i for i, step in enumerate(steps) if command in step)
+        for command in ("bash infra/scripts/stop-workers.sh stop horizon horizon", "helm upgrade --install")
+    )
+    workers = re.search(r"^workers=\(([\w ]+)\)", STOP.read_text(encoding="utf-8"), re.MULTILINE)
+
+    assert stop == upgrade - 1 and "if:" not in steps[stop]  # on every deploy
+    assert workers and workers.group(1).split() == ["audit", "projection"]
+    assert set(workers.group(1).split()) <= _own_workers()
+
+
+def test_a_failed_deploy_starts_them_again() -> None:
+    deploy = text("_deploy.yml")
+    last = _steps(deploy[deploy.index("\n  deploy:\n") :])[-1]
+
+    assert "if: failure() || cancelled()" in last
+    assert "bash infra/scripts/stop-workers.sh start horizon horizon" in last
+
+
+# A cluster of files: <deployment>.replicas and .annotation. `wait` fails while a file `stuck` is there.
+KUBECTL = r"""#!/usr/bin/env bash
+set -euo pipefail
+shift 2; verb="$1"; shift
+echo "$verb $*" >> calls
+case "$verb" in
+  get) [ -f "$2.replicas" ] || exit 0
+       case "$*" in *annotations*) cat "$2.annotation" 2>/dev/null || true ;; *) cat "$2.replicas" ;; esac ;;
+  annotate) printf %s "${4#*=}" > "$2.annotation" ;;
+  scale) [ ! -f "$2.broken" ] || exit 1; printf %s "${3#*=}" > "$2.replicas" ;;
+  wait) [ ! -f stuck ] ;;
+esac
+"""
+
+
+@pytest.fixture
+def cluster(tmp_path: Path) -> Path:
+    (tmp_path / "bin").mkdir()
+    kubectl = tmp_path / "bin/kubectl"
+    kubectl.write_text(KUBECTL, encoding="utf-8", newline="\n")
+    kubectl.chmod(0o755)
+    for name, replicas in (("audit", "2"), ("projection", "3")):
+        (tmp_path / f"horizon-worker-{name}.replicas").write_text(replicas, encoding="utf-8")
+    return tmp_path
+
+
+def _script(cluster: Path, action: str) -> int:
+    assert BASH is not None
+    command = f'export PATH="$PWD/bin:$PATH"; exec bash "{STOP.as_posix()}" {action} horizon horizon'
+    return subprocess.run([BASH, "-c", command], cwd=cluster, check=False, capture_output=True).returncode
+
+
+def _replicas(cluster: Path) -> dict[str, str]:
+    return {name: (cluster / f"horizon-worker-{name}.replicas").read_text() for name in ("audit", "projection")}
+
+
+@needs_bash
+def test_the_stop_waits_for_the_pods_and_a_failed_deploy_gives_the_replicas_back(cluster: Path) -> None:
+    assert _script(cluster, "stop") == 0
+    assert _replicas(cluster) == {"audit": "0", "projection": "0"}
+    calls = (cluster / "calls").read_text().splitlines()
+    waited = [call for call in calls if call.startswith("wait pod --for=delete")]
+    assert len(waited) == 2 and calls[-2:] == waited  # both are told first, so they end at the same time
+
+    assert _script(cluster, "stop") == 0  # a deploy that was killed left them at 0: the next one keeps the record
+    assert _script(cluster, "start") == 0
+    assert _replicas(cluster) == {"audit": "2", "projection": "3"}
+
+
+@needs_bash
+def test_the_start_leaves_what_helm_brought_back(cluster: Path) -> None:
+    assert _script(cluster, "stop") == 0
+    (cluster / "horizon-worker-audit.replicas").write_text("1", encoding="utf-8")
+
+    assert _script(cluster, "start") == 0
+    assert _replicas(cluster) == {"audit": "1", "projection": "3"}
+
+
+@needs_bash
+def test_one_worker_that_cannot_start_does_not_keep_the_other_down(cluster: Path) -> None:
+    assert _script(cluster, "stop") == 0
+    (cluster / "horizon-worker-audit.broken").touch()
+
+    assert _script(cluster, "start") != 0
+    assert _replicas(cluster) == {"audit": "0", "projection": "3"}
+
+
+@needs_bash
+def test_a_pod_that_does_not_end_fails_the_deploy(cluster: Path) -> None:
+    (cluster / "stuck").touch()
+
+    assert _script(cluster, "stop") != 0
+
+
+@needs_bash
+def test_the_first_deploy_has_nothing_to_stop(cluster: Path) -> None:
+    for name in ("audit", "projection"):
+        (cluster / f"horizon-worker-{name}.replicas").unlink()
+
+    assert _script(cluster, "stop") == 0
+    assert _script(cluster, "start") == 0
+    assert "scale" not in (cluster / "calls").read_text()
 
 
 def test_the_preview_deploys_the_same_chart() -> None:
