@@ -21,7 +21,7 @@ from horizon.core.unit_of_work import UnitOfWork
 from horizon.modules.audit.api import Actor, record
 from horizon.modules.planning.application import grid
 from horizon.modules.planning.application.grid import StartLoad, ready
-from horizon.modules.planning.application.overlaps import locks_around, overlapping
+from horizon.modules.planning.application.overlaps import locks_around, locks_near, overlapping
 from horizon.modules.planning.domain.demand_types import DemandType
 from horizon.modules.planning.domain.edits import (
     YEAR,
@@ -49,9 +49,15 @@ from horizon.modules.planning.domain.errors import (
     ScopeLocked,
 )
 from horizon.modules.planning.domain.grid import Bucket, Filter, GridQuery, Hierarchy, Level, step
-from horizon.modules.planning.domain.locks import check_room
+from horizon.modules.planning.domain.locks import Locks, check_room, named
 from horizon.modules.planning.domain.versions import PlanStatus, PlanVersion
-from horizon.modules.planning.infrastructure import adjustments_table, edit_reads, grid_loads_table, versions_table
+from horizon.modules.planning.infrastructure import (
+    adjustments_table,
+    edit_reads,
+    grid_loads_table,
+    grid_reads,
+    versions_table,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -66,6 +72,16 @@ class Asked:
     demand_type: DemandType | None
     rule: Rule | None = Rule.PROPORTIONAL  # None: a lock
     reference_periods: int | None = None  # None, for the rule `reference`: all of the last year
+
+
+@dataclass(frozen=True, slots=True)
+class Cells:
+    """Cells of a plan, named as an edit names them."""
+
+    scope: tuple[Filter, ...]
+    first: date | None
+    last: date | None
+    demand_type: DemandType | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -281,6 +297,34 @@ async def list_locks(
         if await versions_table.get_version(connection, version_id) is None:
             raise PlanVersionNotFound("no such plan version")
         return await adjustments_table.read_locks(connection, version_id, page)
+
+
+async def locks_holding(
+    unit_of_work: UnitOfWork,
+    serving: Serving,
+    context: TenantContext,
+    version_id: UUID,
+    cells: Cells,
+    *,
+    start_load: StartLoad,
+) -> tuple[DemandType | None, list[Edit]]:
+    """The demand type of the cells' numbers, and the locks in force that hold any of the cells, the newest first
+    (issue #520). The log and the hierarchies leave out those that cannot; whether a series is in both only the store
+    knows. Raises what a query of the grid raises, or InvalidAdjustment."""
+    query = GridQuery((Level(Hierarchy.PRODUCT, 1),), (), cells.scope, None, cells.first, cells.last, cells.demand_type)
+    plan = await ready(unit_of_work, context, version_id, query, start_load)
+    places = span(cells.first, cells.last, plan.run.first, plan.run.periods, plan.run.bucket)
+    first, last = (
+        step(plan.run.first, place, plan.run.bucket) for place in (places.skipped, places.skipped + places.length - 1)
+    )
+    change = Change(Operation.LOCK, 0.0, cells.scope, first, last, plan.query.demand_type)
+    async with unit_of_work.transaction(context) as connection:
+        near = await locks_near(connection, version_id, plan.versions, change, up_to=None)
+    if not near:
+        return plan.demand_type, []
+    locks = Locks.of([lock.change for lock in near])
+    covered = await grid_reads.read_covering(serving, context, plan.query, plan.source, plan.versions, locks)
+    return plan.demand_type, named(near, covered)[::-1]
 
 
 async def _existing(connection: AsyncConnection, version_id: UUID) -> PlanVersion:

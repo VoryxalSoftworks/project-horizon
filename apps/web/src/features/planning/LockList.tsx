@@ -2,24 +2,31 @@ import { useEffect, useRef, type Ref, useImperativeHandle } from "react";
 import { useIntl } from "react-intl";
 
 import { Badge, Button, Card, focusRing } from "../../design-system";
+import { Failure } from "../../lib/Failure";
 import type { Edit } from "./edits";
 import { useEditWords } from "./EditLines";
+import { errorMessage } from "./messages";
+import type { CellAsked, CellLocks } from "./useCellLocks";
 import type { Levels } from "./view";
 
 export interface LockListProps {
   ref: Ref<HTMLElement>;
+  /** All those of the plan. */
   locks: Edit[];
   levels: Levels;
-  /** What a person who came here from a cell has to know. */
-  notice?: string;
+  /** The cell that its locks were asked for from, which has the focus come here, and what is known of them. */
+  of?: CellAsked;
+  held?: CellLocks;
+  /** Back to all the locks. */
+  onAll: () => void;
   /** Takes a lock away. Without it, the list is only read. */
   onUnlock?: (lock: Edit, button: HTMLElement) => void;
   /** The list had the focus, and is gone. */
   onGone: () => void;
 }
 
-/** The locks in force, the newest first. */
-export function LockList({ ref, locks, levels, notice, onUnlock, onGone }: LockListProps) {
+/** The locks in force, the newest first: all of them, or those alone that hold a cell. */
+export function LockList({ ref, locks, levels, of, held, onAll, onUnlock, onGone }: LockListProps) {
   const intl = useIntl();
   const words = useEditWords(levels);
   const card = useRef<HTMLElement>(null);
@@ -29,7 +36,10 @@ export function LockList({ ref, locks, levels, notice, onUnlock, onGone }: LockL
   useEffect(() => {
     if (has.current && card.current?.contains(document.activeElement) === false)
       card.current.focus();
-  }, [locks]);
+  });
+  useEffect(() => {
+    if (of !== undefined) card.current?.focus();
+  }, [of]);
   const gone = useRef(onGone);
   useEffect(() => {
     gone.current = onGone;
@@ -40,6 +50,12 @@ export function LockList({ ref, locks, levels, notice, onUnlock, onGone }: LockL
     },
     [],
   );
+  const shown = held === undefined || held.isUnread ? locks : held.items;
+  /** What is said of the cell. While its locks are read again, those of before stay. */
+  let said: "reading" | "held" | "none" | "failed" | undefined;
+  if (held?.state === "failed") said = "failed";
+  else if (held !== undefined && held.items.length > 0) said = "held";
+  else if (held !== undefined) said = held.state === "known" ? "none" : "reading";
   return (
     <Card
       ref={card}
@@ -54,10 +70,23 @@ export function LockList({ ref, locks, levels, notice, onUnlock, onGone }: LockL
       }}
     >
       <p role="status" className="mb-2 font-medium empty:sr-only">
-        {notice}
+        {of !== undefined &&
+          said !== undefined &&
+          intl.formatMessage(
+            { id: `planning.locks.${said}` },
+            { row: of.row, period: of.period, count: shown.length },
+          )}
       </p>
+      {held?.code !== undefined && (
+        <Failure code={held.code} message={errorMessage} onRetry={held.retry} />
+      )}
+      {held !== undefined && (
+        <Button size="sm" variant="secondary" onClick={onAll}>
+          {intl.formatMessage({ id: locks.length > 0 ? "planning.locks.all" : "common.close" })}
+        </Button>
+      )}
       <ul className="flex flex-col">
-        {locks.map((lock) => (
+        {shown.map((lock) => (
           <li
             key={lock.id}
             className="flex flex-wrap items-start justify-between gap-3 border-t border-line-subtle py-2"

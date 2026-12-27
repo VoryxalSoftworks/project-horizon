@@ -23,6 +23,7 @@ import { errorMessage } from "./messages";
 import { PlanHeader } from "./PlanHeader";
 import { RangeSwitch } from "./RangeSwitch";
 import { useCarried } from "./useCarried";
+import { useCellLocks, type CellAsked } from "./useCellLocks";
 import { useCommentCounts } from "./useCommentCounts";
 import { useEdits } from "./useEdits";
 import { useGrid, type RowsPage } from "./useGrid";
@@ -32,6 +33,7 @@ import { ViewControls } from "./ViewControls";
 import {
   addressOf,
   fitsAddress,
+  gridKey,
   toggled,
   viewOf,
   type DemandType,
@@ -189,16 +191,19 @@ function PlanGrid({ plan: loaded, levels, search, onSearch, isNew, onCopied }: P
   const table = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLElement>(null);
   const lockList = useRef<HTMLElement>(null);
-  /** Why a cell could not be unlocked from the table, and whether the list of locks says it. */
+  /** The cell whose locks the list shows alone, in the grid that it was chosen in. */
+  const [chosen, setChosen] = useState<CellAsked & { grid: string }>();
+  const gridNow = gridKey(plan.id, view);
+  if (chosen !== undefined && chosen.grid !== gridNow) setChosen(undefined);
+  const held = useCellLocks(plan.id, chosen, locks.list);
+  /** That a cell has nothing to unlock. */
   const [said, setNotice] = useState<{
     words: string;
-    inList: boolean;
     /** What was known of the locks then: once that changes, it may not be so any more. */
     list: Edit[];
     pagesRead: number;
   }>();
-  const isSo = said?.list === locks.list && (said.inList || said.pagesRead === locks.pagesRead);
-  const notice = isSo ? said : undefined;
+  const isSo = said?.list === locks.list && said.pagesRead === locks.pagesRead;
 
   /** Numbers of before an edit that has ended, or of before and after one, are read again. */
   const newest = Math.max(edits.settled, grid.newest);
@@ -245,17 +250,16 @@ function PlanGrid({ plan: loaded, levels, search, onSearch, isNew, onCopied }: P
     const own = view.bucket === undefined;
     const lock = lockOn(locks.list, cell, { first: days.first, last: days.last, own, whole });
     setNotice(undefined);
+    setChosen(undefined);
     if (lock !== undefined) {
       setAsked({ kind: "unlock", lock });
       return;
     }
-    const isFree = known === "known" && !locked && !locks.pending;
-    const inList = !isFree && locks.list.length > 0;
-    const id = inList ? "wider" : isFree ? "free" : known === "failed" ? "failedAt" : "readingAt";
     const cellWords = { row: target.row, period: target.period };
-    const words = intl.formatMessage({ id: `planning.unlock.${id}` }, cellWords);
-    setNotice({ words, inList, list: locks.list, pagesRead: locks.pagesRead });
-    if (inList) lockList.current?.focus();
+    if (known === "known" && !locked && !locks.pending) {
+      const words = intl.formatMessage({ id: "planning.unlock.free" }, cellWords);
+      setNotice({ words, list: locks.list, pagesRead: locks.pagesRead });
+    } else setChosen({ cell, ...cellWords, grid: gridNow });
   };
 
   const onMade = (edit: Edit) => {
@@ -317,7 +321,7 @@ function PlanGrid({ plan: loaded, levels, search, onSearch, isNew, onCopied }: P
       />
       <EditStatus edits={edits} made={made} grid={grid} behind={behind} carrying={carrying} />
       <p role="status" className="text-sm font-medium empty:sr-only">
-        {notice?.inList === false && notice.words}
+        {isSo && said.words}
       </p>
       {locks.code !== undefined && (
         <Failure
@@ -401,12 +405,16 @@ function PlanGrid({ plan: loaded, levels, search, onSearch, isNew, onCopied }: P
           levels={levels}
         />
       )}
-      {locks.list.length > 0 && (
+      {(locks.list.length > 0 || chosen !== undefined) && (
         <LockList
           ref={lockList}
           locks={locks.list}
           levels={levels}
-          notice={notice?.inList === true ? notice.words : undefined}
+          of={chosen}
+          held={held}
+          onAll={() => {
+            setChosen(undefined);
+          }}
           onUnlock={
             canEdit
               ? (lock, button) => {
