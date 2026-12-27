@@ -9,12 +9,18 @@ import { usePages } from "../../lib/usePages";
 import { listNotifications, markRead, type Notification } from "./api";
 import { errorMessage, kindName } from "./messages";
 
+/** What a notification opens: its forecast run, or the plan that was commented on. */
+const targetOf = ({ run_id: runId, plan_version_id: planId }: Notification) =>
+  runId !== null
+    ? ({ to: "/forecast-runs/$runId", params: { runId } } as const)
+    : ({ to: "/plans/$planId", params: { planId: planId ?? "" } } as const);
+
 export interface NotificationsPageProps {
   /** A notification was marked read: the unread count changed. */
   onRead: () => void;
 }
 
-/** The user's notifications, the newest first. Each opens its forecast run, which marks it read. */
+/** The user's notifications, the newest first. Each opens its forecast run or its plan, which marks it read. */
 export function NotificationsPage({ onRead }: NotificationsPageProps) {
   const intl = useIntl();
   const [attempt, setAttempt] = useState(0);
@@ -22,7 +28,7 @@ export function NotificationsPage({ onRead }: NotificationsPageProps) {
   const pages = usePages((cursor) => listNotifications(cursor), String(attempt));
   const isRead = (one: Notification) => one.read_at !== null || read.has(one.id);
 
-  /** The run opens whether or not this works: one that could not be marked stays unread. */
+  /** The page opens whether or not this works: one that could not be marked stays unread. */
   const opened = (one: Notification) => {
     if (isRead(one)) return;
     markRead(one.id).then(
@@ -78,8 +84,7 @@ export function NotificationsPage({ onRead }: NotificationsPageProps) {
                     className={cx("py-2 text-left", isRead(one) ? "font-normal" : "font-semibold")}
                   >
                     <Link
-                      to="/forecast-runs/$runId"
-                      params={{ runId: one.run_id }}
+                      {...targetOf(one)}
                       className="text-accent underline"
                       onClick={() => {
                         opened(one);

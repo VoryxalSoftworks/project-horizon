@@ -3,9 +3,10 @@ transaction sees only the tenant it is bound to. RLS does not know the user, so 
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from typing import Any
 from uuid import UUID
 
 from sqlalchemy import (
@@ -13,6 +14,7 @@ from sqlalchemy import (
     Column,
     DateTime,
     MetaData,
+    Row,
     SmallInteger,
     Table,
     Text,
@@ -26,7 +28,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from horizon.core.http.pagination import PageParams, paginate, query_digest
-from horizon.modules.notifications.domain.notices import Channels, DeliveryStatus, Notice, NoticeKind
+from horizon.modules.notifications.domain.notices import About, Channels, DeliveryStatus, Notice, NoticeKind
 
 _metadata = MetaData(schema="notifications")
 notices = Table(
@@ -36,7 +38,9 @@ notices = Table(
     Column("id", Uuid, primary_key=True),
     Column("user_id", Text, nullable=False),
     Column("kind", Text, nullable=False),
-    Column("run_id", Uuid, nullable=False),
+    Column("run_id", Uuid),
+    Column("plan_version_id", Uuid),
+    Column("comment_id", Uuid),
     Column("scope", Text, nullable=False),
     Column("in_app", Boolean, nullable=False),  # false: only its mail was wanted
     Column("created_at", DateTime(timezone=True)),
@@ -65,6 +69,10 @@ preferences = Table(
 )
 
 
+def _about(row: Row[Any]) -> About:
+    return About(row.run_id, row.plan_version_id, row.comment_id)
+
+
 # ---- notices ---------------------------------------------------------------------------------------------- #
 
 
@@ -74,7 +82,7 @@ async def add_notice(
     notice_id: UUID,
     user_id: str,
     kind: NoticeKind,
-    run_id: UUID,
+    about: About,
     scope: str,
     channels: Channels,
 ) -> None:
@@ -86,7 +94,9 @@ async def add_notice(
             id=notice_id,
             user_id=user_id,
             kind=kind.value,
-            run_id=run_id,
+            run_id=about.run_id,
+            plan_version_id=about.plan_version_id,
+            comment_id=about.comment_id,
             scope=scope,
             in_app=channels.in_app,
         )
@@ -110,7 +120,7 @@ async def list_notices(
         descending=True,
     )
     return [
-        Notice(row.id, NoticeKind(row.kind), row.run_id, row.scope, row.created_at, row.read_at) for row in rows
+        Notice(row.id, NoticeKind(row.kind), _about(row), row.scope, row.created_at, row.read_at) for row in rows
     ], cursor
 
 
@@ -157,6 +167,14 @@ async def read_channels(connection: AsyncConnection, user_id: str) -> dict[Notic
     return {NoticeKind(row.kind): Channels(row.in_app, row.mail) for row in found}
 
 
+async def read_channels_of(
+    connection: AsyncConnection, user_ids: Collection[str], kind: NoticeKind
+) -> dict[str, Channels]:
+    """Where each of these users wants a kind of notice, for those who chose."""
+    query = select(preferences).where(preferences.c.user_id.in_(user_ids), preferences.c.kind == kind.value)
+    return {row.user_id: Channels(row.in_app, row.mail) for row in await connection.execute(query)}
+
+
 async def save_channels(
     connection: AsyncConnection, tenant_id: UUID, user_id: str, chosen: Mapping[NoticeKind, Channels]
 ) -> None:
@@ -191,7 +209,7 @@ class Delivery:
     attempts: int
     user_id: str
     kind: NoticeKind
-    run_id: UUID
+    about: About
     scope: str
     age: timedelta  # since the notice was made
 
@@ -215,6 +233,8 @@ async def lock_due(connection: AsyncConnection, notice_id: UUID) -> Delivery | N
             notices.c.user_id,
             notices.c.kind,
             notices.c.run_id,
+            notices.c.plan_version_id,
+            notices.c.comment_id,
             notices.c.scope,
             (func.now() - notices.c.created_at).label("age"),
         )
@@ -229,7 +249,7 @@ async def lock_due(connection: AsyncConnection, notice_id: UUID) -> Delivery | N
     row = (await connection.execute(query)).first()
     if row is None:
         return None
-    return Delivery(notice_id, row.attempts, row.user_id, NoticeKind(row.kind), row.run_id, row.scope, row.age)
+    return Delivery(notice_id, row.attempts, row.user_id, NoticeKind(row.kind), _about(row), row.scope, row.age)
 
 
 async def count_attempt(connection: AsyncConnection, notice_id: UUID, attempt: int, wait: timedelta) -> None:

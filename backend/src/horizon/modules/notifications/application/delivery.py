@@ -94,7 +94,7 @@ async def send_mail(
 
 def _mail(delivery: tables.Delivery, email: str, language: MailLanguage, web_url: str) -> Mail:
     template = TEMPLATES[delivery.kind][language]
-    link = f"{web_url}/forecast-runs/{delivery.run_id}"
+    link = f"{web_url}{delivery.about.path}"
     body = template.body.format(scope=delivery.scope, link=link)
     return Mail(str(delivery.notice_id), email, language, template.subject, body)
 

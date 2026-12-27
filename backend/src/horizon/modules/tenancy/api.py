@@ -24,6 +24,8 @@ data, for the operator commands `user-export`, `user-correct` and `user-delete` 
 `hold_retention` and `release_retention` stop and resume the deletion of a tenant's old runs and plans, for the operator
 command `retention-hold` (issue #463).
 `count_active_members` says how many members hold a role, for the planner seats that `billing` meters (issue #319).
+`read_colleagues` and `find_colleagues` are the members as other members see them, and `can` says what one may do
+(issue #108).
 Feature flags (issue #80) are defined in `tenancy.domain.flags`; routes and worker activities ask
 `flag_enabled(unit_of_work, context, key, environment, cache)`.
 """
@@ -36,6 +38,13 @@ from horizon.modules.tenancy.application.certificate import (
     expire_erased_records,
 )
 from horizon.modules.tenancy.application.closing import Closed, ClosingDirectory, close_tenant, reopen_tenant
+from horizon.modules.tenancy.application.colleagues import (
+    MIN_SEARCH,
+    can,
+    find_colleagues,
+    read_colleagues,
+    who_can,
+)
 from horizon.modules.tenancy.application.data_subjects import (
     Deletion,
     Export,
@@ -103,7 +112,7 @@ from horizon.modules.tenancy.domain.errors import (
     UserNotFound,
 )
 from horizon.modules.tenancy.domain.flags import Flag
-from horizon.modules.tenancy.domain.members import MailContact
+from horizon.modules.tenancy.domain.members import MailContact, Member
 from horizon.modules.tenancy.domain.tenant import Tenant, TenantStatus
 from horizon.modules.tenancy.http.members import router as members_router
 from horizon.modules.tenancy.http.router import router
@@ -156,8 +165,10 @@ __all__: list[str] = [
     "KeycloakOrganizations",
     "LakeStore",
     "LastTenantAdmin",
+    "MIN_SEARCH",
     "MailContact",
     "ManagedMember",
+    "Member",
     "MemberDirectory",
     "MemberNotFound",
     "MembersDirectory",
@@ -182,6 +193,7 @@ __all__: list[str] = [
     "TenantStatus",
     "UserNotFound",
     "WORKFLOWS",
+    "can",
     "close_tenant",
     "correct_user",
     "count_active_members",
@@ -192,6 +204,7 @@ __all__: list[str] = [
     "erase_tenant",
     "export_user",
     "feature_flags",
+    "find_colleagues",
     "flag_enabled",
     "get_tenant",
     "hold_retention",
@@ -200,6 +213,7 @@ __all__: list[str] = [
     "member_activities",
     "members_router",
     "preview_erasure",
+    "read_colleagues",
     "refuse_erased",
     "release_retention",
     "remove_member",
@@ -209,4 +223,5 @@ __all__: list[str] = [
     "set_flag",
     "set_member_roles",
     "sync_members",
+    "who_can",
 ]

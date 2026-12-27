@@ -1,5 +1,5 @@
-"""Public interface of the notifications module: users are told how their forecast runs ended, in the app and by mail
-(issue #115).
+"""Public interface of the notifications module: users are told how their forecast runs ended (issue #115) and of the
+comments on plans that mention or answer them (issue #108), in the app and by mail.
 
 This is the only file other modules may import (repository-structure §2, enforced by import-linter).
 

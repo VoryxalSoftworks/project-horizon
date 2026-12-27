@@ -55,11 +55,11 @@ Two dimensions: **what** you can do (roles → permissions) and **where** you ca
 | Role (default) | Can | Permissions |
 |---|---|---|
 | Tenant admin (`tenant-admin`) | Manage users, SSO, connectors, billing, feature flags; read the audit log and usage; configure data quality; start and schedule forecast runs; load data; no plan editing unless also a planner | `users.manage` · `api_keys.manage` · `sso.manage` · `connectors.manage` · `billing.manage` · `audit.read` · `usage.read` · `feature_flags.manage` · `forecast_runs.start` · `forecast_schedules.manage` · `data_quality.configure` · `data.ingest` · `data.read` |
-| Planning admin (`planning-admin`) | Configure hierarchies, forecast configs, S&OP templates, policies; start and schedule forecast runs; manage events; load data | `hierarchies.configure` · `forecast_configs.configure` · `sop_templates.configure` · `planning_policies.configure` · `forecast_runs.start` · `forecast_schedules.manage` · `events.manage` · `data.ingest` · `data.read` |
-| Demand planner (`demand-planner`) | Create plan versions and submit them for review; edit `statistical` overrides, `consensus`; manage events | `overrides.edit` · `consensus.edit` · `events.manage` · `data.read` |
-| Supply planner (`supply-planner`) | Inventory policies, recommendations | `inventory_policies.manage` · `recommendations.manage` · `data.read` |
+| Planning admin (`planning-admin`) | Configure hierarchies, forecast configs, S&OP templates, policies; start and schedule forecast runs; manage events; load data; comment | `hierarchies.configure` · `forecast_configs.configure` · `sop_templates.configure` · `planning_policies.configure` · `forecast_runs.start` · `forecast_schedules.manage` · `events.manage` · `comments.write` · `data.ingest` · `data.read` |
+| Demand planner (`demand-planner`) | Create plan versions and submit them for review; edit `statistical` overrides, `consensus`; manage events; comment | `overrides.edit` · `consensus.edit` · `events.manage` · `comments.write` · `data.read` |
+| Supply planner (`supply-planner`) | Inventory policies, recommendations; comment | `inventory_policies.manage` · `recommendations.manage` · `comments.write` · `data.read` |
 | Contributor (`contributor`) | Edit specific input measures (for example `sales_input`) within a data scope; comment | `input_measures.edit` · `comments.write` · `data.read` |
-| Approver (`approver`) | Approve stages; publish and freeze plans, or send them back to draft | `stages.approve` · `plans.publish` · `data.read` |
+| Approver (`approver`) | Approve stages; publish and freeze plans, or send them back to draft; comment | `stages.approve` · `plans.publish` · `comments.write` · `data.read` |
 | Viewer (`viewer`) | Read | `data.read` |
 
 - **Data scopes** restrict any permission to a set of hierarchy nodes, for example "Contributor on `sales_input` for location region = South, channel = Key Accounts".
@@ -207,7 +207,7 @@ Horizon processes mostly **business data**. Personal data is limited to: users o
 | Records of processing | Maintained by the security & compliance owner |
 | Incident notification | To affected customers without undue delay, and supporting them in notifying the ANPD within the regulatory deadline |
 
-**What a deletion keeps.** `user-delete` removes the account, the member row, the notices and the preferences, and clears the address of unfinished invitations and the user of a schedule. `horizon.core.personal_data` declares where a user's data is and what happens to it: a test compares it with the database's catalog and with this table.
+**What a deletion keeps.** `user-delete` removes the account, the member row, the notices, the preferences and the mentions in comments, and clears the address of unfinished invitations and the user of a schedule. `horizon.core.personal_data` declares where a user's data is and what happens to it: a test compares it with the database's catalog and with this table.
 
 <!-- kept-after-deletion -->
 | What is kept | For how long | Why |
@@ -218,6 +218,7 @@ Horizon processes mostly **business data**. Personal data is limited to: users o
 | planning.plan_versions: Plan versions the user published | As long as the record | The customer's business record. Without the account and the member row, the id leads to nobody |
 | planning.plan_versions: Plan versions the user froze | As long as the record | The customer's business record. Without the account and the member row, the id leads to nobody |
 | planning.adjustments: Plan edits the user made | As long as the record | The customer's business record. Without the account and the member row, the id leads to nobody |
+| planning.comments: Comments on plans the user wrote | As long as the record | The customer's business record. Without the account and the member row, the id leads to nobody |
 | identity.api_keys: API keys the user created | As long as the record | The customer's business record. Without the account and the member row, the id leads to nobody |
 | webhooks.endpoints: Webhook endpoints the user created | As long as the record | The customer's business record. Without the account and the member row, the id leads to nobody |
 | tenancy.member_changes: Membership changes the user asked for | As long as the record | The customer's business record. Without the account and the member row, the id leads to nobody |
@@ -232,6 +233,8 @@ Horizon processes mostly **business data**. Personal data is limited to: users o
 <!-- /kept-after-deletion -->
 
 Access data (IP, browser) goes 6 months after its event, for every tenant (§10). Marco Civil da Internet, art. 15, obliges keeping it that long, and with LGPD art. 16, I the law's text supports no longer period. The daily run clears it, so up to a day late and never early. Backups keep it for at most 35 days more.
+
+**Comments on plans** (#108). What a person writes there is the customer's record, as the reason of an edit is, and the customer answers for it. `subject_rt` cannot read it, and an export lists the id, the time and the plan version of each. The text holds no person: a mention is a place, whose user id is in a row of its own that goes with the user. The author of a comment deletes it, and so does a tenant admin, which is how a customer meets a request about its own data: the text and the mentions are gone at once, but for backups. Whoever reads a comment sees the addresses of its author and of those it mentions, read from the tenant's members at that moment and copied nowhere, to know who is speaking.
 
 **What the erasure of a tenant keeps** ([ADR-0028](../02-adr/0028-erase-a-closed-tenant.md)). Everything else with the tenant's id goes, in every store. `horizon.core.retention` declares what stays, and a test compares it with the database and with this table.
 
@@ -290,7 +293,7 @@ The basis is a reading of the law's text on planalto.gov.br (2026-12-26). No law
 
 ### 9.1 Notifications
 
-A user is told in the app and by mail when a forecast run they started, or whose schedule they last saved, finishes or fails ([#115](https://github.com/VoryxalSoftworks/project-horizon/issues/115)). A run started with an API key tells nobody. A run whose worker is lost before it marks the end writes no event, so it tells nobody either.
+A user is told in the app and by mail when a forecast run they started, or whose schedule they last saved, finishes or fails ([#115](https://github.com/VoryxalSoftworks/project-horizon/issues/115)), and when a comment on a plan mentions them, answers in a conversation of theirs or is on an edit they made ([#108](https://github.com/VoryxalSoftworks/project-horizon/issues/108)). A run started with an API key tells nobody. A run whose worker is lost before it marks the end writes no event, so it tells nobody either.
 
 - **Notices.** The module consumes the outbox events `forecasting.run_completed` and `forecasting.run_failed` ([data platform §5](02-data-platform.md#5-postgresql)). It writes the notice and its delivery in one transaction with the record of the event, so a repeated event tells once. It sends no mail there: a tenant's events are delivered in order, and a slow mail server would hold them.
 - **Preferences.** Per user, tenant and kind: in the app, by mail, both or neither. Both until the user chooses.
@@ -299,7 +302,8 @@ A user is told in the app and by mail when a forecast run they started, or whose
   - `notifications.deliveries` is the log: status, attempts, the last error's code and when it ended. It holds no address and none of the server's words.
   - SMTP cannot promise exactly once. When the worker dies between the server's acceptance and the record, the mail goes again, with the same `Message-ID`.
 - **Address and language.** Read when the mail is sent, and copied nowhere. The address is the member's (`tenancy.members`); a disabled user, a removed one and a federated one, whose address only the identity provider has, get no mail (`skipped`). The language is the user's choice, else their invitation's, else Portuguese. The mail is in Portuguese or English; a user who chose Spanish gets English.
-- **Content.** Plain text from templates in the code, with the scope and a link to the run. It carries no number of the plan and nothing the tenant typed freely.
+- **Content.** Plain text from templates in the code, with the scope and a link to the run. It carries no number of the plan and nothing the tenant typed freely. The mail about a comment has only the link: no text of it, no product, no name.
+- **Comments.** The event `planning.comment_added` has the ids of the comment and the plan version. Whom it tells is read when the event is handled, so a comment that was deleted meanwhile tells nobody. Each person gets one notice per comment, the mention first, and nobody one of their own.
 - **Credential.** Only the notifications worker holds the mail server's password (`HORIZON_SMTP_PASSWORD`); the api, the scheduler, the gateway and every other worker refuse to start with it. Outside the local environments the connection uses TLS.
 - **Retention.** Notices and their deliveries are deleted after 90 days.
 

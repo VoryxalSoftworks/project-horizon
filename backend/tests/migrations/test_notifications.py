@@ -123,7 +123,7 @@ class World:
 
     async def listed(self, user: str, tenant: TenantContext | None = None) -> list[tuple[str, uuid.UUID]]:
         found, _ = await notices.list_notices(self.api, tenant or self.acme, user, PAGE, unread=False)
-        return [(one.kind.value, one.run_id) for one in found]
+        return [(one.kind.value, one.about.run_id or one.about.comment_id or uuid.uuid4()) for one in found]
 
 
 def in_world(tenants: list[TenantContext], scenario: Callable[[World], Awaitable[None]]) -> None:
@@ -173,7 +173,10 @@ def test_each_kind_and_channel_is_turned_off_on_its_own(migrated: str, tenants: 
         for user in ("ana", "bruno"):
             await w.member(user)
         chosen = {NoticeKind.RUN_COMPLETED: Channels(in_app=False), NoticeKind.RUN_FAILED: Channels(mail=False)}
-        assert await notices.set_channels(w.api, w.acme, "ana", chosen) == chosen
+        assert await notices.set_channels(w.api, w.acme, "ana", chosen) == {
+            **dict.fromkeys(NoticeKind, Channels()),
+            **chosen,
+        }
         assert await notices.get_channels(w.api, w.acme, "bruno") == dict.fromkeys(NoticeKind, Channels())
         assert await notices.get_channels(w.api, w.globex, "ana") == dict.fromkeys(NoticeKind, Channels())
 
@@ -186,7 +189,11 @@ def test_each_kind_and_channel_is_turned_off_on_its_own(migrated: str, tenants: 
 
         nothing = {NoticeKind.RUN_COMPLETED: Channels(in_app=False, mail=False)}
         saved = await notices.set_channels(w.api, w.acme, "ana", nothing)
-        assert saved == {**chosen, **nothing}  # the kind left out stays as it was
+        assert saved == {
+            **dict.fromkeys(NoticeKind, Channels()),
+            **chosen,
+            **nothing,
+        }  # the kind left out stays as it was
         await w.happen("ana")
         assert len(await w.log()) == 1  # no notice and no mail
 
