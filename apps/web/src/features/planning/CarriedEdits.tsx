@@ -170,6 +170,7 @@ export function CarriedCard({ ref, carried, onLook, edits, levels }: CarriedCard
                     <span className="font-medium">{words.what(edit)}</span>
                     <br />
                     {words.numbers(edit)}
+                    <p className="text-fg-muted">{words.how(edit)}</p>
                   </td>
                   <td className="py-2 pr-4">{words.added(edit.delta_before)}</td>
                   <td className="py-2 pr-4">

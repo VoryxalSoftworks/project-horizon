@@ -25,7 +25,7 @@ import asyncpg
 import httpx
 import pytest
 import test_cross_tenant_storage as storage
-from erasure_support import REFERENCE, Connect, address_rule, closed, later, rows_of
+from erasure_support import REFERENCE, Connect, closed, later, rows_of
 from minio.credentials import StaticProvider
 from minio.minioadmin import MinioAdmin
 from pydantic import SecretStr
@@ -218,7 +218,6 @@ def test_one_tenant_goes_from_every_store_and_another_keeps_everything(
                 with pytest.raises(tenancy.ErasureRefused, match="old versions, delete markers"):
                     await certify()
                 purge(lake, f"tenant={acme.tenant_id}/")  # as the bucket's lifecycle does
-                await address_rule(admin)
                 issued = await certify()
                 assert (await certify()).sha256 == issued.sha256
                 named = await s.clickhouse.query(

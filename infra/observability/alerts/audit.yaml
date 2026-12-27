@@ -18,6 +18,27 @@ groups:
         annotations:
           summary: "A tenant's audit log has not been checked against its digests for more than 30 hours"
           runbook: docs/04-operations/audit-integrity.md#4-alerts
+      - alert: AuditAddressesLate
+        # The address and the browser of an event go 6 months after it, by law. A tenant on hold counts as a success.
+        # Only while its log is still sealed: from its erasure on, the scheduler clears it.
+        expr: >-
+          time() - max by (tenant_id) (max_over_time(horizon_audit_clear_last_success_seconds[10d])) > 72 * 3600
+          and on (tenant_id) max by (tenant_id) (max_over_time(horizon_audit_seal_last_success_seconds[7d]))
+        for: 15m
+        labels: { severity: sev2 }
+        annotations:
+          summary: "A tenant's audit log has kept addresses past their 6 months for up to 3 days"
+          runbook: docs/04-operations/audit-integrity.md#4-alerts
+      - alert: AuditAddressesNeverCleared
+        # The one above needs a success to count from. 30 hours: the first run after a deploy seals before it clears.
+        expr: >-
+          max by (tenant_id) (max_over_time(horizon_audit_seal_last_success_seconds[7d]))
+          unless on (tenant_id) max by (tenant_id) (max_over_time(horizon_audit_clear_last_success_seconds[7d]))
+        for: 30h
+        labels: { severity: sev2 }
+        annotations:
+          summary: "A tenant's audit log is sealed and its addresses past 6 months are not cleared"
+          runbook: docs/04-operations/audit-integrity.md#4-alerts
       - alert: AuditRunsAbsent
         # The two above watch tenants sealed before. This one fires when nothing was ever sealed, or nothing for so
         # long that no tenant has a series left: the audit worker or the scheduler is not running at all.

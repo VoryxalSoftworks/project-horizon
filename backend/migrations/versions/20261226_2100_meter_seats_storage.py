@@ -6,7 +6,7 @@
   the tenant and the state, under row-level security.
 
 Revision ID: 5a8d2f6c9b14
-Revises: 9d3b6c1e8f47
+Revises: b5f1d2c7a983
 Create Date: 2026-12-26 21:00:00
 """
 
@@ -15,7 +15,7 @@ from collections.abc import Sequence
 from alembic import op
 
 revision: str = "5a8d2f6c9b14"
-down_revision: str | Sequence[str] | None = "9d3b6c1e8f47"
+down_revision: str | Sequence[str] | None = "b5f1d2c7a983"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

@@ -458,7 +458,8 @@ def test_an_erased_tenant_takes_no_more_writes_of_operators(
             with pytest.raises(tenancy.TenantErased):
                 await command
         assert await case.rows() == 1
-        assert await case.admin.fetchval("SELECT count(*) FROM core.due_work WHERE tenant_id = $1", acme) == 0
+        kinds = await case.admin.fetch("SELECT kind FROM core.due_work WHERE tenant_id = $1", acme)
+        assert [row["kind"] for row in kinds] == [tenancy.ERASED_RECORDS_KIND]
 
     on_a_closed_tenant(tenants, connect, migrated, scenario)
 
@@ -548,7 +549,13 @@ def test_the_certificate_says_what_went_and_what_stays(
         assert said["held_when_it_began"]["clickhouse"] == {"things": 3}
         assert said["held_when_it_began"]["postgresql"]["billing.subscriptions"] == 1
         kept = {each["what"]: each for each in said["kept"]}
-        assert set(kept) == {"audit.events", "tenancy.closings", "tenancy.erasures", "tenancy.retention_holds"}
+        assert set(kept) == {
+            "audit.events",
+            "core.due_work",
+            "tenancy.closings",
+            "tenancy.erasures",
+            "tenancy.retention_holds",
+        }
         assert said["kept_longer_by_the_hold"] == "CASE-1"
         now = datetime.now(UTC)
         assert kept["audit.events"]["until"] >= f"{now.year + 5}-{now.month:02d}-28"

@@ -70,7 +70,7 @@ Users can sign in again, and keys, agents and schedules work as before. A schedu
    | A workflow is open | Let it finish, or end it in Temporal |
    | A store could not be checked | Fix it. In a realm older than #462, give `horizon-provisioner` the role `view-identity-providers` |
 
-3. Silence `AuditSealMissing` and `AuditCheckMissing` for this tenant's id for 8 days: its daily audit ends here.
+3. Silence `AuditSealMissing`, `AuditCheckMissing`, `AuditAddressesLate` and `AuditAddressesNeverCleared` for this tenant's id for 8 days: its daily audit ends here. The scheduler goes on clearing the addresses of its audit log by itself.
 4. Erase, with the closing's id from the preview:
 
    ```bash
@@ -90,15 +90,15 @@ python -m horizon.entrypoints.admin tenant-certify --tenant <id> --slug <slug> -
 
 It looks in every store again. If nothing is left, it locks the certificate in the audit bucket (`HORIZON_AUDIT_BUCKET`, policy `certificate`) and writes the customer's text in Portuguese. The same command writes the text again later.
 
-It refuses while no rule clears the addresses and browsers of the audit log after 6 months ([#498](https://github.com/VoryxalSoftworks/project-horizon/issues/498)).
+It refuses on a database without the rule that clears the addresses and browsers of the audit log after 6 months (`audit.address_retention()`, API 0.24.0).
 
 Then:
 
 1. Send the text to the contact of the request.
-2. The next day, `audit-seal --tenant <id>` and `audit-check --tenant <id> --from <day of the closing>`: the certificate's own event is sealed too.
+2. The next day, `audit-seal --tenant <id>` and `audit-check --tenant <id> --from <7 months ago>`: the certificate's own event is sealed too. Run that `audit-check` again each month, from 7 months before its day, until 6 months after the certificate. No daily check looks at this tenant any more, and once an event is 6 months old, an address removed early cannot be told from one cleared on time.
 3. A person schedules the deletion of the tenant's key, with the longest window ([security §6](../01-architecture/08-multi-tenancy-and-security.md#6-encryption-and-key-management)).
 
-What stays, and why, is in [security §8](../01-architecture/08-multi-tenancy-and-security.md#8-lgpd-and-privacy). Nobody has to delete it: the scheduler does, 5 years later.
+What stays, and why, is in [security §8](../01-architecture/08-multi-tenancy-and-security.md#8-lgpd-and-privacy). Nobody has to delete it: the scheduler clears the addresses of the log 6 months after each event, and deletes the rest 5 years later.
 
 ## 7. When a command fails
 

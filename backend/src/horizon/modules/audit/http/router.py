@@ -55,10 +55,13 @@ class AuditEventOut(BaseModel):
     target_type: str
     target_id: str
     details: dict[str, str | int | None] = Field(description="Ids, versions and counts; never business values")
-    request_id: str | None = Field(description="The X-Request-ID of the request")
+    request_id: str | None = Field(
+        description="The X-Request-ID of the request. Of an event from before version 0.24.0, removed with the address"
+    )
     trace_id: str | None
-    ip: str | None
-    user_agent: str | None
+    ip: str | None = Field(description="Where the request came from. Removed 6 months after the event")
+    user_agent: str | None = Field(description="The browser or client of the request. Removed 6 months after the event")
+    address_cleared: bool = Field(description="Whether the event had an address or a browser that was removed")
 
     @classmethod
     def of(cls, event: Event) -> AuditEventOut:

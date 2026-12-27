@@ -9,10 +9,52 @@ import { rowsOf, type Bucket, type Path, type View } from "./view";
 export type Edit = components["schemas"]["AdjustmentOut"];
 export type CarriedEdit = components["schemas"]["CarriedAdjustmentOut"];
 export type Preview = components["schemas"]["PreviewOut"];
+export type Rule = components["schemas"]["Rule"];
+/** A forecast is by day, week or month: quarters are only for columns. */
+export type PlanBucket = Exclude<Preview["bucket"], "quarter">;
 type Change = components["schemas"]["PreviewIn"];
 
 /** The numbers that an edit is about: some series, in some periods. */
 export type Cell = Pick<Change, "scope" | "first" | "last" | "demand_type">;
+
+/** How an edit is shared between its series. */
+export interface Share {
+  rule: Rule;
+  /** Of the rule `reference`: the plan's own periods before it to look at. Undefined: a year. */
+  periods?: number;
+}
+
+/** The ways to share a total, in the order they are offered. */
+export const RULES: readonly Rule[] = ["proportional", "equal", "reference"];
+
+/** How many of the plan's periods to look back at; the last is a year, the most that the API takes. */
+export const WINDOWS: Record<PlanBucket, readonly number[]> = {
+  day: [28, 91, 182, 365],
+  week: [4, 13, 26, 52],
+  month: [3, 6, 12],
+};
+export const yearOf = (bucket: PlanBucket): number => Math.max(...WINDOWS[bucket]);
+
+/** Something that an edit does and that its author may not expect. */
+export interface Surprise {
+  kind: "lost" | "equal" | "history" | "statistical" | "gained";
+  /** Series. */
+  count: number;
+  /** It takes numbers away, or nobody chose it: it is confirmed on its own. */
+  serious: boolean;
+}
+
+/** What to warn of before a total is set. */
+export function surprisesOf(preview: Preview, { rule }: Share): Surprise[] {
+  const found: Surprise[] = [];
+  const { basis, series_to_zero: lost, series_from_zero: gained } = preview;
+  if (lost > 0 && preview.after > 0) found.push({ kind: "lost", count: lost, serious: true });
+  if (rule !== "proportional") {
+    if (gained > 0) found.push({ kind: "gained", count: gained, serious: false });
+  } else if (basis !== "consensus")
+    found.push({ kind: basis, count: gained, serious: basis === "equal" });
+  return found;
+}
 
 /** The most that the API takes: above it, a number no longer tells one unit from the next. */
 const LARGEST = 1e15;
@@ -95,11 +137,21 @@ const MAYBE_MADE = new Set([
 
 export const maybeMade = (code: string): boolean => MAYBE_MADE.has(code);
 
-export function previewTotal(planId: string, cell: Cell, value: number): Promise<Preview> {
+const shared = ({ rule, periods }: Share) => ({
+  rule,
+  ...(rule === "reference" && periods !== undefined ? { reference_periods: periods } : {}),
+});
+
+export function previewTotal(
+  planId: string,
+  cell: Cell,
+  value: number,
+  share: Share,
+): Promise<Preview> {
   return body(
     api.POST("/v1/plan-versions/{plan_version_id}/adjustments:preview", {
       params: { path: { plan_version_id: planId } },
-      body: { ...cell, operation: "set_total", rule: "proportional", value },
+      body: { ...cell, operation: "set_total", ...shared(share), value },
     }),
   );
 }
@@ -109,6 +161,7 @@ export function setTotal(
   planId: string,
   cell: Cell,
   value: number,
+  share: Share,
   baseSeq: number,
   reason: string,
   key: string,
@@ -119,7 +172,7 @@ export function setTotal(
       body: {
         ...cell,
         operation: "set_total",
-        rule: "proportional",
+        ...shared(share),
         value,
         base_seq: baseSeq,
         reason,

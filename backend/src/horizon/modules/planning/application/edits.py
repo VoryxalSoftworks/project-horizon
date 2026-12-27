@@ -47,7 +47,7 @@ from horizon.modules.planning.domain.errors import (
     PlanVersionNotFound,
     PlanVersionWrongState,
 )
-from horizon.modules.planning.domain.grid import OUTSIDE, Filter, GridQuery, Hierarchy, Level, step
+from horizon.modules.planning.domain.grid import OUTSIDE, Bucket, Filter, GridQuery, Hierarchy, Level, step
 from horizon.modules.planning.domain.versions import PlanStatus, PlanVersion
 from horizon.modules.planning.infrastructure import adjustments_table, edit_reads, grid_loads_table, versions_table
 
@@ -76,6 +76,7 @@ class Measured:
     totals: Totals
     shape: Sequence[float]  # what the scope has in each period, for the rules that share between series
     seq: int
+    bucket: Bucket  # the length of the run's own periods
 
 
 @dataclass(frozen=True, slots=True)
@@ -123,7 +124,7 @@ async def measure(
         totals, shape = await edit_reads.read_scope(ask, numbers, change, places, slices)
     except GridNotReady:  # a plan loaded before there were histories, or whose own did not load
         await grid.ask_for_load(context, version_id, plan.since_failure, start_load)
-    return Measured(version_id, plan.versions, change, Totals.of(totals), shape, plan.progress.seq)
+    return Measured(version_id, plan.versions, change, Totals.of(totals), shape, plan.progress.seq, plan.run.bucket)
 
 
 async def preview(unit_of_work: UnitOfWork, context: TenantContext, measured: Measured) -> Preview:

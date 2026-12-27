@@ -44,7 +44,7 @@ from horizon.modules.planning.domain.errors import (
     PlanVersionNotFound,
     PlanVersionWrongState,
 )
-from horizon.modules.planning.domain.grid import OUTSIDE, Filter, Hierarchy
+from horizon.modules.planning.domain.grid import OUTSIDE, Bucket, Filter, Hierarchy
 from horizon.modules.planning.http.grid import Code, LevelIn, starter
 from horizon.modules.planning.workflows.grid_load_starter import start_edits
 
@@ -232,6 +232,7 @@ class PreviewOut(_Model):
     series_at_zero: int = Field(description="Those that stay at zero: they have no part in the edit")
     series_from_zero: int = Field(description="Those at zero that get something")
     series_to_zero: int = Field(description="Those with something now that are left with nothing")
+    bucket: Bucket = Field(description="The plan's own periods, which `reference_periods` counts")
     others: list[AdjustmentOut] = Field(description=f"The edits of the same scope, the newest {LISTED}")
 
     @classmethod
@@ -248,6 +249,7 @@ class PreviewOut(_Model):
             series_at_zero=effect.at_zero,
             series_from_zero=effect.from_zero,
             series_to_zero=effect.to_zero,
+            bucket=found.measured.bucket,
             others=[AdjustmentOut.of(edit) for edit in found.others[:LISTED]],
         )
 

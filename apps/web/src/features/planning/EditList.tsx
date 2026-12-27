@@ -73,6 +73,7 @@ export function EditList({ ref, edits: { pages, look }, levels, onUndo }: EditLi
                     <span className="font-medium">{words.what(edit)}</span>
                     <br />
                     {words.numbers(edit)}
+                    <p className="text-fg-muted">{words.how(edit)}</p>
                   </td>
                   <td className="py-2 pr-4 break-words">{edit.reason}</td>
                   <td className="py-2 pr-4">
