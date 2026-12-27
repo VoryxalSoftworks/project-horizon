@@ -29,6 +29,7 @@ const ERRORS = [
   "too_many_locks",
   "adjustment_built_on",
   "adjustments_pending",
+  "demand_review_open",
 ] as const;
 
 /** The message for an API problem code; codes without their own message get the generic one. */
