@@ -112,7 +112,8 @@ def test_nothing_reopens_or_restarts_an_erasure(migrated: str, connect: Connect)
         )
         closing = await closed(admin, ACME, "acme")
         await offboard.begin(closing)
-        assert await admin.fetchval("SELECT count(*) FROM core.due_work") == 0
+        left = await admin.fetch("SELECT kind FROM core.due_work")
+        assert [row["kind"] for row in left] == ["erased-records"]  # what clears the addresses of its log (#498)
         with pytest.raises(asyncpg.CheckViolationError):
             await offboard.fetch("UPDATE tenancy.closings SET reopened_at = now()")
         with pytest.raises(asyncpg.IntegrityConstraintViolationError):
@@ -174,10 +175,10 @@ def test_every_row_goes_but_the_kept_and_another_tenant_s_stay(migrated: str, co
             "tenancy.tenants",
         } - {"tenancy.retention_holds"}
         for name in KEPT_AFTER_ERASURE:
-            if name != "tenancy.erasures":
+            if name not in ("tenancy.erasures", "core.due_work"):
                 assert left[name] == mine[name], name
         erased = {name: len(rows) for name, rows in mine.items() if rows and not left[name]}
-        del erased["core.due_work"]  # gone when it began
+        assert len(left["core.due_work"]) == 1 and left["core.due_work"] != mine["core.due_work"]
         assert gone == erased
         assert await rows_of(admin, GLOBEX) == theirs
         held = await admin.fetchval("SELECT held -> 'postgresql' ->> 'forecasting.newest' FROM tenancy.erasures")
@@ -264,7 +265,8 @@ def test_only_the_commands_role_may_and_only_as_it_should(migrated: str, connect
             list(RUNTIME_ROLES),
         )
         roles = {row["name"]: row["roles"] for row in granted}
-        assert roles.pop("tenancy.expire_erased(timestamp with time zone)") == [API]
+        for looked in ("expire_erased", "look_at_erased"):
+            assert roles.pop(f"tenancy.{looked}(timestamp with time zone)") == [API]
         assert len(roles) == 8 and all(each == [OFFBOARD] for each in roles.values())
         deletes = await admin.fetchval(
             "SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "

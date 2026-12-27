@@ -322,6 +322,7 @@ ERASURE = {
     "tenancy.erase_rows",
     "tenancy.expire_erased",
     "tenancy.known_users",
+    "tenancy.look_at_erased",
 }
 
 

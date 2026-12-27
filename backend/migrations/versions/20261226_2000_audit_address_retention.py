@@ -13,6 +13,10 @@
   events that are older than that by both clocks, the oldest first and at most `max_rows` a call. The proof stays, so
   that the integrity check still proves the rest of the event. It does nothing while the tenant is on hold. Only
   `audit_rt` may execute it. No role gains an `UPDATE`.
+- The daily audit of a tenant ends when its erasure begins, but its events stay. `tenancy.look_at_erased(caller_clock)`
+  clears them from then on, calls `tenancy.expire_erased` once the tenant is erased, and says when to look again. The
+  scheduler calls it as `api_rt`. Its row of `core.due_work` is written when the erasure begins, so that table is one of
+  those an erasure leaves, with this one row.
 - The months of the log are vacuumed whenever a row of theirs changed. By default PostgreSQL waits until a fifth of
   the table changed, and the old version of a cleared row would stay on the disk. A migration that adds months sets the
   same two parameters.
@@ -31,7 +35,7 @@ from collections.abc import Sequence
 
 from alembic import op
 
-from horizon.core.db_roles import AUDITOR
+from horizon.core.db_roles import API, AUDITOR
 
 revision: str = "b5f1d2c7a983"
 down_revision: str | Sequence[str] | None = "9d3b6c1e8f47"
@@ -40,6 +44,7 @@ depends_on: str | Sequence[str] | None = None
 
 TENANT = "NULLIF(current_setting('app.tenant_id', true), '')::uuid"
 SAFE = "SET search_path = pg_catalog, pg_temp SET timezone = 'UTC'"
+REFUSED = "USING ERRCODE = 'TE001'"
 # The lock that making a hold takes (tenancy.retention_hold_waits): a hold is seen, or waits until this is done.
 HOLD_LOCK = "PERFORM pg_advisory_xact_lock(hashtextextended('forecasting.run_pins:' || tenant::text, 0));"
 
@@ -148,6 +153,189 @@ END
 $$
 """  # noqa: S608
 
+KEPT = ("audit.events", "billing.usage_daily", "billing.usage_warnings")
+KEPT += ("tenancy.closings", "tenancy.erasures", "tenancy.retention_holds")
+
+# From here to `CERTIFY_BEFORE`: the functions of 9d3b6c1e8f47 that change here, word for word but for `then`.
+BOUND = """
+    IF tenant IS NULL THEN
+        RAISE EXCEPTION 'no tenant is bound' USING ERRCODE = '42501';
+    END IF;
+    -- RLS binds the owner only while it is neither a superuser nor BYPASSRLS: refuse to run otherwise.
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = current_user AND (rolsuper OR rolbypassrls)) THEN
+        RAISE EXCEPTION 'the owner of this function must be bound by row-level security' USING ERRCODE = '42501';
+    END IF;
+"""
+TIMED = f"""{BOUND}
+    IF caller_clock IS NULL OR caller_clock NOT BETWEEN now() - interval '1 day' AND now() + interval '1 day' THEN
+        RAISE EXCEPTION 'the clocks of the caller and the database differ: nothing is erased' {REFUSED};
+    END IF;
+    IF current_setting('transaction_isolation') <> 'read committed' THEN
+        RAISE EXCEPTION 'the transaction must be read committed' USING ERRCODE = '25001';
+    END IF;
+    PERFORM pg_advisory_xact_lock(hashtextextended('forecasting.run_pins:' || tenant::text, 0));
+"""  # noqa: S608
+GUARDS = f"""{TIMED}
+    IF EXISTS (SELECT 1 FROM tenancy.retention_holds h WHERE h.tenant_id = tenant) THEN
+        RAISE EXCEPTION 'the tenant is on hold: nothing is erased until retention-hold --release' {REFUSED};
+    END IF;
+"""  # noqa: S608
+BEGUN = f"""
+    IF NOT EXISTS (SELECT 1 FROM tenancy.tenants t WHERE t.id = tenant AND t.status = 'erasing') THEN
+        RAISE EXCEPTION 'the erasure of this tenant has not begun, or is over' {REFUSED};
+    END IF;
+"""  # noqa: S608
+ERASING = GUARDS + BEGUN
+NOTHING_LEFT = f"""
+    left_over := tenancy.table_left_over(tenant);
+    IF left_over IS NOT NULL THEN
+        RAISE EXCEPTION '% still has rows of the tenant: run tenant-erase again', left_over {REFUSED};
+    END IF;
+"""
+
+
+def begin_erasure(then: str) -> str:
+    return f"""
+CREATE OR REPLACE FUNCTION tenancy.begin_erasure(
+    closing uuid, slug_given text, reference_given text, other_stores jsonb, caller_clock timestamptz
+) RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER {SAFE}
+AS $$
+DECLARE
+    tenant uuid := {TENANT};
+    found_status text;
+    found_slug text;
+    closed tenancy.closings;
+    in_tables jsonb;
+BEGIN
+    {GUARDS}
+    -- The lock of the commands that close and reopen a tenant (closings_table.lock_closing).
+    PERFORM pg_advisory_xact_lock(hashtextextended('tenancy.closing:' || tenant::text, 0));
+    SELECT t.status, t.slug INTO found_status, found_slug FROM tenancy.tenants t WHERE t.id = tenant FOR UPDATE;
+    IF found_status IS DISTINCT FROM 'closing' THEN
+        RAISE EXCEPTION 'the tenant is not closed, or its erasure has begun' {REFUSED};
+    END IF;
+    IF found_slug IS DISTINCT FROM slug_given THEN
+        RAISE EXCEPTION 'the slug is not this tenant''s' {REFUSED};
+    END IF;
+    SELECT c.* INTO closed FROM tenancy.closings c
+    WHERE c.tenant_id = tenant AND c.id = closing AND c.reopened_at IS NULL;
+    IF closed.id IS NULL THEN
+        RAISE EXCEPTION 'the closing is not the one this tenant is in' {REFUSED};
+    END IF;
+    IF closed.reference IS DISTINCT FROM reference_given THEN
+        RAISE EXCEPTION 'the reference is not that of the closing' {REFUSED};
+    END IF;
+    IF closed.erase_after > clock_timestamp() THEN
+        RAISE EXCEPTION 'the waiting period ends at % UTC', to_char(closed.erase_after, 'YYYY-MM-DD HH24:MI') {REFUSED};
+    END IF;
+    IF jsonb_typeof(other_stores) IS DISTINCT FROM 'object'
+       OR NOT other_stores ?& ARRAY['clickhouse', 'lake', 'identity_provider'] THEN
+        RAISE EXCEPTION 'what the other stores hold was not counted' {REFUSED};
+    END IF;
+    SELECT jsonb_object_agg(s.table_name, s.total) INTO in_tables FROM (
+        SELECT r.table_name, sum(r.row_count) AS total FROM tenancy.count_tenant_rows() r GROUP BY r.table_name
+    ) s;
+    INSERT INTO tenancy.erasures (tenant_id, closing_id, begun_at, found_at, held)
+    VALUES (tenant, closing, clock_timestamp(), clock_timestamp(),
+            other_stores || jsonb_build_object('postgresql', in_tables));
+    UPDATE tenancy.tenants t SET status = 'erasing' WHERE t.id = tenant;
+    DELETE FROM core.due_work d WHERE d.tenant_id = tenant;  -- nothing scheduled starts from here on
+    {then}
+END
+$$
+"""  # noqa: S608
+
+
+def end_erasure_look(then: str) -> str:
+    return f"""
+CREATE OR REPLACE FUNCTION tenancy.end_erasure_look(caller_clock timestamptz) RETURNS timestamptz
+LANGUAGE plpgsql SECURITY DEFINER {SAFE}
+AS $$
+DECLARE
+    tenant uuid := {TENANT};
+    left_over text;
+    since timestamptz;
+BEGIN
+    {ERASING}
+    {NOTHING_LEFT}
+    {then}
+    UPDATE tenancy.erasures e SET erased_at = coalesce(e.erased_at, clock_timestamp()) WHERE e.tenant_id = tenant
+    RETURNING e.erased_at INTO since;
+    RETURN since;
+END
+$$
+"""  # noqa: S608
+
+
+def certify_erasure(then: str) -> str:
+    return f"""
+CREATE OR REPLACE FUNCTION tenancy.certify_erasure(sha256 text, caller_clock timestamptz) RETURNS timestamptz
+LANGUAGE plpgsql SECURITY DEFINER {SAFE}
+AS $$
+DECLARE
+    tenant uuid := {TENANT};
+    at timestamptz;
+BEGIN
+    PERFORM tenancy.certificate_facts(caller_clock);
+    UPDATE tenancy.erasures e SET certified_at = clock_timestamp(), certificate_sha256 = sha256
+    WHERE e.tenant_id = tenant RETURNING e.certified_at INTO at;
+    UPDATE tenancy.tenants t
+    SET status = 'erased', name = 'erased', slug = 'erased-' || replace(t.id::text, '-', '') WHERE t.id = tenant;
+    {then}
+    RETURN at;
+END
+$$
+"""  # noqa: S608
+
+
+CERTIFY_BEFORE = """
+    INSERT INTO core.due_work (tenant_id, kind, item_id, due_at)
+    VALUES (tenant, 'erased-records', 'records', date_trunc('month', at) + interval '1 month');
+"""
+# The one row of due work that a tenant keeps once its erasure began. Its daily audit of today cleared what was due.
+LOOK_TOMORROW = """
+    INSERT INTO core.due_work (tenant_id, kind, item_id, due_at)
+    VALUES (tenant, 'erased-records', 'records', now() + interval '1 day')
+    ON CONFLICT (tenant_id, kind, item_id) DO NOTHING;
+"""
+# The table is one of those that the erasure leaves, so whatever else comes into it goes here.
+ONLY_THAT_ROW = "DELETE FROM core.due_work d WHERE d.tenant_id = tenant AND d.kind <> 'erased-records';"
+
+# `tenancy.expire_erased` stays as it is. The scheduler of the version before calls it while a deploy replaces the pods.
+LOOK = f"""
+CREATE FUNCTION tenancy.look_at_erased(caller_clock timestamptz) RETURNS timestamptz
+LANGUAGE plpgsql SECURITY DEFINER {SAFE}
+AS $$
+DECLARE
+    tenant uuid := {TENANT};
+    found_status text;
+    gone integer;
+BEGIN
+    {TIMED}
+    SELECT t.status INTO found_status FROM tenancy.tenants t WHERE t.id = tenant;
+    IF found_status IS NULL OR found_status NOT IN ('erasing', 'erased') THEN
+        RETURN NULL;  -- the row is for a tenant whose erasure began, and only that writes it
+    END IF;
+    SELECT c.cleared INTO gone FROM audit.clear_addresses(5000, caller_clock) c;  -- none while the tenant is on hold
+    IF gone = 5000 THEN
+        RETURN now() + interval '1 minute';
+    END IF;
+    IF found_status = 'erased' AND tenancy.expire_erased(caller_clock) THEN
+        RETURN NULL;  -- the tenant's row is gone, and that of core.due_work with it
+    END IF;
+    -- Daily while an address waits for its day, or an event may still be written; then monthly.
+    IF found_status = 'erasing' OR EXISTS (
+        SELECT 1 FROM audit.events e WHERE e.tenant_id = tenant AND e.address_salt IS NOT NULL
+    ) THEN
+        RETURN now() + interval '1 day';
+    END IF;
+    RETURN date_trunc('month', now()) + interval '1 month';
+END
+$$
+"""  # noqa: S608
+LOOK_SIGNATURE = "tenancy.look_at_erased(timestamptz)"
+
 
 def _vacuum(settings: str) -> str:
     return f"""
@@ -157,6 +345,12 @@ def _vacuum(settings: str) -> str:
             END LOOP;
         END $$
     """  # noqa: S608
+
+
+def _kept_after_erasure(*tables: str) -> str:
+    rows = ", ".join(f"('{table}')" for table in tables)
+    head = "CREATE OR REPLACE FUNCTION tenancy.kept_after_erasure() RETURNS SETOF text LANGUAGE sql IMMUTABLE AS $$"
+    return f"{head} VALUES {rows} $$"
 
 
 def upgrade() -> None:
@@ -192,6 +386,27 @@ def upgrade() -> None:
         op.execute(f"REVOKE ALL ON FUNCTION {signature} FROM PUBLIC")
     op.execute(f"GRANT EXECUTE ON FUNCTION audit.clear_addresses(integer, timestamptz) TO {AUDITOR}")
 
+    for changed in (
+        _kept_after_erasure(*KEPT, "core.due_work"),
+        begin_erasure(LOOK_TOMORROW),
+        end_erasure_look(ONLY_THAT_ROW),
+        certify_erasure(ONLY_THAT_ROW + LOOK_TOMORROW),
+    ):
+        op.execute(changed)
+    op.execute(LOOK)
+    op.execute(f"REVOKE ALL ON FUNCTION {LOOK_SIGNATURE} FROM PUBLIC")
+    op.execute(f"GRANT EXECUTE ON FUNCTION {LOOK_SIGNATURE} TO {API}")
+    # Of the tenants whose erasure began before. Tomorrow, when the scheduler that clears addresses is there: the one
+    # before it would put an earlier look off for a month.
+    op.execute("ALTER TABLE tenancy.tenants NO FORCE ROW LEVEL SECURITY")
+    op.execute(
+        "INSERT INTO core.due_work (tenant_id, kind, item_id, due_at) "
+        "SELECT id, 'erased-records', 'records', now() + interval '1 day' FROM tenancy.tenants "
+        "WHERE status IN ('erasing', 'erased') "
+        "ON CONFLICT (tenant_id, kind, item_id) DO UPDATE SET due_at = excluded.due_at, leased_until = NULL"
+    )
+    op.execute("ALTER TABLE tenancy.tenants FORCE ROW LEVEL SECURITY")
+
 
 def downgrade() -> None:
     op.execute("SET LOCAL lock_timeout = '5s'")
@@ -202,6 +417,14 @@ def downgrade() -> None:
         "END IF; END $$"
     )
     op.execute("ALTER TABLE audit.events FORCE ROW LEVEL SECURITY")
+    op.execute(f"DROP FUNCTION {LOOK_SIGNATURE}")
+    for before in (
+        _kept_after_erasure(*KEPT),
+        begin_erasure(""),
+        end_erasure_look(""),
+        certify_erasure(CERTIFY_BEFORE),
+    ):
+        op.execute(before)
     op.execute(_vacuum("RESET (autovacuum_vacuum_scale_factor, autovacuum_vacuum_threshold)"))
     op.execute("DROP INDEX audit.ix_events_address")
     op.execute("DROP TRIGGER prove_address ON audit.events")
