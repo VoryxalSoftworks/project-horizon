@@ -9,6 +9,8 @@ may commit a little later. An event that still lands in a sealed day is `added` 
 A tenant's first day is the earlier of its first event's day and its first digest's day. The log alone would not
 do: deleting the first days' events would move it.
 
+Days sealed before issue #498 are sealed again in the new format, by the first seal after it (`_seal_again`).
+
 Whole months of the log go 5 years after they ended (issue #464). The check works out which may be gone from its own
 clock (`kept_from`), and skips a day only when it is of such a month and the log has no partition for it. It never reads
 the database's list of what was dropped: whoever can alter the log could write there too.
@@ -22,11 +24,17 @@ from datetime import UTC, date, datetime, time, timedelta
 
 from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
-from horizon.modules.audit.domain.chain import DayChain, DigestFormat, genesis, seal_day
+from horizon.modules.audit.domain.chain import DayChain, DigestFormat, genesis, reseal_day, seal_day
 from horizon.modules.audit.domain.event import Event
-from horizon.modules.audit.domain.integrity import Finding, FindingKind, compare_day
+from horizon.modules.audit.domain.integrity import (
+    Finding,
+    FindingKind,
+    compare_again,
+    compare_day,
+    day_as_logged,
+)
 from horizon.modules.audit.domain.schedule import DIGEST_LIFE, kept_from
-from horizon.modules.audit.infrastructure.digests import DigestStore
+from horizon.modules.audit.infrastructure.digests import DigestStore, StoredDigest
 from horizon.modules.audit.infrastructure.events_table import first_event_at, has_partition, read_between
 
 SEAL_GRACE = timedelta(hours=1)
@@ -52,6 +60,23 @@ class CheckResult:
     unproved: tuple[date, ...] = ()  # the months still in the log with days whose digests may have expired
 
 
+@dataclass(frozen=True, slots=True)
+class Follows:
+    """The digests that the next day must start from, by its format. None when it is not known, which is a finding of
+    its own."""
+
+    plain: bytes | None = None
+    proof: bytes | None = None
+
+    @classmethod
+    def after(cls, stored: StoredDigest | None) -> Follows:
+        if stored is None or stored.chain is None:
+            return cls()
+        if stored.again is None:  # in the first format, no day in the new one starts here: it would be `chain`
+            return cls(stored.chain.digest, stored.chain.digest)
+        return cls(stored.chain.digest, None if stored.again.chain is None else stored.again.chain.digest)
+
+
 def last_closed_day(now: datetime) -> date:
     """The newest day that may be sealed at `now`."""
     return (now.astimezone(UTC) - SEAL_GRACE).date() - ONE_DAY
@@ -70,7 +95,11 @@ async def seal_pending(
     while day >= first:  # back to the newest sealed day: usually yesterday's is the only one missing
         stored = await digests.read(context.tenant_id, day)
         if stored is not None:
-            previous = _digest_of(stored.chain, day)
+            newest = stored.chain
+            if newest is None or newest.format is DigestFormat.PLAIN:
+                previous = await _seal_again(unit_of_work, digests, context, day)
+            if newest is None or newest.format is DigestFormat.PROOF:
+                previous = _chain_of(stored, day).digest
             break
         day -= ONE_DAY
     sealed: list[date] = []
@@ -84,9 +113,35 @@ async def seal_pending(
             stored = await digests.read(context.tenant_id, day)
             if stored is None:  # written and not yet listed: the next run carries on from it
                 break
-            previous = _digest_of(stored.chain, day)
+            previous = _chain_of(stored, day).digest
         day += ONE_DAY
     return SealResult(tuple(sealed), through)
+
+
+async def _seal_again(unit_of_work: UnitOfWork, digests: DigestStore, context: TenantContext, newest: date) -> bytes:
+    """Seal every day that has a digest in the first format once more, in the new one and in order, and return the
+    digest that the next day follows. It happens once per tenant: from then on the newest digest is in the new format.
+    A stop in the middle loses nothing, since a second seal that is there is used as it is.
+
+    An object that is not a digest, or not a second seal, stops nothing here. The check names it, and the chain goes on
+    from the day before: the other days could not be proved any more once their addresses are gone."""
+    previous = genesis(context.tenant_id)
+    for day in _days(await digests.first_day(context.tenant_id) or newest, newest):
+        stored = await digests.read(context.tenant_id, day)
+        if stored is None or stored.chain is None:
+            continue
+        if stored.chain.format is DigestFormat.PLAIN and stored.again is None:
+            chain = reseal_day(stored.chain, previous, await _events(unit_of_work, context, day))
+            if await digests.write(chain):
+                previous = chain.digest
+                continue
+            stored = await digests.read(context.tenant_id, day)  # another run was first
+            if stored is None or stored.again is None:
+                raise RuntimeError(f"the second seal of {day.isoformat()} is there and cannot be read yet")
+        chain_of_day = stored.chain if stored.again is None else stored.again.chain
+        if chain_of_day is not None:
+            previous = chain_of_day.digest
+    return previous
 
 
 async def check_period(
@@ -104,10 +159,11 @@ async def check_period(
     findings: list[Finding] = []
     before = await digests.read(context.tenant_id, start - ONE_DAY) if start > date.min else None
     if before is not None:
-        expected = before.chain.digest if before.chain is not None else None
-    else:
-        # Once digests expire, the first one left need not be the tenant's first.
-        expected = genesis(context.tenant_id) if first is not None and start <= first and first > digests_from else None
+        follows = Follows.after(before)
+    elif first is not None and start <= first and first > digests_from:
+        follows = Follows(genesis(context.tenant_id), genesis(context.tenant_id))
+    else:  # once digests expire, the first one left need not be the tenant's first
+        follows = Follows()
     for day in _days(start, end):
         stored = await digests.read(context.tenant_id, day)
         month, unknown = day.replace(day=1), stored is None and (first is None or day < first)
@@ -117,7 +173,7 @@ async def check_period(
         events = [] if month in dropped else await _events(unit_of_work, context, day)
         if day < kept and (month in dropped or not await _in_the_log(unit_of_work, context, day)):
             dropped.add(month)
-            expected = None if stored is None or stored.chain is None else stored.chain.digest
+            follows = Follows.after(stored)
             continue
         if unknown:  # before the tenant, or its digest expired and its events are gone: nothing can tell
             if day < digests_from:
@@ -127,17 +183,21 @@ async def check_period(
             findings.append(Finding(context.tenant_id, day, FindingKind.CHAIN))
             if stored.versions > 1:
                 findings.append(Finding(context.tenant_id, day, FindingKind.REWRITTEN))
-            expected = None
+            follows = Follows()
             continue
-        form = DigestFormat.PROOF if stored is None or stored.chain is None else stored.chain.format
-        recomputed = seal_day(context.tenant_id, day, expected or bytes(32), events, form)
+        sealed = None if stored is None else stored.chain
+        again = None if stored is None else stored.again
+        plain = sealed is not None and sealed.format is DigestFormat.PLAIN
         findings += compare_day(
-            recomputed,
-            None if stored is None else stored.chain,
-            expected_previous=expected,
+            day_as_logged(context.tenant_id, day, events, sealed, None if again is None else again.chain),
+            sealed,
+            expected_previous=follows.plain if plain else follows.proof,
             versions=0 if stored is None else stored.versions,
         )
-        expected = None if stored is None or stored.chain is None else stored.chain.digest
+        if sealed is not None and again is not None:
+            findings += compare_again(sealed, again.chain, expected_previous=follows.proof, versions=again.versions)
+        follows = Follows.after(stored)
+    findings = list(dict.fromkeys(findings))  # an event can be wrong in two ways that have one name
     return CheckResult(tuple(findings), tuple(sorted(dropped)), tuple(sorted(unproved)))
 
 
@@ -145,10 +205,10 @@ def _days(start: date, end: date) -> Iterator[date]:
     return (start + number * ONE_DAY for number in range((end - start).days + 1))
 
 
-def _digest_of(chain: DayChain | None, day: date) -> bytes:
-    if chain is None:
+def _chain_of(stored: StoredDigest, day: date) -> DayChain:
+    if stored.chain is None:
         raise SealBlocked(f"the digest of {day.isoformat()} is not a digest of this tenant and day")
-    return chain.digest
+    return stored.chain
 
 
 async def _first_day(unit_of_work: UnitOfWork, digests: DigestStore, context: TenantContext) -> date | None:

@@ -9,7 +9,9 @@ Two formats (issue #498):
 
 - `DigestFormat.PLAIN`, until then: the hash covers the address and the browser themselves. Nobody can compute it once
   they are gone, and an address could be guessed from it.
-- `DigestFormat.PROOF`, since: it covers their proof (`domain.address`), which stays.
+- `DigestFormat.PROOF`, since: it covers their proof (`domain.address`), which stays. A day sealed in the first format
+  is sealed once more in this one (`reseal_day`): that chain also covers the first digest, so it stands on it, and goes
+  on into the days sealed since.
 
 Changing an encoding changes every digest: add a format, and keep verifying old days with theirs.
 """
@@ -24,7 +26,7 @@ from datetime import UTC, date, datetime
 from enum import IntEnum
 from uuid import UUID
 
-from horizon.modules.audit.domain.address import covered_proof
+from horizon.modules.audit.domain.address import covered_proof, proof_holds
 from horizon.modules.audit.domain.encoding import field
 from horizon.modules.audit.domain.event import Event, HashFormat
 
@@ -101,6 +103,22 @@ def seal_day(
     """Chain a day's events, in key order, from the previous day's digest."""
     entries = _entries(tenant_id, day, events, form)
     return DayChain(tenant_id, day, previous, entries, chain_digest(previous, entries), form)
+
+
+def reseal_day(first: DayChain, previous: bytes, events: Iterable[Event]) -> DayChain:
+    """Chain a day sealed in the first format again, from the previous day's digest in the new one. Only the events that
+    are still as they were sealed, and that will be provable once their address is gone, are in it."""
+    sealed = {entry.event_id: entry.hash for entry in first.entries}
+    same = [
+        event
+        for event in events
+        if event.hash_format is HashFormat.PLAIN
+        and proof_holds(event)
+        and sealed.get(event.id) == event_hash(first.tenant_id, event, DigestFormat.PLAIN)
+    ]
+    entries = _entries(first.tenant_id, first.day, same, DigestFormat.PROOF)
+    digest = chain_digest(previous, entries, first.digest)
+    return DayChain(first.tenant_id, first.day, previous, entries, digest, DigestFormat.PROOF, first.digest)
 
 
 def chain_digest(previous: bytes, entries: Iterable[ChainEntry], replaces: bytes | None = None) -> bytes:

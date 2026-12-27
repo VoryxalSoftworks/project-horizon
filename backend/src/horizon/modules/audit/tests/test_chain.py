@@ -8,8 +8,11 @@ from horizon.modules.audit.domain.address import covered_proof
 from horizon.modules.audit.domain.chain import (
     DayChain,
     DigestFormat,
+    chain_digest,
     event_hash,
     genesis,
+    link,
+    reseal_day,
     seal_day,
 )
 from horizon.modules.audit.domain.event import ActorType, Event, HashFormat
@@ -173,3 +176,21 @@ def test_the_first_day_starts_at_the_tenant_genesis() -> None:
 def test_an_event_of_another_day_is_refused() -> None:
     with pytest.raises(ValueError, match="2026-12-18"):
         seal_day(TENANT, DAY, bytes(32), [_event(1, at=datetime(2026, 12, 19, tzinfo=UTC))])
+
+
+def test_a_day_sealed_again_covers_its_first_digest_and_only_what_did_not_change() -> None:
+    old = [_proved(n, HashFormat.PLAIN) for n in (1, 2, 3, 4)]
+    first = seal_day(TENANT, DAY, bytes(32), [*old[:3], _proved(5)], DigestFormat.PLAIN)
+    previous = b"\x07" * 32
+    logged = [
+        old[0],
+        replace(old[1], details={"rows": 11}),  # changed since it was sealed
+        replace(old[2], address_proof=bytes(32)),  # nothing would prove it once its address is gone
+        old[3],  # added after the seal
+        _proved(5),  # sealed in the first format, though written since: its ids would stay
+    ]
+    again = reseal_day(first, previous, logged)
+    assert [entry.event_id for entry in again.entries] == [old[0].id]
+    assert again.replaces == first.digest
+    assert again.digest == link(link(previous, first.digest), event_hash(TENANT, _cleared(old[0])))
+    assert again.digest == chain_digest(previous, again.entries, first.digest)

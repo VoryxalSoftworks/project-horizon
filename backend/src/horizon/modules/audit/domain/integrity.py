@@ -5,12 +5,22 @@ Each finding names the tenant, the day and, for an event, its id. Never an event
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from collections.abc import Sequence
+from dataclasses import dataclass, replace
 from datetime import date
 from enum import StrEnum
 from uuid import UUID
 
-from horizon.modules.audit.domain.chain import DayChain, chain_digest
+from horizon.modules.audit.domain.chain import (
+    DIGEST_SIZE,
+    ChainEntry,
+    DayChain,
+    DigestFormat,
+    chain_digest,
+    event_hash,
+    seal_day,
+)
+from horizon.modules.audit.domain.event import Event
 
 
 class FindingKind(StrEnum):
@@ -28,6 +38,43 @@ class Finding:
     day: date
     kind: FindingKind
     event_id: UUID | None = None
+
+
+def day_as_logged(
+    tenant_id: UUID, day: date, events: Sequence[Event], first: DayChain | None = None, again: DayChain | None = None
+) -> DayChain:
+    """What the log says now, to compare with the day's digest `first`, in its format.
+
+    A day in the first format that was sealed again (`again`) stands on both: an event must have the hash of the second
+    seal, and that of the first one too for as long as its address is there to compute it."""
+    form = DigestFormat.PROOF if first is None else first.format
+    logged = seal_day(tenant_id, day, bytes(DIGEST_SIZE), events, form)
+    if first is None or again is None:
+        return logged
+    by_id = {event.id: event for event in events}
+    sealed = {entry.event_id: entry.hash for entry in first.entries}
+    sealed_again = {entry.event_id: entry.hash for entry in again.entries}
+
+    def entry_of(entry: ChainEntry) -> ChainEntry:
+        event = by_id[entry.event_id]
+        if sealed_again.get(event.id) != event_hash(tenant_id, event):
+            return ChainEntry(event.id, b"")  # equals no hash
+        return ChainEntry(event.id, sealed.get(event.id, b"")) if event.address_cleared else entry
+
+    return replace(logged, entries=tuple(entry_of(entry) for entry in logged.entries))
+
+
+def compare_again(
+    first: DayChain, again: DayChain | None, *, expected_previous: bytes | None, versions: int
+) -> list[Finding]:
+    """Findings about a day's second seal itself. Its events are compared by `compare_day`, with `day_as_logged`."""
+    findings = []
+    if versions > 1:
+        findings.append(Finding(first.tenant_id, first.day, FindingKind.REWRITTEN))
+    follows = again is not None and expected_previous in (None, again.previous)
+    if again is None or not follows or again.replaces != first.digest or not consistent(again):
+        findings.append(Finding(first.tenant_id, first.day, FindingKind.CHAIN))
+    return findings
 
 
 def compare_day(

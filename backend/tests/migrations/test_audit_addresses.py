@@ -6,7 +6,9 @@ from __future__ import annotations
 
 import asyncio
 from calendar import monthrange
+from dataclasses import replace
 from datetime import UTC, date, datetime, time, timedelta
+from itertools import product
 from typing import Any
 from uuid import UUID
 
@@ -29,7 +31,7 @@ from horizon.modules.audit.api import Actor, record
 from horizon.modules.audit.application.integrity import SealBlocked
 from horizon.modules.audit.application.retention import AddressClearing, clear_addresses
 from horizon.modules.audit.domain.address import ADDRESS_MONTHS, address_due, covered_proof, proof_holds
-from horizon.modules.audit.domain.chain import event_hash
+from horizon.modules.audit.domain.chain import DayChain, DigestFormat, event_hash, genesis, reseal_day, seal_day
 from horizon.modules.audit.domain.event import ActorType, Event, HashFormat
 from horizon.modules.audit.domain.integrity import Finding, FindingKind
 from horizon.modules.audit.infrastructure.digests import DigestStore
@@ -92,6 +94,38 @@ async def with_addresses(tenant: TenantContext) -> set[UUID]:
 def due_day(days: int = 2) -> datetime:
     """Noon of a day whose events were due `days` ago, or more."""
     return datetime.combine((six_months_before(now()) - days * ONE_DAY).date(), time(12), UTC)
+
+
+async def as_before(connect: Connect, database: str, tenant: TenantContext) -> None:
+    """Make the tenant's events those of before issue #498, as its migration leaves them."""
+    proof = "audit.address_proof(1::smallint, address_salt, ip, user_agent, request_id, trace_id)"
+    await as_owner(
+        connect,
+        database,
+        tenant,
+        "UPDATE audit.events SET hash_format = 1, "  # noqa: S608 - the text above
+        f"address_proof = CASE WHEN address_salt IS NOT NULL THEN {proof} END",
+    )
+
+
+async def sealed_before(tenant: TenantContext, first: date, last: date) -> list[DayChain]:
+    """Seal those days in the first format, as the code before issue #498 did."""
+    events, previous, chains, day = (await events_of(tenant)).values(), genesis(tenant.tenant_id), [], first
+    async with runtime(AUDITOR) as (_, storage):
+        while day <= last:
+            of_day = [event for event in events if event.occurred_at.astimezone(UTC).date() == day]
+            chain = seal_day(tenant.tenant_id, day, previous, of_day, DigestFormat.PLAIN)
+            assert await DigestStore(storage, lock_days=1).write(chain)
+            chains.append(chain)
+            previous, day = chain.digest, day + ONE_DAY
+    return chains
+
+
+async def sealed_again(tenant: TenantContext, day: date) -> DayChain | None:
+    async with runtime(AUDITOR) as (_, storage):
+        stored = await DigestStore(storage, lock_days=1).read(tenant.tenant_id, day)
+    assert stored is not None
+    return None if stored.again is None else stored.again.chain
 
 
 def test_no_writer_chooses_the_salt(migrated: str, tenants: list[TenantContext], connect: Connect) -> None:
@@ -413,6 +447,185 @@ def test_the_daily_run_clears_though_seal_and_check_fail(
         raise ApplicationError("the check cannot run", non_retryable=True)
 
     with_audit_worker(tenants, scenario)
+
+
+@pytest.mark.parametrize("form", HashFormat)
+def test_what_stays_does_not_let_the_address_be_guessed(
+    migrated: str, tenants: list[TenantContext], connect: Connect, form: HashFormat
+) -> None:
+    """Whoever has the log, every digest and the right browser tries each address of the network."""
+
+    async def scenario() -> None:
+        acme = await new_tenant(tenants, "acme")
+        noon = due_day()
+        [event_id] = await visited(connect, migrated, acme, noon)
+        hashes: set[bytes] = set()
+        if form is HashFormat.PLAIN:
+            await as_before(connect, migrated, acme)
+            [first] = await sealed_before(acme, noon.date(), noon.date())
+            hashes |= {entry.hash for entry in first.entries}
+        await seal(acme, noon + 2 * ONE_DAY)
+        original = (await events_of(acme))[event_id]
+        hashes |= {event_hash(acme.tenant_id, original)}
+
+        def guessed(event: Event) -> set[str]:
+            found = set()
+            for last, form_tried in product(range(256), DigestFormat):
+                ip = f"192.0.2.{last}"
+                tried = replace(event, ip=ip, user_agent=BROWSER)
+                if (
+                    event_hash(acme.tenant_id, tried, form_tried) in hashes
+                    or covered_proof(tried) == event.address_proof
+                ):
+                    found.add(ip)
+            return found
+
+        assert guessed(original) == {IP}  # the attempt works while the salt, or the old event's ids, are there
+        assert await clear(acme) == cleared(1)
+        event = (await events_of(acme))[event_id]
+        assert guessed(event) == set()
+        if form is HashFormat.PLAIN:  # with both ids still there, the locked digest would give it away
+            assert event.request_id is event.trace_id is None
+            ids = {"request_id": original.request_id, "trace_id": original.trace_id}
+            assert guessed(replace(event, **ids)) == {IP}  # type: ignore[arg-type]
+
+    asyncio.run(scenario())
+
+
+def test_old_days_are_sealed_again_once_and_go_on_into_the_new_ones(
+    migrated: str, tenants: list[TenantContext], connect: Connect
+) -> None:
+    async def scenario() -> None:
+        acme = await new_tenant(tenants, "acme")
+        noon = due_day(6)
+        one, changed, _, last = await visited(
+            connect, migrated, acme, noon, noon + timedelta(minutes=1), noon + ONE_DAY, noon + 3 * ONE_DAY
+        )
+        await as_before(connect, migrated, acme)
+        day = noon.date()
+        old = await sealed_before(acme, day, day + 2 * ONE_DAY)
+        await as_owner(connect, migrated, acme, f"UPDATE audit.events SET actor_id = 'x' WHERE id = '{changed}'")  # noqa: S608
+        named = [Finding(acme.tenant_id, day, FindingKind.CHANGED, changed)]
+        assert await check(acme, day, day + 2 * ONE_DAY, now()) == named
+
+        assert await seal(acme, noon + 4 * ONE_DAY) == (day + 3 * ONE_DAY,)
+
+        chains = [await sealed_again(acme, day + n * ONE_DAY) for n in range(3)]
+        previous = genesis(acme.tenant_id)
+        for first, chain in zip(old, chains, strict=True):
+            assert chain is not None and (chain.previous, chain.replaces) == (previous, first.digest)
+            previous = chain.digest
+        assert chains[0] is not None and [entry.event_id for entry in chains[0].entries] == [one]
+        assert await check(acme, day, day + 3 * ONE_DAY, now()) == named
+        assert await seal(acme, noon + 5 * ONE_DAY) == (day + 4 * ONE_DAY,)
+        assert [await sealed_again(acme, day + n * ONE_DAY) for n in range(3)] == chains
+
+        assert await clear(acme) == cleared(4)
+        after = await events_of(acme)
+        assert after[one].address_cleared and after[one].request_id is after[one].trace_id is None
+        assert after[last].address_cleared  # an old event that only the new format sealed
+        assert await check(acme, day, day + 4 * ONE_DAY, now()) == named
+        for column in ("target_id", "request_id"):
+            await as_owner(connect, migrated, acme, f"UPDATE audit.events SET {column} = 'x' WHERE id = '{one}'")  # noqa: S608
+        both = {*named, Finding(acme.tenant_id, day, FindingKind.CHANGED, one)}
+        assert set(await check(acme, day, day + 4 * ONE_DAY, now())) == both
+
+    asyncio.run(scenario())
+
+
+def test_a_stop_during_the_second_seal(
+    migrated: str, tenants: list[TenantContext], connect: Connect, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def scenario() -> None:
+        acme = await new_tenant(tenants, "acme")
+        noon = due_day(6)
+        await visited(connect, migrated, acme, noon, noon + ONE_DAY)
+        await as_before(connect, migrated, acme)
+        day = noon.date()
+        await sealed_before(acme, day, day + ONE_DAY)
+        write, written = DigestStore.write, 0
+
+        async def stops(self: DigestStore, chain: DayChain) -> bool:
+            nonlocal written
+            written += 1
+            if written == 2:
+                raise ConnectionError("stopped")
+            return await write(self, chain)
+
+        with monkeypatch.context() as patch:
+            patch.setattr(DigestStore, "write", stops)
+            with pytest.raises(ConnectionError):
+                await seal(acme, noon + 3 * ONE_DAY)
+        first = await sealed_again(acme, day)
+        assert first is not None and await sealed_again(acme, day + ONE_DAY) is None
+        assert await check(acme, day, day + ONE_DAY, now()) == []
+
+        await asyncio.gather(seal(acme, noon + 3 * ONE_DAY), seal(acme, noon + 3 * ONE_DAY))  # and two at once
+        assert await sealed_again(acme, day) == first
+        second = await sealed_again(acme, day + ONE_DAY)
+        assert second is not None and second.previous == first.digest
+        assert await clear(acme) == cleared(2)
+        assert await check(acme, day, day + 2 * ONE_DAY, now()) == []
+
+    asyncio.run(scenario())
+
+
+def test_a_second_seal_that_is_not_the_day_s_is_a_broken_chain(
+    migrated: str, tenants: list[TenantContext], connect: Connect
+) -> None:
+    async def scenario() -> None:
+        acme = await new_tenant(tenants, "acme")
+        noon = due_day(6)
+        await visited(connect, migrated, acme, noon)
+        await as_before(connect, migrated, acme)
+        day = noon.date()
+        [first] = await sealed_before(acme, day, day)
+        forged = reseal_day(replace(first, digest=bytes(32)), genesis(acme.tenant_id), [])
+        async with runtime(AUDITOR) as (_, storage):
+            assert await DigestStore(storage, lock_days=1).write(forged)
+        assert set(await check(acme, day, day, now())) == {
+            Finding(acme.tenant_id, day, FindingKind.CHAIN),
+            *(Finding(acme.tenant_id, day, FindingKind.CHANGED, entry.event_id) for entry in first.entries),
+        }
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("broken", ["digest.json", "reseal.json"])
+def test_an_object_that_is_no_digest_does_not_cost_the_proof_of_the_other_days(
+    migrated: str, tenants: list[TenantContext], connect: Connect, broken: str
+) -> None:
+    async def scenario() -> None:
+        acme = await new_tenant(tenants, "acme")
+        noon = due_day(6)
+        ids = await visited(connect, migrated, acme, *(noon + n * ONE_DAY for n in range(3)))
+        # One event dated long before the first digest must not send the second seal through every day since.
+        ancient, _ = await visited(connect, migrated, acme, datetime(1, 1, 2, tzinfo=UTC), noon + 3 * ONE_DAY)
+        await as_before(connect, migrated, acme)
+        day = noon.date()
+        await sealed_before(acme, day, day + 2 * ONE_DAY)
+        bad = day + 3 * ONE_DAY if broken == "digest.json" else day + ONE_DAY  # the newest digest, or a second seal
+        async with runtime(AUDITOR) as (_, storage):
+            await storage.put_locked(
+                f"audit/tenant={acme.tenant_id}/date={bad.isoformat()}/{broken}",
+                b"not a digest",
+                content_type="application/json",
+                retain_until=now() + ONE_DAY,
+            )
+        if broken == "digest.json":  # the new days wait, as ever
+            with pytest.raises(SealBlocked):
+                await asyncio.wait_for(seal(acme, noon + 5 * ONE_DAY), 30)
+        else:
+            assert await asyncio.wait_for(seal(acme, noon + 4 * ONE_DAY), 30) == (day + 3 * ONE_DAY,)
+
+        await clear(acme)
+        found = await check(acme, day, day + 3 * ONE_DAY, now())
+        chain = Finding(acme.tenant_id, bad, FindingKind.CHAIN)
+        lost = [] if broken == "digest.json" else [Finding(acme.tenant_id, bad, FindingKind.CHANGED, ids[1])]
+        assert set(found) == {chain, *lost}
+        assert ancient not in {finding.event_id for finding in found}
+
+    asyncio.run(scenario())
 
 
 def test_what_is_due_is_found_by_its_index(migrated: str, tenants: list[TenantContext], connect: Connect) -> None:
