@@ -11,11 +11,11 @@ from fastapi import Depends, Request
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
 
-from horizon.core.auditing import audited
+from horizon.core.auditing import audited, not_audited
 from horizon.core.http.contract import raises
 from horizon.core.http.conventions import api_router
 from horizon.core.http.errors import ServingBusy, WorkflowsUnavailable
-from horizon.core.http.idempotency import IdempotentRequest, idempotency
+from horizon.core.http.idempotency import IdempotentRequest, idempotency, not_idempotent
 from horizon.core.http.identity import Identity
 from horizon.core.http.pagination import CursorPage, PageParams, page_params
 from horizon.core.http.permissions import require_permission
@@ -24,7 +24,7 @@ from horizon.core.http.resources import Database, ServingStore, WorkflowsIfAny
 from horizon.core.permissions import Permission
 from horizon.modules.audit.api import Caller
 from horizon.modules.planning.application import edits as service
-from horizon.modules.planning.application.edits import Asked
+from horizon.modules.planning.application.edits import Asked, Cells
 from horizon.modules.planning.domain.demand_types import DemandType
 from horizon.modules.planning.domain.edits import Operation
 from horizon.modules.planning.domain.errors import (
@@ -48,21 +48,32 @@ router = api_router(tags=["planning"])
 _EDIT = Depends(require_permission(Permission.CONSENSUS_EDIT))
 
 
-class LockIn(BaseModel):
+class LocksQueryIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     scope: list[ScopeIn] = Field(
-        max_length=32,
-        description="As of an edit: a series passes all of them. Empty: the whole plan. What the plan's hierarchies "
-        "have there is locked, at whatever level an edit is made",
+        max_length=32, description="As of an edit: a series passes all of them. Empty: the whole plan"
     )
     first: date | None = Field(default=None, description="Only the plan's periods that start on this day or later")
     last: date | None = Field(default=None, description="Only the plan's periods that start on this day or before")
     demand_type: DemandType | None = Field(
         default=None, description="Needed when the plan's series are of several demand types"
     )
+
+
+class LockIn(LocksQueryIn):
+    scope: list[ScopeIn] = Field(
+        max_length=32,
+        description="As of an edit: a series passes all of them. Empty: the whole plan. What the plan's hierarchies "
+        "have there is locked, at whatever level an edit is made",
+    )
     base_seq: int = Field(ge=0, description="The `seq` of the numbers that its author saw")
     reason: Reason
+
+
+class LocksOut(BaseModel):
+    demand_type: DemandType | None = Field(description="As in the grid")
+    items: list[AdjustmentOut] = Field(description="The newest first")
 
 
 class UnlockIn(BaseModel):
@@ -171,3 +182,39 @@ async def list_plan_locks(
     """The version's locks in force, the newest first. Those that were taken away are in the list of its edits."""
     found, cursor = await service.list_locks(database, identity.tenant, plan_version_id, page)
     return CursorPage(items=[AdjustmentOut.of(lock) for lock in found], next_cursor=cursor)
+
+
+@router.post(
+    "/plan-versions/{plan_version_id}/locks:query",
+    dependencies=[
+        Depends(require_permission(Permission.DATA_READ)),
+        Depends(not_idempotent("a read: it changes nothing")),
+    ],
+    openapi_extra=cost(5),
+)
+@not_audited("a read: it may start the load of the plan version for the grid, which changes no tenant data")
+@raises(
+    PlanVersionNotFound,
+    InvalidGridQuery,
+    InvalidAdjustment,
+    DemandTypeRequired,
+    GridNotReady,
+    GridLoadFailed,
+    ServingBusy,
+    WorkflowsUnavailable,
+)
+async def query_plan_locks(
+    plan_version_id: UUID,
+    body: LocksQueryIn,
+    identity: Identity,
+    database: Database,
+    serving: ServingStore,
+    workflows: WorkflowsIfAny,
+) -> LocksOut:
+    """The version's locks in force that hold any of these cells, at whatever level they were made: those that have a
+    series of the scope in one of the periods. They are all in one answer, since a version has at most 200."""
+    cells = Cells(tuple(one.filter() for one in body.scope), body.first, body.last, body.demand_type)
+    demand_type, found = await service.locks_holding(
+        database, serving, identity.tenant, plan_version_id, cells, start_load=starter(workflows)
+    )
+    return LocksOut(demand_type=demand_type, items=[AdjustmentOut.of(lock) for lock in found])

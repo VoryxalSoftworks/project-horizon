@@ -12,14 +12,15 @@ from typing import Any
 import asyncpg
 import httpx
 import pytest
-from test_plan_adjustments import PLANNER, Plan, Run, cut, levels, refused, same
+from test_plan_adjustments import APPROVER, PLANNER, Plan, Run, cut, levels, refused, same
 from test_plan_copies import copied, log, numbers, publish, report, rows
-from test_plan_grid import HORIZON, WEEKS, Grid, node, series
+from test_plan_grid import HORIZON, MEMBERS, WEEKS, Grid, node, series
 from test_plan_rules import BRAND, I0, I1, I2, PAST, edit, grid, numbers_of, planned, sold, written
 
 from horizon.core.clickhouse import ClickHouse
 from horizon.modules.planning.domain import edits as rules
 from horizon.modules.planning.domain import locks as lock_rules
+from horizon.modules.planning.infrastructure import grid_reads
 
 __all__ = ["grid"]  # the fixture
 pytestmark = [pytest.mark.integration, pytest.mark.slow]
@@ -554,6 +555,153 @@ def test_the_grid_says_what_is_locked(grid: Run) -> None:
             if cursor is None:
                 break
         assert pages == wanted("product", 1, locked, each)
+
+    grid(scenario)
+
+
+async def holding(plan: Plan, *scope: Any, role: str = "viewer", **body: Any) -> list[dict[str, Any]]:  # noqa: ANN401
+    answer = await ask(plan, "locks:query", {"scope": levels(*scope), **body}, role)
+    assert answer.status_code == 200, answer.text
+    return answer.json()["items"]  # type: ignore[no-any-return]
+
+
+def test_a_cell_names_the_locks_that_hold_it(grid: Run) -> None:
+    async def scenario(g: Grid) -> None:
+        plan = await planned(g)
+        weeks = [week.isoformat() for week in WEEKS]
+        # Items and places that no series has together: their scopes meet, and no series is in both.
+        combinations = [
+            (item, place, customer, channel)
+            for item in MEMBERS["product"]
+            for place in MEMBERS["location"]
+            for customer in MEMBERS["customer"]
+            for channel in MEMBERS["channel"]
+        ]
+        sold_ = {tuple(keys.values()) for keys in series()}
+        item, place, customer, channel = next(one for one in combinations if one not in sold_)
+        apart = (
+            (("product", 1, [item]), ("location", 1, [place])),
+            (("customer", 1, [customer]), ("channel", 1, [channel])),
+        )
+        region, outside = ("location", 2, ["LO2-0"]), ("product", 2, [None])
+        # The same between a region and a product: this one is sold to this customer in the other region only.
+        far = ("location", 2, ["LO2-1"])
+        product = next(
+            (("product", 1, [one[0]]), ("customer", 1, [one[2]]), ("channel", 1, [one[3]]))
+            for one in combinations
+            if one not in sold_ and one[1] == "L2"
+        )
+        assert plan.cells(*product) and not plan.cells(far, *product)
+        locks: list[tuple[tuple[Any, ...], dict[str, str]]] = [
+            ((), {"first": weeks[2], "last": weeks[2]}),  # the whole plan
+            ((I0,), {}),
+            ((BRAND,), {"last": weeks[1]}),
+            ((region,), {"first": weeks[1]}),
+            ((outside,), {}),
+            (apart[0], {}),
+            ((far,), {}),
+            ((BRAND, L0, ("channel", 1, ["H1"])), {}),
+        ]
+        cells: list[tuple[tuple[Any, ...], dict[str, str]]] = [
+            ((), {}),
+            ((I0,), {"first": weeks[0], "last": weeks[0]}),
+            ((I0,), {"first": weeks[1], "last": weeks[1]}),
+            ((I2,), {"first": weeks[1], "last": weeks[2]}),
+            ((BRAND,), {"first": weeks[2]}),
+            ((L0,), {"last": weeks[0]}),
+            ((("location", 1, ["L2"]),), {"first": weeks[1], "last": weeks[1]}),
+            ((outside, ("location", 2, ["LO2-1"])), {"last": weeks[0]}),
+            ((("product", 8, [None]),), {}),
+            (apart[1], {"last": weeks[0]}),
+            (product, {}),
+            ((I0, *apart[1]), {}),
+            ((*apart[0], *apart[1]), {}),  # no series at all: not even the lock of the whole plan
+        ]
+        assert plan.cells(*apart[0]) and plan.cells(*apart[1]) and not plan.cells(*apart[0], *apart[1])
+        held: list[list[int]] = [[] for _ in cells]
+        made = []
+        for lock_scope, lock_weeks in locks:
+            one = await lock(plan, *lock_scope, **lock_weeks)
+            among = set(plan.cells(*lock_scope, **lock_weeks))
+            for number, (scope, periods) in enumerate(cells):
+                above = [one_ for one_ in scope if one_[2] == [None]]  # not a filter of the grid, but a row to open
+                body = {
+                    "rows": [{"hierarchy": name, "level": level} for name, level, _ in (*above, L0)],
+                    "parents": [None for _ in above],
+                    "filters": levels(*(one_ for one_ in scope if one_ not in above)),
+                    **periods,
+                }
+                marks = await plan.ask("POST", "/grid:locks", "viewer", json=body)
+                assert marks.status_code == 200, marks.text
+                found = [lock_["seq"] for lock_ in await holding(plan, *scope, **periods)]
+                wanted = [one["seq"]] if among & set(plan.cells(*scope, **periods)) else []
+                assert found == wanted and bool(marks.json()["rows"]) == bool(wanted), (lock_scope, scope, periods)
+                held[number] += wanted
+            made.append(one)
+            await unlock(plan, one)
+        # All of them at once: each keeps its own answer, the newest first, as the list has them.
+        again = [await lock(plan, *scope, **periods) for scope, periods in locks]
+        new = {old["seq"]: one["id"] for old, one in zip(made, again, strict=True)}
+        for (scope, periods), seqs in zip(cells, held, strict=True):
+            found = await holding(plan, *scope, **periods)
+            assert [one["id"] for one in found] == [new[seq] for seq in reversed(seqs)], (scope, periods)
+        assert await holding(plan) == (await plan.ask("GET", "/locks")).json()["items"]
+        assert held[-1] == [] and any(0 < len(one) < len(locks) for one in held)
+
+    grid(scenario)
+
+
+def test_what_is_in_force_now_is_named(grid: Run, monkeypatch: pytest.MonkeyPatch) -> None:
+    async def scenario(g: Grid) -> None:
+        plan = await planned(g)
+        # A lock that waits for the worker is named, as in the list, and one that was taken away is not.
+        waits = (await ask_lock(plan, BRAND)).json()
+        assert [(one["id"], one["status"]) for one in await holding(plan, I0)] == [(waits["id"], "pending")]
+        assert (await ask(plan, f"locks/{waits['id']}:unlock", {"reason": "x"})).status_code == 202
+        assert await holding(plan, I0) == []
+        await plan.apply()
+
+        # Only locks that may hold the cell cost a query of the store.
+        await lock(plan, I0)
+
+        async def none(*_: object) -> int:
+            raise AssertionError("the store was asked")
+
+        with monkeypatch.context() as patched:
+            patched.setattr(grid_reads, "read_covering", none)
+            assert await holding(plan, I2) == []
+
+        for body in ({"first": "2199-01-01"}, {"scope": [{"hierarchy": "product", "level": 1, "codes": [None, "I0"]}]}):
+            refused(await ask(plan, "locks:query", {"scope": [], **body}, "viewer"), 422, "invalid_adjustment")
+        found = await g.ask("POST", f"/plan-versions/{plan.id}/locks:query", tenant=g.other, json={"scope": []})
+        assert found.status_code == 404
+
+        # As many as a version can have: the last bit of the number is a lock like the others.
+        copy = (
+            "INSERT INTO planning.adjustments (tenant_id, id, plan_version_id, seq, base_seq, operation, value, scope, "
+            "first_period, last_period, reason, created_by) SELECT tenant_id, gen_random_uuid(), plan_version_id, "
+            "$2, seq, operation, value, scope, first_period, last_period, reason, created_by "
+            "FROM planning.adjustments WHERE plan_version_id = $1 AND seq = 3"
+        )
+        await g.admin.executemany(copy, [(uuid.UUID(plan.id), seq) for seq in range(4, 202)])
+        last = await lock(plan, I1)
+        assert len(await holding(plan)) == lock_rules.MAX_LOCKS
+        assert [one["id"] for one in await holding(plan, I1)] == [last["id"]]
+
+        # Also of a plan that is published.
+        for move, role in (("submit", PLANNER), ("publish", APPROVER)):
+            headers = g.api.caller(g.acme, (role,)) | {"If-Match": "*"}
+            moved = await g.api.http.post(f"/v1/plan-versions/{plan.id}:{move}", headers=headers)
+            assert moved.status_code == 200, moved.text
+        assert [one["id"] for one in await holding(plan, I1)] == [last["id"]]
+
+        # Of a run with several demand types, each is asked about by itself.
+        plan.id = await g.plan(await g.run(demand_types=("order", "shipment")))
+        await g.load(plan.id)
+        made = await lock(plan, I0, demand_type="order")
+        assert [one["id"] for one in await holding(plan, BRAND, demand_type="order")] == [made["id"]]
+        assert await holding(plan, BRAND, demand_type="shipment") == []
+        refused(await ask(plan, "locks:query", {"scope": []}, "viewer"), 422, "demand_type_required")
 
     grid(scenario)
 

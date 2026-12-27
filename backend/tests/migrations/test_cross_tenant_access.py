@@ -169,6 +169,7 @@ BODIES: dict[str, dict[str, Any]] = {
     "POST /v1/plan-versions/{plan_version_id}/comments": {"text": "A test", "adjustment_id": "{adjustment_id}"},
     "POST /v1/plan-versions/{plan_version_id}/comments:query": {"adjustment_id": "{adjustment_id}"},
     "POST /v1/plan-versions/{plan_version_id}/locks": {"scope": [], "base_seq": 0, "reason": "A test"},
+    "POST /v1/plan-versions/{plan_version_id}/locks:query": {"scope": []},
     "POST /v1/plan-versions/{plan_version_id}/locks/{lock_id}:unlock": {"reason": "A test"},
     "POST /v1/plan-versions/{plan_version_id}/adjustments": {**EDIT, "base_seq": 1, "reason": "A test"},
     "POST /v1/plan-versions/{plan_version_id}/adjustments:preview": EDIT,

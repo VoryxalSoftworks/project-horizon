@@ -2,7 +2,7 @@
 openapi: 3.1.0
 info:
   title: Horizon API
-  version: 0.28.0
+  version: 0.29.0
 paths:
   /v1/agents:
     post:
@@ -15490,6 +15490,164 @@ paths:
       security:
       - bearerAuth: []
       x-permission: consensus.edit
+  /v1/plan-versions/{plan_version_id}/locks:query:
+    post:
+      tags:
+      - planning
+      summary: Query Plan Locks
+      description: 'The version''s locks in force that hold any of these cells, at whatever level they were made: those that have a
+
+        series of the scope in one of the periods. They are all in one answer, since a version has at most 200.'
+      operationId: query_plan_locks_v1_plan_versions__plan_version_id__locks_query_post
+      parameters:
+      - name: plan_version_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Plan Version Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LocksQueryIn'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LocksOut'
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '404':
+          description: Plan version not found
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - plan_version_not_found
+        '409':
+          description: The grid could not be prepared; The grid is being prepared
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - grid_load_failed
+                      - grid_not_ready
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Demand type required; Invalid adjustment; Invalid grid query; Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - demand_type_required
+                      - invalid_adjustment
+                      - invalid_grid_query
+                      - validation_failed
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable; Serving store busy; Serving store unavailable; Background work unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+                      - serving_busy
+                      - serving_unavailable
+                      - workflows_unavailable
+      x-rate-cost: 5
+      security:
+      - bearerAuth: []
+      x-permission: data.read
   /v1/plan-versions/{plan_version_id}/comments:
     post:
       tags:
@@ -24744,6 +24902,57 @@ components:
       - locked
       - partly
       title: LockRowOut
+    LocksOut:
+      properties:
+        demand_type:
+          anyOf:
+          - $ref: '#/components/schemas/DemandType'
+          - type: 'null'
+          description: As in the grid
+        items:
+          items:
+            $ref: '#/components/schemas/AdjustmentOut'
+          type: array
+          title: Items
+          description: The newest first
+      type: object
+      required:
+      - demand_type
+      - items
+      title: LocksOut
+    LocksQueryIn:
+      properties:
+        scope:
+          items:
+            $ref: '#/components/schemas/ScopeIn'
+          type: array
+          maxItems: 32
+          title: Scope
+          description: 'As of an edit: a series passes all of them. Empty: the whole plan'
+        first:
+          anyOf:
+          - type: string
+            format: date
+          - type: 'null'
+          title: First
+          description: Only the plan's periods that start on this day or later
+        last:
+          anyOf:
+          - type: string
+            format: date
+          - type: 'null'
+          title: Last
+          description: Only the plan's periods that start on this day or before
+        demand_type:
+          anyOf:
+          - $ref: '#/components/schemas/DemandType'
+          - type: 'null'
+          description: Needed when the plan's series are of several demand types
+      additionalProperties: false
+      type: object
+      required:
+      - scope
+      title: LocksQueryIn
     MappingIn:
       properties:
         columns:
