@@ -41,6 +41,11 @@ LEASE = timedelta(minutes=10)  # a row a scheduler took and did not finish is ta
 MAX_BACKOFF = timedelta(days=1)  # the longest a row whose start keeps failing waits
 HOLD = timedelta(hours=1)  # how long a row of a tenant that is not active waits before it is looked at again
 START_TIMEOUT = timedelta(seconds=60)  # one start: the schedule, the snapshot, a grant and the Temporal call
+# How long a tick begins starts. While Temporal or the key service hangs, each start takes its whole timeout: a tick of
+# 200 rows would then outlast the lease of its last ones, and say nothing of the failures until its end.
+BEGIN_WITHIN = timedelta(minutes=2)
+STUCK_AFTER = 3  # failed starts in a row after which a row needs a person: over an hour of trying
+STUCK_SCAN = 50  # tenants (and kinds) looked at for that count
 SCAN_FACTOR = 5  # rows locked per row taken: room for the per-tenant cap to pass over a crowded tenant
 
 
@@ -76,16 +81,45 @@ async def drop_due(connection: AsyncConnection, tenant_id: UUID, kind: str, item
 
 async def due_lag(engine: AsyncEngine) -> timedelta:
     """How far behind the scheduler is: the age of the oldest row that is due, by the database's clock; zero when
-    none is. A row on hold is not late, and one whose hold ended is late since then."""
+    none is. A row on hold is not late, and neither is one that waits after a failed start: `stuck_work` counts those.
+    Both are late from the moment they may be taken again."""
     async with engine.connect() as connection:
         found = await connection.execute(
             text(
-                "SELECT coalesce(now() - min(greatest(due_at, held_until)), interval '0') FROM core.due_work "
-                "WHERE due_at <= now() AND (held_until IS NULL OR held_until <= now())"
+                "SELECT coalesce(now() - min(since), interval '0') FROM ("
+                "SELECT greatest(due_at, held_until, CASE WHEN attempts > 0 THEN leased_until END) AS since "
+                "FROM core.due_work WHERE due_at <= now()) due WHERE since <= now()"
             )
         )
         lag: timedelta = found.scalar_one()
     return lag
+
+
+async def stuck_work(engine: AsyncEngine, *, while_closed: Collection[str] = ()) -> dict[str, int]:
+    """How many due rows of each kind failed `STUCK_AFTER` times in a row or more. Rows of a tenant that is not active
+    do not count, unless their kind is one of `while_closed`: nobody waits for them. Looks at `STUCK_SCAN` pairs of
+    tenant and kind at most, so many failures at once cost no more than that; the count is then a floor."""
+    async with engine.connect() as connection:
+        found = await connection.execute(
+            text(
+                "SELECT tenant_id, kind, count(*) AS rows FROM core.due_work "
+                "WHERE due_at <= now() AND attempts >= :attempts AND (held_until IS NULL OR held_until <= now()) "
+                "GROUP BY tenant_id, kind ORDER BY tenant_id, kind LIMIT :scan"
+            ),
+            {"attempts": STUCK_AFTER, "scan": STUCK_SCAN},
+        )
+        failing = found.all()
+    unit_of_work = UnitOfWork(engine)
+    active: dict[UUID, bool] = {}
+    stuck: dict[str, int] = {}
+    for tenant_id, kind, rows in failing:
+        if kind not in while_closed:
+            if tenant_id not in active:
+                active[tenant_id] = await tenant_is_active(unit_of_work, TenantContext(tenant_id))
+            if not active[tenant_id]:
+                continue
+        stuck[kind] = stuck.get(kind, 0) + rows
+    return stuck
 
 
 async def _lease(
@@ -217,8 +251,8 @@ async def run_due(
     """One tick: lease what is due and run each row's starter, `at_once` at a time. A starter that raises or runs
     longer than `START_TIMEOUT` is held back (`backoff`), and the tick goes on with the others. A row whose
     tenant is not active is put on hold and counts as neither started nor failed, unless its kind is one of
-    `while_closed`. After `stop` is
-    set, rows not begun yet are given back. Times are the database's; `now` replaces them in tests only."""
+    `while_closed`. Rows not begun once `stop` is set, or after `BEGIN_WITHIN`, are given back, so a tick ends in
+    `BEGIN_WITHIN` and one start's time at most. Times are the database's; `now` replaces them in tests only."""
     taken_at, leased = await _lease(engine, now, list(starters), limit, per_tenant)
     if taken_at is None:  # nothing was due
         return Tick(0, 0, full=False)
@@ -226,10 +260,12 @@ async def run_due(
     gate = asyncio.Semaphore(at_once)
     unit_of_work = UnitOfWork(engine)
     outcomes: list[bool] = []
+    clock = asyncio.get_running_loop().time
+    begin_until = clock() + BEGIN_WITHIN.total_seconds()
 
     async def one(work: DueWork) -> None:
         async with gate:
-            if stop is not None and stop.is_set():
+            if (stop is not None and stop.is_set()) or clock() >= begin_until:
                 await _give_back(engine, work)
                 return
             try:
