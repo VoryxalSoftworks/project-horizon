@@ -62,7 +62,13 @@ const REFUSALS: Record<string, MessageId | undefined> = {
 };
 
 /** Why an edit that was accepted changed nothing in the end. */
-export function refusalMessage(edit: Pick<Edit, "error_code" | "carried_from">): MessageId {
+export function refusalMessage(
+  edit: Pick<Edit, "error_code" | "carried_from"> & Partial<Pick<Edit, "rule">>,
+): MessageId {
+  if (edit.error_code === "nothing_to_spread" && edit.rule === "reference")
+    return edit.carried_from === null
+      ? "planning.edits.nothingSold"
+      : "planning.carried.nothingSold";
   // On another forecast, the series of an earlier version's edit can also be gone.
   if (edit.error_code === "nothing_to_spread" && edit.carried_from !== null)
     return "planning.carried.nothingToSpread";
