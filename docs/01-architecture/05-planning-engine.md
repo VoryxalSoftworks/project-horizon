@@ -199,7 +199,7 @@ The page of a plan version makes the copy and shows the report ([frontend §2](1
 
 ### 5.6 Locks
 
-**Implemented** (#506), through the API: `POST /v1/plan-versions/{id}/locks`, `GET …/locks`, `POST …/locks/{lock_id}:unlock`, and `grid:locks` for the grid ([API §4](09-api-design.md#4-bulk-data-endpoints)). The screen is #508.
+**Implemented** (#506, #508), through the API: `POST /v1/plan-versions/{id}/locks`, `GET …/locks`, `POST …/locks/{lock_id}:unlock`, and `grid:locks` for the grid ([API §4](09-api-design.md#4-bulk-data-endpoints)), and in the grid ([frontend §3](10-frontend.md#3-the-planning-grid)).
 
 A lock has a scope, periods and a demand type, as an edit has. No edit changes the cells inside it, whoever makes it and at whatever level, also right on the cell.
 

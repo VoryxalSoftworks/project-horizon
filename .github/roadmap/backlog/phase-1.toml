@@ -1643,3 +1643,17 @@ acceptance = [
   "The time and the peak memory of both exports are reported at 200,000 series",
 ]
 prereqs = []
+
+# #520
+[[issue]]
+key = "p1-locks-of-a-cell"
+milestone = "m1-planning"
+area = "planning"
+title = "planning: say which locks hold a cell"
+outcome = "From a cell of the planning grid, a planner sees which locks hold it and unlocks the right one, also when a wider or a narrower lock does."
+acceptance = [
+  "The API answers which locks in force meet a cell: a scope, periods and a kind of demand, as an edit has",
+  "A lock at another level, or of another hierarchy, is found when it has a series of the cell, and is not named when it has none",
+  "In the grid, `U` on a cell that other locks hold shows those locks alone, in place of the whole list",
+]
+prereqs = ["p1-plan-locks-screen"]
