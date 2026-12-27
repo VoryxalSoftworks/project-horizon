@@ -29,6 +29,9 @@ export function EditStatus({ edits, made, grid, behind, carrying }: EditStatusPr
     <>
       <p role="status" className="text-sm font-medium empty:sr-only">
         {status !== undefined && intl.formatMessage({ id: status })}
+        {status === "planning.edits.isPending" && edits.long && (
+          <> {intl.formatMessage({ id: "planning.edits.isLong" })}</>
+        )}
       </p>
       {edits.stopped && (
         <Button size="sm" variant="secondary" className="self-start" onClick={edits.look}>

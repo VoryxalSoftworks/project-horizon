@@ -7,7 +7,9 @@ import type { MessageId } from "../../i18n/locales";
 import { useFormat } from "../../lib/format";
 import { EditLines } from "./EditLines";
 import {
+  lowestOf,
   maybeMade,
+  meetsLocks,
   previewTotal,
   setTotal,
   standingOn,
@@ -77,7 +79,9 @@ type FactName =
 
 type Asked =
   | { kind: "loading"; preparing?: boolean }
-  | { kind: "failed"; code: string }
+  /** An unlock of these cells is being applied: every edit up to `after` had ended when it was asked. */
+  | { kind: "unlocking"; after: number }
+  | { kind: "failed"; code: string; lowest?: number }
   | { kind: "ready"; preview: Preview; key: string };
 
 /** What a new total does, before it does it. */
@@ -108,7 +112,12 @@ export function TotalDialog({
   });
   const { share } = asking;
   /** What the last preview says of the cell, whatever the rule: it stays while another choice is worked out. */
-  const [known, setKnown] = useState<{ bucket?: PlanBucket; series: number; others: Edit[] }>();
+  const [known, setKnown] = useState<{
+    bucket?: PlanBucket;
+    series: number;
+    locks: boolean;
+    others: Edit[];
+  }>();
   /** The previews, by key, that were ticked, and that were to be confirmed without the tick. */
   const [ticked, setTicked] = useState<string>();
   const [unticked, setUnticked] = useState<string>();
@@ -133,11 +142,17 @@ export function TotalDialog({
     ask(share, false);
   };
   if (ended) again(); // the numbers in the dialog are of before that edit
+  if (asked.kind === "unlocking" && settled > asked.after) again();
+  const ending = useRef(settled);
+  useEffect(() => {
+    ending.current = settled;
+  });
   const load = useRef({ planId, cell, value: typed.value, onSeen, onMoved });
   useEffect(() => {
     let current = true;
     const { onSeen: seen, onMoved: moved, ...of } = load.current;
     const read = () => {
+      const after = ending.current;
       patiently(
         () => previewTotal(of.planId, of.cell, of.value, asking.share),
         () => current,
@@ -150,6 +165,7 @@ export function TotalDialog({
           setKnown({
             bucket: found.bucket === "quarter" ? undefined : found.bucket,
             series: found.series,
+            locks: meetsLocks(found),
             others: found.others,
           });
           // Each preview is a decision of its own; trying again from the same one repeats its key.
@@ -159,7 +175,12 @@ export function TotalDialog({
         (error: unknown) => {
           if (!current) return;
           const code = codeOf(error);
-          setAsked({ kind: "failed", code });
+          if (code === "adjustments_pending") {
+            setAsked({ kind: "unlocking", after });
+            seen(Infinity); // the list may not have the unlock yet, and follows it
+            return;
+          }
+          setAsked({ kind: "failed", code, lowest: lowestOf(error) });
           if (code === "plan_version_wrong_state") moved();
         },
       );
@@ -191,6 +212,12 @@ export function TotalDialog({
   const alone = known?.series === 1 && share.rule === "proportional";
 
   const quantity = (value: number) => number(value, { maximumFractionDigits: 2 });
+  /** The total was refused when it was confirmed, for being under what the locked cells have by then. */
+  const [refusedUnder, setRefusedUnder] = useState<number>();
+  const lowestWords = (lowest: number | undefined) =>
+    lowest === undefined
+      ? undefined
+      : intl.formatMessage({ id: "planning.lock.lowest" }, { locked: quantity(lowest) });
   const count = (value: number) => number(value);
   /** While another choice is worked out the names stay, without numbers: the choices do not move under the pointer. */
   const fact = (id: MessageId, name: FactName, write: (value: number) => string) =>
@@ -198,6 +225,30 @@ export function TotalDialog({
       string,
       string,
     ];
+  const lockFacts: [string, string][] =
+    known?.locks !== true
+      ? []
+      : (
+          [
+            ["planning.lock.held", (one) => quantity(one.locked)],
+            [
+              "planning.lock.others",
+              (one) =>
+                intl.formatMessage(
+                  { id: "planning.lock.fromTo" },
+                  {
+                    before: quantity(one.before - one.locked),
+                    after: quantity(one.after - one.locked),
+                  },
+                ),
+            ],
+            ["planning.lock.series", (one) => count(one.series_locked)],
+            ["planning.lock.seriesPartly", (one) => count(one.series_partly_locked)],
+          ] as [MessageId, (one: Preview) => string][]
+        ).map(([id, write]) => [
+          intl.formatMessage({ id }),
+          preview === undefined ? "…" : write(preview),
+        ]);
   const facts: [string, string][] =
     preview === undefined && (known === undefined || asked.kind === "failed")
       ? []
@@ -212,6 +263,7 @@ export function TotalDialog({
             : []),
           fact("planning.edit.before", "before", quantity),
           fact("planning.edit.after", "after", quantity),
+          ...lockFacts,
           fact("planning.edit.statistical", "statistical", quantity),
           fact("planning.edit.changing", "series_changed", count),
           fact("planning.edit.fromZero", "series_from_zero", count),
@@ -231,6 +283,7 @@ export function TotalDialog({
         id: changed ? "planning.edit.confirmOver" : "planning.edit.confirm",
       })}
       ready={preview !== undefined && !waiting}
+      explain={(code) => (code === "locks_exceed_total" ? lowestWords(refusedUnder) : undefined)}
       onCheck={() => {
         if (!needsTick) return true;
         setUnticked(key);
@@ -246,6 +299,11 @@ export function TotalDialog({
         } catch (error) {
           const code = codeOf(error);
           if (code === "plan_version_wrong_state") onMoved();
+          setRefusedUnder(lowestOf(error));
+          if (code === "adjustments_pending") {
+            again(); // it says what is waited for
+            return undefined;
+          }
           if (code !== "adjustment_stale") return code;
           setBase({ total: asked.preview.before, seq: asked.preview.seq });
           setStale(true);
@@ -302,8 +360,14 @@ export function TotalDialog({
                   {intl.formatMessage({ id: `planning.edit.by.${share.rule}` })}
                 </p>
               )}
+            {known?.locks === true && (
+              <p className="text-fg-muted">{intl.formatMessage({ id: "planning.lock.carry" })}</p>
+            )}
             {waiting && (
               <p className="font-medium">{intl.formatMessage({ id: "planning.edit.waiting" })}</p>
+            )}
+            {asked.kind === "unlocking" && (
+              <p className="font-medium">{intl.formatMessage({ id: "planning.lock.unlocking" })}</p>
             )}
           </div>
           {meanwhile.length > 0 && (
@@ -313,7 +377,7 @@ export function TotalDialog({
               levels={levels}
             />
           )}
-          {waiting && stopped && (
+          {(waiting || asked.kind === "unlocking") && stopped && (
             <Button size="sm" variant="secondary" className="self-start" onClick={onLook}>
               {intl.formatMessage({ id: "planning.edits.look" })}
             </Button>
@@ -321,14 +385,15 @@ export function TotalDialog({
           {asked.kind === "failed" && (
             <div className="flex flex-wrap items-center gap-3">
               <p role="alert" className="font-medium text-danger">
-                {intl.formatMessage({
-                  id:
-                    share.rule !== "reference" || asked.code !== "nothing_to_spread"
-                      ? editError(asked.code)
-                      : isYear
-                        ? "planning.edit.nothingSoldInYear"
-                        : "planning.edit.nothingSold",
-                })}
+                {lowestWords(asked.lowest) ??
+                  intl.formatMessage({
+                    id:
+                      share.rule !== "reference" || asked.code !== "nothing_to_spread"
+                        ? editError(asked.code)
+                        : isYear
+                          ? "planning.edit.nothingSoldInYear"
+                          : "planning.edit.nothingSold",
+                  })}
               </p>
               <Button size="sm" variant="secondary" onClick={again}>
                 {intl.formatMessage({ id: "common.retry" })}
@@ -340,6 +405,7 @@ export function TotalDialog({
               key={key}
               ref={tick}
               surprises={surprises}
+              aroundLocks={known?.locks === true}
               ticked={ticked === key}
               onTick={(on) => {
                 if (fixed) return;
@@ -407,7 +473,7 @@ export interface ReasonDialogProps extends Pick<FormProps, "onClose" | "onReturn
   /** Sends it. Answers with a problem code when it was refused, or when nobody knows whether it was made. */
   onSend: (reason: string) => Promise<string | undefined>;
   /** The words for a code that says something else here than of an edit. */
-  explain?: (code: string) => MessageId | undefined;
+  explain?: (code: string) => string | undefined;
   /** `fixed`: what is confirmed cannot change, for it is being sent or may have been. */
   children: ReactNode | ((fixed: boolean) => ReactNode);
 }
@@ -490,9 +556,10 @@ export function ReasonDialog({
         />
         {code !== undefined && (
           <p role="alert" className="font-medium text-danger">
-            {intl.formatMessage({
-              id: gone ? "planning.edit.gone" : (explain?.(code) ?? editError(code, true)),
-            })}
+            {(gone ? undefined : explain?.(code)) ??
+              intl.formatMessage({
+                id: gone ? "planning.edit.gone" : editError(code, true),
+              })}
           </p>
         )}
         <div className="flex flex-wrap gap-3">

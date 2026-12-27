@@ -12,7 +12,7 @@ import type { Target } from "./GridTable";
 import { changedOf, lockCells, unlockCells, type Changed } from "./locks";
 import { codeOf } from "./patience";
 
-/** Refusals that say something else of a lock than of an edit. */
+/** Refusals that say something else of a lock, and of an unlock, than of an edit. */
 const LOCKING: Record<string, MessageId | undefined> = {
   invalid_adjustment: "planning.lock.nothing",
 };
@@ -36,6 +36,15 @@ export interface LockDialogProps extends FormProps {
   onLook: () => void;
 }
 
+/** The words of a refusal that has its own. */
+function useOwnWords(own: Record<string, MessageId | undefined>) {
+  const intl = useIntl();
+  return (code: string) => {
+    const id = own[code];
+    return id === undefined ? undefined : intl.formatMessage({ id });
+  };
+}
+
 /** Locks a cell, or a row, at the number that is on screen. Over another number it is asked again (ADR-0018). */
 export function LockDialog({
   planId,
@@ -53,6 +62,7 @@ export function LockDialog({
   ...dialog
 }: LockDialogProps) {
   const intl = useIntl();
+  const explain = useOwnWords(LOCKING);
   const { number } = useFormat();
   /** The number to keep. `seen`: the one before it, when it changed. A lock over another number is another request. */
   const [base, setBase] = useState<{ key: string; seen?: number; now: Changed }>(() => ({
@@ -87,7 +97,7 @@ export function LockDialog({
         id: changed ? "planning.lock.confirmOver" : "planning.lock.do",
       })}
       ready={!waiting}
-      explain={(code) => LOCKING[code]}
+      explain={explain}
       onSend={async (reason) => {
         try {
           onMade(await lockCells(planId, cell, base.now.seq, reason, base.key));
@@ -156,6 +166,7 @@ export function UnlockDialog({
   ...dialog
 }: UnlockDialogProps) {
   const intl = useIntl();
+  const explain = useOwnWords(UNLOCKING);
   const [key] = useState(() => crypto.randomUUID());
   return (
     <ReasonDialog
@@ -164,7 +175,7 @@ export function UnlockDialog({
       description={intl.formatMessage({ id: "planning.unlock.about" })}
       action={intl.formatMessage({ id: "planning.unlock.do" })}
       ready
-      explain={(code) => UNLOCKING[code]}
+      explain={explain}
       onSend={async (reason) => {
         try {
           onMade(await unlockCells(planId, lock.id, reason, key));

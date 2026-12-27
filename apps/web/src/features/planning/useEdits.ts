@@ -8,6 +8,8 @@ import { listEdits, type Edit } from "./edits";
 export const OFTEN_MS = 1000;
 const OFTEN_FOR_MS = 30_000;
 const SELDOM_MS = 5000;
+/** After this, the screen says that an edit can take minutes. */
+export const LONG_MS = 30_000;
 /** After this it is read only when asked: a page that reads on its own keeps an idle session from ending. */
 export const FOLLOW_MS = 300_000;
 
@@ -26,6 +28,8 @@ export interface Edits {
   settled: number;
   /** An edit is still being applied. */
   pending: boolean;
+  /** The edit that is next has been applied for a while: a large one takes minutes. */
+  long: boolean;
   /** An edit has waited so long that the list is not read on its own any more. */
   stopped: boolean;
   /** Goes up when the list started again without some edits that were made meanwhile. */
@@ -128,6 +132,18 @@ export function useEdits(
     };
   }, [following, readNewest, asks]);
 
+  const next = following ? waiting?.seq : undefined;
+  const [longFor, setLongFor] = useState<number>();
+  useEffect(() => {
+    if (next === undefined) return;
+    const timer = setTimeout(() => {
+      setLongFor(next);
+    }, LONG_MS);
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [next]);
+
   const more = () => {
     const cursor = read?.next;
     if (cursor === null || cursor === undefined) return;
@@ -165,6 +181,7 @@ export function useEdits(
     },
     settled: carrying ? 0 : ended,
     pending: waiting !== undefined || seen.pending,
+    long: next !== undefined && longFor === next,
     stopped: following && stoppedAt === asks,
     missed: read?.missed ?? 0,
     look: () => {

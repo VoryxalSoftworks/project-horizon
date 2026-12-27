@@ -12,9 +12,10 @@ import { ptBR } from "../../test/intl";
 import { apiFor, meFixture } from "../../test/me";
 import { fakeProvider, type FakeProvider } from "../../test/provider";
 import type { Plan } from "./api";
-import type { Edit } from "./edits";
+import type { Edit, Preview } from "./edits";
 import { answer, plan, planApi, PLAN_ID, rangesOf, type GridQuery } from "./fixtures";
 import type { LockRow } from "./locks";
+import { LONG_MS } from "./useEdits";
 
 const PAGE = `/plans/${PLAN_ID}`;
 const ROOT = `/api/v1/plan-versions/${PLAN_ID}`;
@@ -35,6 +36,8 @@ let edits: Edit[]; // the oldest first
 let sent: Sent[];
 /** The next event is made, and its answer is lost. */
 let lost: boolean;
+/** What a preview says that is not in every one. */
+let says: Partial<Preview>;
 /** The API applies an event as it is made. */
 let quick: boolean;
 /** What `grid:locks` answers, whatever the locks in force. */
@@ -116,6 +119,25 @@ async function api(request: Request, me: Me): Promise<Response> {
   sent.push({ path, key, body });
   if (made.status !== "draft")
     return Response.json({ code: "plan_version_wrong_state" }, { status: 409 });
+  if (path === "/adjustments:preview")
+    return Response.json({
+      seq: applied(),
+      before: 1500,
+      after: body.value,
+      statistical: 1500,
+      locked: 1250,
+      basis: "consensus",
+      series: 12,
+      series_locked: 4,
+      series_partly_locked: 1,
+      series_changed: 8,
+      series_at_zero: 0,
+      series_from_zero: 0,
+      series_to_zero: 0,
+      bucket: "week",
+      others: [],
+      ...says,
+    });
   if (again) return Response.json(edits.at(-1), { status: 202 });
   const unlock = /^\/locks\/(.+):unlock$/.exec(path);
   let change: Partial<Edit>;
@@ -201,6 +223,7 @@ beforeEach(() => {
   sent = [];
   lost = false;
   quick = true;
+  says = {};
   marks = [];
   asked = [];
   refusals = {};
@@ -586,5 +609,112 @@ describe("unlocking", () => {
     add({ operation: "unlock", undoes: 1 });
     send("Mudou", ptBR["planning.unlock.do"]);
     expect(await form().findByRole("alert")).toHaveTextContent(ptBR["planning.unlock.gone"]);
+  });
+});
+
+describe("an edit around locks", () => {
+  const confirm = ptBR["planning.edit.confirm"];
+  const factOf = (id: keyof typeof ptBR) => form().getByText(ptBR[id]).nextElementSibling;
+  async function type(text: string) {
+    await toCell();
+    press("F2");
+    const field = await screen.findByRole("textbox");
+    fireEvent.change(field, { target: { value: text } });
+    fireEvent.keyDown(field, { key: "Enter" });
+    await dialog();
+  }
+
+  it("says what the locked cells hold, and what the others get", async () => {
+    open();
+    await type("1750");
+    await form().findByText(ptBR["planning.lock.carry"]);
+    expect(factOf("planning.lock.held")).toHaveTextContent("1.250");
+    expect(factOf("planning.lock.others")).toHaveTextContent("de 250 para 500");
+    expect(factOf("planning.lock.series")).toHaveTextContent("4");
+    expect(factOf("planning.lock.seriesPartly")).toHaveTextContent("1");
+    expect(await axeViolations()).toEqual([]);
+  });
+
+  it("says nothing of locks when none meets the edit", async () => {
+    says = { locked: 0, series_locked: 0, series_partly_locked: 0 };
+    open();
+    await type("1750");
+    await form().findByText(ptBR["planning.edit.before"]);
+    expect(form().queryByText(ptBR["planning.lock.held"])).not.toBeInTheDocument();
+    expect(form().queryByText(ptBR["planning.lock.carry"])).not.toBeInTheDocument();
+  });
+
+  it("has to be ticked when only the locked cells keep a number", async () => {
+    says = { series_to_zero: 8 };
+    open();
+    await type("1250");
+    await form().findByText(/^8 séries que não estão travadas vão ficar em zero/);
+    expect(form().queryByText(/não venderam nada/)).not.toBeInTheDocument();
+    send("Contrato", confirm);
+    expect(form().getByText(ptBR["planning.warning.missing"])).toBeInTheDocument();
+  });
+
+  it("says the lowest total possible, in the check and on confirming", async () => {
+    const refusal = { code: "locks_exceed_total", locked: 1250.451 };
+    refusals.preview = [refusal];
+    open();
+    await type("1000");
+    const words = "As células travadas têm 1.250,46. Esse é o menor total possível.";
+    expect(await form().findByRole("alert")).toHaveTextContent(words);
+    fireEvent.click(form().getByRole("button", { name: ptBR["common.retry"] }));
+    await form().findByText(ptBR["planning.edit.before"]);
+    await waitFor(() => {
+      expect(form().getByRole("button", { name: confirm })).toHaveAttribute(
+        "aria-disabled",
+        "false",
+      );
+    });
+    // The list of edits is read at the same path: only what is sent is refused.
+    const { api: before } = provider;
+    provider.api = (request) =>
+      request.method === "POST" && request.url.endsWith("/adjustments")
+        ? Promise.resolve(Response.json(refusal, { status: 409 }))
+        : before(request);
+    send("Promoção", confirm);
+    expect(await form().findByRole("alert")).toHaveTextContent(words);
+    expect(form().getByRole("textbox")).toHaveValue("Promoção");
+  });
+
+  it("says that every cell is locked", async () => {
+    refusals.preview = [{ code: "scope_locked" }];
+    open();
+    await type("1000");
+    expect(await form().findByRole("alert")).toHaveTextContent(ptBR["planning.error.scope_locked"]);
+  });
+
+  it("waits for an unlock, asks again by itself and keeps the reason", async () => {
+    add();
+    const unlock = add({ operation: "unlock", undoes: 1, status: "pending" });
+    refusals.preview = [{ code: "adjustments_pending" }];
+    open();
+    await type("1750");
+    await form().findByText(ptBR["planning.lock.unlocking"]);
+    expect(form().queryByRole("alert")).not.toBeInTheDocument();
+    fireEvent.change(form().getByRole("textbox"), { target: { value: "Promoção" } });
+    unlock.status = "applied";
+    await form().findByText(ptBR["planning.edit.before"], {}, { timeout: 4000 });
+    expect(form().queryByText(ptBR["planning.lock.unlocking"])).not.toBeInTheDocument();
+    expect(form().getByRole("textbox")).toHaveValue("Promoção");
+  });
+
+  it("says after a while that a large edit takes minutes", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      add({ operation: "set_total", rule: "equal", status: "pending" });
+      open();
+      await said("planning.edits.isPending");
+      const long = new RegExp(ptBR["planning.edits.isLong"]);
+      expect(screen.queryByText(long)).not.toBeInTheDocument();
+      await act(() => vi.advanceTimersByTimeAsync(LONG_MS + 1000));
+      expect(screen.getByText(long)).toBeInTheDocument();
+      expect(within(grid()).getByText("1.500")).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
