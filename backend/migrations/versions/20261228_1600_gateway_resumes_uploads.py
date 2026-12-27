@@ -12,7 +12,7 @@ from collections.abc import Sequence
 from alembic import op
 
 revision: str = "c3e8f1b6a274"
-down_revision: str | Sequence[str] | None = "d4a7c1e93f56"
+down_revision: str | Sequence[str] | None = "8d3f5b1c7e64"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
