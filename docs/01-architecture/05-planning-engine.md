@@ -221,7 +221,7 @@ A lock has a scope, periods and a demand type, as an edit has. No edit changes t
 
 ### 5.7 Comments
 
-**Implemented** (#108), through the API ([API §4](09-api-design.md#4-bulk-data-endpoints)). The screen is #509.
+**Implemented** (#108, #509), through the API ([API §4](09-api-design.md#4-bulk-data-endpoints)) and in the grid ([frontend §3](10-frontend.md#3-the-planning-grid)).
 
 A comment is on **cells** (a scope, periods and a demand type, as an edit has) or on an **event of the log**, an edit or a lock. Others reply to it, one level deep. It has up to 2,000 characters of plain text.
 

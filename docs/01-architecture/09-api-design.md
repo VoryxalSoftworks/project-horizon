@@ -415,7 +415,7 @@ The edits of a plan version ([planning engine §3](05-planning-engine.md#3-event
 The comments on a plan version ([planning engine §5.7](05-planning-engine.md#57-comments), #108):
 
 1. `POST …/comments` writes one: `text`, the `mentions` that it names, and one of `cell`, `adjustment_id` and `reply_to`. It answers `201` with the `id` alone, since an answer is kept for a day for a request that is repeated. Send an `Idempotency-Key`.
-2. `POST …/comments:query` reads those on a `cell`, on an `adjustment_id` or on the whole version, the newest first, each with how many `replies` it has. `GET …/comments/{comment_id}/replies` reads those, the oldest first.
+2. `POST …/comments:query` reads those on a `cell`, on an `adjustment_id` or on the whole version, the newest first, each with how many `replies` it has. `GET …/comments/{comment_id}/replies` reads those, the oldest first. `GET …/comments/{comment_id}` reads one comment or reply, such as the one that a notice names (#509).
 3. `DELETE …/comments/{comment_id}` deletes one.
 4. `POST …/grid:comments` counts the comments on the cells of some rows of a `grid:query`, named by their `codes`.
 5. `GET …/people?q=` finds whom to mention by the start of their address, 10 at most. It needs `comments.write`.
