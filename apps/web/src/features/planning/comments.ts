@@ -63,6 +63,14 @@ export async function writeComment(
   return id;
 }
 
+/** Its text and its mentions are gone for good. */
+export async function deleteComment(planId: string, id: string): Promise<void> {
+  const call = api.DELETE("/v1/plan-versions/{plan_version_id}/comments/{comment_id}", {
+    params: { path: { plan_version_id: planId, comment_id: id } },
+  });
+  await body(call.then(({ error, response }) => ({ data: response.ok || undefined, error })));
+}
+
 /** Whom a comment may mention, by the start of their address. */
 export async function findPeople(planId: string, start: string): Promise<Person[]> {
   const { items } = await body(

@@ -16,11 +16,12 @@ import {
   type Comment,
   type On,
 } from "./comments";
-import { CommentThread } from "./CommentThread";
+import { CommentThread, Said } from "./CommentThread";
+import { DeleteDialog } from "./DeleteComment";
 import type { Edit } from "./edits";
 import { useEditWords } from "./EditLines";
 import { commentError } from "./messages";
-import { patiently } from "./patience";
+import { codeOf, patiently } from "./patience";
 import type { Levels } from "./view";
 
 /** What the panel is open for: what the comments are on, in words, or one comment, as a notice names it. */
@@ -32,8 +33,8 @@ interface Shared {
   levels: Levels;
   drafts: Drafts;
   canWrite: boolean;
-  /** A comment was written, that is no reply. */
-  onWritten: (on: On) => void;
+  /** How many comments are on it may have changed, without their replies. */
+  onChanged: (on: On) => void;
 }
 
 export interface CommentPanelProps extends Shared {
@@ -123,12 +124,20 @@ interface CommentsProps extends Shared {
   target?: string;
 }
 
-function Comments({ on, first, target, onWritten, ...shared }: CommentsProps) {
+function Comments({ on, first, target, onChanged, ...shared }: CommentsProps) {
   const intl = useIntl();
   const { planId, drafts, canWrite } = shared;
   const [attempt, setAttempt] = useState(0);
   /** Written here: the pages read before do not have them. */
   const [mine, setMine] = useState<Comment[]>([]);
+  /** The comment that is to be deleted, once a person confirms it, and the button that asked. */
+  const [asking, setAsking] = useState<{ comment: Comment; button: HTMLElement }>();
+  /** The threads that something was deleted from, as they are since: null for one that is gone. */
+  const [since, setSince] = useState<ReadonlyMap<string, Comment | null>>(new Map());
+  /** The replies that were deleted. */
+  const [gone, setGone] = useState<ReadonlySet<string>>(new Set());
+  /** The list was read again after a deletion: it says what is left, also of `first`. */
+  const [isAfresh, setAfresh] = useState(false);
   const wanted = useRef(true);
   useEffect(() => {
     wanted.current = true;
@@ -146,10 +155,33 @@ function Comments({ on, first, target, onWritten, ...shared }: CommentsProps) {
     JSON.stringify([name, attempt]),
   );
   const read = new Set(pages.items.map(({ id }) => id));
+  const top = isAfresh ? undefined : first;
   const others = [...mine.filter(({ id }) => !read.has(id)), ...pages.items].filter(
-    ({ id }) => id !== first?.id,
+    ({ id }) => id !== top?.id,
   );
-  const shown = first === undefined ? others : [first, ...others];
+  const shown = (top === undefined ? others : [top, ...others]).flatMap((one) => {
+    const now = since.get(one.id);
+    return now === null ? [] : [now ?? one];
+  });
+
+  /** Shows what is left of its thread, as the API has it: the place of a comment stays while something replies to it. */
+  const settle = async (deleted: Comment) => {
+    const root = deleted.reply_to ?? deleted.id;
+    const left = await readComment(planId, root).catch((error: unknown) =>
+      codeOf(error) === "comment_not_found" ? null : undefined,
+    );
+    if (left === undefined) {
+      setMine([]);
+      setSince(new Map());
+      setAfresh(true);
+      setAttempt((before) => before + 1);
+    } else {
+      setSince((before) => new Map(before).set(root, left));
+    }
+    if (deleted.reply_to !== null) setGone((before) => new Set(before).add(deleted.id));
+    onChanged(on);
+    setAsking(undefined);
+  };
   return (
     <>
       {canWrite && (
@@ -162,7 +194,7 @@ function Comments({ on, first, target, onWritten, ...shared }: CommentsProps) {
           takesFocus={target === undefined}
           onSend={async (written, key) => {
             const id = await writeComment(planId, on, written, key);
-            onWritten(on);
+            onChanged(on);
             await readComment(planId, id).then(
               (made) => {
                 setMine((before) => [made, ...before]);
@@ -200,11 +232,30 @@ function Comments({ on, first, target, onWritten, ...shared }: CommentsProps) {
               {...shared}
               comment={one}
               target={one.id === first?.id ? target : undefined}
+              gone={gone}
+              onDelete={(comment, button) => {
+                setAsking({ comment, button });
+              }}
             />
           ))}
         </ul>
       )}
       <MoreButton pages={pages} message={commentError} />
+      {asking !== undefined && (
+        <DeleteDialog
+          planId={planId}
+          comment={asking.comment}
+          onDeleted={() => settle(asking.comment)}
+          onClose={() => {
+            setAsking(undefined);
+          }}
+          onReturnFocus={() => {
+            asking.button.focus();
+          }}
+        >
+          <Said comment={asking.comment} />
+        </DeleteDialog>
+      )}
     </>
   );
 }

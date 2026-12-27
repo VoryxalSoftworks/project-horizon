@@ -8,6 +8,7 @@ import { MoreButton } from "../../lib/MoreButton";
 import { usePages } from "../../lib/usePages";
 import { CommentForm, type Drafts } from "./CommentForm";
 import { listReplies, readComment, writeComment, type Comment, type Person } from "./comments";
+import { DeleteButton, type OnDelete } from "./DeleteComment";
 import { useEditWords } from "./EditLines";
 import { partsOf } from "./mentions";
 import { commentError } from "./messages";
@@ -21,6 +22,10 @@ export interface CommentThreadProps {
   canWrite: boolean;
   /** The comment, or the reply to it, that a person came for: it takes the focus. */
   target?: string;
+  /** The replies that were deleted here: the pages read before still have them. */
+  gone: ReadonlySet<string>;
+  /** Asks whether to delete the comment, or a reply to it. */
+  onDelete: OnDelete;
 }
 
 /** A comment with its replies, which are read when they are opened. */
@@ -31,6 +36,8 @@ export function CommentThread({
   drafts,
   canWrite,
   target,
+  gone,
+  onDelete,
 }: CommentThreadProps) {
   const intl = useIntl();
   const words = useEditWords(levels);
@@ -44,9 +51,13 @@ export function CommentThread({
   const [attempt, setAttempt] = useState(0);
   const reply = useRef<HTMLButtonElement>(null);
   const repliesId = useId();
-  /** The list above can be read again, and then counts those written here too. */
-  const [before] = useState(comment.replies);
-  const count = Math.max(comment.replies, before + mine.length);
+  /** The comment as it was last read, which counts the replies written here until then. */
+  const [known, setKnown] = useState({ comment, written: 0 });
+  if (known.comment !== comment) {
+    setKnown({ comment, written: mine.length });
+    if (comment.replies === 0) setOpen(false);
+  }
+  const count = comment.replies + mine.length - known.written;
   /** The target had the focus: it does not take it again when the replies are closed and opened. */
   const arrivedRef = useRef(false);
   const canReply = canWrite && comment.text !== null;
@@ -84,6 +95,7 @@ export function CommentThread({
             {intl.formatMessage({ id: "planning.comment.reply" })}
           </Button>
         )}
+        <DeleteButton comment={comment} onDelete={onDelete} />
       </div>
       {isOpen && (
         <div id={repliesId} className="ml-3 border-l-2 border-line-subtle pl-3">
@@ -92,6 +104,8 @@ export function CommentThread({
             planId={planId}
             id={comment.id}
             mine={mine}
+            gone={gone}
+            onDelete={onDelete}
             target={target}
             arrivedRef={arrivedRef}
             onRetry={() => {
@@ -130,7 +144,7 @@ export function CommentThread({
   );
 }
 
-interface RepliesProps {
+interface RepliesProps extends Pick<CommentThreadProps, "gone" | "onDelete"> {
   planId: string;
   id: string;
   mine: Comment[];
@@ -139,14 +153,16 @@ interface RepliesProps {
   onRetry: () => void;
 }
 
-function Replies({ planId, id, mine, target, arrivedRef, onRetry }: RepliesProps) {
+function Replies({ planId, id, mine, target, arrivedRef, gone, onDelete, onRetry }: RepliesProps) {
   const intl = useIntl();
   const pages = usePages((cursor) => listReplies(planId, id, cursor), id);
   const read = new Set(pages.items.map((one) => one.id));
-  const shown = [...pages.items, ...mine.filter((one) => !read.has(one.id))];
+  const shown = [...pages.items, ...mine.filter((one) => !read.has(one.id))].filter(
+    (one) => !gone.has(one.id),
+  );
   // A reply further down than the first page: the next ones are read until it is here.
   const { more } = pages;
-  const isMissing = target !== undefined && target !== id && !read.has(target);
+  const isMissing = target !== undefined && target !== id && !read.has(target) && !gone.has(target);
   useEffect(() => {
     if (isMissing && pages.code === undefined) more?.();
   }, [isMissing, more, pages.code]);
@@ -160,8 +176,9 @@ function Replies({ planId, id, mine, target, arrivedRef, onRetry }: RepliesProps
       )}
       <ul className="flex flex-col gap-3">
         {shown.map((one) => (
-          <li key={one.id}>
+          <li key={one.id} className="flex flex-col items-start gap-1">
             <Said comment={one} isTarget={target === one.id} arrivedRef={arrivedRef} />
+            <DeleteButton comment={one} onDelete={onDelete} />
           </li>
         ))}
       </ul>
@@ -175,18 +192,18 @@ function Replies({ planId, id, mine, target, arrivedRef, onRetry }: RepliesProps
 interface SaidProps {
   comment: Comment;
   /** What a person came for: it takes the focus, once. */
-  isTarget: boolean;
-  arrivedRef: RefObject<boolean>;
+  isTarget?: boolean;
+  arrivedRef?: RefObject<boolean>;
   children?: ReactNode;
 }
 
 /** Who wrote a comment, when, and what. */
-function Said({ comment, isTarget, arrivedRef, children }: SaidProps) {
+export function Said({ comment, isTarget = false, arrivedRef, children }: SaidProps) {
   const intl = useIntl();
   const { me } = useAccount();
   const box = useRef<HTMLElement>(null);
   useEffect(() => {
-    if (!isTarget || arrivedRef.current) return;
+    if (!isTarget || arrivedRef === undefined || arrivedRef.current) return;
     arrivedRef.current = true;
     box.current?.focus({ preventScroll: true });
     box.current?.scrollIntoView({ block: "center" });
@@ -205,7 +222,7 @@ function Said({ comment, isTarget, arrivedRef, children }: SaidProps) {
       tabIndex={isTarget ? -1 : undefined}
       aria-label={intl.formatMessage({ id: "planning.comment.by" }, { who, when })}
       className={cx(
-        "flex flex-col gap-1 rounded-control",
+        "flex w-full flex-col gap-1 rounded-control",
         isTarget && "bg-surface-raised p-2",
         focusRing,
       )}

@@ -53,6 +53,11 @@ export function commentError(code: string): MessageId {
   return known === undefined ? errorMessage(code) : `planning.comment.error.${known}`;
 }
 
+/** The same, where a comment is deleted. */
+export function deleteError(code: string): MessageId {
+  return code === "forbidden" ? "planning.comment.delete.forbidden" : errorMessage(code);
+}
+
 const STATUSES = ["draft", "in_review", "published", "superseded", "frozen"] as const;
 
 /** A plan version's status, in words; one this app does not know, as the API writes it. */
