@@ -5,8 +5,13 @@ day's digest (or the tenant's genesis value), adds each event in key order (`occ
 value is the day's digest. The chain is computed when the day is sealed, never when an event is written, so a
 write waits for no other transaction.
 
-Changing the encoding changes every digest: add a new `FORMAT_VERSION` and keep verifying old days with the old
-one.
+Two formats (issue #498):
+
+- `DigestFormat.PLAIN`, until then: the hash covers the address and the browser themselves. Nobody can compute it once
+  they are gone, and an address could be guessed from it.
+- `DigestFormat.PROOF`, since: it covers their proof (`domain.address`), which stays.
+
+Changing an encoding changes every digest: add a format, and keep verifying old days with theirs.
 """
 
 from __future__ import annotations
@@ -16,15 +21,23 @@ import json
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
+from enum import IntEnum
 from uuid import UUID
 
-from horizon.modules.audit.domain.event import Event
+from horizon.modules.audit.domain.address import covered_proof
+from horizon.modules.audit.domain.encoding import field
+from horizon.modules.audit.domain.event import Event, HashFormat
 
-FORMAT_VERSION = 1
 DIGEST_SIZE = 32
-_EVENT_TAG = b"horizon-audit-event-v1"
 _GENESIS_TAG = b"horizon-audit-v1"
-_NULL = b"\xff\xff\xff\xff"
+
+
+class DigestFormat(IntEnum):
+    PLAIN = 1
+    PROOF = 2
+
+
+_EVENT_TAGS = {DigestFormat.PLAIN: b"horizon-audit-event-v1", DigestFormat.PROOF: b"horizon-audit-event-v2"}
 
 
 @dataclass(frozen=True, slots=True)
@@ -42,6 +55,8 @@ class DayChain:
     previous: bytes
     entries: tuple[ChainEntry, ...]
     digest: bytes
+    format: DigestFormat = DigestFormat.PROOF
+    replaces: bytes | None = None  # of a day sealed again: its first digest, which this chain covers
 
     @property
     def count(self) -> int:
@@ -53,8 +68,8 @@ def genesis(tenant_id: UUID) -> bytes:
     return hashlib.sha256(_GENESIS_TAG + tenant_id.bytes).digest()
 
 
-def event_hash(tenant_id: UUID, event: Event) -> bytes:
-    fields: tuple[str | None, ...] = (
+def event_hash(tenant_id: UUID, event: Event, form: DigestFormat = DigestFormat.PROOF) -> bytes:
+    fields: tuple[str | bytes | None, ...] = (
         str(tenant_id),
         str(event.id),
         _instant(event.occurred_at),
@@ -64,45 +79,48 @@ def event_hash(tenant_id: UUID, event: Event) -> bytes:
         event.target_type,
         event.target_id,
         json.dumps(dict(event.details), sort_keys=True, separators=(",", ":"), ensure_ascii=False),
-        event.request_id,
-        event.trace_id,
-        event.ip,
-        event.user_agent,
     )
-    digest = hashlib.sha256(_EVENT_TAG)
-    for value in fields:
-        digest.update(_field(value))
-    return digest.digest()
+    if form is DigestFormat.PLAIN:
+        fields += (event.request_id, event.trace_id, event.ip, event.user_agent)
+    else:
+        proof = covered_proof(event)
+        # The proof of an old event covers its request and trace ids, which go with its address.
+        in_proof = event.hash_format is HashFormat.PLAIN and proof is not None
+        ids = (None, None) if in_proof else (event.request_id, event.trace_id)
+        fields += (str(event.hash_format.value), *ids, proof)
+    return hashlib.sha256(_EVENT_TAGS[form] + b"".join(field(value) for value in fields)).digest()
 
 
 def link(previous: bytes, entry_hash: bytes) -> bytes:
     return hashlib.sha256(previous + entry_hash).digest()
 
 
-def seal_day(tenant_id: UUID, day: date, previous: bytes, events: Iterable[Event]) -> DayChain:
+def seal_day(
+    tenant_id: UUID, day: date, previous: bytes, events: Iterable[Event], form: DigestFormat = DigestFormat.PROOF
+) -> DayChain:
     """Chain a day's events, in key order, from the previous day's digest."""
+    entries = _entries(tenant_id, day, events, form)
+    return DayChain(tenant_id, day, previous, entries, chain_digest(previous, entries), form)
+
+
+def chain_digest(previous: bytes, entries: Iterable[ChainEntry], replaces: bytes | None = None) -> bytes:
     if len(previous) != DIGEST_SIZE:
         raise ValueError("a digest is 32 bytes")
+    current = previous if replaces is None else link(previous, replaces)
+    for entry in entries:
+        current = link(current, entry.hash)
+    return current
+
+
+def _entries(tenant_id: UUID, day: date, events: Iterable[Event], form: DigestFormat) -> tuple[ChainEntry, ...]:
     ordered = sorted(events, key=lambda event: (event.occurred_at, event.id.int))
-    current = previous
-    entries: list[ChainEntry] = []
     for event in ordered:
         if event.occurred_at.astimezone(UTC).date() != day:
             raise ValueError(f"event {event.id} is not of {day.isoformat()}")
-        entry = ChainEntry(event.id, event_hash(tenant_id, event))
-        current = link(current, entry.hash)
-        entries.append(entry)
-    return DayChain(tenant_id, day, previous, tuple(entries), current)
+    return tuple(ChainEntry(event.id, event_hash(tenant_id, event, form)) for event in ordered)
 
 
 def _instant(moment: datetime) -> str:
     if moment.tzinfo is None:
         raise ValueError("an event's time has a time zone")
     return moment.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
-
-
-def _field(value: str | None) -> bytes:
-    if value is None:
-        return _NULL
-    encoded = value.encode()
-    return len(encoded).to_bytes(4, "big") + encoded

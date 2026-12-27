@@ -20,7 +20,7 @@ from typing import Any
 from uuid import UUID
 
 from horizon.core.platform.object_storage import ObjectAlreadyExists, ObjectNotFound, ObjectStorage
-from horizon.modules.audit.domain.chain import DIGEST_SIZE, FORMAT_VERSION, ChainEntry, DayChain
+from horizon.modules.audit.domain.chain import DIGEST_SIZE, ChainEntry, DayChain, DigestFormat
 from horizon.modules.audit.domain.schedule import RETENTION_YEARS
 
 
@@ -50,7 +50,7 @@ def lock_until(day: date, lock_days: int | None, *, now: datetime) -> datetime:
 
 def encode(chain: DayChain) -> bytes:
     document = {
-        "format": FORMAT_VERSION,
+        "format": chain.format.value,
         "tenant": str(chain.tenant_id),
         "day": chain.day.isoformat(),
         "previous": chain.previous.hex(),
@@ -65,8 +65,7 @@ def decode(body: bytes, tenant_id: UUID, day: date) -> DayChain:
     """The digest of `tenant_id`'s `day`. Raises `MalformedDigest` for anything else."""
     try:
         document: dict[str, Any] = json.loads(body)
-        if document.get("format") != FORMAT_VERSION:
-            raise MalformedDigest(f"unknown digest format {document.get('format')!r}")
+        form = DigestFormat(document["format"])  # another one: a ValueError
         entries = tuple(ChainEntry(UUID(event_id), _digest(value)) for event_id, value in document["events"])
         chain = DayChain(
             tenant_id=UUID(document["tenant"]),
@@ -74,6 +73,7 @@ def decode(body: bytes, tenant_id: UUID, day: date) -> DayChain:
             previous=_digest(document["previous"]),
             entries=entries,
             digest=_digest(document["digest"]),
+            format=form,
         )
         count = document["count"]
     except (ValueError, KeyError, TypeError) as error:

@@ -22,7 +22,7 @@ from datetime import UTC, date, datetime, time, timedelta
 
 from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
-from horizon.modules.audit.domain.chain import DayChain, genesis, seal_day
+from horizon.modules.audit.domain.chain import DayChain, DigestFormat, genesis, seal_day
 from horizon.modules.audit.domain.event import Event
 from horizon.modules.audit.domain.integrity import Finding, FindingKind, compare_day
 from horizon.modules.audit.domain.schedule import DIGEST_LIFE, kept_from
@@ -129,7 +129,8 @@ async def check_period(
                 findings.append(Finding(context.tenant_id, day, FindingKind.REWRITTEN))
             expected = None
             continue
-        recomputed = seal_day(context.tenant_id, day, expected or bytes(32), events)
+        form = DigestFormat.PROOF if stored is None or stored.chain is None else stored.chain.format
+        recomputed = seal_day(context.tenant_id, day, expected or bytes(32), events, form)
         findings += compare_day(
             recomputed,
             None if stored is None else stored.chain,

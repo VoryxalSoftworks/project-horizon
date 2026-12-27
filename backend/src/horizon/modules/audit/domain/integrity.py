@@ -10,7 +10,7 @@ from datetime import date
 from enum import StrEnum
 from uuid import UUID
 
-from horizon.modules.audit.domain.chain import DayChain, link
+from horizon.modules.audit.domain.chain import DayChain, chain_digest
 
 
 class FindingKind(StrEnum):
@@ -41,7 +41,7 @@ def compare_day(
     findings: list[Finding] = []
     if versions > 1:
         findings.append(Finding(tenant, day, FindingKind.REWRITTEN))
-    if (expected_previous is not None and stored.previous != expected_previous) or not _consistent(stored):
+    if (expected_previous is not None and stored.previous != expected_previous) or not consistent(stored):
         findings.append(Finding(tenant, day, FindingKind.CHAIN))
     sealed = {entry.event_id: entry.hash for entry in stored.entries}
     logged = {entry.event_id: entry.hash for entry in recomputed.entries}
@@ -54,9 +54,6 @@ def compare_day(
     return findings
 
 
-def _consistent(chain: DayChain) -> bool:
+def consistent(chain: DayChain) -> bool:
     """Whether the digest is the chain of its own events from its own previous value."""
-    current = chain.previous
-    for entry in chain.entries:
-        current = link(current, entry.hash)
-    return current == chain.digest
+    return chain_digest(chain.previous, chain.entries, chain.replaces) == chain.digest
