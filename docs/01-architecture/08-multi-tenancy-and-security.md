@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Accepted |
-| **Last reviewed** | 2026-12-22 |
+| **Last reviewed** | 2026-12-27 |
 | **Related** | [ADR-0010](../02-adr/0010-aws-sa-east-1-primary-region.md) · [ADR-0011](../02-adr/0011-keycloak-identity.md) · [SECURITY.md](../../SECURITY.md) |
 
 Our customers give us their most sensitive commercial data: what they sell, to whom, at what price. Security is quality attribute #1 ([overview §1.1](00-overview.md#11-quality-attributes-in-priority-order)).
@@ -118,7 +118,7 @@ Each runtime role gets its own credentials with the least privilege it needs. No
 |---|---|---|---|
 | Migration job (pre-deploy only) | `horizon_owner`: owns the schemas; the only role that can run DDL. Never mounted in a runtime pod. | `ddl_admin` (`HORIZON_CH_ADMIN_*`): migrations, and each tenant's users when the tenant is created | — |
 | `api` | `api_rt`: DML on the tables of modules it serves; `NOBYPASSRLS`; not an owner. On `core.due_work`, the one tenant table without RLS, column privileges only, and no update of the tenant, kind or item. On `platform.grant_runs`, `INSERT` only. On `identity.api_keys`, no `DELETE`, and `UPDATE` of `revoked_at` only. On `ingestion.agents`, it may insert a pending agent and read the columns that `GET /v1/agents` shows, never a hash of a certificate or a code; no `UPDATE` or `DELETE`. It revokes an agent only through the `SECURITY DEFINER` function `ingestion.revoke_agent`, which acts for the bound tenant and cannot make an agent active. On `identity.user_preferences`, no `DELETE` | Tenant read users `t_{tenant}` | Write `uploads/`, read `exports/`, under any tenant prefix; no list, no delete |
-| `worker` | `worker_rt`: DML on ingestion, planning, inventory tables; only `SELECT` and `DELETE` on `platform.idempotency_keys`, for the daily purge of expired keys; `DELETE` on `platform.grant_runs` only where the grant has expired | Tenant batch users `t_{tenant}_batch`: `INSERT` only on the projection tables, and only rows of their tenant; `<database>_retention`: `ALTER DELETE` on the projection and plan-edit tables, no `SELECT` or `INSERT`; row policies do not limit deletes, so only the worker's retention code holds it and every delete names its tenant (02 §4.4) | Read `models/` (pretrained weights, no tenant data); read / write the tenant prefixes (`uploads` … `exports`), list them; nothing outside `tenant=*/`; no bucket settings |
+| `worker` | `worker_rt`: DML on ingestion, planning, inventory tables; of `tenancy.members`, `SELECT` of what a notice needs (user, e-mail, language, state) and of the roles, to count planner seats (§9); only `SELECT` and `DELETE` on `platform.idempotency_keys`, for the daily purge of expired keys; `DELETE` on `platform.grant_runs` only where the grant has expired | Tenant batch users `t_{tenant}_batch`: `INSERT` only on the projection tables, and only rows of their tenant; `<database>_retention`: `ALTER DELETE` on the projection and plan-edit tables, no `SELECT` or `INSERT`; row policies do not limit deletes, so only the worker's retention code holds it and every delete names its tenant (02 §4.4) | Read `models/` (pretrained weights, no tenant data); read / write the tenant prefixes (`uploads` … `exports`), list them; nothing outside `tenant=*/`; no bucket settings |
 | Audit worker | `audit_rt`: `SELECT` on `audit.events`, one tenant at a time, `SELECT` and `INSERT` on `platform.grant_runs`, and `EXECUTE` of the function that drops a month past its retention (§10) | None | Its own audit bucket: write each digest once with its retention, read it back, list `audit/tenant=*`; no delete, nothing in the lake |
 | Identity worker | `identity_rt`: DML on `tenancy.members`, the outcome of `tenancy.member_changes`, audit inserts, and `SELECT` and `INSERT` on `platform.grant_runs`. The operator's member commands use it too | None | None. It holds the realm's client `horizon-members` ([ADR-0023](../02-adr/0023-identity-worker.md)) |
 | Operator's closing and erasing commands | `offboard_rt`: `SELECT` on `tenancy.tenants`, `tenancy.closings` and `tenancy.erasures`, `INSERT` of a closing without its times, `UPDATE` of `reopened_at` only (triggers write the times and the tenant's status), audit inserts. `EXECUTE` of the functions that erase a tenant's rows, count them and certify it (below); no `DELETE`. No running process holds it ([ADR-0026](../02-adr/0026-close-a-tenant-before-erasing-it.md), [ADR-0028](../02-adr/0028-erase-a-closed-tenant.md)) | To erase only: the administrator, as the jobs that create tenants | List and delete objects under any tenant prefix, never a version, and read none; write a certificate once, locked, in the audit bucket |
@@ -261,21 +261,25 @@ The basis is a reading of the law's text on planalto.gov.br (2026-12-26). No law
 
 ## 9. Usage metering and limits
 
-- The `billing` module records meters ([pricing §5](../00-product/pricing-and-packaging.md#5-what-the-platform-must-meter)) in PostgreSQL from events (copilot questions) and daily jobs (active series, storage).
-  - **Implemented** (#113): active series.
-  - Planner seats and storage come with a later issue (#319). Seats need identity tables in PostgreSQL, and storage needs per-tenant sizes.
+- The `billing` module records meters ([pricing §5](../00-product/pricing-and-packaging.md#5-what-the-platform-must-meter)) in PostgreSQL from events (copilot questions) and daily jobs (active series, planner seats, storage).
+  - **Implemented:** active series (#113), planner seats and storage (#319).
 - **Daily records** go in `billing.usage_daily`, one per tenant, meter and UTC day.
   - They are append-only. The worker may only insert and read them, and the API may only read them.
   - A trigger refuses UPDATE, DELETE and TRUNCATE from any role, the owner included.
   - The first write of a day wins, so a repeated job changes nothing.
 - **The daily job** is a `daily-usage` row of `core.due_work` per tenant ([ADR-0020](../02-adr/0020-scheduled-tenant-starts.md)).
   - At 03:00 UTC it counts the day that ended, on the `horizon-billing` queue.
-  - The count is one ClickHouse query as the tenant's reader (forecasting's `active_series`).
+  - Each meter is counted and recorded by an activity of its own, side by side. A count that a store does not answer is tried again for 2 hours; then, or at once when asking again cannot help, its meter has no record for the day, the others have theirs, and the workflow fails. A failure is never recorded as zero.
+  - **Active series:** one ClickHouse query as the tenant's reader (forecasting's `active_series`).
+  - **Planner seats:** the active members in `tenancy.members` with a role that can edit a plan ([pricing §2](../00-product/pricing-and-packaging.md#2-value-metric-active-series)), at the time of the count. The roles are those with `overrides.edit`, `consensus.edit`, `inventory_policies.manage` or `recommendations.manage` (§3). The list can be behind Keycloak (§2): a member who came through the tenant's own identity provider is missing until `members-sync` runs, and is not counted. A daily comparison is [#511](https://github.com/VoryxalSoftworks/project-horizon/issues/511).
+  - **Storage:** bytes in the lake and in ClickHouse, in one number, recorded only when both were counted.
+    - Lake: the sizes in the listing of the tenant's prefix, 1,000 objects a page. A listing that stops goes on from its last page. Old versions and unfinished uploads, which stay for 7 days at most, are not counted.
+    - ClickHouse: for each table, its compressed bytes × the tenant's rows ÷ the table's rows, as the tenant's reader. Tenants share the table's parts, so this is an **estimate**: all tenants add up to the real total, and each has the table's average compression. In a trial with very different data (random values against constants) one tenant came out 47 % too low and the other 7.6 times too high. It is a size to watch, not one to charge by.
   - `admin create-tenant` enrols each new tenant, and `admin billing-enroll` enrols tenants made before.
   - A day the scheduler missed is not counted later: usage is what holds on the day it is counted.
-- **Plans** are in `billing.subscriptions` (`admin set-plan`), with a negotiated active series limit for Enterprise.
-  - The limits are pricing §3's hypothesis.
-  - `billing.check_limit` is the one rule for every meter: a warning at 80 % and at 100 %, and a block only for a hard meter past 100 %.
+- **Plans** are in `billing.subscriptions` (`admin set-plan`), with a negotiated active series limit for Enterprise and a planner seats limit where extra seats were sold. A limit that `set-plan` leaves out is the plan's again.
+  - The limits are pricing §3's hypothesis. Storage has none, so it never warns.
+  - `billing.check_limit` is the one rule for every meter: a warning at 80 % and at 100 %, and a block only for a hard meter past 100 %. Active series and planner seats are soft: no forecast and no invitation is stopped.
 - **Warnings** go in `billing.usage_warnings`, also append-only, once per meter, month and threshold.
   - Each warning is audited as `usage.limit_warning`.
   - `GET /v1/usage?month=` returns them to tenant admins, with the daily records, the month's peak, the limit and its state.
