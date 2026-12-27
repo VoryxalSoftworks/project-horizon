@@ -14,8 +14,20 @@ migrations:
   resources:
     requests: { cpu: 100m, memory: 256Mi }
     limits: { memory: 512Mi }
+# The scheduler of tenants' scheduled starts (ADR-0020), with the api image and the api's `tenantKeyPattern`.
+scheduler:
+  # Two take disjoint work. When one dies, the other takes its rows once their lease ends (10 minutes).
+  replicaCount: 2
+  # A Secret of its own, `horizon-scheduler`: the `api_rt` database role, Temporal, the key service and the grant key
+  # (docs/04-operations/scheduler.md §2). It refuses to start with the api's other secrets.
+  envFrom: []
+  # After SIGTERM the starts in progress get their 60 s and write their result; rows not begun are given back.
+  terminationGracePeriodSeconds: 120
+  resources:
+    requests: { cpu: 50m, memory: 192Mi }
+    limits: { memory: 384Mi }
 # Each role's defaults are in charts/<role>/values.yaml. The api image is repeated here because the migration
-# Job runs it, and a parent chart cannot read its subcharts' defaults.
+# Job and the scheduler run it, and a parent chart cannot read its subcharts' defaults.
 api:
   image:
     repository: ghcr.io/voryxalsoftworks/horizon-api

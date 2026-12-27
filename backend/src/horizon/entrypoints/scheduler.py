@@ -8,8 +8,19 @@ the oldest due rows of `core.due_work` (`horizon.core.schedules.run_due`) and st
 starter, 16 at a time; while ticks come back full it does not pause. Several replicas can run: they take disjoint
 rows (`SKIP LOCKED`).
 
-Metrics: `horizon.scheduler.starts` and `horizon.scheduler.failures` (counters), and `horizon.scheduler.lag`
-(seconds since the oldest row that is due fell due). Alert when the lag stays above 10 minutes: starts are late.
+It holds the API's database role, Temporal's credentials and the names of the keys, and refuses to start with any
+other secret (`refuse_other_credentials`). After SIGTERM it finishes the starts in progress, at most 16 of
+`START_TIMEOUT` each, and gives the other rows it leased back, so the pod's grace period is longer than that
+(infra/helm/horizon). `READY_FILE` exists once it has used the grant key and a whole tick has worked: the pod's
+readiness probe looks for it.
+
+Metrics, which the alerts of infra/observability/alerts/scheduler.yaml read (docs/04-operations/scheduler.md):
+
+- `horizon.scheduler.starts` and `horizon.scheduler.failures`: starts that worked, and that raised;
+- `horizon.scheduler.lag`: seconds since the oldest row that is due fell due (`due_lag`);
+- `horizon.scheduler.last_tick`: when a tick last worked, in Unix seconds. The others keep their last value while the
+  database is down; this one stops advancing;
+- `horizon.scheduler.stuck`: rows, by kind, whose start keeps failing (`stuck_work`).
 """
 
 from __future__ import annotations
@@ -19,12 +30,16 @@ import contextlib
 import logging
 import signal
 import sys
+import tempfile
+import time
 from collections.abc import Sequence
 from datetime import datetime
+from pathlib import Path
 from uuid import UUID
 
 from opentelemetry import metrics
 from opentelemetry.metrics import CallbackOptions, Observation
+from opentelemetry.sdk.metrics import MeterProvider
 from temporalio.client import Client
 
 from horizon.core.clickhouse import check_runtime
@@ -32,8 +47,8 @@ from horizon.core.database import create_database_engine
 from horizon.core.db_roles import API
 from horizon.core.grants import TenantGrants, tenant_grants_from_settings
 from horizon.core.logging import configure_logging
-from horizon.core.schedules import Starter, due_lag, run_due
-from horizon.core.settings import Settings, SettingsError, load_settings, refuse_job_credentials
+from horizon.core.schedules import Starter, due_lag, run_due, stuck_work
+from horizon.core.settings import ENV_PREFIX, Settings, SettingsError, load_settings, refuse_job_credentials
 from horizon.core.telemetry import configure_telemetry
 from horizon.core.temporal import connect
 from horizon.core.tenancy import TenantContext
@@ -57,7 +72,9 @@ from horizon.modules.webhooks import api as webhooks
 logger = logging.getLogger("horizon.scheduler")
 
 TICK_SECONDS = 30.0
-LAG_ALERT_SECONDS = 600  # documented alert threshold (12-observability): starts are 10 minutes late
+READY_FILE = Path(tempfile.gettempdir()) / "horizon-scheduler-ready"  # /tmp in the pod, whose probe names it
+# Secrets of the API that no start uses. The scheduler has a Secret of its own, not the API's.
+_OTHER_CREDENTIALS = ("cache_url", "ch_key", "ch_url", "gateway_agent_ca_key", "s3_access_key", "s3_secret_key")
 
 
 def starters(unit_of_work: UnitOfWork, client: Client, grants: TenantGrants) -> dict[str, Starter]:
@@ -126,7 +143,22 @@ def starters(unit_of_work: UnitOfWork, client: Client, grants: TenantGrants) -> 
 WHILE_CLOSED = frozenset({audit.AUDIT_KIND, tenancy.ERASED_RECORDS_KIND})
 
 
+def refuse_other_credentials(settings: Settings) -> None:
+    """Refuse, outside the local environments, any secret that starting work does not need."""
+    refuse_job_credentials(settings)  # secrets of other runtimes
+    check_runtime(settings, needs_projections=False)  # it never runs as the ClickHouse administrator
+    held = [f"{ENV_PREFIX}{name.upper()}" for name in _OTHER_CREDENTIALS if getattr(settings, name) is not None]
+    if held and not settings.is_local:
+        raise SettingsError(f"the scheduler has no use for {', '.join(held)}; give it a Secret of its own")
+
+
 async def run_scheduler(settings: Settings, stop: asyncio.Event | None = None) -> None:
+    READY_FILE.unlink(missing_ok=True)  # a container that restarts finds the /tmp of the one before
+    if stop is None:
+        stop = asyncio.Event()
+        for sig in (signal.SIGTERM, signal.SIGINT):  # finish the tick, then stop; heard also while it connects
+            with contextlib.suppress(NotImplementedError):  # Windows: Ctrl+C still stops it
+                asyncio.get_running_loop().add_signal_handler(sig, stop.set)
     grants = tenant_grants_from_settings(settings)
     if grants is None:
         raise SettingsError("the scheduler issues tenant grants; set HORIZON_KEY_SERVICE and HORIZON_GRANT_KEY")
@@ -137,21 +169,36 @@ async def run_scheduler(settings: Settings, stop: asyncio.Event | None = None) -
     meter = metrics.get_meter("horizon.scheduler")
     started = meter.create_counter("horizon.scheduler.starts", description="Scheduled starts run")
     failed = meter.create_counter("horizon.scheduler.failures", description="Scheduled starts that raised")
-    lag = {"seconds": 0.0}
+    started.add(0)
+    failed.add(0)
+    lag = 0.0
+    last_tick: float | None = None
+    stuck: dict[str, int] = {}
 
     def observe_lag(_: CallbackOptions) -> list[Observation]:
-        return [Observation(lag["seconds"])]
+        return [Observation(lag)]
+
+    def observe_last_tick(_: CallbackOptions) -> list[Observation]:
+        return [] if last_tick is None else [Observation(last_tick)]
+
+    def observe_stuck(_: CallbackOptions) -> list[Observation]:
+        return [Observation(stuck.get(kind, 0), {"kind": kind}) for kind in kinds]
 
     meter.create_observable_gauge(
         "horizon.scheduler.lag", callbacks=[observe_lag], unit="s", description="Age of the oldest due start"
     )
-    if stop is None:
-        stop = asyncio.Event()
-        for sig in (signal.SIGTERM, signal.SIGINT):  # finish the tick, then stop
-            with contextlib.suppress(NotImplementedError):  # Windows: Ctrl+C still stops it
-                asyncio.get_running_loop().add_signal_handler(sig, stop.set)
+    meter.create_observable_gauge(
+        "horizon.scheduler.last_tick", callbacks=[observe_last_tick], unit="s", description="When a tick last worked"
+    )
+    meter.create_observable_gauge(
+        "horizon.scheduler.stuck", callbacks=[observe_stuck], description="Due starts that keep failing"
+    )
     logger.info("scheduler started")
     try:
+        await grants.check_issuing()  # a tick with nothing due would not notice a wrong grant key
+        provider = metrics.get_meter_provider()
+        if isinstance(provider, MeterProvider):  # each counter leaves at 0 first, so its first failure is an increase
+            await asyncio.to_thread(provider.force_flush)
         while not stop.is_set():
             full = False
             try:
@@ -159,7 +206,12 @@ async def run_scheduler(settings: Settings, stop: asyncio.Event | None = None) -
                 full = tick.full
                 started.add(tick.started)
                 failed.add(tick.failed)
-                lag["seconds"] = (await due_lag(engine)).total_seconds()
+                if stop.is_set():  # its metrics end with it: nothing more to ask the database
+                    break
+                lag = (await due_lag(engine)).total_seconds()
+                stuck = await stuck_work(engine, while_closed=WHILE_CLOSED)
+                last_tick = time.time()
+                READY_FILE.touch()
             except Exception:  # the database or Temporal is down: the next tick tries again
                 logger.exception("scheduler tick failed")
             if full:  # more is due: no pause until the backlog is gone
@@ -178,8 +230,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         settings = load_settings(local_database_role=API)
         if not settings.temporal_configured:
             raise SettingsError("invalid configuration: the scheduler needs Temporal; set HORIZON_TEMPORAL_ADDRESS")
-        refuse_job_credentials(settings)  # secrets of other runtimes
-        check_runtime(settings, needs_projections=False)  # it never runs as the ClickHouse administrator
+        refuse_other_credentials(settings)
     except SettingsError as exc:
         print(exc, file=sys.stderr)
         return 2

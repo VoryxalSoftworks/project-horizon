@@ -1842,6 +1842,20 @@ acceptance = [
 ]
 prereqs = ["p0-helm-platform", "p0-tenant-schedules"]
 
+# #510
+[[issue]]
+key = "p0-remaining-workers"
+milestone = "m0-sandbox"
+area = "infra"
+title = "infra: deploy the workers of the queues that have none"
+outcome = "The work that the scheduler starts is done in every deployed environment: the outbox and the purges, daily usage, audit, mail, webhooks and the identity worker have a worker. Today only the ingest, forecast, compute, projection and export queues do."
+acceptance = [
+  "A worker for `horizon-default`, `horizon-billing`, `horizon-audit`, `horizon-notifications`, `horizon-webhooks` and `horizon-identity`, each with its own credentials and no other",
+  "The sandbox budget still holds, or says what changes",
+  "The preview proves that one workflow of each queue ends",
+]
+prereqs = ["p0-scheduler-deploy"]
+
 [[issue]]
 key = "p0-due-work-hardening"
 milestone = "m0-core"

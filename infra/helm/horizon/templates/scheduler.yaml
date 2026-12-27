@@ -1,0 +1,80 @@
+{{- /* The scheduler of tenants' scheduled starts (ADR-0020). Not a subchart, because it is always the api's build and
+names the same tenant keys, and a subchart cannot read the api's values. */ -}}
+{{- $environment := .Values.global.environment | default "local" }}
+{{- $local := has $environment (list "local" "ci" "preview") }}
+{{- $api := .Values.api.image }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}-scheduler
+  labels: &labels
+    app.kubernetes.io/name: horizon-scheduler
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/part-of: horizon
+    app.kubernetes.io/version: {{ $api.tag | default .Chart.AppVersion | quote }}
+    horizon.dev/environment: {{ $environment }}
+spec:
+  replicas: {{ .Values.scheduler.replicaCount }}
+  selector:
+    matchLabels: &selector
+      app.kubernetes.io/name: horizon-scheduler
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  template:
+    metadata:
+      labels: *labels
+    spec:
+      {{- with .Values.global.imagePullSecrets }}
+      imagePullSecrets: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      automountServiceAccountToken: false  # no role calls the Kubernetes API
+      terminationGracePeriodSeconds: {{ int .Values.scheduler.terminationGracePeriodSeconds }}
+      # On different nodes where there are two, so one lost node leaves a replica.
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels: *selector
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: scheduler
+          {{- if $api.digest }}
+          image: {{ $api.repository }}@{{ $api.digest }}
+          {{- else if $local }}
+          image: {{ $api.repository }}:{{ $api.tag | default .Chart.AppVersion }}
+          {{- else }}
+          image: {{ required "api.image.digest is required in a deployed environment" $api.digest }}
+          {{- end }}
+          imagePullPolicy: {{ $api.pullPolicy }}
+          command: ["python", "-m", "horizon.entrypoints.scheduler"]
+          env:
+            - name: HORIZON_ENVIRONMENT
+              value: {{ $environment | quote }}
+            {{- with .Values.api.tenantKeyPattern }}
+            - name: HORIZON_TENANT_KEY_PATTERN
+              value: {{ . | quote }}
+            {{- end }}
+          {{- if and (not $local) (not .Values.scheduler.envFrom) }}
+          {{- fail "scheduler.envFrom must name the scheduler's Secret in a deployed environment" }}
+          {{- end }}
+          {{- with .Values.scheduler.envFrom }}
+          envFrom: {{- toYaml . | nindent 12 }}
+          {{- end }}
+          # Ready once it has reached Temporal, used the grant key and finished a tick on the database (READY_FILE of
+          # horizon.entrypoints.scheduler), so a deploy whose Secret is wrong in one of these rolls back. No liveness probe: a restart cures neither a database nor a Temporal that is down, and
+          # the alert SchedulerStalled covers a stuck process.
+          readinessProbe:
+            exec: { command: ["test", "-f", "/tmp/horizon-scheduler-ready"] }
+            periodSeconds: 5
+          resources: {{- toYaml .Values.scheduler.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - { name: tmp, emptyDir: {} }

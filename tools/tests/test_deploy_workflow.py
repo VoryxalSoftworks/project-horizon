@@ -67,9 +67,9 @@ def test_deploy_upgrades_every_role_in_one_atomic_release() -> None:
 def test_deploy_smoke_checks_every_role() -> None:
     smoke = (ROOT / "infra/scripts/smoke.sh").read_text(encoding="utf-8")
 
-    assert "for role in api worker web; do" in smoke and 'rollout status "deploy/$release-$role"' in smoke
+    assert "for role in api worker web scheduler; do" in smoke and 'rollout status "deploy/$release-$role"' in smoke
     assert 'forward "$release-api"' in smoke and 'forward "$release-web"' in smoke
-    assert "app.kubernetes.io/name=horizon-worker" in smoke
+    assert "for role in worker scheduler; do" in smoke and "app.kubernetes.io/name=horizon-$role" in smoke
     assert "bash infra/scripts/smoke.sh horizon horizon " in text("_deploy.yml")
 
 
@@ -91,7 +91,7 @@ def test_every_role_chart_shares_the_same_conventions() -> None:
 
 
 def test_the_release_repeats_the_api_image_defaults_exactly() -> None:
-    """The migration Job runs the api image, and a parent chart cannot read a subchart's defaults."""
+    """The migration Job and the scheduler run the api image, and a parent chart cannot read a subchart's defaults."""
 
     def image_block(path: Path, indent: str) -> list[str]:
         lines = path.read_text(encoding="utf-8").splitlines()

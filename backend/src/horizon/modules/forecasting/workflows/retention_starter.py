@@ -17,7 +17,6 @@ from horizon.core.workflows.projection_queue import PROJECTION_TASK_QUEUE
 from horizon.core.workflows.runs import StartedRuns
 from horizon.modules.forecasting.domain.retention import RETENTION_KIND, next_weekly_start
 from horizon.modules.forecasting.domain.run_retention import RUN_RETENTION_AT, RUN_RETENTION_KIND
-from horizon.modules.forecasting.workflows.forecast_run import ProjectInput
 from horizon.modules.forecasting.workflows.retention import (
     REDRIVE_BUDGET,
     REDRIVE_KIND,
@@ -26,6 +25,7 @@ from horizon.modules.forecasting.workflows.retention import (
     ProjectionRetentionWorkflow,
     RetentionInput,
 )
+from horizon.modules.forecasting.workflows.run_input import ProjectInput
 from horizon.modules.forecasting.workflows.run_retention import RUN_RETENTION_BUDGET, RunRetentionWorkflow
 
 

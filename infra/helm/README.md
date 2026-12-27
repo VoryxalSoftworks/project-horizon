@@ -7,9 +7,10 @@
 | `charts/api` | The `api` runtime role: Deployment and Service, the workload caps (`limits`, required when deployed). |
 | `charts/worker` | The `worker` runtime role: one Deployment, one container per Temporal task queue (`queues`), a grace period longer than `shutdownSeconds`. |
 | `charts/web` | The web app: the built assets on unprivileged nginx, Deployment and Service, and the ConfigMap served as `/config.json`: `signIn.issuer`, the Keycloak realm users sign in at. The same ConfigMap gives nginx the origins that the Content-Security-Policy allows besides the app's own: the issuer's, and `objectStore.origin`, where export downloads come from. |
+| `templates/scheduler.yaml` | The scheduler of tenants' scheduled starts: two replicas of the api image, with a Secret of their own (`scheduler.envFrom`, [runbook](../../docs/04-operations/scheduler.md)). It reads `api.image` and `api.tenantKeyPattern`, so it is always the api's build. |
 | `templates/migrations.yaml` | The migration Job, a `pre-install,pre-upgrade` hook: `alembic upgrade head`, then the ClickHouse migrations, with the api image and the migration role's Secret (`migrations.envFrom`), which no runtime pod mounts. |
 
-Values: `infra/environments/<env>/horizon.values.yaml` (`global.environment`, pull secrets, `migrations`), then `api.values.yaml`, `worker.values.yaml` and `web.values.yaml`, each under its role's key. A deployed environment needs a digest for every image and the migration Secret, or the chart refuses to render. The `sandbox` requests must fit the Horizon row of the [capacity budget](../../docs/01-architecture/13-hosting-substrates-and-sandbox.md#51-capacity-budget). Render it the way `_deploy.yml` deploys it:
+Values: `infra/environments/<env>/horizon.values.yaml` (`global.environment`, pull secrets, `migrations`, `scheduler`), then `api.values.yaml`, `worker.values.yaml` and `web.values.yaml`, each under its role's key. A deployed environment needs a digest for every image and the migration and scheduler Secrets, or the chart refuses to render. The `sandbox` requests must fit the Horizon row of the [capacity budget](../../docs/01-architecture/13-hosting-substrates-and-sandbox.md#51-capacity-budget). Render it the way `_deploy.yml` deploys it:
 
 ```bash
 helm template horizon infra/helm/horizon \
