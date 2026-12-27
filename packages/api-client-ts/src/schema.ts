@@ -2394,15 +2394,26 @@ export interface components {
             };
             /**
              * Request Id
-             * @description The X-Request-ID of the request
+             * @description The X-Request-ID of the request. Of an event from before version 0.24.0, removed with the address
              */
             request_id: string | null;
             /** Trace Id */
             trace_id: string | null;
-            /** Ip */
+            /**
+             * Ip
+             * @description Where the request came from. Removed 6 months after the event
+             */
             ip: string | null;
-            /** User Agent */
+            /**
+             * User Agent
+             * @description The browser or client of the request. Removed 6 months after the event
+             */
             user_agent: string | null;
+            /**
+             * Address Cleared
+             * @description Whether the event had an address or a browser that was removed
+             */
+            address_cleared: boolean;
         };
         /** BacktestRequest */
         BacktestRequest: {
@@ -5206,6 +5217,8 @@ export interface components {
              * @description Those with something now that are left with nothing
              */
             series_to_zero: number;
+            /** @description The plan's own periods, which `reference_periods` counts */
+            bucket: components["schemas"]["Bucket"];
             /**
              * Others
              * @description The edits of the same scope, the newest 20

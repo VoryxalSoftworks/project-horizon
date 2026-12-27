@@ -12,14 +12,28 @@ from datetime import date, datetime
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import Column, DateTime, MetaData, Row, Table, Text, Uuid, func, insert, select, text
+from sqlalchemy import (
+    Column,
+    DateTime,
+    LargeBinary,
+    MetaData,
+    Row,
+    SmallInteger,
+    Table,
+    Text,
+    Uuid,
+    func,
+    insert,
+    select,
+    text,
+)
 from sqlalchemy.dialects.postgresql import INET, JSONB
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from horizon.core.http.pagination import PageParams, paginate, query_digest
 from horizon.core.ids import uuid7
 from horizon.core.logging import current_trace_id, request_id_var
-from horizon.modules.audit.domain.event import Actor, ActorType, Detail, Event
+from horizon.modules.audit.domain.event import Actor, ActorType, Detail, Event, HashFormat
 
 # No primary key here: SQLAlchemy would read `occurred_at` back after an insert, which needs SELECT.
 events = Table(
@@ -38,6 +52,10 @@ events = Table(
     Column("trace_id", Text),
     Column("ip", INET),
     Column("user_agent", Text),
+    # The database writes these three at the insert (migration 20261226_2000_audit_address_retention).
+    Column("address_salt", LargeBinary),
+    Column("address_proof", LargeBinary),
+    Column("hash_format", SmallInteger, nullable=False),
 )
 
 
@@ -136,6 +154,14 @@ async def drop_expired_month(connection: AsyncConnection, clock: datetime) -> tu
     return str(row.outcome), row.month
 
 
+async def clear_addresses(connection: AsyncConnection, max_rows: int, clock: datetime) -> tuple[str, int]:
+    """Clear the bound tenant's oldest addresses past their 6 months (migration b5f1d2c7a983). What it did: `cleared`,
+    also when nothing was due, or `held`; and how many events it cleared."""
+    query = text("SELECT outcome, cleared FROM audit.clear_addresses(:max_rows, :clock)")
+    row = (await connection.execute(query, {"max_rows": max_rows, "clock": clock})).one()
+    return str(row.outcome), int(row.cleared)
+
+
 def _event(row: Row[Any]) -> Event:
     return Event(
         id=row.id,
@@ -150,4 +176,7 @@ def _event(row: Row[Any]) -> Event:
         trace_id=row.trace_id,
         ip=None if row.ip is None else str(row.ip),
         user_agent=row.user_agent,
+        address_salt=row.address_salt,
+        address_proof=row.address_proof,
+        hash_format=HashFormat(row.hash_format),
     )

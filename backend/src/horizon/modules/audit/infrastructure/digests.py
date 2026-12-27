@@ -6,6 +6,9 @@ compliance mode (08 §10; issue #213).
 The object holds what the digest covers: the previous day's digest, the event count, each event's id and hash, and
 the digest itself, so a check can name the event that changed. Ids and hashes only, never an event's content.
 
+A day sealed before issue #498 has a second object beside it, `reseal.json`, locked for as long: the same day in the
+new format, made while its addresses were still there (`domain.chain.reseal_day`).
+
 On S3 and MinIO the bucket is versioned: a second locked write of a key adds a version, the first one is the
 sealed day, and any other is reported by the check. On OCI the bucket is not versioned (OCI refuses retention rules
 on a versioned bucket), and its retention rule refuses any overwrite.
@@ -14,13 +17,13 @@ on a versioned bucket), and its retention rule refuses any overwrite.
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
 from uuid import UUID
 
 from horizon.core.platform.object_storage import ObjectAlreadyExists, ObjectNotFound, ObjectStorage
-from horizon.modules.audit.domain.chain import DIGEST_SIZE, FORMAT_VERSION, ChainEntry, DayChain
+from horizon.modules.audit.domain.chain import DIGEST_SIZE, ChainEntry, DayChain, DigestFormat
 from horizon.modules.audit.domain.schedule import RETENTION_YEARS
 
 
@@ -30,6 +33,7 @@ class StoredDigest:
 
     chain: DayChain | None
     versions: int  # more than one: the key was written again after the seal
+    again: StoredDigest | None = None  # of a day in the first format: its second seal
 
 
 class MalformedDigest(ValueError):
@@ -38,6 +42,10 @@ class MalformedDigest(ValueError):
 
 def digest_key(tenant_id: UUID, day: date) -> str:
     return f"audit/tenant={tenant_id}/date={day.isoformat()}/digest.json"
+
+
+def reseal_key(tenant_id: UUID, day: date) -> str:
+    return f"audit/tenant={tenant_id}/date={day.isoformat()}/reseal.json"
 
 
 def lock_until(day: date, lock_days: int | None, *, now: datetime) -> datetime:
@@ -50,7 +58,7 @@ def lock_until(day: date, lock_days: int | None, *, now: datetime) -> datetime:
 
 def encode(chain: DayChain) -> bytes:
     document = {
-        "format": FORMAT_VERSION,
+        "format": chain.format.value,
         "tenant": str(chain.tenant_id),
         "day": chain.day.isoformat(),
         "previous": chain.previous.hex(),
@@ -58,6 +66,8 @@ def encode(chain: DayChain) -> bytes:
         "digest": chain.digest.hex(),
         "events": [[str(entry.event_id), entry.hash.hex()] for entry in chain.entries],
     }
+    if chain.replaces is not None:
+        document["replaces"] = chain.replaces.hex()
     return json.dumps(document, separators=(",", ":")).encode()
 
 
@@ -65,8 +75,7 @@ def decode(body: bytes, tenant_id: UUID, day: date) -> DayChain:
     """The digest of `tenant_id`'s `day`. Raises `MalformedDigest` for anything else."""
     try:
         document: dict[str, Any] = json.loads(body)
-        if document.get("format") != FORMAT_VERSION:
-            raise MalformedDigest(f"unknown digest format {document.get('format')!r}")
+        form = DigestFormat(document["format"])  # another one: a ValueError
         entries = tuple(ChainEntry(UUID(event_id), _digest(value)) for event_id, value in document["events"])
         chain = DayChain(
             tenant_id=UUID(document["tenant"]),
@@ -74,6 +83,8 @@ def decode(body: bytes, tenant_id: UUID, day: date) -> DayChain:
             previous=_digest(document["previous"]),
             entries=entries,
             digest=_digest(document["digest"]),
+            format=form,
+            replaces=_digest(document["replaces"]) if "replaces" in document else None,
         )
         count = document["count"]
     except (ValueError, KeyError, TypeError) as error:
@@ -90,11 +101,11 @@ class DigestStore:
         self._versioned = versioned  # False on OCI, whose locked bucket keeps one object per key
 
     async def write(self, chain: DayChain) -> bool:
-        """Store a sealed day once. False when the day already has a digest, which is left as it is."""
+        """Store a sealed day once, or its second seal. False when it is already there, and is left as it is."""
         until = lock_until(chain.day, self._lock_days, now=datetime.now(UTC))
         try:
             await self._storage.put_locked(
-                digest_key(chain.tenant_id, chain.day),
+                (digest_key if chain.replaces is None else reseal_key)(chain.tenant_id, chain.day),
                 encode(chain),
                 content_type="application/json",
                 retain_until=until,
@@ -104,8 +115,13 @@ class DigestStore:
         return True
 
     async def read(self, tenant_id: UUID, day: date) -> StoredDigest | None:
-        """The day's sealed digest, its first version, or None when the day has none."""
-        key = digest_key(tenant_id, day)
+        """The day's sealed digest, its first version, with its second seal if there is one. None without a digest."""
+        stored = await self._read(digest_key(tenant_id, day), tenant_id, day)
+        if stored is None or stored.chain is None or stored.chain.format is not DigestFormat.PLAIN:
+            return stored
+        return replace(stored, again=await self._read(reseal_key(tenant_id, day), tenant_id, day, again=True))
+
+    async def _read(self, key: str, tenant_id: UUID, day: date, *, again: bool = False) -> StoredDigest | None:
         if self._versioned:
             versions = await self._storage.versions(key)
             if not versions:
@@ -117,9 +133,11 @@ class DigestStore:
             except ObjectNotFound:
                 return None
         try:
-            return StoredDigest(decode(body, tenant_id, day), count)
+            chain = decode(body, tenant_id, day)
         except MalformedDigest:
             return StoredDigest(None, count)
+        # One in the place of the other is not what was sealed there.
+        return StoredDigest(chain if (chain.replaces is not None) is again else None, count)
 
     async def first_day(self, tenant_id: UUID) -> date | None:
         """The tenant's earliest day with a digest: keys sort by date."""

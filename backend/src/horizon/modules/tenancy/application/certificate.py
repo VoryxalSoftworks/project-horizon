@@ -8,7 +8,7 @@ import hashlib
 import json
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from typing import Protocol
 from uuid import UUID
 
@@ -26,7 +26,7 @@ from horizon.modules.tenancy.domain.certificate import Facts, certificate, in_po
 from horizon.modules.tenancy.domain.errors import ErasureRefused
 from horizon.modules.tenancy.infrastructure import erasures_table
 
-ERASED_RECORDS_KIND = "erased-records"  # the due work that `tenancy.certify_erasure` writes
+ERASED_RECORDS_KIND = "erased-records"  # the due work that `tenancy.begin_erasure` writes
 
 
 class CertificateStore(Protocol):
@@ -107,12 +107,9 @@ async def _issued(
 
 
 async def expire_erased_records(unit_of_work: UnitOfWork, context: TenantContext, now: datetime) -> datetime | None:
-    """The scheduler's starter for the `erased-records` row of an erased tenant: delete what is past its 5 years, and
-    say when to look again, a month later, or None once nothing is left. It starts no workflow: a workflow's payload
-    needs the tenant's key, which is gone."""
+    """The scheduler's starter for the `erased-records` row of a tenant whose erasure began: clear the addresses of its
+    audit log that are past their 6 months, delete what is past its 5 years once it is erased, and say when to look
+    again: a day later while an address is left, or a month, or None once nothing is left. It starts no workflow: a
+    workflow's payload needs the tenant's key, which is gone."""
     async with unit_of_work.transaction(context) as connection:
-        over = await erasures_table.expire(connection, clock=now)
-    if over:
-        return None
-    first = now.astimezone(UTC).replace(day=1, hour=0, minute=0, second=0, microsecond=0)
-    return (first + timedelta(days=32)).replace(day=1)
+        return await erasures_table.look_at_erased(connection, clock=now)

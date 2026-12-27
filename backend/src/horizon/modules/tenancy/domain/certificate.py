@@ -28,6 +28,7 @@ _KEPT_PT = {
     "audit.events": "Registro de auditoria: quem fez o quê e quando, com ids e sem nomes",
     "billing.usage_daily": "Uso diário, que sustenta o que foi cobrado",
     "billing.usage_warnings": "Avisos de uso, que sustentam o que foi cobrado",
+    "core.due_work": "Data da próxima verificação do que é guardado",
     "tenancy.closings": "Registro do pedido de encerramento",
     "tenancy.erasures": "Registro da eliminação",
     "tenancy.retention_holds": "Registro de um bloqueio de eliminação",
@@ -75,6 +76,7 @@ def certificate(tenant: Tenant, closing: Closing, erasure: Erasure, facts: Facts
         "audit.events": _years_after_month(issued_at.date()),  # the certificate's own event is the last one
         "billing.usage_daily": _years_after_month(facts.last_usage),
         "billing.usage_warnings": _years_after_month(facts.last_usage),
+        "core.due_work": _years_after(issued_at),
         "tenancy.closings": _years_after(issued_at),
         "tenancy.erasures": _years_after(issued_at),
         "tenancy.retention_holds": None,
@@ -109,8 +111,9 @@ def certificate(tenant: Tenant, closing: Closing, erasure: Erasure, facts: Facts
         ],
         "addresses_and_browsers_until": None if facts.addresses_until is None else _at(facts.addresses_until),
         "kept_longer_by_the_hold": facts.held_by,
-        "deletion_of_what_is_kept": "Once a month, after these dates. The audit log goes by whole months, for every "
-        "tenant at once, and a hold of any tenant delays it",
+        "deletion_of_what_is_kept": "Once a month, after these dates, and once a day for addresses "
+        "and browsers. The audit log goes by whole months, for every tenant at once, and a hold of any tenant "
+        "delays it",
         "backups_until": (erasure.erased_at.astimezone(UTC).date() + timedelta(days=BACKUP_DAYS + 1)).isoformat(),
         "does_not_prove": list(NOT_PROVED),
         "issued_at": _at(issued_at),
@@ -157,8 +160,9 @@ def in_portuguese(body: bytes, sha256: str) -> str:
     if found["kept_longer_by_the_hold"]:
         lines.append(f"- Um bloqueio ({found['kept_longer_by_the_hold']}) mantém esses registros por mais tempo.")
     lines += [
-        "A exclusão desses registros roda uma vez por mês, depois dessas datas. A do registro de auditoria é feita por "
-        "mês inteiro, e um bloqueio de qualquer cliente a adia.",
+        "A exclusão desses registros roda uma vez por mês, depois dessas datas, e a de endereços e navegadores, "
+        "uma vez por dia. A do registro de auditoria é feita por mês inteiro, e um bloqueio de qualquer cliente a "
+        "adia.",
         "Base legal: Código Civil, arts. 1.194 e 206, §5º, I; LGPD, arts. 6º, X, 16, I e 37; Marco Civil da Internet, "
         "art. 15.",
         "",

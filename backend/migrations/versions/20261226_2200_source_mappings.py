@@ -9,8 +9,8 @@
 - `ingestion.batches` says which version of a mapping a batch ran, and the window it covers.
 
 Revision ID: b5e2c7a90d16
-Revises: 9d3b6c1e8f47
-Create Date: 2026-12-26 21:00:00
+Revises: b5f1d2c7a983
+Create Date: 2026-12-26 22:00:00
 """
 
 from __future__ import annotations
@@ -23,7 +23,7 @@ from horizon.core.db_roles import API, INGEST
 from horizon.core.tenant_tables import tenant_isolation_statements
 
 revision: str = "b5e2c7a90d16"
-down_revision: str | Sequence[str] | None = "9d3b6c1e8f47"
+down_revision: str | Sequence[str] | None = "b5f1d2c7a983"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
