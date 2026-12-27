@@ -4,6 +4,8 @@ API answers every step until the one under test fails."""
 from __future__ import annotations
 
 import asyncio
+import urllib.error
+from collections.abc import Callable
 from typing import Any
 
 import httpx
@@ -42,10 +44,27 @@ def fake_api(failing: tuple[str, str] | None) -> httpx.MockTransport:
     return httpx.MockTransport(handle)
 
 
-def run_against(api: httpx.MockTransport, monkeypatch: pytest.MonkeyPatch) -> workflow.Outcome:
-    def storage(method: str, url: str, address: str | None, *_: Any, **__: Any) -> tuple[int, bytes]:  # noqa: ANN401
-        return 200, (b"h\nr\n" if method == "GET" else b"")
+def answering(method: str, path: str, answer: dict[str, Any] | Exception) -> httpx.MockTransport:
+    """The fake API, except that this request gets `answer`, or no answer when it is an error."""
+    inner = fake_api(None)
 
+    def handle(request: httpx.Request) -> httpx.Response:
+        if (request.method, request.url.path) != (method, path):
+            return inner.handle_request(request)
+        if isinstance(answer, Exception):
+            raise answer
+        return httpx.Response(200, json=answer)
+
+    return httpx.MockTransport(handle)
+
+
+def stored(method: str, url: str, address: str | None, *_: Any, **__: Any) -> tuple[int, bytes]:  # noqa: ANN401
+    return 200, (b"h\nr\n" if method == "GET" else b"")
+
+
+def run_against(
+    api: httpx.MockTransport, monkeypatch: pytest.MonkeyPatch, storage: Callable[..., tuple[int, bytes]] = stored
+) -> workflow.Outcome:
     monkeypatch.setattr(workflow, "_storage", storage)
 
     async def go() -> workflow.Outcome:
@@ -82,12 +101,38 @@ def test_a_step_before_the_run_names_the_upload_and_batch(monkeypatch: pytest.Mo
 
 
 def test_a_step_that_never_finishes_says_so(monkeypatch: pytest.MonkeyPatch) -> None:
-    inner = fake_api(None)
-
-    def handle(request: httpx.Request) -> httpx.Response:
-        if request.url.path == f"/v1/forecast-runs/{IDS['run']}" and request.method == "GET":
-            return httpx.Response(200, json={"status": "running"})
-        return inner.handle_request(request)
+    api = answering("GET", f"/v1/forecast-runs/{IDS['run']}", {"status": "running"})
 
     with pytest.raises(WorkflowStepFailed, match=r"step run failed .*run r-1.*not done after 2 s \(status running\)"):
-        run_against(httpx.MockTransport(handle), monkeypatch)
+        run_against(api, monkeypatch)
+
+
+def test_a_failed_run_says_why(monkeypatch: pytest.MonkeyPatch) -> None:
+    api = answering("GET", f"/v1/forecast-runs/{IDS['run']}", {"status": "failed", "error_code": "history_too_short"})
+
+    with pytest.raises(WorkflowStepFailed, match=r"step run failed .*run r-1.*the run is failed \(history_too_short\)"):
+        run_against(api, monkeypatch)
+
+
+def test_a_connection_that_drops_names_the_step_and_the_run(monkeypatch: pytest.MonkeyPatch) -> None:
+    api = answering("GET", f"/v1/forecast-runs/{IDS['run']}", httpx.ConnectError("connection refused"))
+
+    with pytest.raises(WorkflowStepFailed, match=r"step run failed .*run r-1.*ConnectError: .*refused") as failed:
+        run_against(api, monkeypatch)
+
+    assert isinstance(failed.value.__cause__, httpx.ConnectError)
+
+
+def test_an_unexpected_answer_names_the_step_and_the_run(monkeypatch: pytest.MonkeyPatch) -> None:
+    api = answering("GET", f"/v1/exports/{IDS['export']}", {})
+
+    with pytest.raises(WorkflowStepFailed, match=r"step holdout failed .*run r-1.*KeyError: 'status'"):
+        run_against(api, monkeypatch)
+
+
+def test_a_storage_that_does_not_answer_names_the_step_and_the_upload(monkeypatch: pytest.MonkeyPatch) -> None:
+    def storage(*_: Any, **__: Any) -> tuple[int, bytes]:  # noqa: ANN401
+        raise urllib.error.URLError("timed out")
+
+    with pytest.raises(WorkflowStepFailed, match=r"step upload failed \(upload u-1\): URLError: .*timed out"):
+        run_against(fake_api(None), monkeypatch, storage)

@@ -22,10 +22,15 @@ provider "aws" {
   }
 }
 
-variable "tenant_key_users" {
-  description = "IAM role ARNs of the api and worker workloads, once they exist: they may use tenant keys. Without them there is no tenant_key_policy, and no tenant can be created."
-  type        = list(string)
-  default     = []
+variable "tenant_key_roles" {
+  description = "IAM role ARNs of the workloads that use tenant keys, by runtime. Name every one before the first tenant: without them there is no tenant_key_policy, and no tenant can be created."
+  type = object({
+    api          = string
+    workers      = list(string)
+    audit_worker = string
+    gateway      = string
+  })
+  default = null
 }
 
 module "environment" {
@@ -38,7 +43,7 @@ module "environment" {
   app_min_nodes      = 1
   app_max_nodes      = 3
 
-  tenant_key_users = var.tenant_key_users
+  tenant_key_roles = var.tenant_key_roles
 }
 
 output "cluster_name" {
@@ -56,7 +61,7 @@ output "agent_plan_key" {
 }
 
 output "tenant_key_pattern" {
-  description = "HORIZON_TENANT_KEY_PATTERN of the api and worker runtimes."
+  description = "HORIZON_TENANT_KEY_PATTERN of the runtimes that use tenant keys."
   value       = module.environment.tenant_key_pattern
 }
 
@@ -66,6 +71,6 @@ output "tenant_key_policy" {
 }
 
 output "tenant_keys_policy_arns" {
-  description = "`use`: attached to the api and worker workload roles; `provision`: to the operator job that creates tenants."
+  description = "`use`: attached to the api, worker and audit worker workload roles; `seal`: to the ingestion gateway's; `provision`: to the operator job that creates tenants."
   value       = module.environment.tenant_keys_policy_arns
 }
