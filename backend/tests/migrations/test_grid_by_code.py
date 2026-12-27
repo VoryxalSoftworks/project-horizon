@@ -13,7 +13,7 @@ from typing import Any
 import pyarrow as pa
 import pytest
 from alembic import command
-from conftest import connect_as
+from local_database import connect_as
 from sqlalchemy.exc import DBAPIError
 from test_forecast_runs import HORIZON
 from test_grid_ranges import errors_table

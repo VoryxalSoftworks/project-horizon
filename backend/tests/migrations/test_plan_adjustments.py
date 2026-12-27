@@ -20,7 +20,7 @@ import asyncpg
 import httpx
 import pytest
 import test_plan_grid
-from conftest import connect_as
+from local_database import connect_as
 from test_forecast_runs import HORIZON
 from test_plan_grid import KEYS, LEVELS, UNPLACED, WEEKS, Grid, build, node, series
 

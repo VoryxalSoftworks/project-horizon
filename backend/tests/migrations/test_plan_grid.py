@@ -18,7 +18,7 @@ import asyncpg
 import httpx
 import pyarrow as pa
 import pytest
-from conftest import connect_as
+from local_database import connect_as
 from temporalio.worker import Worker
 from test_backtest_runs import history
 from test_clickhouse_projections import Serving, serving

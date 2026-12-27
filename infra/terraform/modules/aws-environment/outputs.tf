@@ -41,19 +41,20 @@ output "certificate_policy_arn" {
 }
 
 output "tenant_key_pattern" {
-  description = "HORIZON_TENANT_KEY_PATTERN of the api and worker runtimes, and of the operator job."
+  description = "HORIZON_TENANT_KEY_PATTERN of the runtimes that use tenant keys, and of the operator job."
   value       = local.tenant_key_pattern
 }
 
 output "tenant_key_policy" {
-  description = "HORIZON_TENANT_KEY_POLICY of the operator job. Null until the roles that use the keys are known: a key made before would be of no use to them."
-  value       = length(var.tenant_key_users) > 0 ? data.aws_iam_policy_document.tenant_key.json : null
+  description = "HORIZON_TENANT_KEY_POLICY of the operator job. Null until tenant_key_roles is set: a key keeps the policy it was made with, so name every role first."
+  value       = var.tenant_key_roles == null ? null : data.aws_iam_policy_document.tenant_key.json
 }
 
 output "tenant_keys_policy_arns" {
-  description = "Who may do what with tenant keys: `use` for the api and worker workload roles, `provision` for the operator job."
+  description = "Who may do what with tenant keys: `use` for the api, worker and audit worker workload roles, `seal` for the ingestion gateway's, `provision` for the operator job."
   value = {
     use       = aws_iam_policy.tenant_keys_use.arn
+    seal      = aws_iam_policy.tenant_keys_seal.arn
     provision = aws_iam_policy.tenant_keys_provision.arn
   }
 }

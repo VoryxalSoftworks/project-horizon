@@ -2087,3 +2087,18 @@ acceptance = [
   "An item whose pull request is merged and that waits for its evidence or for `/accept` shows as in review, and not as ready",
 ]
 prereqs = []
+
+# #527
+[[issue]]
+key = "p0-quick-checks-3"
+milestone = "m0-local"
+area = "infra"
+title = "infra: the local check passes for any order of the test files, and runs only the tests that use a changed helper"
+outcome = "`tools/check.py --changed` gives the right answer for a branch that is fine, and runs only the unit tests that use what the branch changed. Today two test files with a `conftest` of their own can fail to import, and a helper with a common name selects many files that do not use it."
+acceptance = [
+  "The backend's test files are collected in any order: no file imports from `conftest` by name, and a test fails if one does or if two test directories have a helper of the same name",
+  "`tests/migrations/test_grant_runs_purge.py` and then `tests/synthetic/test_profiles.py` are collected, and a test runs it",
+  "A changed test helper selects the tests that import it or name its file, and no others. `from temporalio import workflow` and `workflow_id` do not select a test for `workflow.py`",
+  "A test that loads a helper by its path, such as `core/http/keycloak_support.py`, is still selected",
+]
+prereqs = []
