@@ -6,8 +6,9 @@ The same driver runs in two places:
 - the CI `preview` job: the built API and worker images in a kind cluster, from the runner, with a real access
   token (`python tests/migrations/workflow.py --api-url ... --token-file ...`).
 
-Each step has a name and a deadline. A step that fails raises `WorkflowStepFailed`, whose message names the step
-and the run (or, before the run exists, the upload and batch), so a red check says where the workflow broke.
+Each step has a name and a deadline. A step that fails for any reason, a dropped connection included, raises
+`WorkflowStepFailed`, whose message names the step and the run (or, before the run exists, the upload and batch), so a
+red check says where the workflow broke.
 """
 
 from __future__ import annotations
@@ -140,7 +141,12 @@ async def drive(target: Target, extract: bytes) -> Outcome:
 
     async def timed(step: str, work: Callable[[], Awaitable[None]]) -> None:
         started = time.monotonic()
-        await work()
+        try:
+            await work()
+        except WorkflowStepFailed:
+            raise
+        except Exception as error:  # no answer (refused, reset, timed out), or one without what the step reads
+            raise WorkflowStepFailed(step, where, f"{type(error).__name__}: {error}") from error
         outcome.seconds[step] = round(time.monotonic() - started, 1)
 
     async def upload() -> None:
@@ -186,7 +192,7 @@ async def drive(target: Target, extract: bytes) -> Outcome:
             "run", f"/v1/forecast-runs/{outcome.run_id}", lambda r: r["status"] != "running", missing_ok=True
         )
         if found["status"] != "completed":
-            raise WorkflowStepFailed("run", where, f"the run is {found['status']}")
+            raise WorkflowStepFailed("run", where, f"the run is {found['status']} ({found.get('error_code')})")
 
     async def exported(step: str, kind: str) -> bytes:
         body = {"kind": kind, "format": "csv"}
