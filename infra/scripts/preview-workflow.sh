@@ -19,7 +19,10 @@ services=(postgres clickhouse valkey minio temporal keycloak)
 work="${RUNNER_TEMP:-/tmp}/horizon-preview"
 compose() { docker compose -p "$project" -f infra/docker/compose.yaml "$@"; }
 # The runner reaches the services on the local stack's ports, with the local stack's defaults.
-scheduler_pods() { kubectl -n "$1" get pod -l app.kubernetes.io/name=horizon-scheduler -o name; }
+# No pipe to `head`: it closes the pipe early, and `pipefail` then ends the script when kubectl still writes.
+first_scheduler() {
+  kubectl -n "$1" get pod -l app.kubernetes.io/name=horizon-scheduler -o jsonpath='pod/{.items[0].metadata.name}'
+}
 # api_and_token <ns> <api-release>: the API on port 18081 until the script ends, and a planner of the tenant signed in
 # now: the realm's access tokens last five minutes.
 api_and_token() {
@@ -86,7 +89,7 @@ case "${1:-}" in
     api_and_token "$ns" "$release"
     scheduled_start save --tenant "$(cat "$work/tenant")" >"$work/scheduled-run"
     # A replica that is told to stop ends by itself, well before it would be killed (120 s).
-    pod="$(scheduler_pods "$ns" | head -1)"
+    pod="$(first_scheduler "$ns")"
     SECONDS=0
     kubectl -n "$ns" delete "$pod" --timeout=60s
     echo "$pod stopped in ${SECONDS}s; run $(cat "$work/scheduled-run") is scheduled"
