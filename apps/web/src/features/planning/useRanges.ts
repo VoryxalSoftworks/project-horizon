@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { readRanges, type GridRanges, type RangeRow } from "./api";
 import { codeOf, patiently } from "./patience";
 import type { GridState, RowsPage } from "./useGrid";
-import { gridKey, pathKey, type View } from "./view";
+import { gridKey, pageKey, pathKey, type View } from "./view";
 
 /** Pages asked for at once: fewer than of the numbers, which go first. */
 const AT_ONCE = 2;
@@ -40,8 +40,6 @@ const nothing = (key: string): Read => ({
   pages: new Set(),
 });
 
-const pageKey = ({ path, cursor }: RowsPage) => JSON.stringify([path, cursor]);
-
 /** The ranges of the pages of rows that are on screen, asked for after the numbers and only while `on`. Those read stay
  * while the view does, so turning them on again asks for nothing. */
 export function useRanges(planId: string, view: View, on: boolean, grid: GridState): RangesState {
@@ -61,8 +59,8 @@ export function useRanges(planId: string, view: View, on: boolean, grid: GridSta
   const ask = (page: RowsPage) => {
     const mine = running.current;
     const name = pageKey(page);
+    // A page that came stays in `running` until the state has it, or a render between the two would ask for it again.
     const settle = (update: (before: Read) => Read) => {
-      mine.delete(name);
       if (running.current === mine) change(update);
     };
     const wanted = () => running.current === mine && isOn.current;
@@ -82,6 +80,7 @@ export function useRanges(planId: string, view: View, on: boolean, grid: GridSta
         });
       },
       (error: unknown) => {
+        mine.delete(name);
         // Turned off meanwhile: the page is asked for again when they come back.
         settle((before) => (isOn.current ? { ...before, code: codeOf(error) } : before));
       },
@@ -99,6 +98,7 @@ export function useRanges(planId: string, view: View, on: boolean, grid: GridSta
   }, [on]);
   const asks = on && byWeek && !grid.busy && read.unavailable === null && read.code === undefined;
   useEffect(() => {
+    for (const name of running.current) if (read.pages.has(name)) running.current.delete(name);
     if (!asks) return;
     // The first one alone: it says whether the plan has any.
     const limit = read.pages.size === 0 ? 1 : AT_ONCE;

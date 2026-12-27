@@ -26,6 +26,7 @@ const ERRORS = [
   "invalid_adjustment",
   "scope_locked",
   "locks_exceed_total",
+  "too_many_locks",
   "adjustment_built_on",
   "adjustments_pending",
 ] as const;

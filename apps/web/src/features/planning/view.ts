@@ -212,6 +212,10 @@ export function gridKey(planId: string, view: View): string {
   return JSON.stringify([planId, rows, filters, bucket, first, last, type]);
 }
 
+/** A page of rows inside a row, by what it is asked with. */
+export const pageKey = ({ path, cursor }: { path: Path; cursor: string | undefined }): string =>
+  JSON.stringify([path, cursor]);
+
 /** The view with the row open, or closed: the rows open inside it stay so for the next time. */
 export function toggled(view: View, path: Path): View {
   const key = pathKey(path);

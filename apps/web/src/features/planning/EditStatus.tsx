@@ -29,6 +29,9 @@ export function EditStatus({ edits, made, grid, behind, carrying }: EditStatusPr
     <>
       <p role="status" className="text-sm font-medium empty:sr-only">
         {status !== undefined && intl.formatMessage({ id: status })}
+        {status === "planning.edits.isPending" && edits.long && (
+          <> {intl.formatMessage({ id: "planning.edits.isLong" })}</>
+        )}
       </p>
       {edits.stopped && (
         <Button size="sm" variant="secondary" className="self-start" onClick={edits.look}>
@@ -63,5 +66,7 @@ function statusOf(edits: Edits, behind: boolean, failed: boolean, last?: Edit) {
   if (edits.pending) return "planning.edits.isPending";
   if (behind) return failed ? undefined : "planning.edits.isReading"; // the alert says why
   if (last?.status !== "applied") return undefined;
+  if (last.operation === "lock") return "planning.lock.done";
+  if (last.operation === "unlock") return "planning.unlock.done";
   return last.operation === "undo" ? "planning.edits.isUndone" : "planning.edits.isApplied";
 }

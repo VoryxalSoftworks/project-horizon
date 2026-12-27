@@ -121,7 +121,7 @@ The issuer is the environment's, not the build's: the app reads it from `/config
 
 The grid is the most important screen.
 
-**Implemented** (`features/planning`, #30, #432, #426): reading a plan version, with its ranges, and editing it. It shows one measure, `consensus`: the forecast with the plan's edits.
+**Implemented** (`features/planning`, #30, #432, #426, #508): reading a plan version, with its ranges and its locks, editing it, and locking its cells. It shows one measure, `consensus`: the forecast with the plan's edits.
 
 - **Rows.** Any levels of the four hierarchies, each inside the one before; at first, the products from the top down to the items. Opening a row asks `grid:query` for the rows inside it, 200 at a time, and closing it keeps them. A view with many open rows reads 4 of them at a time, and waits when the API is busy or the rate limit is reached.
 - **One kind of demand.** A plan with several shows one at a time, orders first, then shipments, invoices and point of sale. A line above the table always says which one, and a field changes it, keeping the levels, filters and open rows (#427).
@@ -143,6 +143,16 @@ The grid is the most important screen.
 - **Reading the numbers again.** When an edit ended that the grid does not have, or its pages are of before and after one, all its loaded pages are read again and changed at once. Open rows, the scroll and the current cell stay.
 - **The list of edits** has each one's date, author ("you", or another person: the API has no names), scope by code, how it was shared, reason and state. An applied edit can be undone, with a reason. When later edits stand on it, the dialog names those to undo first.
 
+**Locks** (#508, [planning engine §5.6](05-planning-engine.md#56-locks)): everyone who sees the plan sees them. Whoever has `consensus.edit`, on a draft, locks and unlocks, always with a reason.
+
+- **The marks.** A filled padlock and a hatch for a cell that is locked, an outline for one locked in part. A screen reader hears "locked" or "3 of 12 series locked" after the number. A bar above the table says it in full for the current cell, and for a whole row when its name is the current cell.
+- **What is not known never looks free.** While the locks are read a cell without a mark shows "…", and "?" when they could not be read, with a way to ask again. The marks of before stay until the new ones come. The API decides every edit in any case, and a number can still be typed in a locked cell.
+- **What is asked.** `GET …/locks` first, which has all of them. With none, `grid:locks` is not asked. With some, it is asked after the numbers, for the pages in sight, 2 at a time, and again only after a lock or an unlock was applied.
+- **Lock and unlock:** `L` and `U` in the table, or the two buttons of the bar. On the name of a row, all the periods of the view. A lock over a number that changed since shows the new one and the edits in between, and asks again (`409 adjustment_stale`).
+- **The locks in force** are in a card, each with its button. `U` opens the lock that has exactly the cell's scope and periods. When others hold the cell it goes to the card: the API does not say which ones (#520).
+- **In the preview** of an edit around locks: what the locked cells have, what the others go from and to, and how many series are locked. A total under what is locked is refused with the lowest one possible. A total of exactly that has to be ticked. When the edit needs an unlock that is being applied, the dialog waits for it and asks again.
+- **A large edit** takes minutes at 2,000,000 series: after 30 s, the status line says so, and that the page can be left.
+
 **Ranges** (#426): a switch above the table, off at each new visit, shows the low and the high value of `grid:ranges` ([API §4](09-api-design.md#4-bulk-data-endpoints)) in a second line under each number. While it is off, nothing is asked. Rows and columns are larger while it is on.
 
 - **The numbers go first.** Each page of rows on screen is asked for its ranges when no request for numbers waits, from the top down, 2 at a time; until then the line shows "…". Those read stay while the view does, also when they come after the switch was turned off. A failure is one message with a way to ask again, and the numbers stay.
@@ -158,7 +168,7 @@ Requirements and design of the whole grid, edits included:
 | Edit an aggregate and see it spread | Edits produce `set_total` adjustments, applied by the worker. The grid shows the new numbers once they are applied, and says until then that an edit is pending. The `plan_version.updated` event replaces reading the list (#109) |
 | Excel-like productivity | Range selection, copy / paste (paste produces a `paste_grid` adjustment), fill handle, keyboard navigation, formulas in edit cells (`=+10%`, `=*1.05`, `=1200`) |
 | Context everywhere | Cell side panel: history (adjustment timeline), comments, explanation, accuracy for that scope, fan chart |
-| Locks and permissions visible | Locked cells hatched; read-only cells greyed; tooltip explains why (role, scope, stage) |
+| Locks and permissions visible | Locked cells hatched, with a padlock, and explained in words above the table (#508); read-only cells greyed; tooltip explains why (role, scope, stage) |
 | Exceptions first | Default view filtered to exceptions ranked by impact; "show all" is one click away |
 
 ### 3.1 Performance budgets
