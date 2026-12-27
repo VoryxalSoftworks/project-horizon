@@ -283,7 +283,7 @@ class PreviewOut(_Model):
     openapi_extra=cost(5),
 )
 @not_audited("a read: it says what an edit would do")
-@raises(*_REFUSALS, ScopeLocked, LocksExceedTotal)
+@raises(*_REFUSALS, ScopeLocked, LocksExceedTotal, AdjustmentsPending)
 async def preview_plan_adjustment(
     plan_version_id: UUID,
     body: PreviewIn,
@@ -313,7 +313,7 @@ async def preview_plan_adjustment(
     openapi_extra=cost(5),
 )
 @audited("plan_version.adjusted")
-@raises(*_REFUSALS, AdjustmentStale, ScopeLocked, LocksExceedTotal)
+@raises(*_REFUSALS, AdjustmentStale, ScopeLocked, LocksExceedTotal, AdjustmentsPending)
 async def create_plan_adjustment(
     plan_version_id: UUID,
     body: AdjustmentIn,

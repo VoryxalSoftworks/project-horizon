@@ -18530,7 +18530,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description The grid could not be prepared; The grid is being prepared; The locked cells have more than this total; Plan version is in another state; The scope is locked */
+            /** @description Edits are still being applied; The grid could not be prepared; The grid is being prepared; The locked cells have more than this total; Plan version is in another state; The scope is locked */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -18538,7 +18538,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "grid_load_failed" | "grid_not_ready" | "locks_exceed_total" | "plan_version_wrong_state" | "scope_locked";
+                        code?: "adjustments_pending" | "grid_load_failed" | "grid_not_ready" | "locks_exceed_total" | "plan_version_wrong_state" | "scope_locked";
                     };
                 };
             };
@@ -18812,7 +18812,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description The plan changed since; The grid could not be prepared; The grid is being prepared; Idempotency-Key in use; The locked cells have more than this total; Plan version is in another state; The scope is locked */
+            /** @description The plan changed since; Edits are still being applied; The grid could not be prepared; The grid is being prepared; Idempotency-Key in use; The locked cells have more than this total; Plan version is in another state; The scope is locked */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -18820,7 +18820,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "adjustment_stale" | "grid_load_failed" | "grid_not_ready" | "idempotency_key_in_use" | "locks_exceed_total" | "plan_version_wrong_state" | "scope_locked";
+                        code?: "adjustment_stale" | "adjustments_pending" | "grid_load_failed" | "grid_not_ready" | "idempotency_key_in_use" | "locks_exceed_total" | "plan_version_wrong_state" | "scope_locked";
                     };
                 };
             };

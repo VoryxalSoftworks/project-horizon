@@ -826,7 +826,7 @@
   "planning.error.scope_locked": "Todas las celdas de este ajuste están bloqueadas. Desbloquea algunas o ajusta otras.",
   "planning.error.locks_exceed_total": "Las celdas bloqueadas ya suman más que este total.",
   "planning.error.invalid_adjustment": "Este ajuste no se puede hacer: alcanza demasiadas series o ya no vale para los números actuales.",
-  "planning.error.adjustment_built_on": "Ajustes más nuevos cambiaron los mismos números. Hay que deshacerlos antes.",
+  "planning.error.adjustment_built_on": "Ajustes más nuevos cambiaron los mismos números. Hay que deshacerlos, o desbloquearlos, antes.",
   "planning.error.adjustments_pending": "Todavía hay ajustes de este plan aplicándose. Intente de nuevo en un momento.",
   "planning.copy.title": "Nueva versión a partir de esta",
   "planning.copy.create": "Crear versión",

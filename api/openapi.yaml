@@ -14138,7 +14138,7 @@ paths:
                       enum:
                       - plan_version_not_found
         '409':
-          description: The grid could not be prepared; The grid is being prepared; The locked cells have more than this total; Plan version is in another state; The scope is locked
+          description: Edits are still being applied; The grid could not be prepared; The grid is being prepared; The locked cells have more than this total; Plan version is in another state; The scope is locked
           content:
             application/problem+json:
               schema:
@@ -14149,6 +14149,7 @@ paths:
                     code:
                       type: string
                       enum:
+                      - adjustments_pending
                       - grid_load_failed
                       - grid_not_ready
                       - locks_exceed_total
@@ -14326,7 +14327,7 @@ paths:
                       enum:
                       - plan_version_not_found
         '409':
-          description: The plan changed since; The grid could not be prepared; The grid is being prepared; Idempotency-Key in use; The locked cells have more than this total; Plan version is in another state; The scope is locked
+          description: The plan changed since; Edits are still being applied; The grid could not be prepared; The grid is being prepared; Idempotency-Key in use; The locked cells have more than this total; Plan version is in another state; The scope is locked
           content:
             application/problem+json:
               schema:
@@ -14338,6 +14339,7 @@ paths:
                       type: string
                       enum:
                       - adjustment_stale
+                      - adjustments_pending
                       - grid_load_failed
                       - grid_not_ready
                       - idempotency_key_in_use

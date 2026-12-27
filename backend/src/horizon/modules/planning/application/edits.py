@@ -43,8 +43,10 @@ from horizon.modules.planning.domain.errors import (
     AdjustmentStale,
     GridNotReady,
     InvalidAdjustment,
+    LocksExceedTotal,
     PlanVersionNotFound,
     PlanVersionWrongState,
+    ScopeLocked,
 )
 from horizon.modules.planning.domain.grid import Bucket, Filter, GridQuery, Hierarchy, Level, step
 from horizon.modules.planning.domain.locks import check_room
@@ -133,10 +135,10 @@ async def measure(
 
 
 async def preview(unit_of_work: UnitOfWork, context: TenantContext, measured: Measured) -> Preview:
-    """What the edit would do now. Raises NothingToSpread or InvalidAdjustment."""
-    found = effect(measured.change, measured.totals, measured.shape)
+    """What the edit would do now. Raises what `_worked_out` raises."""
     async with unit_of_work.transaction(context) as connection:
         others = await overlapping(connection, measured.version_id, measured.hierarchies, measured.change, after=0)
+        found = await _worked_out(connection, measured)
     return Preview(measured, found, tuple(reversed(others)))
 
 
@@ -145,7 +147,7 @@ async def add_edit_in(
 ) -> tuple[Edit, list[Edit]]:
     """Add the edit to the version's log, in the caller's transaction, and say which edits its author had not seen
     changed the same scope, or locked or unlocked some of it. Raises AdjustmentStale for a total or a lock over such
-    edits (ADR-0018), PlanVersionWrongState, or what `effect` raises; for a lock, TooManyLocks."""
+    edits (ADR-0018), PlanVersionWrongState, or what `_worked_out` raises; for a lock, TooManyLocks."""
     version = await _draft(connection, measured.version_id)
     progress = await adjustments_table.progress(connection, version.id)
     if base_seq > progress.last:
@@ -167,7 +169,7 @@ async def add_edit_in(
         locks = await adjustments_table.locks_in_force(connection, version.id)
         check_room([*(lock.change for lock in locks), change])
     else:
-        effect(change, measured.totals, measured.shape)
+        await _worked_out(connection, measured)
     edit = await adjustments_table.insert_edit(
         connection,
         context.tenant_id,
@@ -181,6 +183,20 @@ async def add_edit_in(
     )
     await _record(connection, context, version, edit, actor)
     return edit, unseen
+
+
+async def _worked_out(connection: AsyncConnection, measured: Measured) -> Effect:
+    """What the edit does to what was measured. Raises NothingToSpread, InvalidAdjustment, ScopeLocked or
+    LocksExceedTotal; AdjustmentsPending in place of the last two while an unlock of the scope is being applied."""
+    try:
+        return effect(measured.change, measured.totals, measured.shape)
+    except (ScopeLocked, LocksExceedTotal):
+        later = await overlapping(
+            connection, measured.version_id, measured.hierarchies, measured.change, after=measured.seq
+        )
+        if any(edit.change.operation is Operation.UNLOCK for edit in later):
+            raise AdjustmentsPending("an unlock of this scope is still being applied", retry_after=3) from None
+        raise
 
 
 async def undo_edit_in(
@@ -207,7 +223,9 @@ async def undo_edit_in(
         raise AdjustmentsPending("edits of the same scope are still being applied", retry_after=3)
     above = built_on(later)
     if above:
-        raise AdjustmentBuiltOn("later edits changed the same scope: undo them first, the newest first", edits=above)
+        raise AdjustmentBuiltOn(
+            "later edits changed the same scope, or locked it: undo or unlock them first, the newest first", edits=above
+        )
     last = (await adjustments_table.progress(connection, version_id)).last
     undo = await adjustments_table.insert_edit(
         connection,

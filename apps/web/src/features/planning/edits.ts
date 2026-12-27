@@ -122,6 +122,7 @@ export function undone(edits: readonly Edit[], started = false): ReadonlySet<num
   const gone = new Set<number>();
   for (const edit of [...edits].sort((one, other) => other.seq - one.seq))
     if (
+      moves(edit) &&
       edit.undoes !== null &&
       (edit.status === "applied" || (started && edit.status === "pending")) &&
       !gone.has(edit.seq)

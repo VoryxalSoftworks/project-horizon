@@ -30,6 +30,7 @@ from horizon.modules.planning.domain.edits import (
     Edit,
     EditStatus,
     Effect,
+    Operation,
     Progress,
     Totals,
     check_periods,
@@ -42,6 +43,7 @@ from horizon.modules.planning.domain.errors import (
     DemandTypeRequired,
     GridNotReady,
     LocksExceedTotal,
+    NothingToSpread,
     PlanVersionNotFound,
     ScopeLocked,
 )
@@ -185,6 +187,8 @@ async def _apply(
     numbers = Numbers(version.id, version.run_id, hierarchies, run.periods, before, run.forecast_table, run.history)
     ask = partial(Serving(clickhouse, identities).query, context)
     keep = partial(_keep, clickhouse, identities, context, "plan_edits", version.id, edit.seq, again=again)
+    if edit.change.operation is Operation.UNLOCK:  # also of a lock that failed here: there is nothing to take away
+        return 0, 0.0
     if undone is not None:  # nothing that later edits changed is in it, so its rows are what there is to take away
         slices = await edit_reads.read_slices(ask, numbers, edit.change)
         counts = [await edit_reads.count_added(ask, "plan_edits", version.id, undone.seq, part) for part in slices]
@@ -200,7 +204,9 @@ async def _apply(
         if edit.change.demand_type is None and len(run.demand_types) > 1:
             raise DemandTypeRequired("the run has series of several demand types, and the edit names none")
         check_periods(edit.change, made_in.bucket, run.first, run.periods, run.bucket)
-    if not edit.change.moves:
+    if edit.change.operation is Operation.LOCK:
+        if edit.carried_from is not None and not await edit_reads.read_slices(ask, numbers, edit.change):
+            raise NothingToSpread("the plan has no series in the scope of this lock of the earlier version")
         return 0, 0.0
     places = span(edit.change.first, edit.change.last, run.first, run.periods, run.bucket)
     async with unit_of_work.transaction(context) as connection:

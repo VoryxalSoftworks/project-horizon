@@ -153,7 +153,8 @@ class AdjustmentNotFound(PlanningError):
 
 
 class AdjustmentBuiltOn(PlanningError):
-    """Later edits changed the same scope and stand on this one: they are undone first, the newest first."""
+    """Later edits changed the same scope and stand on this one, or locked it: they are undone, or unlocked, first,
+    the newest first."""
 
     code = "adjustment_built_on"
     status = 409
@@ -165,7 +166,8 @@ class AdjustmentBuiltOn(PlanningError):
 
 
 class AdjustmentsPending(RetryLater, PlanningError):
-    """Edits of the version are still being applied: nobody reviews half of one, or undoes it."""
+    """Edits of the version are still being applied: nobody reviews half of one, or undoes it. Or an unlock is, of cells
+    that an edit needs."""
 
     code = "adjustments_pending"
     status = 409

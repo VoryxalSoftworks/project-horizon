@@ -156,7 +156,10 @@ BODIES: dict[str, dict[str, Any]] = {
     "POST /v1/plan-versions/{plan_version_id}:copy": {"run_id": "{run_id}", "name": "Copy"},
     "POST /v1/plan-versions/{plan_version_id}/grid:query": {"rows": [{"hierarchy": "product", "level": 1}]},
     "POST /v1/plan-versions/{plan_version_id}/grid:ranges": {"rows": [{"hierarchy": "product", "level": 1}]},
+    "POST /v1/plan-versions/{plan_version_id}/grid:locks": {"rows": [{"hierarchy": "product", "level": 1}]},
     "POST /v1/plan-versions/{plan_version_id}/exports": {"format": "csv"},
+    "POST /v1/plan-versions/{plan_version_id}/locks": {"scope": [], "base_seq": 0, "reason": "A test"},
+    "POST /v1/plan-versions/{plan_version_id}/locks/{lock_id}:unlock": {"reason": "A test"},
     "POST /v1/plan-versions/{plan_version_id}/adjustments": {**EDIT, "base_seq": 1, "reason": "A test"},
     "POST /v1/plan-versions/{plan_version_id}/adjustments:preview": EDIT,
     "POST /v1/plan-versions/{plan_version_id}/adjustments/{adjustment_id}:undo": {"reason": "A test"},
@@ -685,6 +688,7 @@ async def fill(world: World) -> None:
         ("publish", ("submit",)),
         ("freeze", ("submit", "publish")),
         ("undo", ()),  # and one with an edit to undo
+        ("lock", ()),  # and one with a lock, away from the edits that the sweep makes
         ("edit", ()),  # and one to edit
     ):
         made = await ask("POST /v1/plan-versions", 201, {"run_id": world.ids["run_id"], "name": f"Before {last}"})
@@ -696,6 +700,8 @@ async def fill(world: World) -> None:
     ready[f"{move}/exports plan_version_id"] = ready[f"{move}:submit plan_version_id"]
     ready[f"{move}:copy plan_version_id"] = ready[f"{move}:submit plan_version_id"]  # for the same reason
     ready[f"{move}/adjustments/{{adjustment_id}}:undo plan_version_id"] = ready[f"{move}:undo plan_version_id"]
+    for route in ("locks", "locks/{lock_id}:unlock"):
+        ready[f"{move}/{route} plan_version_id"] = ready[f"{move}:lock plan_version_id"]
     world.ids |= ready
     # A webhook, and the delivery of an event to it that is due.
     world.ids["webhook_id"] = (await ask("POST /v1/webhooks", 201))["id"]
@@ -713,6 +719,10 @@ async def fill(world: World) -> None:
     body = {**EDIT, "base_seq": 0, "reason": "Before the test"}
     # An edit to undo in a version of its own: one that the sweep makes over it would stand in the way.
     undo, edited = f"{route}/{{adjustment_id}}:undo", world.ids["plan_version_id"]
+    locks = "POST /v1/plan-versions/{plan_version_id}/locks"
+    world.ids["plan_version_id"] = world.inputs["plan_version_id"] = world.ids[f"{locks} plan_version_id"]
+    await run("planning.grid.load")
+    world.ids["lock_id"] = (await ask(locks, 202, {**BODIES[locks], "reason": "Before the test"}))["id"]
     for version in (world.ids[f"{undo} plan_version_id"], edited):
         world.ids["plan_version_id"] = world.inputs["plan_version_id"] = version
         await run("planning.grid.load")

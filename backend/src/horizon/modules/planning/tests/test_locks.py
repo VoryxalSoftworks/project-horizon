@@ -106,7 +106,7 @@ def test_what_is_free_carries_the_change(
 ) -> None:
     asked = change(operation, value, rule)
     found = effect(asked, totals, [50.0])
-    assert (found.before, found.after, found.changed) == (100, pytest.approx(120), 2)
+    assert found.before == 100 and found.after == pytest.approx(120) and found.changed == 2
     (share,) = found.shares
     if found.basis is Basis.CONSENSUS:
         values = [30 * share, 20 * share]
@@ -151,8 +151,9 @@ def test_a_period_where_nobody_takes_part_leaves_it_to_the_others() -> None:
 def event(seq: int, operation: Operation, undoes: int | None = None, status: str = "applied") -> Edit:
     asked = Change(operation, 0.0, (), JAN, FEB, None)
     now = datetime(2027, 1, 1, tzinfo=UTC)
-    ended = (0, 0.0, None, now) if status == "applied" else (None, None, "periods_gone", now)
-    return Edit(UUID(int=seq), UUID(int=0), seq, seq - 1, asked, "x", "u", now, EditStatus(status), *ended, undoes)
+    series, delta, error = (0, 0.0, None) if status == "applied" else (None, None, "periods_gone")
+    ended = (EditStatus(status), series, delta, error, now)
+    return Edit(UUID(int=seq), UUID(int=0), seq, seq - 1, asked, "x", "u", now, *ended, undoes)
 
 
 LOCK, UNLOCK, SCALE, UNDO = Operation.LOCK, Operation.UNLOCK, Operation.SCALE, Operation.UNDO

@@ -291,6 +291,21 @@ def test_an_edit_that_locks_leave_no_room_for_is_refused(grid: Run) -> None:
     grid(scenario)
 
 
+def test_an_edit_waits_for_an_unlock_it_needs(grid: Run) -> None:
+    async def scenario(g: Grid) -> None:
+        plan = await planned(g)
+        made = await lock(plan, I0)
+        assert (await ask(plan, f"locks/{made['id']}:unlock", {"reason": "Free"})).status_code == 202
+        for ask_ in (plan.preview, plan.post):
+            for operation, value in (("scale", 2), ("delta", -1)):
+                refused(await ask_(operation, value, I0), 409, "adjustments_pending")
+        await plan.apply()
+        await plan.edit("scale", 2, I0)
+        await plan.check()
+
+    grid(scenario)
+
+
 def test_an_edit_obeys_the_locks_of_its_place_in_the_log(grid: Run) -> None:
     """Lock, edit, unlock, edit, all asked for before any is applied."""
 
@@ -585,6 +600,20 @@ def test_a_copy_keeps_locks_in_their_places(grid: Run) -> None:
         assert held["carried_from"] == 2
         refused(await copy.preview("scale", 2, I1, last=WEEKS[-1].isoformat()), 409, "scope_locked")
         assert (await copy.preview("scale", 2, I0)).status_code == 200
+
+        # So is one whose series the run does not have. The unlock of a lock that failed is no failure of its own.
+        plan = await planned(g)
+        gone = await lock(plan, I0, last=WEEKS[1].isoformat())
+        await edit(plan, "scale", 2, I2)
+        await unlock(plan, gone)
+        await lock(plan, I1)
+        left = [row for row in rows(later=2) if row["item_code"] != "I1"]
+        copy = await copied(plan, await publish(g, left), numbers())
+        assert [(one["operation"], one["status"], one["error_code"]) for one in await log(copy)] == [
+            *(("lock", "failed", "periods_gone"), ("scale", "applied", None)),
+            *(("unlock", "applied", None), ("lock", "failed", "nothing_to_spread")),
+        ]
+        assert (await copy.ask("GET", "/locks")).json()["items"] == []
 
     grid(scenario)
 

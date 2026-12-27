@@ -809,6 +809,7 @@ describe("the edits of a plan", () => {
     expect(list().getByText("Destrava a trava 1")).toBeInTheDocument();
     expect(list().queryByRole("button", { name: /desfaz/i })).not.toBeInTheDocument();
     expect(list().queryByText(/0 séries/)).not.toBeInTheDocument();
+    expect(list().queryByText(ptBR["planning.edits.undone"])).not.toBeInTheDocument();
   });
 
   it("says that an edit is undone only once it is", async () => {
