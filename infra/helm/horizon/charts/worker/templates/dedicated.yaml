@@ -20,6 +20,46 @@ metadata:
   labels: {{- include "horizon.worker.dedicatedLabels" $scope | nindent 4 }}
 automountServiceAccountToken: false
 ---
+# Enforced where the cluster's network plugin does it (13-hosting-substrates-and-sandbox §8.2).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "horizon.role.name" $root }}-{{ $name }}
+  labels: {{- include "horizon.worker.dedicatedLabels" $scope | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {{- include "horizon.worker.dedicatedSelector" $scope | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  egress:
+    # DNS
+    - to:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } }
+          podSelector: { matchLabels: { k8s-app: kube-dns } }
+      ports:
+        - { protocol: UDP, port: 53 }
+        - { protocol: TCP, port: 53 }
+    {{- range $destination := concat $root.Values.network.egress ($worker.egress | default list) }}
+    {{- $where := required (printf "worker.network.destinations has no %s" $destination) (get $root.Values.network.destinations $destination) }}
+    {{- with $where.cidrs }}
+    # {{ $destination }}
+    - to:
+        {{- range . }}
+        - ipBlock: { cidr: {{ . }} }
+        {{- end }}
+      ports:
+        - { protocol: TCP, port: {{ int $where.port }} }
+    {{- end }}
+    {{- end }}
+    {{- if $worker.publicHttps }}
+    # any public address
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: {{- toYaml $root.Values.network.notPublic | nindent 14 }}
+      ports:
+        - { protocol: TCP, port: 443 }
+    {{- end }}
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:

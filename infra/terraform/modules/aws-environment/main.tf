@@ -57,6 +57,14 @@ module "eks" {
 
   enable_cluster_creator_admin_permissions = true
 
+  # Without it the network plugin ignores every NetworkPolicy of the charts (08-multi-tenancy-and-security §5).
+  cluster_addons = {
+    vpc-cni = {
+      before_compute       = true
+      configuration_values = jsonencode({ enableNetworkPolicy = "true" })
+    }
+  }
+
   eks_managed_node_groups = {
     app = {
       ami_type       = "AL2023_ARM_64_STANDARD"

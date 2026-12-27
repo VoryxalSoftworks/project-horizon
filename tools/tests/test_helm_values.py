@@ -10,6 +10,7 @@ infra job sets it).
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import os
 import re
@@ -319,6 +320,116 @@ def test_each_worker_of_its_own_has_an_identity_of_its_own(env: str) -> None:
         assert f"serviceAccountName: {name}\n" in manifests[("Deployment", name)]
     accounts = {name for kind, name in manifests if kind == "ServiceAccount"}
     assert accounts == set(DEDICATED)
+
+
+# What each worker of its own reaches besides DNS and what all of them need (docs/04-operations/workers.md §3).
+ALL_REACH = {"postgres", "temporal", "keyService", "collector"}
+ALSO_REACH = {
+    "default": set[str](),
+    "billing": {"objectStore", "clickhouse"},
+    "audit": {"objectStore"},
+    "notifications": {"mail"},
+    "webhooks": {"any public address"},
+    "identity": {"identityProvider"},
+    "projection": {"objectStore", "clickhouse"},
+}
+
+
+def _egress(manifest: str) -> dict[str, tuple[list[str], list[int]]]:
+    """What a NetworkPolicy lets out: the comment that names each rule → its address ranges and its ports."""
+    rules = re.split(r"^    # (.+)$", manifest[manifest.index("  egress:") :], flags=re.MULTILINE)[1:]
+    return {
+        name: (re.findall(r"cidr: ([\d./]+)", rule), [int(port) for port in re.findall(r"port: (\d+)", rule)])
+        for name, rule in zip(rules[::2], rules[1::2], strict=True)
+    }
+
+
+# A preview without a collector and with its key service in the process, as an environment with every address.
+EVERY_ADDRESS = [
+    f"--set=worker.network.destinations.{name}.cidrs={{192.168.7.{last}/32}}"
+    for last, name in enumerate(("collector", "keyService", "objectStore", "identityProvider"), start=1)
+]
+
+
+@pytest.mark.parametrize("env", ("preview", *DEPLOYED))
+def test_a_worker_reaches_what_it_needs_and_nothing_else(env: str) -> None:
+    manifests = rendered(env, *EVERY_ADDRESS)
+
+    policies = {name for kind, name in manifests if kind == "NetworkPolicy"}
+    assert policies == set(DEDICATED)
+    for name in policies:
+        text = manifests[("NetworkPolicy", name)]
+        assert "policyTypes: [Ingress, Egress]" in text and "ingress:" not in text  # nothing connects to a worker
+        assert f"podSelector:\n    matchLabels:\n      app.kubernetes.io/name: {name}\n" in text
+        egress = _egress(text)
+        assert set(egress) == {"DNS"} | ALL_REACH | ALSO_REACH[name.removeprefix("horizon-worker-")], name
+        assert egress["DNS"] == ([], [53, 53]) and text.count("k8s-app: kube-dns") == 1
+        assert all(ranges and len(ports) == 1 for rule, (ranges, ports) in egress.items() if rule != "DNS"), name
+
+
+@pytest.mark.parametrize("env", ("preview", *DEPLOYED))
+def test_only_the_webhooks_worker_reaches_the_internet(env: str) -> None:
+    manifests = rendered(env)
+    for name in DEDICATED:
+        for rule, (ranges, ports) in _egress(manifests[("NetworkPolicy", name)]).items():
+            public = [each for each in ranges if not ipaddress.ip_network(each).is_private]
+            if rule == "any public address":
+                assert (name, public, ports) == ("horizon-worker-webhooks", ["0.0.0.0/0"], [443])
+            elif rule == "mail":
+                assert name == "horizon-worker-notifications" and ports in ([587], [1025])
+            else:
+                assert public == [], (name, rule)
+
+
+def test_the_webhooks_worker_reaches_no_private_address_on_the_port_of_https() -> None:
+    policy = rendered("production")[("NetworkPolicy", "horizon-worker-webhooks")]
+    left_out = [ipaddress.ip_network(each) for each in re.findall(r"^\s+- ([\d.]+/\d+)", policy, re.MULTILINE)]
+
+    # One address of each range that horizon.modules.webhooks.domain.targets refuses, and of our own networks.
+    for address in (
+        "0.0.0.1", "10.30.0.1", "10.96.0.1", "10.244.0.1", "100.64.0.1", "127.0.0.1", "169.254.169.254",
+        "169.254.170.23", "172.16.0.1", "172.31.255.255", "192.0.0.1", "192.0.2.1", "192.168.0.1", "198.18.0.1",
+        "198.51.100.1", "203.0.113.1", "224.0.0.1", "240.0.0.1", "255.255.255.255",
+    ):  # fmt: skip
+        assert any(ipaddress.ip_address(address) in network for network in left_out), address
+    for address in ("1.1.1.1", "8.8.8.8"):
+        assert not any(ipaddress.ip_address(address) in network for network in left_out), address
+    private_https = [
+        each for ranges, ports in _egress(policy).values() if ports == [443] for each in ranges if each != "0.0.0.0/0"
+    ]
+    assert private_https == []
+
+
+@pytest.mark.parametrize("env", DEPLOYED)
+def test_no_worker_reaches_a_whole_private_network_on_the_port_of_https(env: str) -> None:
+    for name in DEDICATED:
+        for rule, (ranges, ports) in _egress(rendered(env)[("NetworkPolicy", name)]).items():
+            if 443 in ports and rule != "any public address":
+                assert all(ipaddress.ip_network(each).num_addresses <= 16 for each in ranges), (name, rule)
+
+
+def test_a_destination_without_an_address_is_refused() -> None:
+    unset = "--set=worker.network.destinations.postgres.cidrs=null"
+
+    assert "postgres" not in _egress(rendered("dev", unset)[("NetworkPolicy", "horizon-worker-default")])
+
+
+@pytest.mark.parametrize("env", ("dev", "staging", "production"))
+def test_a_service_of_the_vpc_is_looked_for_in_that_vpc(env: str) -> None:
+    source = (ROOT / f"infra/terraform/envs/{env}/main.tf").read_text(encoding="utf-8")
+    vpc = re.search(r'^\s+vpc_cidr\s+= "([\d./]+)"', source, re.MULTILINE)
+    assert vpc
+
+    egress = _egress(rendered(env)[("NetworkPolicy", "horizon-worker-billing")])
+    assert {rule: ranges for rule, (ranges, _) in egress.items() if rule != "DNS"} == {
+        rule: [vpc.group(1)] for rule in ("postgres", "temporal", "collector", "clickhouse")
+    }
+
+
+def test_the_network_plugin_on_aws_enforces_the_policies() -> None:
+    source = (ROOT / "infra/terraform/modules/aws-environment/main.tf").read_text(encoding="utf-8")
+
+    assert re.search(r'vpc-cni = \{[^}]*jsonencode\(\{ enableNetworkPolicy = "true" \}\)', source)
 
 
 @pytest.mark.parametrize("env", ("preview", *DEPLOYED))

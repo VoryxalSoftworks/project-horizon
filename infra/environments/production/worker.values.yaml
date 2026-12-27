@@ -30,3 +30,12 @@ worker:
       resources:
         requests: { cpu: 250m, memory: 512Mi }
         limits: { memory: 2Gi }
+  # Services with a port of their own: the VPC (infra/terraform/envs/production). The addresses of `keyService`,
+  # `objectStore` and `identityProvider` are set before the first deploy (docs/04-operations/workers.md §3).
+  network:
+    destinations:
+      postgres: { cidrs: [10.30.0.0/16] }
+      temporal: { cidrs: [10.30.0.0/16] }
+      collector: { cidrs: [10.30.0.0/16] }
+      clickhouse: { cidrs: [10.30.0.0/16] }
+      mail: { cidrs: [0.0.0.0/0] }  # a provider's, on the port of mail only

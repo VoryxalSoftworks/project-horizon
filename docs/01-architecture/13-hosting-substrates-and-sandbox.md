@@ -229,6 +229,7 @@ If spending is acceptable but AWS is premature, `oci-compact` can also grow in p
 - Nodes sit in a private subnet with egress through a NAT gateway.
 - Users reach the cluster only through the Network Load Balancer, which accepts ports 80 and 443 and forwards them to Envoy Gateway. Port 80 only redirects to HTTPS.
 - The OKE API endpoint is public, the same posture as the EKS public endpoint in `dev`. Anonymous access is disabled and every call needs an OCI-signed token. `api_allowed_cidrs` can narrow it.
+- **Debt:** no NetworkPolicy has an effect here. OKE's flannel plugin does not enforce them, and Calico beside it does not fit the budget of §5.1. The charts install the policies of the workers all the same. What a worker connects to is limited by its code only: the webhooks sender refuses private addresses itself ([08 §9.2](08-multi-tenancy-and-security.md#92-webhooks)). This is acceptable because sandbox holds synthetic data only.
 
 ### 8.3 Secrets and keys
 

@@ -35,3 +35,12 @@ worker:
       resources:
         requests: { cpu: 100m, memory: 256Mi }
         limits: { memory: 1Gi }
+  # The services are containers on kind's Docker network, whose range Docker picks. The key service is in the process.
+  network:
+    destinations:
+      postgres: { cidrs: [172.16.0.0/12] }
+      temporal: { cidrs: [172.16.0.0/12] }
+      clickhouse: { port: 8123, cidrs: [172.16.0.0/12] }
+      objectStore: { port: 9000, cidrs: [172.16.0.0/12] }
+      identityProvider: { port: 8080, cidrs: [172.16.0.0/12] }
+      mail: { port: 1025, cidrs: [172.16.0.0/12] }

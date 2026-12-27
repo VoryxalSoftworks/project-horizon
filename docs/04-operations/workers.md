@@ -58,3 +58,21 @@ Before the first deploy to an environment, a person makes these in its secret st
 - **Database connections:** up to 5 for each replica of a worker of its own, 10 for `webhooks`, 15 for `projection`.
 
 A worker that finds a credential that is not its own does not start, and its last log line names the variable.
+
+## 3. What each worker may connect to
+
+The chart gives each worker of its own a NetworkPolicy: nothing connects to it, and it connects only to DNS and to what is listed here. The shared pod has none yet.
+
+| Destination (`worker.network.destinations`) | Who | Port |
+|---|---|---|
+| `postgres`, `temporal`, `collector` | All | 5432, 7233, 4318 |
+| `keyService`: the key service, and STS on AWS | All | 443 |
+| `objectStore` | `billing`, `audit`, `projection` | 443 |
+| `clickhouse` | `billing`, `projection` | 8443 |
+| `mail` | `notifications` | 587 |
+| `identityProvider` | `identity` | 443 |
+| Any public IPv4 address | `webhooks` | 443 |
+
+- **Before the first deploy, set the addresses** of `keyService`, `objectStore` and `identityProvider` in `infra/environments/<env>/worker.values.yaml`. They are not known until the environment is provisioned. Give single addresses, such as those of the VPC endpoints, and not the network's range: the Kubernetes API answers on port 443 there too. Set `port` where a service has another one.
+- **An address that is missing is refused.** Without `keyService` no worker gets ready and the deploy rolls back. Without another, the worker's activities fail (§5.3).
+- **Sandbox enforces no NetworkPolicy** ([hosting §8.2](../01-architecture/13-hosting-substrates-and-sandbox.md#82-network)). On AWS the network plugin does since the Terraform change of [#510](https://github.com/VoryxalSoftworks/project-horizon/issues/510), once a person applies it.

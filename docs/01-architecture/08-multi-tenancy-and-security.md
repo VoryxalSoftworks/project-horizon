@@ -163,7 +163,7 @@ Each runtime role gets its own credentials with the least privilege it needs. No
 - Bridge Agents use a **separate entry point**: their own hostname and load balancer with mTLS verification, routed only to the ingestion gateway in its own namespace ([integrations §3.3](03-integrations.md#33-ingestion-gateway)).
 - Everything else in **private subnets**; databases not reachable from the internet; VPC endpoints for S3, KMS, Secrets Manager, ECR.
 - **Egress control** from the cluster through NAT with an allow-list proxy for the external services we call (LLM provider, weather API, billing provider, customer cloud ERPs). ML node pools have no internet egress at all. The webhooks worker is the one exception to the list: customers choose its destinations, so it may reach any public address on port 443 and no private one, and nothing else runs in its pods (§9.2).
-- Kubernetes **NetworkPolicies**: default deny; explicit allow per role.
+- Kubernetes **NetworkPolicies**: default deny; explicit allow per role. Today the workers of one queue each have theirs ([runbook](../04-operations/workers.md#3-what-each-worker-may-connect-to)); the other roles have none yet. `sandbox` does not enforce them ([13 §8.2](13-hosting-substrates-and-sandbox.md#82-network)).
 - Temporal Cloud reached through AWS PrivateLink.
 
 ## 6. Encryption and key management
