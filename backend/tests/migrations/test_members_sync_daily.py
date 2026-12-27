@@ -18,7 +18,7 @@ from members_support import InMemoryDirectory
 from sqlalchemy import text
 from temporalio import activity
 from temporalio.client import Client, WorkflowFailureError
-from temporalio.exceptions import ApplicationError
+from temporalio.exceptions import ApplicationError, ApplicationErrorCategory
 from temporalio.testing import ActivityEnvironment
 from temporalio.worker import Worker
 from test_daily_audit import Measured
@@ -226,6 +226,7 @@ def test_a_comparison_leaves_room_for_changes(migrated: str, tenants: list[Tenan
             with pytest.raises(ApplicationError) as refused:
                 await made.compare(arg)
             assert refused.value.type == activities.BUSY and not refused.value.non_retryable
+            assert refused.value.category is ApplicationErrorCategory.BENIGN
             assert refused.value.next_retry_delay is not None
             assert timedelta(minutes=1) <= refused.value.next_retry_delay <= timedelta(minutes=5)
             go_on.set()

@@ -20,7 +20,7 @@ from typing import Any
 from opentelemetry import metrics
 from sqlalchemy.exc import DBAPIError
 from temporalio import activity
-from temporalio.exceptions import ApplicationError
+from temporalio.exceptions import ApplicationError, ApplicationErrorCategory
 
 from horizon.core.auditing import audited, not_audited
 from horizon.core.tenancy import TenantContext, current_tenant
@@ -77,7 +77,12 @@ class MembersSyncActivities:
         """Compare the tenant's list and correct it. Without room, give the slot back and come again."""
         if self._running >= COMPARED_AT_ONCE:
             later = timedelta(seconds=random.uniform(60, 300))  # noqa: S311 - spreads the attempts
-            raise ApplicationError("other tenants are being compared", type=BUSY, next_retry_delay=later)
+            raise ApplicationError(
+                "other tenants are being compared",
+                type=BUSY,
+                next_retry_delay=later,
+                category=ApplicationErrorCategory.BENIGN,  # no failure for the workers' alerts to count
+            )
         self._running += 1
         try:
             return (await self._compare(_tenant())).value

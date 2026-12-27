@@ -145,6 +145,7 @@ The [ADR index](docs/02-adr/README.md) lists every significant decision, the alt
 | Document | What it answers |
 |---|---|
 | [Incident response](docs/04-operations/incident-response.md) | Severity levels, on-call, communication |
+| [Comparing members](docs/04-operations/members-sync.md) | The daily comparison of each tenant's members with Keycloak, its alerts, and what to do when it refuses |
 | [Audit integrity](docs/04-operations/audit-integrity.md) | What each finding of the audit check means and what to do |
 | [Scheduler](docs/04-operations/scheduler.md) | What starts tenants' scheduled work, what each environment needs for it, and its alerts |
 | [Customer onboarding](docs/04-operations/customer-onboarding.md) | From signed contract to first published forecast |

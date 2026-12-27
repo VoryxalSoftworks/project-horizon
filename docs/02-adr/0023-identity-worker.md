@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Accepted. Amended in [#307](https://github.com/VoryxalSoftworks/project-horizon/issues/307): the operator job of `set-member-roles` holds the members client's secret too |
+| **Status** | Accepted. Amended in [#307](https://github.com/VoryxalSoftworks/project-horizon/issues/307): the operator job of `set-member-roles` holds the members client's secret too. Extended in [#511](https://github.com/VoryxalSoftworks/project-horizon/issues/511): the worker compares each tenant's list of members daily |
 | **Date** | 2026-12-23 |
 | **Related** | [ADR-0011](0011-keycloak-identity.md) · [ADR-0016](0016-tenant-context-and-least-privilege-credentials.md) · [ADR-0021](0021-operator-tenant-context.md) · [08 §2 to §4](../01-architecture/08-multi-tenancy-and-security.md#2-identity) · issue [#77](https://github.com/VoryxalSoftworks/project-horizon/issues/77) |
 
@@ -19,7 +19,7 @@ ADR-0021 refused a tenant admin route that calls Keycloak from the api pods, and
 - **Credential.** A second confidential client, `horizon-members`, with the `realm-management` roles `manage-organizations`, `view-organizations` and `manage-users`. Its secret (`HORIZON_KEYCLOAK_MEMBERS_SECRET`) is mounted in this worker and in the operator job of `set-member-roles`, which `horizon-provisioner` may not do since [#307](https://github.com/VoryxalSoftworks/project-horizon/issues/307), and nowhere else. The api, the gateway and every other worker refuse to start with it, and this worker refuses the operator's.
 - **Database role.** `identity_rt` writes `tenancy.members`, ends the changes, inserts audit events and records grant runs. It reads nothing else. The api only reads members and inserts changes.
 - **What it trusts.** The workflow's input is a signed tenant grant and a change id. The tenant comes from the grant. Before it writes, the worker checks with Keycloak that the target belongs to that tenant's organization, and to no other when roles change.
-- **Keycloak has the last word.** `tenancy.members` is what the api can show, since it cannot ask Keycloak. No permission is decided from it.
+- **Keycloak has the last word.** `tenancy.members` is what the api can show, since it cannot ask Keycloak. No permission is decided from it. Since #511 the worker also compares the list with Keycloak once a day for each tenant, started by the scheduler with a grant for that tenant, and corrects the list, never Keycloak ([08 §2](../01-architecture/08-multi-tenancy-and-security.md#2-identity)). It needs no other permission of the realm or of the database.
 
 **An invitation makes an account without roles.** The worker creates the account, adds it to the organization as an unmanaged member and has Keycloak mail a link, valid for 3 days and usable once, that confirms the address and sets the password. The invitee's token then names the tenant and opens nothing but `GET /v1/me` and the route that accepts. Accepting grants the roles. No password or link passes through our API, database or workflows, and no route takes a request without a verified token.
 
