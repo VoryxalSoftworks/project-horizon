@@ -14,7 +14,7 @@ import asyncpg
 import httpx
 import pytest
 from alembic import command
-from conftest import connect_as
+from local_database import connect_as
 from test_migrations import alembic_config
 from test_notifications import WEB, Outbox
 from test_plan_adjustments import PLANNER, Plan, Run, grid, levels, refused

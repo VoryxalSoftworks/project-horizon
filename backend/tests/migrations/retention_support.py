@@ -12,7 +12,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 import asyncpg
-from conftest import connect_as
+from local_database import connect_as
 from test_backtest_runs import history
 from test_demand_snapshots import committed
 from test_ingestion import new_tenant, runtime

@@ -11,30 +11,18 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
-import asyncpg
 import pytest
 from alembic import command
 from alembic.config import Config
+from local_database import BACKEND, Connect, connect_as
 
 from horizon.core.clickhouse import ClickHouse, Credentials, admin_credentials, identifier
 from horizon.core.clickhouse_migrations import migrate
-from horizon.core.db_roles import ADMIN, bootstrap_database, local_password, local_passwords
+from horizon.core.db_roles import ADMIN, bootstrap_database, local_passwords
 from horizon.core.platform.object_storage import ObjectStorage
 from horizon.core.settings import load_settings
 from horizon.core.tenancy import TenantContext
 from horizon.synthetic import resolve, write_dataset
-
-BACKEND = Path(__file__).resolve().parents[2]
-
-Connect = Callable[[str, str], Awaitable[asyncpg.Connection]]
-
-
-async def connect_as(role: str, database: str) -> asyncpg.Connection:
-    """A connection as one of the roles, with its local credentials."""
-    settings = load_settings(local_database_role=role)
-    return await asyncpg.connect(
-        host=settings.pg_host, port=settings.pg_port, user=role, password=local_password(role), database=database
-    )
 
 
 async def _as_admin(statement: str) -> None:

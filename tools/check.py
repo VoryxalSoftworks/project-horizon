@@ -11,7 +11,7 @@ Exit code 0 when every check that could run passed. A check whose tool is not in
 
 `--changed` compares the files here, committed or not, with where the branch left `origin/main`. It runs the areas
 those files can affect, as `ci` does (tools/ci_scope.py), and of the backend's unit tests only the files that changed,
-import a changed module or name a changed file. A test reached only through other modules is left to `ci`, and so is
+import a changed module or test helper, or name a changed file. A test reached only through other modules is left to `ci`, and so is
 one marked `slow` unless the branch changes its file: `ci` runs them all on the pull request (issues #380 and #411).
 
 The checks run at the same time, `AT_ONCE` of them, and the last lines say which took longest.
@@ -171,20 +171,24 @@ def touched_tests(changed: Iterable[str], root: Path = ROOT) -> list[str] | None
     files = [PurePosixPath(name) for name in changed]
     if any(name.name == "conftest.py" or str(name) in ("backend/pyproject.toml", "backend/uv.lock") for name in files):
         return None
-    modules, words = set(), set()
+    modules, words, helpers = set(), set(), set()
     for name in files:
         if name.suffix == ".py" and name.is_relative_to("backend/src"):
             module = name.relative_to("backend/src").with_suffix("")
             modules.add(".".join(module.parent.parts if module.name == "__init__" else module.parts))
-        elif name.suffix == ".py" and name.is_relative_to("backend/tests"):
-            words.add(name.stem)  # a helper: tests import it by several paths
+        elif name.suffix == ".py" and name.is_relative_to("backend/tests"):  # a helper: tests import it by several paths
+            path = name.relative_to("backend").with_suffix("").parts
+            modules.update(".".join(path[start:]) for start in range(len(path)))
+            helpers.add(name.name)
         else:
             words.add(name.name)
+    named = re.compile(rf"(?<!\w)(?:{'|'.join(map(re.escape, sorted(helpers)))})") if helpers else None
     chosen = []
     for test in unit_test_files(root):
         source = (root / "backend" / test).read_text(encoding="utf-8")
         own = PurePosixPath("backend", test)
-        if own in files or any(word in source for word in words) or modules & imports(source):
+        if (own in files or any(word in source for word in words) or (named and named.search(source))
+                or modules & imports(source)):
             chosen.append(test)
     return chosen
 

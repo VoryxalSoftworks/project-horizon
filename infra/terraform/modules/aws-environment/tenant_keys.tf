@@ -2,8 +2,11 @@
 # workflow payloads. The operator job creates each key with its tenant (horizon.core.platform.aws_kms), so none is a
 # resource here: this file holds what every one of them gets, and who may create and use them.
 #
-# Three hands, none of which can do another's work:
-# - the api and worker roles use the keys, each only for the tenant its encryption context names;
+# Four hands, each with no more than its own work needs:
+# - the api, worker and audit worker roles make and unwrap data keys, each only for the tenant its encryption context
+#   names;
+# - the ingestion gateway makes data keys, to seal what it starts workflows with, and unwraps none: it can read no
+#   payload that another process sealed (backend/tests/migrations/test_ingestion_gateway.py);
 # - the operator job creates them. It can neither use them nor change a policy once set;
 # - the account administers them (deletion at offboarding is a person's) and cannot use them.
 #
@@ -15,6 +18,9 @@ locals {
   tenant_key_pattern = "alias/${local.name}-tenant-{tenant_id}"
   # Every tenant's alias and no other: `?` is one character, so `alias/<name>-tenant-grants` does not match.
   tenant_key_aliases = replace(local.tenant_key_pattern, "{tenant_id}", "????????-????-????-????-????????????")
+  # Who opens and seals payloads, and who only seals them. Both are empty until the roles are named.
+  tenant_key_users   = var.tenant_key_roles == null ? [] : concat([var.tenant_key_roles.api, var.tenant_key_roles.audit_worker], var.tenant_key_roles.workers)
+  tenant_key_sealers = var.tenant_key_roles == null ? [] : [var.tenant_key_roles.gateway]
   kms_keys           = "arn:aws:kms:${data.aws_region.current.name}:${data.aws_caller_identity.current.account_id}:key/*"
 }
 
@@ -36,8 +42,8 @@ data "aws_iam_policy_document" "tenant_key" {
     }
   }
 
-  # Allows nothing alone: the role also needs the use policy below. The roles are matched by name, so a role that is
-  # made again keeps its access.
+  # The two statements for runtimes allow nothing alone: the role also needs the use or the seal policy below. The roles
+  # are matched by name, so a role that is made again keeps its access.
   statement {
     sid       = "RuntimesUseTheKeyForItsTenant"
     effect    = "Allow"
@@ -50,7 +56,28 @@ data "aws_iam_policy_document" "tenant_key" {
     condition {
       test     = "ArnEquals"
       variable = "aws:PrincipalArn"
-      values   = var.tenant_key_users
+      values   = local.tenant_key_users
+    }
+    condition {
+      test     = "StringEquals"
+      variable = "kms:EncryptionContext:horizon:key_ref"
+      values   = [local.tenant_key_pattern]
+    }
+  }
+
+  statement {
+    sid       = "GatewaySealsForItsTenant"
+    effect    = "Allow"
+    resources = ["*"]
+    actions   = ["kms:GenerateDataKey"]
+    principals {
+      type        = "AWS"
+      identifiers = ["arn:aws:iam::${data.aws_caller_identity.current.account_id}:root"]
+    }
+    condition {
+      test     = "ArnEquals"
+      variable = "aws:PrincipalArn"
+      values   = local.tenant_key_sealers
     }
     condition {
       test     = "StringEquals"
@@ -76,13 +103,48 @@ data "aws_iam_policy_document" "tenant_keys_use" {
       variable = "kms:EncryptionContext:horizon:key_ref"
       values   = [local.tenant_key_aliases]
     }
+    condition {
+      test     = "StringEqualsIfExists"
+      variable = "aws:ResourceTag/horizon:environment"
+      values   = [var.environment]
+    }
   }
 }
 
 resource "aws_iam_policy" "tenant_keys_use" {
   name        = "${local.name}-tenant-keys-use"
-  description = "Encrypt and decrypt under tenant keys: the api and worker workload roles, and no other."
+  description = "Encrypt and decrypt under tenant keys: the api, worker and audit worker workload roles, and no other."
   policy      = data.aws_iam_policy_document.tenant_keys_use.json
+}
+
+data "aws_iam_policy_document" "tenant_keys_seal" {
+  statement {
+    sid       = "SealUnderTenantKeys"
+    effect    = "Allow"
+    resources = [local.kms_keys]
+    actions   = ["kms:GenerateDataKey"]
+    condition {
+      test     = "StringLike"
+      variable = "kms:RequestAlias"
+      values   = [local.tenant_key_aliases]
+    }
+    condition {
+      test     = "StringLike"
+      variable = "kms:EncryptionContext:horizon:key_ref"
+      values   = [local.tenant_key_aliases]
+    }
+    condition {
+      test     = "StringEqualsIfExists"
+      variable = "aws:ResourceTag/horizon:environment"
+      values   = [var.environment]
+    }
+  }
+}
+
+resource "aws_iam_policy" "tenant_keys_seal" {
+  name        = "${local.name}-tenant-keys-seal"
+  description = "Encrypt under tenant keys and decrypt nothing: the ingestion gateway's workload role, and no other."
+  policy      = data.aws_iam_policy_document.tenant_keys_seal.json
 }
 
 data "aws_iam_policy_document" "tenant_keys_provision" {

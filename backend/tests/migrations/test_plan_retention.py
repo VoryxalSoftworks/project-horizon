@@ -8,7 +8,7 @@ import uuid
 from datetime import UTC, datetime
 
 import pytest
-from conftest import connect_as
+from local_database import connect_as
 from retention_support import YEAR, Past, with_past
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
