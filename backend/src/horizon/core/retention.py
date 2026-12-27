@@ -77,7 +77,10 @@ _EVENTS = Retention(RecordClass.TECHNICAL, "7 days after delivery", EnforcedBy.W
 POSTGRESQL: Mapping[str, Retention] = {
     "audit.dropped_months": _NO_TENANT,
     "audit.events": Retention(
-        RecordClass.EVIDENCE, "5 years after its month", EnforcedBy.FUNCTION, "audit.drop_expired_month"
+        RecordClass.EVIDENCE,
+        "5 years after its month; address and browser, 6 months after the event",
+        EnforcedBy.FUNCTION,
+        "audit.drop_expired_month",
     ),
     "audit.month_holds": _NO_TENANT,
     "billing.subscriptions": _CONFIGURATION,
@@ -191,6 +194,11 @@ KEPT_AFTER_ERASURE: Mapping[str, Kept] = {
     ),
     "billing.usage_daily": Kept("Supports what was charged", "5 years after its month", _PAPERS),
     "billing.usage_warnings": Kept("Supports what was charged", "5 years after its month", _PAPERS),
+    "core.due_work": Kept(
+        "When the scheduler looks again at what is kept: a date and the tenant's id",
+        "Until nothing else is left",
+        "LGPD, art. 16: it is what ends the retention",
+    ),
     "tenancy.closings": Kept("Proves the request, and when it was made", _AFTER, _PAPERS),
     "tenancy.erasures": Kept("Proves the erasure", _AFTER, f"{_PAPERS}; LGPD, art. 6, X and art. 37"),
     "tenancy.retention_holds": Kept(

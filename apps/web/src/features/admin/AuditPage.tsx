@@ -265,12 +265,13 @@ function memberOf({ target_id: target }: AuditEvent, members: Member[]): Member 
 /** Everything else the event holds, as it was recorded: names and ids, for whoever looks into it. */
 function Details({ event, member }: { event: AuditEvent; member: Member | undefined }) {
   const intl = useIntl();
+  const cleared = event.address_cleared ? intl.formatMessage({ id: "admin.audit.cleared" }) : null;
   const recorded: [string, string | number | null][] = [
     [intl.formatMessage({ id: "admin.audit.actionCode" }), event.action],
     [intl.formatMessage({ id: "admin.audit.actorId" }), `${event.actor_type} ${event.actor_id}`],
     [intl.formatMessage({ id: "admin.audit.targetId" }), `${event.target_type} ${event.target_id}`],
-    [intl.formatMessage({ id: "admin.audit.ip" }), event.ip],
-    [intl.formatMessage({ id: "admin.audit.browser" }), event.user_agent],
+    [intl.formatMessage({ id: "admin.audit.ip" }), event.ip ?? cleared],
+    [intl.formatMessage({ id: "admin.audit.browser" }), event.user_agent ?? cleared],
     [intl.formatMessage({ id: "admin.audit.request" }), event.request_id],
     ...Object.entries(event.details),
   ];

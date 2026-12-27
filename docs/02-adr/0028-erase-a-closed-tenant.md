@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Accepted. Amends [ADR-0026](0026-close-a-tenant-before-erasing-it.md) |
+| **Status** | Accepted, amended by [ADR-0029](0029-clear-addresses-in-a-sealed-log.md). Amends [ADR-0026](0026-close-a-tenant-before-erasing-it.md) |
 | **Date** | 2026-12-26 |
 | **Deciders** | Recorded in [#462](https://github.com/VoryxalSoftworks/project-horizon/issues/462) and [#121](https://github.com/VoryxalSoftworks/project-horizon/issues/121) |
 | **Related** | [08 §4.3, §8](../01-architecture/08-multi-tenancy-and-security.md#8-lgpd-and-privacy) · [02 §6](../01-architecture/02-data-platform.md#6-data-lifecycle-and-retention) · [Tenant offboarding](../04-operations/tenant-offboarding.md) |

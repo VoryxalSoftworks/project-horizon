@@ -9,6 +9,7 @@ import asyncio
 from collections.abc import Awaitable, Callable
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
+from uuid import uuid4
 
 import asyncpg
 import pytest
@@ -17,8 +18,10 @@ from opentelemetry.sdk.metrics import MeterProvider
 from opentelemetry.sdk.metrics.export import InMemoryMetricReader
 from sqlalchemy import text
 from sqlalchemy.exc import ProgrammingError
+from temporalio import activity, workflow
 from temporalio.client import Client, WorkflowFailureError
-from temporalio.worker import Worker
+from temporalio.exceptions import ActivityError, ApplicationError
+from temporalio.worker import Replayer, UnsandboxedWorkflowRunner, Worker
 from test_audit_integrity import Connect, as_owner, insert
 from test_ingestion import grants, new_tenant, runtime
 
@@ -34,6 +37,8 @@ from horizon.core.workflows.runs import GrantRuns
 from horizon.entrypoints.scheduler import starters
 from horizon.modules.audit import api as audit
 from horizon.modules.audit.infrastructure.digests import DigestStore, digest_key
+from horizon.modules.audit.workflows import daily_audit
+from horizon.modules.audit.workflows.daily_audit import AuditInput, DailyAuditWorkflow
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("local_lake")]
 
@@ -186,5 +191,72 @@ def test_the_audit_worker_writes_only_which_run_a_grant_drives(migrated: str, te
                     async with work.transaction(acme) as connection:
                         await connection.execute(text(statement))
                 assert isinstance(refused.value.orig.__cause__, asyncpg.InsufficientPrivilegeError)  # type: ignore[union-attr]
+
+    asyncio.run(main())
+
+
+@workflow.defn(name=audit.AUDIT_KIND)
+class RunFromBefore(DailyAuditWorkflow):
+    """The workflow as it was before issue #498, to have the history of a run that a deploy finds under way."""
+
+    @workflow.run
+    async def run(self, arg: AuditInput) -> int:
+        failed: ActivityError | None = None
+        try:
+            await self._activity(daily_audit.SEAL, arg)
+        except ActivityError as error:
+            failed = error
+        found = await self._activity(daily_audit.CHECK, arg)
+        if workflow.patched("audit-months"):
+            try:
+                await workflow.execute_activity(
+                    daily_audit.DROP_MONTH,
+                    arg,
+                    result_type=str,
+                    start_to_close_timeout=timedelta(minutes=1),
+                    schedule_to_close_timeout=daily_audit.DROP_WINDOW,
+                    retry_policy=daily_audit.RETRY_POLICY,
+                )
+            except ActivityError as error:
+                failed = failed or error
+        if failed is not None:
+            raise failed
+        return found
+
+
+@pytest.mark.parametrize("broken", [None, daily_audit.SEAL, daily_audit.CHECK])
+def test_a_run_from_before_the_addresses_goes_on_as_it_began(
+    broken: str | None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def answer(name: str, value: object) -> Callable[..., object]:
+        @activity.defn(name=name)
+        async def step(arg: AuditInput) -> object:
+            if name == broken:
+                raise ApplicationError("broken", non_retryable=True)
+            return value
+
+        return step
+
+    async def main() -> None:
+        client, queue = await connect_temporal(load_settings()), f"before-{uuid4()}"
+        steps = {daily_audit.SEAL: 1, daily_audit.CHECK: 0, daily_audit.DROP_MONTH: "none"}
+        async with Worker(
+            client,
+            task_queue=queue,
+            workflows=[RunFromBefore],
+            activities=[answer(name, value) for name, value in steps.items()],
+            workflow_runner=UnsandboxedWorkflowRunner(),
+        ):
+            tenant = TenantContext(uuid4())
+            run_id = workflow_id(str(tenant.tenant_id), audit.AUDIT_KIND, "2026-12-17")
+            arg = AuditInput(grant=await grants().issue(tenant, run_id, timedelta(minutes=5)))
+            run = await client.start_workflow(audit.AUDIT_KIND, arg, id=run_id, task_queue=queue)
+            if broken is None:
+                await run.result()
+            else:
+                with pytest.raises(WorkflowFailureError):
+                    await run.result()
+        replayer = Replayer(workflows=[DailyAuditWorkflow], data_converter=client.data_converter)
+        await replayer.replay_workflow(await run.fetch_history())
 
     asyncio.run(main())

@@ -188,6 +188,7 @@ async def seed(root: asyncpg.Connection, tenant: UUID, user: User, other: User, 
         "core.outbox", event_id=uuid4(), topic="forecasting.run_completed", payload=json.dumps({"requested_by": me})
     )
     event = {"actor_type": "user", "ip": "192.0.2.7" if user.email.startswith("ana") else "198.51.100.9"}
+    event |= {"address_salt": b"0" * 32, "address_proof": b"0" * 32}  # the trigger that makes them is off here
     agent = "browser of " + user.email.split("@")[0]
     for target_type, target_id in (("forecast_run", str(run)), ("user", them), ("member", str(uuid4()))):
         target = {"target_type": target_type, "target_id": target_id}

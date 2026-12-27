@@ -2,7 +2,7 @@
 openapi: 3.1.0
 info:
   title: Horizon API
-  version: 0.23.0
+  version: 0.24.0
 paths:
   /v1/agents:
     post:
@@ -18042,7 +18042,7 @@ components:
           - type: string
           - type: 'null'
           title: Request Id
-          description: The X-Request-ID of the request
+          description: The X-Request-ID of the request. Of an event from before version 0.24.0, removed with the address
         trace_id:
           anyOf:
           - type: string
@@ -18053,11 +18053,17 @@ components:
           - type: string
           - type: 'null'
           title: Ip
+          description: Where the request came from. Removed 6 months after the event
         user_agent:
           anyOf:
           - type: string
           - type: 'null'
           title: User Agent
+          description: The browser or client of the request. Removed 6 months after the event
+        address_cleared:
+          type: boolean
+          title: Address Cleared
+          description: Whether the event had an address or a browser that was removed
       type: object
       required:
       - id
@@ -18072,6 +18078,7 @@ components:
       - trace_id
       - ip
       - user_agent
+      - address_cleared
       title: AuditEventOut
     BacktestRequest:
       properties:

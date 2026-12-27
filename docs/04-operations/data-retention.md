@@ -51,7 +51,7 @@ python -m horizon.entrypoints.admin retention-hold --tenant <id> --reference <re
 python -m horizon.entrypoints.admin retention-hold --tenant <id> --release
 ```
 
-The reference is the id of the request, never a person's name. A hold keeps the tenant's runs, frozen plans and usage records. It also keeps **every month of the audit log, for every tenant**, because a month is one partition: release it as soon as it is not needed. It does not keep snapshots, uploads, exports or raw files from their own retention. It also refuses the [erasure](tenant-offboarding.md#5-erase) of a closed tenant, and stops one that is under way before its next piece: what is gone stays gone.
+The reference is the id of the request, never a person's name. A hold keeps the tenant's runs, frozen plans and usage records, and the addresses and browsers in its audit log. After the release, those older than 6 months go with the next daily audit. It also keeps **every month of the audit log, for every tenant**, because a month is one partition: release it as soon as it is not needed. It does not keep snapshots, uploads, exports or raw files from their own retention. It also refuses the [erasure](tenant-offboarding.md#5-erase) of a closed tenant, and stops one that is under way before its next piece: what is gone stays gone.
 
 ## 3. A plan or a period was recorded wrong
 
@@ -77,12 +77,13 @@ Nothing has to be done by hand: the next pass goes on from the lists. If one fai
 Nobody has to enrol a tenant: the daily audit and the daily usage job do it, five years after a month ended. The first month, December 2026, is due on 2032-01-01.
 
 - **Audit log.** One month a day at most, for all tenants at once. `audit.dropped_months` lists what went, and when. A dropped month comes back only from a backup of the database.
+- **Addresses.** The IP address and the browser of an event go 6 months after it, tenant by tenant, with the daily audit (`audit.addresses.clear`). The rest of the event stays. The first ones, of December 2026, are due in June 2027. What was cleared comes back only from a backup, for 35 days.
 - **Usage.** `usage.expired` in the tenant's audit log has how many days and warnings went.
 - **During an incident** that concerns old events, put any one tenant on hold first (§2): it stops every drop.
 
 **A hold that lasts.** Digests of the audit log are deleted 6 years after the seal, whatever is on hold, and one that was written again loses its locked first version after 5. Before a hold keeps a month of the log past its 5 years, turn off the lifecycle rule of the audit bucket (`digests` on AWS, `digests-delete` on OCI, in `audit.tf`), and turn it on again after the release. Without its digests a month cannot be checked: `audit-check` reports `no-digest`.
 
-**Before December 2036**, a migration must add months to `audit.events`, while its last partition is still empty. If it is forgotten, that partition collects every later event and is not dropped: data stays too long, and none is lost.
+**Before December 2036**, a migration must add months to `audit.events`, while its last partition is still empty, and give them the vacuum settings of the others (`20261226_2000_audit_address_retention.py`). If it is forgotten, that partition collects every later event and is not dropped: data stays too long, and none is lost.
 
 | What the drop answers (`audit.months.drop`, in the `daily-audit` workflow) | Meaning |
 |---|---|

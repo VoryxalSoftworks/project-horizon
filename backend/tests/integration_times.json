@@ -13,6 +13,7 @@
   "test_forecast_exports.py": 78,
   "test_schedules.py": 72,
   "test_plan_copies.py": 67,
+  "test_audit_addresses.py": 60,
   "test_grid_by_code.py": 56,
   "test_cross_tenant_access.py": 53,
   "test_snapshot_rows.py": 53,
