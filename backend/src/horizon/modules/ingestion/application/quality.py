@@ -106,10 +106,11 @@ async def _assess_whole(
         table,
         contract,
         grain,
-        today=batch.ingest_date,
+        today=_today(batch),
         known_codes=known,
         unknown_code_severity=severity,
         earlier=earlier,
+        window=batch.window,
     )
 
 
@@ -141,7 +142,12 @@ async def _assess_in_pieces(
         known = await catalog.read_known_codes(unit_of_work, context)
         severity, earlier = await _context(unit_of_work, context, min(firsts, default=None), contract, grain)
         assessment = PiecewiseAssessment(
-            contract, grain, today=batch.ingest_date, known_codes=known, unknown_code_severity=severity
+            contract,
+            grain,
+            today=_today(batch),
+            known_codes=known,
+            unknown_code_severity=severity,
+            window=batch.window,
         )
         for piece in spill.pieces:
             if spill.is_too_large(piece):
@@ -149,6 +155,12 @@ async def _assess_in_pieces(
             else:
                 await asyncio.to_thread(_assess_piece, assessment, spill, piece)
         return await asyncio.to_thread(assessment.finish, earlier)
+
+
+def _today(batch: Batch) -> date:
+    """The day after which a period is in the future. A Bridge Agent reads up to the day of its database, which may be a
+    day ahead of UTC's: its window was checked when the batch was made (`check_window`)."""
+    return batch.ingest_date if batch.window is None else max(batch.ingest_date, batch.window.last)
 
 
 def _assess_piece(assessment: PiecewiseAssessment, spill: Spill, piece: int) -> None:

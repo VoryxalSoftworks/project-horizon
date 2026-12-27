@@ -18,6 +18,7 @@ from horizon.core.lake import PART_ROWS, TableManifest, TablePart
 from horizon.modules.ingestion.domain import quality
 from horizon.modules.ingestion.domain.history import BatchProfile
 from horizon.modules.ingestion.domain.quality import PiecewiseAssessment, QualityReport, Severity, assess
+from horizon.modules.ingestion.domain.snapshots import Window
 from horizon.modules.ingestion.domain.uploads import MAX_ROWS
 from horizon.modules.ingestion.infrastructure import pieces
 from horizon.modules.ingestion.infrastructure.pieces import ROW, Spill, is_large, piece_count, pieces_by_key
@@ -82,6 +83,7 @@ def in_pieces(  # noqa: PLR0913 - what `assess` takes, and how to cut
     count: int,
     known: dict[str, pa.StringArray] | None,
     earlier: Sequence[BatchProfile],
+    window: Window | None = None,
 ) -> QualityReport:
     grain = GRAINS[contract.name]
     assert contract.fact is not None
@@ -92,7 +94,7 @@ def in_pieces(  # noqa: PLR0913 - what `assess` takes, and how to cut
         part = numbered.slice(0, rng.randint(1, 200))
         numbered = numbered.slice(part.num_rows)
         spill.add(pieces_by_key(part, keys, count), part)
-    assessment = PiecewiseAssessment(contract, grain, today=TODAY, known_codes=known)
+    assessment = PiecewiseAssessment(contract, grain, today=TODAY, known_codes=known, window=window)
     for piece in spill.pieces:
         rows = spill.take(piece)
         assessment.add(rows.drop_columns([ROW]), rows.column(ROW).combine_chunks())
@@ -118,13 +120,29 @@ def test_a_report_in_pieces_is_the_same_report(
     ]
     earlier = rng.choice([[], before])
 
-    whole = assess(table, contract, GRAINS[dataset], today=TODAY, known_codes=known, earlier=earlier)
-    split = in_pieces(rng, tmp_path, table, contract, count, known, earlier)
+    window = rng.choice([None, Window(MONDAY + timedelta(weeks=3), MONDAY + timedelta(weeks=40))])
+
+    whole = assess(table, contract, GRAINS[dataset], today=TODAY, known_codes=known, earlier=earlier, window=window)
+    split = in_pieces(rng, tmp_path, table, contract, count, known, earlier, window)
 
     assert split == whole
     assert (split.profile and split.profile.first_rows) == (whole.profile and whole.profile.first_rows)
     if defects == 0.0:
         assert whole.profile is not None, "the comparison reaches the counts of the series"
+
+
+def test_a_row_outside_the_declared_window_blocks_the_batch() -> None:
+    row = {"item_code": "A", "location_code": "1", "quantity": 1.0, "observation_state": "observed"}
+    rows = [{**row, "period_start": MONDAY + timedelta(weeks=n)} for n in range(4)]
+    table = pa.Table.from_pylist(rows, schema=arrow_schema(DEMAND))
+
+    def found(first: int, last: int) -> list[tuple[str, Severity, int, tuple[int, ...]]]:
+        window = Window(MONDAY + timedelta(weeks=first), MONDAY + timedelta(weeks=last))
+        report = assess(table, DEMAND, GRAINS["demand_history"], today=TODAY, window=window)
+        return [(f.rule, f.severity, f.count, f.first_rows) for f in report.findings if f.rule == "outside_window"]
+
+    assert found(0, 3) == found(-2, 9) == []
+    assert found(1, 2) == [("outside_window", Severity.BLOCKING, 2, (0, 3))]
 
 
 def test_a_piece_too_large_to_check_blocks_the_batch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

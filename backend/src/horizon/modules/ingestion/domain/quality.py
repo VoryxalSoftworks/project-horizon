@@ -32,6 +32,7 @@ from horizon.modules.ingestion.domain.history import (
     stale_periods,
     unknown_rows,
 )
+from horizon.modules.ingestion.domain.snapshots import Window
 
 MAX_SERIES = 50_000  # series listed per report, the worst gaps first; the totals cover every series
 
@@ -110,12 +111,14 @@ def assess(
     known_codes: Mapping[str, pa.StringArray] | None = None,
     unknown_code_severity: Severity = Severity.WARNING,
     earlier: Sequence[BatchProfile] = (),
+    window: Window | None = None,
 ) -> QualityReport:
     """Every finding of `table`, which is in `contract`'s schema, and its counts per series. A period that
     starts after `today` is in the future.
 
     `known_codes` are the tenant's master data codes by key column; a column without any is not checked.
-    `earlier` are the committed batches of the same dataset and grain, the oldest first."""
+    `earlier` are the committed batches of the same dataset and grain, the oldest first. `window` is the one the batch
+    declares: a row outside it blocks, since the commit replaces the window and nothing else."""
     if contract.fact is not None and grain is None:  # a mapping saved before grains were declared
         return grain_undeclared(table.num_rows)
     if contract.fact is None or grain is None:
@@ -126,7 +129,7 @@ def assess(
         _compare_volume(findings, current, earlier)
         return QualityReport(table.num_rows, tuple(findings), None, (), current)
 
-    checked, findings = _row_findings(table, contract, grain, today, known_codes, unknown_code_severity)
+    checked, findings = _row_findings(table, contract, grain, today, known_codes, unknown_code_severity, window)
     period = contract.fact.period
     if table.num_rows == 0 or not _countable(checked, period, grain.keys):
         return QualityReport(table.num_rows, tuple(findings), None, ())
@@ -155,6 +158,7 @@ class PiecewiseAssessment:
         today: date,
         known_codes: Mapping[str, pa.StringArray] | None = None,
         unknown_code_severity: Severity = Severity.WARNING,
+        window: Window | None = None,
     ) -> None:
         assert contract.fact is not None
         self._contract = contract
@@ -163,6 +167,7 @@ class PiecewiseAssessment:
         self._today = today
         self._known_codes = known_codes
         self._severity = unknown_code_severity
+        self._window = window
         self._rows = 0
         self._found: dict[tuple[str, str | None], Finding] = {}
         self._countable = True
@@ -174,7 +179,7 @@ class PiecewiseAssessment:
         """The next piece, and the number of each of its rows in the whole table."""
         self._rows += table.num_rows
         checked, findings = _row_findings(
-            table, self._contract, self._grain, self._today, self._known_codes, self._severity
+            table, self._contract, self._grain, self._today, self._known_codes, self._severity, self._window
         )
         for finding in findings:
             self._merge(replace(finding, first_rows=tuple(rows[row].as_py() for row in finding.first_rows)))
@@ -228,7 +233,8 @@ def _rule_order(contract: DatasetContract) -> dict[tuple[str, str | None], int]:
     rules += [(rule, key) for key in contract.fact.keys for rule in ("grain_key_missing", "outside_grain")]
     rules += [("period_off_bucket", contract.fact.period), ("duplicate_at_grain", None)]
     rules += [("quantity_required", "quantity"), ("missing_has_quantity", "quantity")]
-    rules += [("future_period", contract.fact.period), *(("unknown_code", key) for key in contract.fact.keys)]
+    rules += [("outside_window", contract.fact.period), ("future_period", contract.fact.period)]
+    rules += [*(("unknown_code", key) for key in contract.fact.keys)]
     rules += [("negative_quantity", "quantity"), ("series_too_long", None)]
     return {rule: place for place, rule in enumerate(rules)}
 
@@ -248,12 +254,17 @@ def _row_findings(
     today: date,
     known_codes: Mapping[str, pa.StringArray] | None,
     unknown_code_severity: Severity,
+    window: Window | None,
 ) -> tuple[ValidationReport, list[Finding]]:
     """What is wrong with rows of a fact table, whatever the other series are."""
     assert contract.fact is not None
     checked = validate(table, contract, grain)
     findings = _blocking(checked)
     period = contract.fact.period
+    if window is not None:
+        days = table.column(period)
+        outside = pc.or_(pc.less(days, pa.scalar(window.first)), pc.greater(days, pa.scalar(window.last)))
+        _add(findings, "outside_window", Severity.BLOCKING, period, outside)
     _add(findings, "future_period", Severity.BLOCKING, period, pc.greater(table.column(period), pa.scalar(today)))
     keys = [key for key in contract.fact.keys if key in grain.keys]
     _add_unknown(findings, table, keys, known_codes, unknown_code_severity)

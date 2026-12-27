@@ -19,12 +19,13 @@ from horizon.core.lake import LakePrefix, TenantLake
 from horizon.core.platform.object_storage import ObjectStorage
 from horizon.core.tenancy import TenantContext
 from horizon.modules.ingestion.application import snapshots
-from horizon.modules.ingestion.application.snapshots import batch_in_pieces, merge, whole_batch
+from horizon.modules.ingestion.application.snapshots import BatchRows, batch_in_pieces, merge, whole_batch
 from horizon.modules.ingestion.domain.snapshots import (
     DemandSnapshot,
     Merged,
     PieceCutter,
     SnapshotFile,
+    Window,
     by_month,
     month_of,
     window_of,
@@ -81,12 +82,12 @@ class History:
         self.lake = TenantLake(self.storage, TenantContext(uuid.uuid4()))
         self.snapshots: list[DemandSnapshot] = []
 
-    def commit(self, rows: Rows) -> DemandSnapshot:
+    def commit(self, rows: Rows, window: Window | None = None) -> DemandSnapshot:
         base = self.snapshots[-1] if self.snapshots else None
         snapshot_id, batch_id, table = uuid7(), uuid7(), demand(rows)
         prefix = self.lake.layout.curated("demand_history", snapshot_id)
         before = () if base is None else base.files
-        files, replaced = asyncio.run(self.merge(prefix, batch_id, table, before)).onto(before)
+        files, replaced = asyncio.run(self.merge(prefix, batch_id, table, before, window)).onto(before)
         self.snapshots.append(
             DemandSnapshot(
                 id=snapshot_id,
@@ -94,7 +95,7 @@ class History:
                 version=len(self.snapshots) + 1,
                 batch_id=batch_id,
                 base_id=None if base is None else base.id,
-                window=window_of(table, FACT),
+                window=window or window_of(table, FACT),
                 rows=sum(file.file.rows for file in files),
                 rows_replaced=replaced,
                 contract_version=1,
@@ -105,14 +106,22 @@ class History:
         return self.snapshots[-1]
 
     async def merge(
-        self, prefix: LakePrefix, batch_id: uuid.UUID, table: pa.Table, base: Sequence[SnapshotFile]
+        self,
+        prefix: LakePrefix,
+        batch_id: uuid.UUID,
+        table: pa.Table,
+        base: Sequence[SnapshotFile],
+        window: Window | None = None,
     ) -> Merged:
+        def declared(rows: BatchRows) -> BatchRows:
+            return rows if window is None else replace(rows, window=window)
+
         if not self.in_pieces:
-            return await merge(self.lake, prefix, batch_id, await whole_batch(table, FACT), base, FACT)
+            return await merge(self.lake, prefix, batch_id, declared(await whole_batch(table, FACT)), base, FACT)
         raw = self.lake.layout.raw("demand_history", date(2026, 1, 1), batch_id)
         await self.lake.write_table(raw, table)
         async with batch_in_pieces(self.lake, raw, FACT) as rows:
-            return await merge(self.lake, prefix, batch_id, rows, base, FACT)
+            return await merge(self.lake, prefix, batch_id, declared(rows), base, FACT)
 
     def read(self, snapshot: DemandSnapshot) -> Rows:
         async def tables() -> list[pa.Table]:
@@ -152,6 +161,44 @@ def test_snapshots_hold_what_a_plain_model_holds(seed: int, in_pieces: bool) -> 
         assert all(f.month == month_of(f.periods.first) == month_of(f.periods.last) for f in snapshot.files)
         expected.append(model)
     assert [history.read(snapshot) for snapshot in history.snapshots] == expected  # the earlier ones too
+
+
+@pytest.mark.parametrize(("seed", "in_pieces"), [*((n, False) for n in range(30)), *((n, True) for n in range(10))])
+@pytest.mark.usefixtures("small_parts")
+def test_a_declared_window_is_replaced_whole(seed: int, in_pieces: bool) -> None:
+    """Batches whose rows leave periods of their window empty, whole months at its ends included."""
+    rng = random.Random(seed)  # noqa: S311 - test data
+    history, model = History(in_pieces=in_pieces), Rows()
+    for _ in range(15):
+        first = date(2026, 1, 1) + timedelta(days=rng.randrange(200))
+        window = Window(first, first + timedelta(days=rng.choice([0, 6, 40, 130])))
+        days = [first + timedelta(days=n) for n in range((window.last - first).days + 1)]
+        rows = {
+            (i, d): float(rng.randrange(100)) for i in "ABC" for d in days if rng.random() < rng.choice([0.05, 0.5])
+        }
+        rows = rows or {("A", rng.choice(days)): 1.0}
+        kept = {key: value for key, value in model.items() if not window.first <= key[1] <= window.last}
+
+        snapshot = history.commit(rows, window)
+
+        assert snapshot.rows_replaced == len(model) - len(kept)
+        model = {**kept, **rows}
+        assert history.read(snapshot) == model
+        assert snapshot.rows == len(model)
+
+
+def test_an_emptied_month_at_the_edge_keeps_its_rows_outside_the_window() -> None:
+    history = History()
+    first = history.commit({("A", date(2026, month, day)): 1.0 for month in (1, 2, 3) for day in (5, 25)})
+
+    second = history.commit({("A", date(2026, 2, 5)): 2.0}, Window(date(2026, 1, 20), date(2026, 3, 10)))
+
+    assert history.read(second) == {
+        ("A", date(2026, 1, 5)): 1.0,
+        ("A", date(2026, 2, 5)): 2.0,
+        ("A", date(2026, 3, 25)): 1.0,
+    }
+    assert {f.month: f.batch_ids for f in second.files}[date(2026, 1, 1)] == (first.batch_id,)
 
 
 def test_a_correction_reads_two_months_at_most_and_shares_the_rest() -> None:
