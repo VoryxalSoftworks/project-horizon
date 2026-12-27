@@ -14,7 +14,7 @@ DEFAULT_LANGUAGE: MailLanguage = "pt-BR"
 @dataclass(frozen=True, slots=True)
 class Template:
     subject: str
-    body: str  # with {scope} and {link}
+    body: str  # with {link} and, for a run, {scope}
 
 
 TEMPLATES: dict[NoticeKind, dict[MailLanguage, Template]] = {
@@ -48,6 +48,40 @@ TEMPLATES: dict[NoticeKind, dict[MailLanguage, Template]] = {
             'The forecast of the scope "{scope}" failed and has no result. See the details:\n\n'
             "{link}\n\n"
             "You received this e-mail because you started or scheduled this forecast in Horizon.\n",
+        ),
+    },
+    # Nothing of the comment: no text, product, number or name.
+    NoticeKind.COMMENT_MENTION: {
+        "pt-BR": Template(
+            "Mencionaram você em um comentário",
+            "Olá,\n\n"
+            "Um colega mencionou você em um comentário sobre um plano. Entre no Horizon para ler:\n\n"
+            "{link}\n\n"
+            "Você escolhe quais avisos recebe por e-mail nas preferências do Horizon.\n",
+        ),
+        "en": Template(
+            "You were mentioned in a comment",
+            "Hello,\n\n"
+            "A colleague mentioned you in a comment on a plan. Sign in to Horizon to read it:\n\n"
+            "{link}\n\n"
+            "You choose which notices you get by e-mail in Horizon's preferences.\n",
+        ),
+    },
+    NoticeKind.COMMENT_REPLY: {
+        "pt-BR": Template(
+            "Novo comentário para você",
+            "Olá,\n\n"
+            "Um colega comentou em uma conversa ou em um ajuste seu, em um plano. Entre no Horizon para ler:\n\n"
+            "{link}\n\n"
+            "Você escolhe quais avisos recebe por e-mail nas preferências do Horizon.\n",
+        ),
+        "en": Template(
+            "A new comment for you",
+            "Hello,\n\n"
+            "A colleague commented in a conversation or on an edit of yours, in a plan. Sign in to Horizon to read "
+            "it:\n\n"
+            "{link}\n\n"
+            "You choose which notices you get by e-mail in Horizon's preferences.\n",
         ),
     },
 }

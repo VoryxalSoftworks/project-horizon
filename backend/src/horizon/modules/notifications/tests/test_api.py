@@ -89,5 +89,10 @@ def test_preferences_answer_every_kind(monkeypatch: pytest.MonkeyPatch) -> None:
     answer = client(RequestIdentity(TENANT, "ana")).put(PREFERENCES, json={"preferences": [choice()]})
 
     assert answer.json() == {
-        "preferences": [choice("run_completed", in_app=True, mail=True), choice("run_failed", in_app=True, mail=False)]
+        "preferences": [
+            choice("run_completed", in_app=True, mail=True),
+            choice("run_failed", in_app=True, mail=False),
+            choice("comment_mention", in_app=True, mail=True),
+            choice("comment_reply", in_app=True, mail=True),
+        ]
     }
