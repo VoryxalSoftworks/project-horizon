@@ -220,5 +220,5 @@ func problem(w http.ResponseWriter, status int, code string) {
 
 func answer(w http.ResponseWriter, format string, values ...any) {
 	w.Header().Set("Content-Type", "application/json")
-	_, _ = fmt.Fprintf(w, format, values...)
+	_, _ = fmt.Fprintf(w, format, values...) // #nosec G705 -- JSON for the agent under test, never a browser
 }

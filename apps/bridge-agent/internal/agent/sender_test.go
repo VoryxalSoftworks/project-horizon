@@ -3,6 +3,7 @@ package agent
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -172,7 +173,7 @@ func TestARestartGoesOnFromTheLastPart(t *testing.T) {
 	s := sender(t)
 	broken := 3
 	s.g.Uploads.Store = func(call string) int {
-		if call == "part "+string(rune('0'+broken)) {
+		if call == fmt.Sprintf("part %d", broken) {
 			return fakegateway.NoAnswer
 		}
 		return 0
