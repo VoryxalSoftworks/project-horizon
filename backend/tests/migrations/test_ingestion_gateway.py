@@ -206,24 +206,20 @@ def test_the_gateway_starts_workflows_without_opening_a_data_key(
                 path = f"/agent/v1/uploads/{upload_id}:complete"
                 return (await http.post(path, headers=gateway.as_agent(certificate))).status_code
 
-            def inspection(key: str) -> str:
-                return workflow_id(str(acme.tenant_id), INSPECT_KIND, key)
-
             answers = [await complete(), await complete()]  # the second finds the first one's workflow running
-            await temporal.get_workflow_handle(inspection(upload_id)).terminate()
-            answers.append(await complete())  # finds it ended, and starts the next attempt
-            await temporal.get_workflow_handle(inspection(f"{upload_id}.r2")).describe()  # raises if it never started
 
-            started = app.state.tenant_workflows
+            started, upload = app.state.tenant_workflows, uuid.UUID(upload_id)
             starter = ingestion.TemporalStarter(started.client, started.grants, started.runs)
+            await temporal.get_workflow_handle(workflow_id(str(acme.tenant_id), INSPECT_KIND, upload_id)).terminate()
+            again = [await starter.start_inspection(acme, upload, attempt) for attempt in (1, 2)]
             batch = uuid.uuid4()
-            staging = [await starter.start_staging(acme, uuid.UUID(upload_id), batch, 1) for _ in range(2)]
-        return acme, answers, staging
+            staging = [await starter.start_staging(acme, upload, batch, 1) for _ in range(2)]
+        return acme, answers, [*again, *staging]
 
-    acme, answers, staging = asyncio.run(scenario())
+    acme, answers, runs = asyncio.run(scenario())
 
-    assert answers == [202, 202, 202]
-    assert staging == [ingestion.Run.STARTED, ingestion.Run.RUNNING]
+    assert answers == [202, 202]
+    assert runs == [ingestion.Run.ENDED, ingestion.Run.STARTED, ingestion.Run.STARTED, ingestion.Run.RUNNING]
     assert set(sealed) == {f"local-tenant-{acme.tenant_id}"}
 
 
