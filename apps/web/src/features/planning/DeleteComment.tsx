@@ -4,7 +4,8 @@ import { useIntl } from "react-intl";
 
 import { useAccount, useCan } from "../../auth/AuthProvider";
 import { Button, Dialog } from "../../design-system";
-import { deleteComment, type Comment } from "./comments";
+import { deleteComment, readComment, type Comment } from "./comments";
+import { maybeMade } from "./edits";
 import { deleteError } from "./messages";
 import { codeOf } from "./patience";
 
@@ -36,11 +37,26 @@ export function DeleteButton({ comment, onDelete }: DeleteButtonProps) {
   );
 }
 
+/** What to give the focus to once a comment has gone, the best first: its own place, the next one, the one before, and
+ * for a reply its thread. Asked for before it goes, and then the first that is still on screen is the one. */
+export function placesAround(inside: Element): HTMLElement[] {
+  const item = inside.closest("li");
+  if (item === null) return [];
+  const own = [item, item.nextElementSibling, item.previousElementSibling].flatMap(
+    (one) => one?.querySelector("article") ?? [],
+  );
+  const above = item.parentElement;
+  return above === null ? own : [...own, ...placesAround(above)];
+}
+
 export interface DeleteDialogProps {
   planId: string;
   comment: Comment;
-  /** It was deleted: what is left is shown once this is done. */
-  onDeleted: () => Promise<void>;
+  /** The answer of an earlier try was lost, also in a dialog closed since: it may be deleted already. */
+  isLost: boolean;
+  onLost: () => void;
+  /** It is deleted, here or by somebody else before: what is left is shown once this is done. */
+  onDeleted: (by: "here" | "other") => Promise<void>;
   onClose: () => void;
   onReturnFocus: () => void;
   /** The comment, to read before it goes. */
@@ -51,6 +67,8 @@ export interface DeleteDialogProps {
 export function DeleteDialog({
   planId,
   comment,
+  isLost,
+  onLost,
   onDeleted,
   onClose,
   onReturnFocus,
@@ -68,14 +86,33 @@ export function DeleteDialog({
     try {
       await deleteComment(planId, comment.id);
     } catch (error) {
-      setCode(codeOf(error));
+      const refused = codeOf(error);
+      if (refused === "comment_not_found") {
+        await onDeleted(isLost ? "here" : "other");
+        return;
+      }
+      setCode(refused);
+      if (maybeMade(refused)) onLost();
       setSending(false);
       return;
     }
-    await onDeleted();
+    await onDeleted("here");
   };
-  const close = () => {
-    if (!sending) onClose();
+  const close = async () => {
+    if (sending) return;
+    if (isLost) {
+      // The panel must not go on showing what the lost request deleted.
+      setSending(true);
+      const isThere = await readComment(planId, comment.id).then(
+        ({ text }) => text !== null,
+        (error: unknown) => codeOf(error) !== "comment_not_found",
+      );
+      if (!isThere) {
+        await onDeleted("here");
+        return;
+      }
+    }
+    onClose();
   };
 
   return (
@@ -96,7 +133,7 @@ export function DeleteDialog({
         closeLabel={intl.formatMessage({ id: "common.close" })}
         initialFocus={cancel}
         onReturnFocus={onReturnFocus}
-        onOpenChange={close}
+        onOpenChange={() => void close()}
       >
         <div className="flex flex-col gap-4">
           <div
@@ -117,7 +154,12 @@ export function DeleteDialog({
             </p>
           )}
           <div className="flex flex-wrap gap-3">
-            <Button ref={cancel} variant="secondary" aria-disabled={sending} onClick={close}>
+            <Button
+              ref={cancel}
+              variant="secondary"
+              aria-disabled={sending}
+              onClick={() => void close()}
+            >
               {intl.formatMessage({ id: "planning.comment.delete.cancel" })}
             </Button>
             <Button

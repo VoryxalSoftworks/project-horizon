@@ -183,7 +183,10 @@ function Replies({ planId, id, mine, target, arrivedRef, gone, onDelete, onRetry
         ))}
       </ul>
       {(more !== undefined || pages.loadingMore) && (
-        <MoreButton pages={pages} message={commentError} />
+        <MoreButton
+          pages={{ ...pages, items: pages.items.filter((one) => !gone.has(one.id)) }}
+          message={commentError}
+        />
       )}
     </>
   );
@@ -219,7 +222,7 @@ export function Said({ comment, isTarget = false, arrivedRef, children }: SaidPr
   return (
     <article
       ref={box}
-      tabIndex={isTarget ? -1 : undefined}
+      tabIndex={-1}
       aria-label={intl.formatMessage({ id: "planning.comment.by" }, { who, when })}
       className={cx(
         "flex w-full flex-col gap-1 rounded-control",

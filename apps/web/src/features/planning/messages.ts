@@ -1,7 +1,7 @@
 import type { IntlShape } from "react-intl";
 
 import type { MessageId } from "../../i18n/locales";
-import type { Edit } from "./edits";
+import { maybeMade, type Edit } from "./edits";
 import type { Level, Levels } from "./view";
 
 const ERRORS = [
@@ -55,7 +55,8 @@ export function commentError(code: string): MessageId {
 
 /** The same, where a comment is deleted. */
 export function deleteError(code: string): MessageId {
-  return code === "forbidden" ? "planning.comment.delete.forbidden" : errorMessage(code);
+  if (code === "forbidden") return "planning.comment.delete.forbidden";
+  return maybeMade(code) ? "planning.comment.delete.unknown" : errorMessage(code);
 }
 
 const STATUSES = ["draft", "in_review", "published", "superseded", "frozen"] as const;

@@ -155,7 +155,7 @@ async function api(request: Request, me: Me): Promise<Response> {
   if (refusal !== undefined && refusal !== "lost")
     return Response.json(
       { code: refusal },
-      { status: refusal === "comment_not_found" ? 404 : 409 },
+      { status: { comment_not_found: 404, forbidden: 403 }[refusal] ?? 409 },
     );
   if (path === "/adjustments") return Response.json({ items: [edit], next_cursor: null });
   if (path === "/people")
@@ -180,6 +180,7 @@ async function api(request: Request, me: Me): Promise<Response> {
       if (one.author.user_id !== me.user_id && !me.permissions.includes("users.manage"))
         return Response.json({ code: "forbidden" }, { status: 403 });
       remove(one);
+      if (refusal === "lost") throw new TypeError("the answer was lost");
       return new Response(null, { status: 204 });
     }
     return Response.json(read(one));
@@ -839,5 +840,175 @@ describe("deleting a comment", () => {
       expect(cellOfRow(row, 1)).not.toHaveTextContent("comentário");
     });
     expect(reads()).toBe(before);
+  });
+
+  describe("gives the focus to what is left", () => {
+    const articleOf = async (text: string) =>
+      (await (await inPanel()).findByText(text)).closest("article");
+    const lands = async (on: () => Promise<Element | null>) => {
+      await waitFor(async () => {
+        expect(await on()).toHaveFocus();
+      });
+      expect((await inPanel()).getByText(ptBR["planning.comment.delete.done"])).toHaveAttribute(
+        "role",
+        "status",
+      );
+    };
+
+    it("the place that stays", async () => {
+      const thread = add({ text: "Engano", author: eu });
+      add({ reply_to: thread.id });
+      open();
+      await openCell();
+      await confirm("Engano");
+      await lands(() => articleOf(EMPTY));
+    });
+
+    it("the next comment, and then the one before", async () => {
+      for (const text of ["Antiga", "Do meio", "Nova"]) add({ text, author: eu });
+      open();
+      await openCell(); // the newest first
+      await confirm("Do meio");
+      await lands(() => articleOf("Antiga"));
+      await confirm("Antiga");
+      await lands(() => articleOf("Nova"));
+    });
+
+    it("the next reply, the one before, and then the thread", async () => {
+      const thread = add({ text: "Da Ana" });
+      for (const text of ["Uma", "Duas", "Três"]) add({ text, author: eu, reply_to: thread.id });
+      open();
+      await openCell();
+      await openReplies();
+      await confirm("Duas");
+      await lands(() => articleOf("Três"));
+      await confirm("Três");
+      await lands(() => articleOf("Uma"));
+      await confirm("Uma");
+      await lands(() => articleOf("Da Ana"));
+    });
+
+    it("the comment beside a thread that went with its last reply", async () => {
+      add({ text: "Outro comentário" });
+      const thread = add({ text: null });
+      add({ text: "Resposta", author: eu, reply_to: thread.id });
+      open();
+      await openCell();
+      await openReplies();
+      await confirm("Resposta");
+      await lands(() => articleOf("Outro comentário"));
+    });
+
+    it("the text field, or the button that closes for who cannot write", async () => {
+      add({ text: "Engano", author: eu });
+      open();
+      await openCell();
+      await confirm("Engano");
+      await lands(() => field());
+      cleanup();
+      add({ text: "Engano", author: eu });
+      open(PAGE, viewer);
+      await openCell();
+      await confirm("Engano");
+      await lands(async () =>
+        (await inPanel()).getByRole("button", { name: ptBR["common.close"] }),
+      );
+    });
+  });
+
+  it("says that somebody deleted it first", async () => {
+    const one = add({ text: "Engano", author: eu });
+    open();
+    const shown = await openCell();
+    const asked = await ask("Engano");
+    remove(one);
+    fireEvent.click(asked.getByRole("button", { name: DELETE }));
+    expect(await shown.findByText(ptBR["planning.comment.delete.already"])).toBeInTheDocument();
+    expect(screen.queryByText("Engano")).not.toBeInTheDocument();
+  });
+
+  it("says that it is not allowed", async () => {
+    const one = add({ text: "Engano", author: eu });
+    refusals[`/comments/${one.id}`] = ["forbidden"];
+    open();
+    await openCell();
+    const asked = await ask("Engano");
+    fireEvent.click(asked.getByRole("button", { name: DELETE }));
+    expect(await asked.findByRole("alert")).toHaveTextContent(
+      ptBR["planning.comment.delete.forbidden"],
+    );
+    fireEvent.click(asked.getByRole("button", { name: ptBR["planning.comment.delete.cancel"] }));
+    await waitFor(async () => {
+      expect(await buttonOf("Engano")).toHaveFocus();
+    });
+  });
+
+  it.each([DELETE, ptBR["planning.comment.delete.cancel"]])(
+    "deletes once when the answer was lost, then: %s",
+    async (then) => {
+      const one = add({ text: "Engano", author: eu });
+      refusals[`/comments/${one.id}`] = ["lost"];
+      open();
+      const shown = await openCell();
+      const asked = await ask("Engano");
+      fireEvent.click(asked.getByRole("button", { name: DELETE }));
+      expect(await asked.findByRole("alert")).toHaveTextContent(
+        ptBR["planning.comment.delete.unknown"],
+      );
+      fireEvent.click(asked.getByRole("button", { name: then }));
+      expect(await shown.findByText(ptBR["planning.comment.delete.done"])).toBeInTheDocument();
+      expect(screen.queryByText("Engano")).not.toBeInTheDocument();
+      expect(screen.queryByText(ptBR["planning.comment.delete.already"])).not.toBeInTheDocument();
+      await waitFor(async () => {
+        expect(await field()).toHaveFocus();
+      });
+    },
+  );
+
+  it("remembers a lost answer when nobody could say, on closing, what is left", async () => {
+    const one = add({ text: "Engano", author: eu });
+    refusals[`/comments/${one.id}`] = ["lost", "rate_limited"];
+    open();
+    const shown = await openCell();
+    const first = await ask("Engano");
+    fireEvent.click(first.getByRole("button", { name: DELETE }));
+    await first.findByRole("alert");
+    fireEvent.click(first.getByRole("button", { name: ptBR["planning.comment.delete.cancel"] }));
+    await waitFor(async () => {
+      expect(await buttonOf("Engano")).toHaveFocus();
+    });
+    await confirm("Engano");
+    expect(shown.getByText(ptBR["planning.comment.delete.done"])).toBeInTheDocument();
+    expect(screen.queryByText(ptBR["planning.comment.delete.already"])).not.toBeInTheDocument();
+  });
+
+  it("counts what is left in the list", async () => {
+    add({ text: "Da Ana" });
+    add({ text: "Engano", author: eu });
+    open();
+    const shown = await openCell();
+    expect(await shown.findByText("Mostrando 2")).toBeInTheDocument();
+    await confirm("Engano");
+    expect(shown.getByText("Mostrando 1")).toBeInTheDocument();
+  });
+
+  it("reads the list again when it cannot read what is left", async () => {
+    const one = add({ text: "Engano", author: eu });
+    add({ text: "Resposta", reply_to: one.id });
+    open(`${PAGE}?comment=${one.id}`);
+    const shown = await inPanel();
+    const asked = await ask("Engano");
+    const before = provider.api;
+    provider.api = (request) => {
+      if (request.method === "GET" && request.url.endsWith(one.id))
+        return Promise.resolve(Response.json({ code: "internal_error" }, { status: 500 }));
+      return before(request);
+    };
+    fireEvent.click(asked.getByRole("button", { name: DELETE }));
+    expect(await shown.findByText(EMPTY)).toBeInTheDocument();
+    expect(screen.queryByText("Engano")).not.toBeInTheDocument();
+    await waitFor(async () => {
+      expect(await field()).toHaveFocus();
+    });
   });
 });

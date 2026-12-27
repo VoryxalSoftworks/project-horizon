@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 
-import { SidePanel } from "../../design-system";
+import { cx, SidePanel } from "../../design-system";
 import { Failure } from "../../lib/Failure";
 import { MoreButton } from "../../lib/MoreButton";
 import { useLoad } from "../../lib/useLoad";
@@ -17,7 +17,7 @@ import {
   type On,
 } from "./comments";
 import { CommentThread, Said } from "./CommentThread";
-import { DeleteDialog } from "./DeleteComment";
+import { DeleteDialog, placesAround } from "./DeleteComment";
 import type { Edit } from "./edits";
 import { useEditWords } from "./EditLines";
 import { commentError } from "./messages";
@@ -132,6 +132,13 @@ function Comments({ on, first, target, onChanged, ...shared }: CommentsProps) {
   const [mine, setMine] = useState<Comment[]>([]);
   /** The comment that is to be deleted, once a person confirms it, and the button that asked. */
   const [asking, setAsking] = useState<{ comment: Comment; button: HTMLElement }>();
+  /** The comments whose deletion had no answer: nobody knows yet whether they are there. */
+  const [lost, setLost] = useState<ReadonlySet<string>>(new Set());
+  /** What to say of the last deletion. */
+  const [said, setSaid] = useState<"here" | "other">();
+  const status = useRef<HTMLParagraphElement>(null);
+  /** Where the focus may go after a deletion, the best first. */
+  const landing = useRef<HTMLElement[]>([]);
   /** The threads that something was deleted from, as they are since: null for one that is gone. */
   const [since, setSince] = useState<ReadonlyMap<string, Comment | null>>(new Map());
   /** The replies that were deleted. */
@@ -165,11 +172,12 @@ function Comments({ on, first, target, onChanged, ...shared }: CommentsProps) {
   });
 
   /** Shows what is left of its thread, as the API has it: the place of a comment stays while something replies to it. */
-  const settle = async (deleted: Comment) => {
+  const settle = async (deleted: Comment, button: HTMLElement, by: "here" | "other") => {
     const root = deleted.reply_to ?? deleted.id;
     const left = await readComment(planId, root).catch((error: unknown) =>
       codeOf(error) === "comment_not_found" ? null : undefined,
     );
+    landing.current = placesAround(button);
     if (left === undefined) {
       setMine([]);
       setSince(new Map());
@@ -180,6 +188,7 @@ function Comments({ on, first, target, onChanged, ...shared }: CommentsProps) {
     }
     if (deleted.reply_to !== null) setGone((before) => new Set(before).add(deleted.id));
     onChanged(on);
+    setSaid(by);
     setAsking(undefined);
   };
   return (
@@ -206,6 +215,17 @@ function Comments({ on, first, target, onChanged, ...shared }: CommentsProps) {
           }}
         />
       )}
+      <p
+        ref={status}
+        role="status"
+        className={cx("text-fg-muted", said === undefined && "sr-only")}
+      >
+        {said !== undefined &&
+          intl.formatMessage({
+            id:
+              said === "here" ? "planning.comment.delete.done" : "planning.comment.delete.already",
+          })}
+      </p>
       {pages.state === "loading" && (
         <p role="status">{intl.formatMessage({ id: "common.loading" })}</p>
       )}
@@ -231,26 +251,37 @@ function Comments({ on, first, target, onChanged, ...shared }: CommentsProps) {
               key={one.id}
               {...shared}
               comment={one}
-              target={one.id === first?.id ? target : undefined}
+              target={one.id === top?.id ? target : undefined}
               gone={gone}
               onDelete={(comment, button) => {
+                landing.current = [];
+                setSaid(undefined);
                 setAsking({ comment, button });
               }}
             />
           ))}
         </ul>
       )}
-      <MoreButton pages={pages} message={commentError} />
+      <MoreButton
+        pages={{ ...pages, items: pages.items.filter(({ id }) => since.get(id) !== null) }}
+        message={commentError}
+      />
       {asking !== undefined && (
         <DeleteDialog
           planId={planId}
           comment={asking.comment}
-          onDeleted={() => settle(asking.comment)}
+          isLost={lost.has(asking.comment.id)}
+          onLost={() => {
+            setLost((before) => new Set(before).add(asking.comment.id));
+          }}
+          onDeleted={(by) => settle(asking.comment, asking.button, by)}
           onClose={() => {
             setAsking(undefined);
           }}
           onReturnFocus={() => {
-            asking.button.focus();
+            const panel = status.current?.closest("[role=dialog]");
+            const left = [asking.button, ...landing.current].find((one) => one.isConnected);
+            (left ?? panel?.querySelector("textarea") ?? panel?.querySelector("button"))?.focus();
           }}
         >
           <Said comment={asking.comment} />
