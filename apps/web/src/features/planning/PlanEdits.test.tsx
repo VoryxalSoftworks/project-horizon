@@ -793,6 +793,24 @@ describe("the edits of a plan", () => {
     });
   });
 
+  it("shows a lock and its unlock, which are not undone", async () => {
+    const mark = {
+      value: 0,
+      rule: null,
+      basis: null,
+      status: "applied",
+      series: 0,
+      delta: 0,
+    } as const;
+    add({ ...mark, operation: "lock", reason: "Acordo" });
+    add({ ...mark, operation: "unlock", undoes: 1, reason: "Fim do acordo" });
+    open();
+    expect(await screen.findByText(ptBR["planning.edits.lock"])).toBeInTheDocument();
+    expect(list().getByText("Destrava a trava 1")).toBeInTheDocument();
+    expect(list().queryByRole("button", { name: /desfaz/i })).not.toBeInTheDocument();
+    expect(list().queryByText(/0 séries/)).not.toBeInTheDocument();
+  });
+
   it("says that an edit is undone only once it is", async () => {
     quick = false;
     apply(add({ value: 9000 }));
