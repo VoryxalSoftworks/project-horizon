@@ -199,7 +199,7 @@ The page of a plan version makes the copy and shows the report ([frontend §2](1
 
 ### 5.6 Locks
 
-**Implemented** (#506, #508), through the API: `POST /v1/plan-versions/{id}/locks`, `GET …/locks`, `POST …/locks/{lock_id}:unlock`, and `grid:locks` for the grid ([API §4](09-api-design.md#4-bulk-data-endpoints)), and in the grid ([frontend §3](10-frontend.md#3-the-planning-grid)).
+**Implemented** (#506, #508, #520), through the API: `POST /v1/plan-versions/{id}/locks`, `GET …/locks`, `POST …/locks/{lock_id}:unlock`, `grid:locks` for the grid and `locks:query` for the locks of a cell ([API §4](09-api-design.md#4-bulk-data-endpoints)), and in the grid ([frontend §3](10-frontend.md#3-the-planning-grid)).
 
 A lock has a scope, periods and a demand type, as an edit has. No edit changes the cells inside it, whoever makes it and at whatever level, also right on the cell.
 
@@ -218,6 +218,7 @@ A lock has a scope, periods and a demand type, as an edit has. No edit changes t
 - **Who:** `consensus.edit` on a draft, with a reason. Any planner unlocks what another locked, or the lock of someone on leave would stop the plan. A lock is not undone but unlocked, and an unlock is not undone either.
 - **A new version** (§5.4) gets the locks and unlocks in their places between the edits. A lock taken away with no edit in between is left out. On a newer run, the protection is copied and not the number: a cell with an agreed total keeps it, since the total is an edit, and one that only had the forecast gets the new forecast. A lock holds those of its periods that the new run has; with none it fails with `periods_gone`, and with no series of its scope with `nothing_to_spread`, and is in the report.
 - **What it costs.** Only the locks whose scope and periods meet the edit's are looked at; with none, the edit sends the same queries as before there were locks. Each of the others is a bit of a number that ClickHouse works out for a series with a lookup per level that the locks name, so the cost is that of meeting any lock, and does not grow with their number ([data platform §4.3](02-data-platform.md#43-grid-query-pattern)). A version has at most 200 in force: `409 too_many_locks`, also when they name too many codes.
+- **Which locks hold a cell** (#520): those whose periods meet the cell's and that have a series in it. The log and the hierarchies leave out the locks that cannot, and with none left the store is not asked. For all the others one query of ClickHouse puts together the bits of the cell's series: a lock of a region and a cell of a product meet by their scopes, and only the store knows whether the product is sold there. A series counts in every period of the run, also at zero, as in `grid:locks`.
 
 ### 5.7 Comments
 
