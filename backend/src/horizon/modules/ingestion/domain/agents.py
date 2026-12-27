@@ -36,6 +36,9 @@ CERTIFICATE_LIFETIME = timedelta(days=30)  # an agent rotates its certificate we
 SECRET = re.compile(r"[a-z2-7]{32}")  # 160 random bits, base32
 _CODE = re.compile(
     r"(?P<tenant>[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.(?P<secret>[a-z2-7]{32})"
+    # The agent's id and the fingerprint of the plan key (#507) are for the agent, which keeps them. An agent of before
+    # that sends the whole code here.
+    r"(?:\.[0-9a-f]{32}\.[a-z2-7]{52})?"
 )
 
 

@@ -39,6 +39,10 @@ spec:
             - name: HORIZON_TENANT_KEY_PATTERN
               value: {{ . | quote }}
             {{- end }}
+            {{- with .Values.planKey }}
+            - name: HORIZON_PLAN_KEY
+              value: {{ . | quote }}
+            {{- end }}
           {{- with .Values.envFrom }}
           envFrom: {{- toYaml . | nindent 12 }}
           {{- end }}

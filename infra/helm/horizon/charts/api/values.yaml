@@ -12,6 +12,9 @@ limits: {}
 # Settings from ConfigMaps or Secrets (HORIZON_* variables), e.g. the preview's service addresses.
 # Each tenant's key, `{tenant_id}` in its name (HORIZON_TENANT_KEY_PATTERN). Empty: from the settings' own source.
 tenantKeyPattern: ""
+# HORIZON_PLAN_KEY: the key that signs Bridge Agents' job plans (Terraform's `agent_plan_key`). Empty: no source mapping
+# can be approved.
+planKey: ""
 envFrom: []
 replicaCount: 1
 resources:

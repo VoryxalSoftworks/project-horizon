@@ -13,7 +13,8 @@ import os
 from uuid import UUID
 
 from cryptography.exceptions import InvalidTag
-from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
@@ -37,10 +38,15 @@ def _context(key_ref: str) -> bytes:
     return _VERSION + b"horizon:key_ref=" + key_ref.encode()
 
 
+# The order of P-256's group: a private key is a number from 1 to one less.
+_P256_ORDER = 0xFFFFFFFF00000000FFFFFFFFFFFFFFFFBCE6FAADA7179E84F3B9CAC2FC632551
+
+
 class LocalKeyService:
     def __init__(self, key: bytes) -> None:
         if len(key) != _KEY_BYTES:
             raise ValueError("the local key must be 32 bytes")
+        self._key = key
         self._aead = AESGCM(key)
         # A separate key for MACs, derived from the same secret: no key serves two algorithms.
         self._mac_key = HKDF(algorithm=hashes.SHA256(), length=_KEY_BYTES, salt=None, info=b"horizon/mac/v1").derive(
@@ -72,6 +78,20 @@ class LocalKeyService:
             return False
         expected = hmac.new(self._mac_key, _mac_input(key_ref, message), hashlib.sha256).digest()
         return hmac.compare_digest(expected, mac)
+
+    def _private_key(self, key_ref: str) -> ec.EllipticCurvePrivateKey:
+        """The same key each time for `key_ref`, and another one for any other reference."""
+        info = b"horizon/ecdsa-p256/v1" + _mac_input(key_ref, b"")
+        # 16 bytes more than the order has, so that the remainder favours no key.
+        derived = HKDF(algorithm=hashes.SHA256(), length=_KEY_BYTES + 16, salt=None, info=info).derive(self._key)
+        return ec.derive_private_key(int.from_bytes(derived, "big") % (_P256_ORDER - 1) + 1, ec.SECP256R1())
+
+    async def sign_message(self, key_ref: str, message: bytes) -> bytes:
+        return self._private_key(key_ref).sign(message, ec.ECDSA(hashes.SHA256()))
+
+    async def public_key(self, key_ref: str) -> bytes:
+        public = self._private_key(key_ref).public_key()
+        return public.public_bytes(serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)
 
 
 class LocalTenantKeys:

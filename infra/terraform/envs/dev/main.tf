@@ -50,6 +50,11 @@ output "tenant_grant_key" {
   value       = module.environment.tenant_grant_key
 }
 
+output "agent_plan_key" {
+  description = "HORIZON_PLAN_KEY of the api runtime only (`planKey` of its values), once its role is a signer."
+  value       = module.environment.agent_plan_key
+}
+
 output "tenant_key_pattern" {
   description = "HORIZON_TENANT_KEY_PATTERN of the api and worker runtimes."
   value       = module.environment.tenant_key_pattern

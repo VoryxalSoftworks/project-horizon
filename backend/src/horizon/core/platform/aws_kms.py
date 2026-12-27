@@ -1,10 +1,11 @@
-"""The `aws-kms` key service: data keys from AWS KMS (`aws-managed` substrate, per-tenant keys), and MACs
-under an HMAC_256 KMS key, which never leaves KMS. `AwsKmsTenantKeys` creates the tenants' keys, for the operator
-job only."""
+"""The `aws-kms` key service: data keys from AWS KMS (`aws-managed` substrate, per-tenant keys), MACs under an HMAC_256
+KMS key and signatures with an ECC_NIST_P256 one, which never leave KMS. `AwsKmsTenantKeys` creates the tenants' keys,
+for the operator job only."""
 
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 from collections.abc import Callable
@@ -83,6 +84,28 @@ class AwsKmsKeyService:
         except BotoCoreError as exc:
             raise KeyServiceError(f"KMS could not check a MAC: {type(exc).__name__}") from exc
         return bool(response["MacValid"])
+
+    async def sign_message(self, key_ref: str, message: bytes) -> bytes:
+        # The digest, not the message: KMS takes at most 4 KiB of one, and ECDSA signs the digest either way.
+        digest = hashlib.sha256(message).digest()
+        try:
+            response = await asyncio.to_thread(
+                self._client.sign,
+                KeyId=key_ref,
+                Message=digest,
+                MessageType="DIGEST",
+                SigningAlgorithm="ECDSA_SHA_256",
+            )
+        except (BotoCoreError, ClientError) as exc:
+            raise KeyServiceError(f"KMS could not sign a message: {type(exc).__name__}") from exc
+        return response["Signature"]
+
+    async def public_key(self, key_ref: str) -> bytes:
+        try:
+            response = await asyncio.to_thread(self._client.get_public_key, KeyId=key_ref)
+        except (BotoCoreError, ClientError) as exc:
+            raise KeyServiceError(f"KMS could not read a public key: {type(exc).__name__}") from exc
+        return response["PublicKey"]
 
 
 # The tags of a tenant's key. The IAM policies and the environment's Terraform (tenant_keys.tf) read them too.

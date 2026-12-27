@@ -125,3 +125,18 @@ def test_the_runtimes_are_given_the_name_terraform_gives_the_keys(environment: s
         assert re.findall(r'^  tenantKeyPattern: "(.+)"$', values, re.MULTILINE) == [
             f"alias/horizon-{environment}-tenant-{{tenant_id}}"
         ]
+
+
+def test_the_plan_key_only_signs_and_only_for_its_signers() -> None:
+    plans = (MODULE / "agent_plans.tf").read_text(encoding="utf-8")
+    values = (ROOT / "infra/helm/horizon/charts/api/values.yaml").read_text(encoding="utf-8")
+
+    assert 'customer_master_key_spec = "ECC_NIST_P256"' in plans and 'key_usage                = "SIGN_VERIFY"' in plans
+    assert re.findall(r"identifiers = (var\.\w+)", plans) == ["var.agent_plan_signers"] * 2
+    account = plans.split("dynamic ")[0]
+    assert not {"kms:Sign", "kms:GetPublicKey", "kms:*"} & set(re.findall(r'"(kms:[\w*]+)"', account))
+    assert 'name          = "alias/${local.name}-agent-plans"' in plans  # no tenant's: those are `-tenant-<uuid>`
+    assert re.search(r'^planKey: ""$', values, re.MULTILINE)
+    for chart in (ROOT / "infra/helm/horizon/charts").iterdir():
+        if chart.name != "api":  # the gateway above all
+            assert not any("PLAN_KEY" in one.read_text(encoding="utf-8") for one in chart.rglob("*.yaml"))
