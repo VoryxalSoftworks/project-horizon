@@ -19,7 +19,7 @@ The planning engine turns a statistical forecast into an **agreed plan**. It is 
 | **Cell** | Value of a measure for one series × one period (leaf), or an aggregate over a scope (computed, never stored on its own) |
 | **Scope** | A selection of leaves: a combination of hierarchy nodes and filters, plus a period range |
 | **Adjustment** | An event that changes a measure over a scope |
-| **Lock** | A scope whose leaf values may not be changed by disaggregation from above |
+| **Lock** | A scope whose leaf values no edit may change, at whatever level it is made (§5.6) |
 
 ## 2. Plan version lifecycle
 
@@ -90,7 +90,7 @@ All changes to plan values are **adjustment events** stored in PostgreSQL (`plan
 }
 ```
 
-**Implemented** (#431), through the API: `POST /v1/plan-versions/{id}/adjustments`, its `:preview`, and the list ([API §4](09-api-design.md#4-bulk-data-endpoints)). The scope is a cell of the grid: the levels and codes of its row, and the filters in force. There is one measure to edit, `consensus`. The database adds an edit only to a draft and only with the next `seq`, and nothing of it changes but how it ended, once. Each is a `plan_version.adjusted` event in the audit log. Later: reason codes, stages and other measures.
+**Implemented** (#431), through the API: `POST /v1/plan-versions/{id}/adjustments`, its `:preview`, and the list ([API §4](09-api-design.md#4-bulk-data-endpoints)). The scope is a cell of the grid: the levels and codes of its row, and the filters in force. There is one measure to edit, `consensus`. The database adds an edit only to a draft and only with the next `seq`, and nothing of it changes but how it ended, once. Each is a `plan_version.adjusted` event in the audit log, and so are a lock and its unlock, which are in the same log (§5.6). Later: reason codes, stages and other measures.
 
 ### 3.1 Why event-sourced
 
@@ -150,7 +150,7 @@ Three products have 60, 40 and 0 in the plan, and sold 100, 100 and 200:
 
 **Later:** weights from an attribute or another measure (`custom_weights`), for an allocation by store size or by target.
 
-**Locks** (#108) are honoured: locked leaves keep their values; the change is spread over unlocked leaves only. If the whole scope is locked, the adjustment is rejected with a clear error.
+**Locks** (#506, [§5.6](#56-locks)): locked leaves keep their values, and the others carry all of the change.
 
 **Integer rounding (later, optional per tenant):** totals stay exact when values must be whole units.
 
@@ -195,6 +195,29 @@ The page of a plan version makes the copy and shows the report ([frontend §2](1
 - An undo can be undone, under the same rule.
 - While the edit, or a later one of its scope, is being applied, the answer is `409 adjustments_pending`. A failed edit changed nothing, so there is nothing to undo.
 - It needs `consensus.edit` and a draft, as an edit does.
+- A lock made after the edit, over the same cells and still in force, stands on it too: the undo would change them. It is unlocked first.
+
+### 5.6 Locks
+
+**Implemented** (#506), through the API: `POST /v1/plan-versions/{id}/locks`, `GET …/locks`, `POST …/locks/{lock_id}:unlock`, and `grid:locks` for the grid ([API §4](09-api-design.md#4-bulk-data-endpoints)). The screen is #508.
+
+A lock has a scope, periods and a demand type, as an edit has. No edit changes the cells inside it, whoever makes it and at whatever level, also right on the cell.
+
+**The total is the one that was asked, and the locks only change who carries the difference.** A, B and C have 50, 30 and 20, and A is locked. B and C sold 100 and 300:
+
+| Edit | `proportional` | `equal` | `reference` |
+|---|---|---|---|
+| `set_total` 120 | 50, 42, 28 | 50, 35, 35 | 50, 17.5, 52.5 |
+| `delta` +20 | 50, 42, 28 | 50, 40, 30 | 50, 35, 35 |
+| `scale` × 1.2 | 50, 42, 28 | – | – |
+
+- **Weights, shape and fallbacks are those of the cells that are not locked.** A series locked in March takes part in April. Under `equal` and `reference`, each period has the part that its free cells have in the free total, shared between the series that are free there. A period where no series can take a part leaves it to the others.
+- **No room:** `409 scope_locked` when every cell is locked, and `409 locks_exceed_total` when the locked ones have more than the total asked, which is then the lowest possible (`locked`). The worker checks again when the edit's turn comes, and an edit that no longer fits fails with the same code. The preview says what the locked cells have and how many series are locked, whole or in part.
+- **An event of the log.** `lock` and `unlock` are operations of `planning.adjustments`, with a `seq` of their own and no rows in ClickHouse. An edit obeys the locks made before it and not taken away before it. So a replay gives the same bytes, whatever was locked or unlocked later.
+- **Absolute, as a total is** ([ADR-0018](../02-adr/0018-reject-stale-plan-edits.md)): a lock over edits that its author had not seen is `409 adjustment_stale`, and so is a `set_total` over a lock or an unlock.
+- **Who:** `consensus.edit` on a draft, with a reason. Any planner unlocks what another locked, or the lock of someone on leave would stop the plan. A lock is not undone but unlocked, and an unlock is not undone either.
+- **A new version** (§5.4) gets the locks and unlocks in their places between the edits. A lock taken away with no edit in between is left out. On a newer run, the protection is copied and not the number: a cell with an agreed total keeps it, since the total is an edit, and one that only had the forecast gets the new forecast. A lock holds those of its periods that the new run has; with none, it fails with `periods_gone` and is in the report.
+- **What it costs.** Only the locks whose scope and periods meet the edit's are looked at; with none, the edit sends the same queries as before there were locks. Each of the others is a bit of a number that ClickHouse works out for a series with a lookup per level that the locks name, so the cost does not grow with the locks ([data platform §4.3](02-data-platform.md#43-grid-query-pattern)). A version has at most 200 in force: `409 too_many_locks`, also when they name too many codes.
 
 ## 6. Forecast Value Added (FVA)
 
