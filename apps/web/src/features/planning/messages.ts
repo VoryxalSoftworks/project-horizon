@@ -37,6 +37,21 @@ export function errorMessage(code: string): MessageId {
   return known === undefined ? "planning.error.generic" : `planning.error.${known}`;
 }
 
+const COMMENT_ERRORS = [
+  "comment_not_found",
+  "adjustment_not_found",
+  "unknown_mention",
+  "invalid_comment",
+  "too_many_comments",
+  "forbidden",
+] as const;
+
+/** The same, where comments are read and written. */
+export function commentError(code: string): MessageId {
+  const known = COMMENT_ERRORS.find((one) => one === code);
+  return known === undefined ? errorMessage(code) : `planning.comment.error.${known}`;
+}
+
 const STATUSES = ["draft", "in_review", "published", "superseded", "frozen"] as const;
 
 /** A plan version's status, in words; one this app does not know, as the API writes it. */

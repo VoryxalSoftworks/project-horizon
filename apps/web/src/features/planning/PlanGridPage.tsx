@@ -2,10 +2,14 @@ import { useEffect, useRef, useState } from "react";
 import { useIntl, type IntlShape } from "react-intl";
 
 import { useCan } from "../../auth/AuthProvider";
+import { cx } from "../../design-system";
 import { Failure } from "../../lib/Failure";
 import { useLoad } from "../../lib/useLoad";
 import { getPlan, readDemandTypes, typesOf, type Plan } from "./api";
 import { CarriedCard, CarriedStatus, MadeFrom } from "./CarriedEdits";
+import type { Drafts } from "./CommentForm";
+import { CommentPanel, editPlace, type Commented } from "./CommentPanel";
+import { useEditWords } from "./EditLines";
 import { EditList } from "./EditList";
 import { TotalDialog, UndoDialog } from "./EditForms";
 import { cellOf, rowOf, type Cell, type Edit } from "./edits";
@@ -19,6 +23,7 @@ import { errorMessage } from "./messages";
 import { PlanHeader } from "./PlanHeader";
 import { RangeSwitch } from "./RangeSwitch";
 import { useCarried } from "./useCarried";
+import { useCommentCounts } from "./useCommentCounts";
 import { useEdits } from "./useEdits";
 import { useGrid, type RowsPage } from "./useGrid";
 import { useLocks } from "./useLocks";
@@ -172,10 +177,15 @@ function PlanGrid({ plan: loaded, levels, search, onSearch, isNew, onCopied }: P
   const edits = useEdits(plan.id, { seq: grid.newest, pending: grid.pending }, carrying);
   const [inSight, setInSight] = useState<RowsPage[]>([]);
   const locks = useLocks(plan.id, view, inSight, grid.busy, edits, carrying);
+  const counts = useCommentCounts(plan.id, view, inSight, grid.lines, grid.busy);
+  const comments = useCommentPanel(search, onSearch);
   const [asked, setAsked] = useState<Asked>();
   /** The edits made on this page: how each one ended is said. */
   const [made, setMade] = useState<number[]>([]);
+  const editWords = useEditWords(levels);
   const canEdit = plan.status === "draft" && can("consensus.edit");
+  /** What was typed in the panel and not sent: closing it loses nothing. */
+  const [drafts] = useState<Drafts>(() => new Map());
   const table = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLElement>(null);
   const lockList = useRef<HTMLElement>(null);
@@ -216,6 +226,14 @@ function PlanGrid({ plan: loaded, levels, search, onSearch, isNew, onCopied }: P
     setNotice(undefined);
     const [cell, narrowed] = [cellsOf(target), isNarrowed(target)];
     setAsked({ kind: "lock", target, cell, seq: grid.seq, narrowed });
+  };
+  const onComments = (target: Target) => {
+    const [cell, narrowed] = [cellsOf(target), isNarrowed(target)];
+    const words = intl.formatMessage(
+      { id: "planning.comment.onCell" },
+      { row: target.row, period: target.period },
+    );
+    comments.open({ kind: "on", on: { cell }, words, narrowed });
   };
   const onUnlock = (target: Target) => {
     const { start, known, locked, whole } = target;
@@ -265,7 +283,7 @@ function PlanGrid({ plan: loaded, levels, search, onSearch, isNew, onCopied }: P
     },
   };
   return (
-    <>
+    <div className={cx("flex flex-col gap-4", comments.panel !== undefined && "md:pr-96")}>
       <PlanHeader plan={plan} onPlan={setPlan} onCopied={onCopied} />
       {basedOn !== null && <MadeFrom plan={plan} basedOn={basedOn} takesFocus={isNew} />}
       {basedOn !== null && (
@@ -276,12 +294,11 @@ function PlanGrid({ plan: loaded, levels, search, onSearch, isNew, onCopied }: P
           onShow={() => report.current?.focus()}
         />
       )}
-      {canEdit && (
-        <p className="text-sm text-fg-muted">
-          {intl.formatMessage({ id: "planning.edit.hint" })}{" "}
-          {intl.formatMessage({ id: "planning.lock.hint" })}
-        </p>
-      )}
+      <p className="text-sm text-fg-muted">
+        {canEdit &&
+          `${intl.formatMessage({ id: "planning.edit.hint" })} ${intl.formatMessage({ id: "planning.lock.hint" })} `}
+        {intl.formatMessage({ id: "planning.comment.hint" })}
+      </p>
       <ViewControls
         planId={plan.id}
         levels={levels}
@@ -309,6 +326,15 @@ function PlanGrid({ plan: loaded, levels, search, onSearch, isNew, onCopied }: P
             one === "unauthenticated" ? errorMessage(one) : "planning.lock.unread"
           }
           onRetry={locks.retry}
+        />
+      )}
+      {counts.code !== undefined && (
+        <Failure
+          code={counts.code}
+          message={(one) =>
+            one === "unauthenticated" ? errorMessage(one) : "planning.comment.unread"
+          }
+          onRetry={counts.retry}
         />
       )}
       {refusedAt === here && <p role="alert">{intl.formatMessage({ id: "planning.view.full" })}</p>}
@@ -346,6 +372,7 @@ function PlanGrid({ plan: loaded, levels, search, onSearch, isNew, onCopied }: P
             levels={view.rows}
             ranges={withRanges && ranges.unavailable === null ? ranges : undefined}
             locks={locks}
+            comments={counts}
             onShown={setInSight}
             onToggle={(path) => {
               show(toggled(latest.current, path), true);
@@ -362,6 +389,7 @@ function PlanGrid({ plan: loaded, levels, search, onSearch, isNew, onCopied }: P
             }
             onLock={canEdit ? onLock : undefined}
             onUnlock={canEdit ? onUnlock : undefined}
+            onComments={onComments}
           />
         ))}
       {basedOn !== null && (
@@ -400,6 +428,11 @@ function PlanGrid({ plan: loaded, levels, search, onSearch, isNew, onCopied }: P
               }
             : undefined
         }
+        onComments={(edit, button) => {
+          const words = editPlace(intl.formatMessage, editWords, edit);
+          const on = { adjustment_id: edit.id };
+          comments.open({ kind: "on", on, words, narrowed: false }, button);
+        }}
       />
       {asked?.kind === "total" && (
         <TotalDialog
@@ -455,8 +488,65 @@ function PlanGrid({ plan: loaded, levels, search, onSearch, isNew, onCopied }: P
           }}
         />
       )}
-    </>
+      {comments.panel !== undefined && (
+        <CommentPanel
+          key={comments.panel.opened}
+          about={comments.panel.about}
+          planId={plan.id}
+          levels={levels}
+          edits={edits.pages.items}
+          drafts={drafts}
+          canWrite={can("comments.write")}
+          onWritten={(on) => {
+            if ("cell" in on) counts.again();
+          }}
+          onClose={comments.close}
+          onReturnFocus={() => {
+            const { button, isOpen } = comments.returnTo.current;
+            if (isOpen) return; // for something else, which has the focus
+            if (button === undefined) table.current?.focus({ preventScroll: true });
+            else (button.isConnected ? button : list.current)?.focus();
+          }}
+        />
+      )}
+    </div>
   );
+}
+
+/** What the panel of the comments is open for: what a person chose here, or the comment of the address, which leaves
+ * the address once another is chosen or the panel closes. */
+function useCommentPanel(search: ViewSearch, onSearch: PlanGridPageProps["onSearch"]) {
+  const asked = search.comment;
+  const [seen, setSeen] = useState(asked);
+  const [panel, setPanel] = useState<{ about: Commented; opened: number } | undefined>(
+    asked === undefined ? undefined : { about: { kind: "comment", id: asked }, opened: 0 },
+  );
+  /** The button that opened it; without one, the table did. `isOpen`: a panel closed only for the next one. */
+  const returnTo = useRef<{ button?: HTMLElement; isOpen: boolean }>({ isOpen: false });
+  const show = (about: Commented) => {
+    setPanel((before) => ({ about, opened: (before?.opened ?? 0) + 1 }));
+  };
+  if (asked !== seen) {
+    setSeen(asked);
+    if (asked !== undefined) show({ kind: "comment", id: asked }); // of another notice
+  }
+  const forget = () => {
+    if (asked !== undefined) onSearch({ ...search, comment: undefined }, true);
+  };
+  return {
+    panel,
+    returnTo,
+    open: (about: Commented, button?: HTMLElement) => {
+      returnTo.current = { button, isOpen: true };
+      show(about);
+      forget();
+    },
+    close: () => {
+      returnTo.current = { ...returnTo.current, isOpen: false };
+      setPanel(undefined);
+      forget();
+    },
+  };
 }
 
 /** Which demand the numbers are of, in words, for a plan of several kinds. `answered`: what the API says of its numbers
