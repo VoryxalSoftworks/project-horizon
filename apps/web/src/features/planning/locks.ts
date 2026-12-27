@@ -24,6 +24,17 @@ export async function listLocks(planId: string): Promise<Edit[]> {
   return items;
 }
 
+/** The locks in force that hold any of these cells, whatever the cells they were made on, the newest first. */
+export async function queryLocks(planId: string, cell: Cell): Promise<Edit[]> {
+  const { items } = await body(
+    api.POST("/v1/plan-versions/{plan_version_id}/locks:query", {
+      params: { path: { plan_version_id: planId } },
+      body: cell,
+    }),
+  );
+  return items;
+}
+
 /** The locks of the rows that `readRows` gives for the same page. */
 export function readLocks(
   planId: string,
