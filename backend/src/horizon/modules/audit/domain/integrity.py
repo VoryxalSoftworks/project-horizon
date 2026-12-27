@@ -5,12 +5,13 @@ Each finding names the tenant, the day and, for an event, its id. Never an event
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, replace
-from datetime import date
+from datetime import date, datetime
 from enum import StrEnum
 from uuid import UUID
 
+from horizon.modules.audit.domain.address import address_due, proof_holds
 from horizon.modules.audit.domain.chain import (
     DIGEST_SIZE,
     ChainEntry,
@@ -25,6 +26,7 @@ from horizon.modules.audit.domain.event import Event
 
 class FindingKind(StrEnum):
     CHANGED = "changed"  # the event is in the log and in the digest, with another hash
+    CLEARED_EARLY = "cleared-early"  # the address is gone, and the event is not 6 months old
     MISSING = "missing"  # the digest has the event, the log no longer does
     ADDED = "added"  # the log has an event the digest does not
     CHAIN = "chain"  # the digest does not follow the previous day's, or does not match its own events
@@ -74,6 +76,18 @@ def compare_again(
     follows = again is not None and expected_previous in (None, again.previous)
     if again is None or not follows or again.replaces != first.digest or not consistent(again):
         findings.append(Finding(first.tenant_id, first.day, FindingKind.CHAIN))
+    return findings
+
+
+def address_findings(tenant_id: UUID, day: date, events: Iterable[Event], *, now: datetime) -> list[Finding]:
+    """The events cleared before their time, by the check's own clock, and those whose stored proof is not that of
+    their address: once it is gone, they could not be proved."""
+    findings = []
+    for event in events:
+        if event.address_cleared and address_due(event.occurred_at) > now:
+            findings.append(Finding(tenant_id, day, FindingKind.CLEARED_EARLY, event.id))
+        elif not proof_holds(event):
+            findings.append(Finding(tenant_id, day, FindingKind.CHANGED, event.id))
     return findings
 
 

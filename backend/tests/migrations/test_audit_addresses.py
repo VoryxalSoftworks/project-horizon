@@ -19,7 +19,7 @@ from sqlalchemy.exc import DBAPIError
 from temporalio.client import Client, WorkflowFailureError
 from temporalio.exceptions import ApplicationError
 from test_audit_integrity import Connect, as_owner, check, seal
-from test_daily_audit import daily_run, with_audit_worker
+from test_daily_audit import Measured, daily_run, with_audit_worker
 from test_ingestion import ACTOR, new_tenant, runtime
 from test_migrations import alembic_config
 
@@ -30,7 +30,7 @@ from horizon.core.unit_of_work import UnitOfWork
 from horizon.modules.audit.api import Actor, record
 from horizon.modules.audit.application.integrity import SealBlocked
 from horizon.modules.audit.application.retention import AddressClearing, clear_addresses
-from horizon.modules.audit.domain.address import ADDRESS_MONTHS, address_due, covered_proof, proof_holds
+from horizon.modules.audit.domain.address import ADDRESS_MONTHS, address_due, covered_proof, last_look, proof_holds
 from horizon.modules.audit.domain.chain import DayChain, DigestFormat, event_hash, genesis, reseal_day, seal_day
 from horizon.modules.audit.domain.event import ActorType, Event, HashFormat
 from horizon.modules.audit.domain.integrity import Finding, FindingKind
@@ -241,6 +241,21 @@ def test_the_two_calendars_agree_and_nothing_is_early(migrated: str, connect: Co
     asyncio.run(scenario())
 
 
+def test_every_event_is_looked_at_again_before_it_is_due() -> None:
+    start = datetime(2027, 1, 1, 1, 15, tzinfo=UTC)
+    looks = [last_look(start + n * ONE_DAY) for n in range(800)]
+    for n in range(500):
+        day = (start + n * ONE_DAY).date()
+        gone_at = address_due(datetime.combine(day, time(), UTC))  # the day's first event
+        seen = [
+            start + k * ONE_DAY
+            for k, (first, last) in enumerate(looks)
+            if first <= day <= last and start + k * ONE_DAY < gone_at
+        ]
+        if gone_at < start + 799 * ONE_DAY and gone_at > start + 10 * ONE_DAY:
+            assert len(seen) >= 3, day  # more than one run may be missed
+
+
 def test_a_hold_keeps_the_addresses_of_its_tenant_only_and_a_release_lets_the_overdue_go(
     migrated: str, tenants: list[TenantContext], connect: Connect
 ) -> None:
@@ -414,6 +429,40 @@ def test_a_cleared_event_still_proves_the_rest(migrated: str, tenants: list[Tena
     asyncio.run(scenario())
 
 
+CLEAR_BY_HAND = "UPDATE audit.events SET ip = NULL, user_agent = NULL, address_salt = NULL WHERE id = '{id}'"
+
+
+def test_cleared_early_or_in_part_or_with_a_false_proof_is_named(
+    migrated: str, tenants: list[TenantContext], connect: Connect
+) -> None:
+    async def scenario() -> None:
+        acme = await new_tenant(tenants, "acme")
+        noon = datetime.combine((now() - 40 * ONE_DAY).date(), time(12), UTC)
+        day = noon.date()
+        early, part, false, _ = await visited(
+            connect, migrated, acme, *(noon + n * timedelta(minutes=1) for n in range(4))
+        )
+        await seal(acme, noon + ONE_DAY)
+        await as_owner(
+            connect,
+            migrated,
+            acme,
+            CLEAR_BY_HAND.replace("{id}", str(early)),
+            f"UPDATE audit.events SET user_agent = NULL WHERE id = '{part}'",  # noqa: S608
+            f"UPDATE audit.events SET address_proof = sha256('x') WHERE id = '{false}'",  # noqa: S608
+        )
+        assert set(await check(acme, day, day, now())) == {
+            Finding(acme.tenant_id, day, FindingKind.CLEARED_EARLY, early),
+            Finding(acme.tenant_id, day, FindingKind.CHANGED, part),
+            Finding(acme.tenant_id, day, FindingKind.CHANGED, false),
+        }
+        assert Finding(acme.tenant_id, day, FindingKind.CLEARED_EARLY, early) not in await check(
+            acme, day, day, address_due(noon) + timedelta(hours=1)
+        )
+
+    asyncio.run(scenario())
+
+
 def test_a_half_cleared_month_has_no_finding(migrated: str, tenants: list[TenantContext], connect: Connect) -> None:
     async def scenario() -> None:
         acme = await new_tenant(tenants, "acme")
@@ -426,6 +475,28 @@ def test_a_half_cleared_month_has_no_finding(migrated: str, tenants: list[Tenant
         assert await check(acme, times[0].date(), times[-1].date(), now()) == []
 
     asyncio.run(scenario())
+
+
+def test_the_daily_run_clears_after_it_looked(
+    migrated: str, connect: Connect, tenants: list[TenantContext], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    measured = Measured(monkeypatch)
+
+    async def scenario(api: UnitOfWork, client: Client, digests: DigestStore, acme: TenantContext) -> None:
+        edge = six_months_before(now())
+        gone, early, _ = await visited(
+            connect, migrated, acme, edge - timedelta(hours=1), edge + 3 * ONE_DAY, edge + 4 * ONE_DAY
+        )
+        assert await daily_run(api, client, acme, date(2026, 12, 17)) == 0
+        assert gone not in await with_addresses(acme) and len(await with_addresses(acme)) == 2
+        assert measured.points("horizon.audit.clear.last_success")[str(acme.tenant_id)] > now().timestamp() - 120
+
+        # By hand, 3 days before its time and long after the 35 days that are checked daily.
+        await as_owner(connect, migrated, acme, CLEAR_BY_HAND.replace("{id}", str(early)))
+        assert await daily_run(api, client, acme, date(2026, 12, 18)) == 1
+        assert measured.points("horizon.audit.check.findings")["cleared-early"] == 1
+
+    with_audit_worker(tenants, scenario)
 
 
 def test_the_daily_run_clears_though_seal_and_check_fail(

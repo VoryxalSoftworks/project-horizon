@@ -9,6 +9,10 @@ may commit a little later. An event that still lands in a sealed day is `added` 
 A tenant's first day is the earlier of its first event's day and its first digest's day. The log alone would not
 do: deleting the first days' events would move it.
 
+The address and the browser of an event go 6 months after it (issue #498). The check accepts that by its own clock and
+the event's time, which the hash covers, and never by a record of what was cleared. After 6 months it cannot tell who
+cleared an event, so the daily check looks at each day once more just before (`domain.address.last_look`).
+
 Days sealed before issue #498 are sealed again in the new format, by the first seal after it (`_seal_again`).
 
 Whole months of the log go 5 years after they ended (issue #464). The check works out which may be gone from its own
@@ -29,6 +33,7 @@ from horizon.modules.audit.domain.event import Event
 from horizon.modules.audit.domain.integrity import (
     Finding,
     FindingKind,
+    address_findings,
     compare_again,
     compare_day,
     day_as_logged,
@@ -196,6 +201,7 @@ async def check_period(
         )
         if sealed is not None and again is not None:
             findings += compare_again(sealed, again.chain, expected_previous=follows.proof, versions=again.versions)
+        findings += address_findings(context.tenant_id, day, events, now=now)
         follows = Follows.after(stored)
     findings = list(dict.fromkeys(findings))  # an event can be wrong in two ways that have one name
     return CheckResult(tuple(findings), tuple(sorted(dropped)), tuple(sorted(unproved)))

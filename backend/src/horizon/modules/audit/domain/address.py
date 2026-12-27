@@ -12,19 +12,27 @@ from __future__ import annotations
 import hashlib
 import hmac
 from calendar import monthrange
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, timedelta
 from ipaddress import ip_interface
 
 from horizon.modules.audit.domain.encoding import field
 from horizon.modules.audit.domain.event import Event, HashFormat
 
 ADDRESS_MONTHS = 6  # Marco Civil, art. 15; the database's `audit.address_retention()` says the same
+LAST_LOOK_DAYS = 7  # a daily check that misses a few days still sees every event before it is due
 _TAG = b"horizon-audit-address-v2"
 
 
 def address_due(occurred_at: datetime) -> datetime:
     """When the address of an event may go: the same day and time 6 months later, or the last day of a shorter month."""
     return _months_on(occurred_at, ADDRESS_MONTHS)
+
+
+def last_look(now: datetime) -> tuple[date, date]:
+    """The first and last day of the events that the check reads once more before their addresses may go. Afterwards
+    nothing tells an address cleared on time from one that was cleared early."""
+    due = _months_on(now, -ADDRESS_MONTHS).date()
+    return due - timedelta(days=1), due + timedelta(days=LAST_LOOK_DAYS)
 
 
 def _months_on(moment: datetime, months: int) -> datetime:
