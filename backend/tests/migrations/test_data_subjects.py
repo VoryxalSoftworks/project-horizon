@@ -179,6 +179,10 @@ async def seed(root: asyncpg.Connection, tenant: UUID, user: User, other: User, 
     comment = {"id": uuid4(), "plan_version_id": version, "adjustment_id": edited, "created_by": me}
     await put("planning.comments", **comment, body=f"secret: {other.email}, see @[1]")
     await put("planning.comment_mentions", comment_id=comment["id"], place=1, user_id=them)
+    review = {"plan_version_id": version, "round": 1}
+    await put("planning.demand_reviews", **review, due_at=datetime.now(UTC), set_by=me)
+    await put("planning.demand_review_owners", **review, user_id=me)
+    await put("planning.demand_review_sign_offs", **review, seq=1, user_id=me)
     key = {"name": "secret of the key", "secret_sha256": b"0" * 32, "permissions": ["data.read"]}
     await put("identity.api_keys", id=uuid4(), **key, created_by=me, expires_at=datetime.now(UTC) + timedelta(days=30))
     hook = {
