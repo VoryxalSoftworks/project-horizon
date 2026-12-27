@@ -28,6 +28,11 @@ tenant admin a pending agent and its one-time code, `enrol_agent` spends the cod
 and `rotate_certificate` signs the next (#34). `register_agent` records one directly,
 and `list_agents` and `revoke_agent` show a tenant its agents and end one (#329).
 
+Source mappings (issue #507) say which table of a customer's database feeds which dataset. A tenant admin approves a
+version through the routes, and the API signs the agent's job plan (`PlanSigner`). The gateway only hands it out
+(`read_agent_plan`), checks that a batch is of a job in it (`start_ingestion` with an `AgentJob`), and keeps how the
+last runs went (`report_runs`).
+
 `router` serves the flow over HTTP (`/v1/uploads`, `/v1/batches`, `/v1/dq-settings`, `/v1/data-readiness`),
 for the caller's verified tenant.
 """
@@ -56,6 +61,7 @@ from horizon.modules.ingestion.application.balances import (
     load_balances,
     load_newest_balances,
 )
+from horizon.modules.ingestion.application.plan_signer import PlanSigner, plan_signer_from_settings
 from horizon.modules.ingestion.application.quality import get_report, get_severity, list_series, set_severity
 from horizon.modules.ingestion.application.readiness import GrainReadiness, get_readiness
 from horizon.modules.ingestion.application.serving import LoadedHistory, load_history
@@ -67,7 +73,9 @@ from horizon.modules.ingestion.application.snapshots import (
     list_demand_snapshots,
     read_snapshot,
 )
+from horizon.modules.ingestion.application.source_mappings import read_agent_plan, report_runs
 from horizon.modules.ingestion.application.uploads import (
+    AgentJob,
     SavedMapping,
     UploadTicket,
     WorkflowStarter,
@@ -79,6 +87,13 @@ from horizon.modules.ingestion.application.uploads import (
     request_upload_in,
     save_mapping,
     start_ingestion,
+)
+from horizon.modules.ingestion.domain.agent_plans import (
+    AgentPlanNotFound,
+    AgentPlansUnavailable,
+    SignedPlan,
+    key_fingerprint,
+    signed_bytes,
 )
 from horizon.modules.ingestion.domain.agents import (
     Agent,
@@ -121,6 +136,13 @@ from horizon.modules.ingestion.domain.snapshots import (
     Window,
     newest_of_each_grain,
 )
+from horizon.modules.ingestion.domain.source_mappings import (
+    MAX_ACTIVE_PER_AGENT,
+    InvalidWindow,
+    Job,
+    JobNotApproved,
+    JobReport,
+)
 from horizon.modules.ingestion.domain.uploads import (
     UPLOAD_URL_TTL,
     Batch,
@@ -132,6 +154,7 @@ from horizon.modules.ingestion.domain.uploads import (
     UploadStatus,
 )
 from horizon.modules.ingestion.http.router import router
+from horizon.modules.ingestion.http.source_mappings import router as source_mappings_router
 from horizon.modules.ingestion.infrastructure.history_tables import SnapshotReadiness
 from horizon.modules.ingestion.infrastructure.quality_tables import StoredReport
 from horizon.modules.ingestion.workflows.starter import TemporalStarter
@@ -189,6 +212,21 @@ def projection_activities(resources: WorkerResources) -> Sequence[Callable[..., 
 
 
 __all__ = [
+    "MAX_ACTIVE_PER_AGENT",
+    "AgentJob",
+    "AgentPlanNotFound",
+    "AgentPlansUnavailable",
+    "InvalidWindow",
+    "Job",
+    "JobNotApproved",
+    "JobReport",
+    "PlanSigner",
+    "SignedPlan",
+    "key_fingerprint",
+    "plan_signer_from_settings",
+    "read_agent_plan",
+    "report_runs",
+    "signed_bytes",
     "Agent",
     "AgentInfo",
     "AgentNotFound",
@@ -285,6 +323,7 @@ __all__ = [
     "router",
     "save_mapping",
     "set_severity",
+    "source_mappings_router",
     "start_ingestion",
     "worker_activities",
 ]

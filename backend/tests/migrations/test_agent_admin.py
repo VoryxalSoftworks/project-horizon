@@ -155,7 +155,7 @@ def test_a_revoked_agent_is_refused_from_the_next_request(migrated: str, tenants
         for method in route.methods  # type: ignore[attr-defined]
         if route.path != "/agent/v1/enrol"  # type: ignore[attr-defined]
     ]
-    assert len(calls) == 7
+    assert len(calls) == 8
 
     async def ask(gateway: Gateway, certificate: x509.Certificate) -> list[httpx.Response]:
         headers = gateway.as_agent(certificate)
