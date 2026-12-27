@@ -71,6 +71,19 @@ export function useEditWords(levels: Levels) {
           seq: edit.undoes ?? 0,
         },
       ),
+    /** How it is shared between its series, or what it was shared by instead; undefined for an undo. */
+    how: (edit: Edit) =>
+      edit.rule === null
+        ? undefined
+        : intl.formatMessage(
+            {
+              id:
+                edit.rule === "proportional" && edit.basis !== null && edit.basis !== "consensus"
+                  ? `planning.how.instead.${edit.basis}`
+                  : `planning.how.${edit.rule}`,
+            },
+            { count: edit.reference_periods ?? 0 },
+          ),
     added: (value: number) =>
       number(value, { maximumFractionDigits: 2, signDisplay: "exceptZero" }),
   };
@@ -109,6 +122,8 @@ export function EditLines({ title, edits, levels }: EditLinesProps) {
                 what: words.what(edit),
                 where: words.where(edit),
                 periods: words.periods(edit),
+                shared: edit.rule === null ? "no" : "yes",
+                how: words.how(edit),
                 reason: edit.reason,
               },
             )}

@@ -22470,6 +22470,9 @@ components:
           type: integer
           title: Series To Zero
           description: Those with something now that are left with nothing
+        bucket:
+          $ref: '#/components/schemas/Bucket'
+          description: The plan's own periods, which `reference_periods` counts
         others:
           items:
             $ref: '#/components/schemas/AdjustmentOut'
@@ -22489,6 +22492,7 @@ components:
       - series_at_zero
       - series_from_zero
       - series_to_zero
+      - bucket
       - others
       title: PreviewOut
     Problem:

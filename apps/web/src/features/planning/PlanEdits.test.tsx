@@ -12,7 +12,7 @@ import { ptBR } from "../../test/intl";
 import { apiFor, meFixture } from "../../test/me";
 import { fakeProvider, type FakeProvider } from "../../test/provider";
 import type { Plan } from "./api";
-import type { Edit } from "./edits";
+import type { Edit, Preview } from "./edits";
 import { answer, plan, planApi, PLAN_ID, type GridQuery } from "./fixtures";
 import { FOLLOW_MS } from "./useEdits";
 
@@ -38,6 +38,8 @@ let refusals: Record<string, string[]>;
 let lost: boolean;
 /** The API applies an edit as it is made. */
 let quick: boolean;
+/** What a preview says, by the rule it is of. */
+let says: Partial<Record<string, Partial<Preview>>>;
 
 const applied = () => {
   const waiting = edits.find((edit) => edit.status === "pending");
@@ -134,7 +136,9 @@ async function api(request: Request, me: Me): Promise<Response> {
       series_at_zero: 2,
       series_from_zero: 0,
       series_to_zero: 0,
+      bucket: "week",
       others: [...edits].reverse(),
+      ...says[String(body.rule)],
     });
   if (again) return Response.json({ ...edits.at(-1), unseen: [] }, { status: 202 });
   const undo = /^\/adjustments\/(.+):undo$/.exec(path);
@@ -145,7 +149,8 @@ async function api(request: Request, me: Me): Promise<Response> {
     const above = edits.filter(({ seq, status }) => seq > target.seq && status !== "failed");
     if (above.length > 0)
       return refuse("adjustment_built_on", 409, { adjustments: above.reverse() });
-    edit = add({ operation: "undo", undoes: target.seq, value: -(target.delta ?? 0) });
+    const value = -(target.delta ?? 0);
+    edit = add({ operation: "undo", undoes: target.seq, value, rule: null, basis: null });
   } else {
     if (edits.some(({ seq, status }) => seq > Number(body.base_seq) && status !== "failed"))
       return refuse("adjustment_stale", 409, { current: total(), seq: applied(), adjustments: [] });
@@ -212,6 +217,7 @@ beforeEach(() => {
   refusals = {};
   lost = false;
   quick = true;
+  says = {};
   // jsdom has no layout: without a size, nothing is on screen.
   vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(600);
   vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(1200);
@@ -303,6 +309,314 @@ describe("editing a cell", () => {
     );
     fireEvent.click(screen.getByRole("button", { name: ptBR["common.retry"] }));
     await checked();
+  });
+});
+
+/** Chooses how to share the total, and the last weeks or months to look at. */
+function share(rule: "proportional" | "equal" | "reference", periods?: number) {
+  const form = within(screen.getByRole("dialog"));
+  fireEvent.click(form.getByRole("radio", { name: ptBR[`planning.rule.${rule}`] }));
+  if (periods !== undefined)
+    fireEvent.change(form.getByRole("combobox"), { target: { value: String(periods) } });
+}
+/** Once the preview of the last choice is here. */
+const previewed = (times: number) =>
+  waitFor(() => {
+    expect(previews()).toHaveLength(times);
+    expect(fact(ptBR["planning.edit.after"])).not.toBe("…");
+  });
+const confirm = () => screen.getByRole("button", { name: ptBR["planning.edit.confirm"] });
+const ofShare = ({ body }: Sent) => [body.rule, body.reference_periods];
+
+describe("how a total is shared", () => {
+  it("shares a total by the rule that is chosen", async () => {
+    open();
+    await type("72000");
+    await checked();
+    expect(screen.getByRole("radio", { checked: true })).toHaveAccessibleName(
+      ptBR["planning.rule.proportional"],
+    );
+    expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
+    share("reference", 13);
+    await previewed(2); // the rule and the window at once
+    expect(previews().map(ofShare)).toEqual([
+      ["proportional", undefined],
+      ["reference", 13],
+    ]);
+    expect(screen.getByText(ptBR["planning.edit.by.reference"])).toBeInTheDocument();
+    send("Carnaval");
+    await closed();
+    expect(edited().map(ofShare)).toEqual([["reference", 13]]);
+  });
+
+  it("starts each edit by what the series have", async () => {
+    open();
+    await type("72000");
+    await checked();
+    share("equal");
+    await previewed(2);
+    send("Carnaval");
+    await closed();
+    await said("planning.edits.isApplied");
+    await type("5");
+    await checked();
+    expect(previews().map(ofShare).at(-1)).toEqual(["proportional", undefined]);
+    expect(screen.getByRole("radio", { checked: true })).toHaveAccessibleName(
+      ptBR["planning.rule.proportional"],
+    );
+  });
+
+  it.each([
+    ["week", ["últimas 4 semanas", "últimas 13 semanas", "últimas 26 semanas"], 52],
+    ["month", ["últimos 3 meses", "últimos 6 meses"], 12],
+  ] as const)("offers the periods of the plan: %s", async (bucket, shorter, year) => {
+    says = { proportional: { bucket }, reference: { bucket } };
+    open();
+    await type("72000");
+    await checked();
+    share("reference");
+    const names = screen.getAllByRole("option").map((one) => one.textContent);
+    expect(names.slice(0, -1)).toEqual(shorter);
+    expect(names.at(-1)).toContain(
+      `${String(year)} ${bucket === "week" ? "semanas" : "meses"} (um ano)`,
+    );
+    expect(screen.getByRole("combobox")).toHaveValue(String(year));
+    await previewed(2);
+    expect(ofShare(previews()[1] as Sent)).toEqual(["reference", undefined]); // a year, for the API
+  });
+
+  it("offers only a year while an older API does not say the periods", async () => {
+    says = { proportional: { bucket: undefined }, reference: { bucket: undefined } };
+    open();
+    await type("72000");
+    await checked();
+    share("reference");
+    expect(screen.getAllByRole("option").map((one) => one.textContent)).toEqual([
+      ptBR["planning.window.year"],
+    ]);
+  });
+
+  it.each([
+    ["0", 12, "zero"],
+    ["5", 1, "one"],
+  ] as const)(
+    "offers one way where all give the same: %s in %s series",
+    async (text, series, why) => {
+      says = { proportional: { series } };
+      open();
+      await type(text);
+      await checked();
+      expect(screen.getByText(ptBR[`planning.rule.same.${why}`])).toBeInTheDocument();
+      expect(screen.getByRole("radio", { name: ptBR["planning.rule.proportional"] })).toBeEnabled();
+      for (const rule of ["equal", "reference"] as const)
+        expect(screen.getByRole("radio", { name: ptBR[`planning.rule.${rule}`] })).toBeDisabled();
+    },
+  );
+
+  it("says how many series leave zero and go to zero", async () => {
+    says = { equal: { basis: "equal", series_from_zero: 3 } };
+    open();
+    await type("72000");
+    await checked();
+    expect(fact(ptBR["planning.edit.fromZero"])).toBe("0");
+    expect(fact(ptBR["planning.edit.toZero"])).toBe("0");
+    expect(screen.queryByText(ptBR["planning.warning.title"])).not.toBeInTheDocument();
+    share("equal");
+    await previewed(2);
+    expect(fact(ptBR["planning.edit.fromZero"])).toBe("3");
+    expect(screen.getByRole("alert")).toHaveTextContent("3 séries que estão em zero vão receber");
+    expect(screen.queryByRole("checkbox", { name: ptBR["planning.warning.tick"] })).toBeNull();
+    send("Carnaval"); // it was chosen: nothing to tick
+    await closed();
+  });
+
+  it("asks for a tick before series are left with nothing", async () => {
+    says = { reference: { basis: "history", series_to_zero: 2 } };
+    open();
+    await type("72000");
+    await checked();
+    share("reference", 13);
+    await previewed(2);
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "2 séries têm números agora e vão ficar em zero",
+    );
+    expect(await axeViolations()).toEqual([]);
+    const tick = () => screen.getByRole("checkbox", { name: ptBR["planning.warning.tick"] });
+    send("Carnaval");
+    expect(edited()).toEqual([]);
+    expect(tick()).toHaveFocus();
+    expect(tick()).toHaveAccessibleDescription(ptBR["planning.warning.missing"]);
+    expect(await axeViolations()).toEqual([]);
+
+    fireEvent.click(tick());
+    expect(screen.queryByText(ptBR["planning.warning.missing"])).not.toBeInTheDocument();
+    share("reference", 26); // other numbers: the tick was not for them
+    await previewed(3);
+    expect(tick()).not.toBeChecked();
+    fireEvent.click(confirm());
+    expect(edited()).toEqual([]);
+    fireEvent.click(tick());
+    fireEvent.click(confirm());
+    await closed();
+    expect(edited().map(ofShare)).toEqual([["reference", 26]]);
+  });
+
+  it.each([
+    ["statistical", false],
+    ["history", false],
+    ["equal", true],
+  ] as const)("says what the total was shared by instead: %s", async (basis, serious) => {
+    says = { proportional: { basis, series_from_zero: 12 } };
+    open();
+    await type("72000");
+    await checked();
+    expect(screen.getByRole("alert")).toHaveTextContent(ptBR[`planning.warning.${basis}`]);
+    send("Carnaval");
+    if (serious) {
+      expect(edited()).toEqual([]);
+      fireEvent.click(screen.getByRole("checkbox", { name: ptBR["planning.warning.tick"] }));
+      fireEvent.click(confirm());
+    }
+    await closed();
+    expect(edited()).toHaveLength(1);
+  });
+
+  it("never confirms the preview of another rule", async () => {
+    open();
+    await type("72000");
+    await checked();
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const next = provider.api;
+    provider.api = async (request) => {
+      const slow =
+        request.url.endsWith(":preview") && (await request.clone().text()).includes("equal");
+      const answered = await next(request);
+      if (slow) await held;
+      return answered;
+    };
+    says = { equal: { after: 1 } };
+    share("equal");
+    send("Carnaval"); // before it is even asked for
+    await waitFor(() => {
+      expect(previews()).toHaveLength(2);
+    });
+    fireEvent.click(confirm());
+    expect(edited()).toEqual([]);
+    share("reference");
+    await previewed(3);
+    release(); // the answer to the choice before
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(fact(ptBR["planning.edit.after"])).toBe("72.000");
+    fireEvent.click(confirm());
+    await closed();
+    expect(edited().map(ofShare)).toEqual([["reference", undefined]]);
+  });
+
+  it("waits for the sales history, and lets another rule go on", async () => {
+    open();
+    await type("72000");
+    await checked();
+    refusals.preview = ["grid_not_ready"];
+    share("reference");
+    await said("planning.edit.preparing");
+    expect(confirm()).toHaveAttribute("aria-disabled", "true");
+    share("equal");
+    await previewed(2);
+    expect(previews().map(ofShare).at(-1)).toEqual(["equal", undefined]);
+
+    refusals.preview = ["grid_not_ready"];
+    share("reference");
+    await said("planning.edit.preparing");
+    await waitFor(
+      () => {
+        expect(fact(ptBR["planning.edit.after"])).toBe("72.000");
+      },
+      { timeout: 4500 },
+    );
+    expect(previews().map(ofShare).slice(2)).toEqual([["reference", undefined]]);
+    expect(screen.queryByText(ptBR["planning.edit.preparing"])).not.toBeInTheDocument();
+  });
+
+  it("says that nothing was sold in the window", async () => {
+    open();
+    await type("72000");
+    await checked();
+    refusals.preview = ["nothing_to_spread"];
+    share("reference", 4);
+    await said("planning.edit.nothingSold");
+    refusals.preview = ["nothing_to_spread"];
+    share("reference", 52); // nothing longer to choose
+    await said("planning.edit.nothingSoldInYear");
+    share("equal");
+    await previewed(2);
+    expect(screen.queryByText(ptBR["planning.edit.nothingSoldInYear"])).not.toBeInTheDocument();
+  });
+
+  it("repeats a lost request with the same rule", async () => {
+    says = { reference: { basis: "history", series_to_zero: 2 } };
+    lost = true;
+    open();
+    await type("72000");
+    await checked();
+    share("reference", 13);
+    await previewed(2);
+    fireEvent.click(screen.getByRole("checkbox", { name: ptBR["planning.warning.tick"] }));
+    send("Carnaval");
+    await said("planning.edit.unknown");
+    share("equal", undefined);
+    fireEvent.change(screen.getByRole("combobox"), { target: { value: "4" } });
+    fireEvent.click(screen.getByRole("checkbox", { name: ptBR["planning.warning.tick"] }));
+    expect(screen.getByRole("radio", { checked: true })).toHaveAccessibleName(
+      ptBR["planning.rule.reference"],
+    );
+    fireEvent.click(confirm());
+    await closed();
+    expect(edited()[0]).toEqual(edited()[1]);
+    expect(edits).toHaveLength(1);
+  });
+
+  it("chooses a rule by keyboard and asks once", async () => {
+    open();
+    await type("72000");
+    await checked();
+    const radio = (rule: "equal" | "reference") =>
+      screen.getByRole("radio", { name: ptBR[`planning.rule.${rule}`] });
+    // What arrow keys do in a browser: the next one takes the focus, and is chosen.
+    for (const rule of ["equal", "reference"] as const) {
+      radio(rule).focus();
+      fireEvent.click(radio(rule));
+    }
+    await previewed(2);
+    expect(previews().map(ofShare).at(-1)).toEqual(["reference", undefined]);
+    expect(radio("reference")).toHaveFocus();
+    const names = screen.getAllByRole("radio").map((one) => one.getAttribute("name"));
+    expect(new Set(names).size).toBe(1); // one group: one stop of the Tab key
+  });
+
+  it("keeps the focus on the choices after the warning of newer edits was read", async () => {
+    open();
+    await screen.findByRole("row", { name: /Bebidas/ });
+    await screen.findByText(ptBR["planning.noEdits"]);
+    apply(add({ value: 9000 }));
+    await type("72000");
+    const warning = await said("planning.edit.behind");
+    await waitFor(() => {
+      expect(warning).toHaveFocus();
+    });
+    const equal = screen.getByRole("radio", { name: ptBR["planning.rule.equal"] });
+    equal.focus();
+    share("equal");
+    expect(fact(ptBR["planning.edit.after"])).toBe("…");
+    expect(screen.getByText(ptBR["planning.edit.behind"])).toBe(warning); // the choices do not move
+    await previewed(2);
+    expect(equal).toHaveFocus();
+    apply(add({ value: 8000 })); // and one that nobody read
+    share("proportional");
+    await previewed(3);
+    await waitFor(() => {
+      expect(screen.getByText(ptBR["planning.edit.behind"])).toHaveFocus();
+    });
   });
 });
 
@@ -429,6 +743,30 @@ describe("the edits of a plan", () => {
     expect(await row("2")).toHaveTextContent(/você.*Teste.*Recusado/);
     expect(await row("3")).toHaveTextContent(/Multiplicado por 1,1Plano inteiro.*Sendo aplicado/);
     expect(await axeViolations()).toEqual([]);
+  });
+
+  it("says how each edit was shared", async () => {
+    apply(add());
+    apply(add({ rule: "equal", basis: "equal" }));
+    apply(add({ rule: "reference", basis: "history", reference_periods: 13 }));
+    apply(add({ basis: "equal" }));
+    apply(add({ operation: "undo", undoes: 4, rule: null, basis: null }));
+    apply(add({ rule: "reference", reference_periods: 4, basis: null }), "nothing_to_spread");
+    open();
+    await screen.findByRole("region", { name: ptBR["planning.edits.title"] });
+    const row = (name: string) => list().findByRole("row", { name: new RegExp(`^${name} `) });
+    expect(await row("1")).toHaveTextContent(ptBR["planning.how.proportional"]);
+    expect(await row("2")).toHaveTextContent(ptBR["planning.how.equal"]);
+    expect(await row("3")).toHaveTextContent(
+      "Divisão: pelas vendas dos 13 períodos antes do plano",
+    );
+    expect(await row("4")).toHaveTextContent(ptBR["planning.how.instead.equal"]);
+    expect(await row("5")).not.toHaveTextContent("Divisão");
+    expect(await row("6")).toHaveTextContent(ptBR["planning.edits.nothingSold"]);
+    fireEvent.click(screen.getByRole("button", { name: "Desfazer o ajuste 3" }));
+    expect(await dialog()).toHaveTextContent(
+      /pelas vendas dos 13 períodos antes do plano\. Motivo/,
+    );
   });
 
   it("undoes an edit, and gives the numbers of before back", async () => {

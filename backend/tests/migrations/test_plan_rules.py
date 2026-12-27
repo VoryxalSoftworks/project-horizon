@@ -171,6 +171,7 @@ def test_each_rule_hits_its_total_at_every_level(grid: Run) -> None:
                     for of in (before, plan.numbers)
                 )
                 assert preview["series"] == len(places) and preview["basis"] == basis
+                assert preview["bucket"] == "week"
                 assert preview["series_from_zero"] == len(has - had)
                 assert preview["series_to_zero"] == len(had - has)
                 assert preview["series_at_zero"] == len(places - had - has)

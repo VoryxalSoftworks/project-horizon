@@ -4,7 +4,6 @@ import { useIntl } from "react-intl";
 
 import { Button, Dialog, TextField } from "../../design-system";
 import type { MessageId } from "../../i18n/locales";
-import { ApiError } from "../../lib/apiError";
 import { useFormat } from "../../lib/format";
 import { EditLines } from "./EditLines";
 import {
@@ -12,13 +11,20 @@ import {
   previewTotal,
   setTotal,
   standingOn,
+  surprisesOf,
   undoEdit,
+  yearOf,
   type Cell,
   type Edit,
+  type PlanBucket,
   type Preview,
+  type Share,
 } from "./edits";
 import type { Typed } from "./GridTable";
 import { errorMessage } from "./messages";
+import { codeOf, patiently } from "./patience";
+import { PreviewWarning } from "./PreviewWarning";
+import { RuleChoice } from "./RuleChoice";
 import type { Levels } from "./view";
 
 /** Why an edit, or an undo, was not made; or that nobody knows whether it was. */
@@ -27,7 +33,8 @@ function editError(code: string, sent = false): MessageId {
   return sent && maybeMade(code) ? "planning.edit.unknown" : errorMessage(code);
 }
 
-const codeOf = (error: unknown) => (error instanceof ApiError ? error.code : "unexpected");
+/** How long a choice waits for the next one before it is previewed: arrow keys go through the ones between. */
+const CHOOSING_MS = 300;
 
 interface FormProps {
   planId: string;
@@ -65,8 +72,11 @@ interface Base {
   seq: number;
 }
 
+type FactName =
+  "before" | "after" | "statistical" | `series_${"changed" | "from_zero" | "to_zero" | "at_zero"}`;
+
 type Asked =
-  | { kind: "loading" }
+  | { kind: "loading"; preparing?: boolean }
   | { kind: "failed"; code: string }
   | { kind: "ready"; preview: Preview; key: string };
 
@@ -91,7 +101,18 @@ export function TotalDialog({
   const { number } = useFormat();
   const [base, setBase] = useState<Base>({ total: typed.shown, seq });
   const [asked, setAsked] = useState<Asked>({ kind: "loading" });
-  const [attempt, setAttempt] = useState(0);
+  /** What is previewed; a new object asks again. `chosen`: for a choice that a person just made. */
+  const [asking, setAsking] = useState<{ share: Share; chosen: boolean }>({
+    share: { rule: "proportional" },
+    chosen: false,
+  });
+  const { share } = asking;
+  /** What the last preview says of the cell, whatever the rule: it stays while another choice is worked out. */
+  const [known, setKnown] = useState<{ bucket?: PlanBucket; series: number; others: Edit[] }>();
+  /** The previews, by key, that were ticked, and that were to be confirmed without the tick. */
+  const [ticked, setTicked] = useState<string>();
+  const [unticked, setUnticked] = useState<string>();
+  const tick = useRef<HTMLInputElement>(null);
   /** The API refused the total for an edit that came after the preview. */
   const [stale, setStale] = useState(false);
   const warning = useRef<HTMLParagraphElement>(null);
@@ -104,43 +125,81 @@ export function TotalDialog({
   );
   const waiting = waitsFor > 0;
   const ended = waiting && settled >= waitsFor;
-  const again = () => {
+  const ask = (next: Share, chosen: boolean) => {
     setAsked({ kind: "loading" });
-    setAttempt((before) => before + 1);
+    setAsking({ share: next, chosen });
+  };
+  const again = () => {
+    ask(share, false);
   };
   if (ended) again(); // the numbers in the dialog are of before that edit
   const load = useRef({ planId, cell, value: typed.value, onSeen, onMoved });
   useEffect(() => {
     let current = true;
-    const { onSeen: seen, onMoved: moved, ...ask } = load.current;
-    previewTotal(ask.planId, ask.cell, ask.value).then(
-      (found) => {
-        if (!current) return;
-        // Each preview is a decision of its own; trying again from the same one repeats its key.
-        setAsked({ kind: "ready", preview: found, key: crypto.randomUUID() });
-        seen(Math.max(found.seq, ...found.others.map((one) => one.seq)));
-      },
-      (error: unknown) => {
-        if (!current) return;
-        const code = codeOf(error);
-        setAsked({ kind: "failed", code });
-        if (code === "plan_version_wrong_state") moved();
-      },
-    );
+    const { onSeen: seen, onMoved: moved, ...of } = load.current;
+    const read = () => {
+      patiently(
+        () => previewTotal(of.planId, of.cell, of.value, asking.share),
+        () => current,
+        () => {
+          if (current) setAsked({ kind: "loading", preparing: true });
+        },
+      ).then(
+        (found) => {
+          if (!current) return;
+          setKnown({
+            bucket: found.bucket === "quarter" ? undefined : found.bucket,
+            series: found.series,
+            others: found.others,
+          });
+          // Each preview is a decision of its own; trying again from the same one repeats its key.
+          setAsked({ kind: "ready", preview: found, key: crypto.randomUUID() });
+          seen(Math.max(found.seq, ...found.others.map((one) => one.seq)));
+        },
+        (error: unknown) => {
+          if (!current) return;
+          const code = codeOf(error);
+          setAsked({ kind: "failed", code });
+          if (code === "plan_version_wrong_state") moved();
+        },
+      );
+    };
+    const timer = setTimeout(read, asking.chosen ? CHOOSING_MS : 0);
     return () => {
       current = false;
+      clearTimeout(timer);
     };
-  }, [attempt]);
-  const meanwhile = (preview?.others ?? []).filter((one) => one.seq > base.seq);
+  }, [asking]);
+  const meanwhile = (known?.others ?? []).filter((one) => one.seq > base.seq);
   const changed = stale || meanwhile.length > 0;
+  /** The newest edit that the warning was read for: choosing a rule does not lead away from the choices again. */
+  const warned = useRef(0);
   useEffect(() => {
+    if (!changed || preview === undefined) return;
+    const newest = Math.max(preview.seq, ...preview.others.map((one) => one.seq));
+    if (asking.chosen && newest === warned.current) return;
+    warned.current = newest;
     // What had the focus must not confirm, by a second press of Enter, what nobody read.
-    if (changed && preview !== undefined) warning.current?.focus();
-  }, [changed, preview]);
+    warning.current?.focus();
+  }, [changed, preview, asking]);
+  const surprises = preview === undefined ? [] : surprisesOf(preview, share);
+  const key = asked.kind === "ready" ? asked.key : undefined;
+  const needsTick = surprises.some(({ serious }) => serious) && ticked !== key;
+  const isYear =
+    share.periods === undefined ||
+    (known?.bucket !== undefined && share.periods === yearOf(known.bucket));
+  const alone = known?.series === 1 && share.rule === "proportional";
 
   const quantity = (value: number) => number(value, { maximumFractionDigits: 2 });
+  const count = (value: number) => number(value);
+  /** While another choice is worked out the names stay, without numbers: the choices do not move under the pointer. */
+  const fact = (id: MessageId, name: FactName, write: (value: number) => string) =>
+    [intl.formatMessage({ id }), preview === undefined ? "…" : write(preview[name])] as [
+      string,
+      string,
+    ];
   const facts: [string, string][] =
-    preview === undefined
+    preview === undefined && (known === undefined || asked.kind === "failed")
       ? []
       : [
           ...(changed
@@ -151,11 +210,13 @@ export function TotalDialog({
                 ],
               ]
             : []),
-          [intl.formatMessage({ id: "planning.edit.before" }), quantity(preview.before)],
-          [intl.formatMessage({ id: "planning.edit.after" }), quantity(preview.after)],
-          [intl.formatMessage({ id: "planning.edit.statistical" }), quantity(preview.statistical)],
-          [intl.formatMessage({ id: "planning.edit.changing" }), number(preview.series_changed)],
-          [intl.formatMessage({ id: "planning.edit.atZero" }), number(preview.series_at_zero)],
+          fact("planning.edit.before", "before", quantity),
+          fact("planning.edit.after", "after", quantity),
+          fact("planning.edit.statistical", "statistical", quantity),
+          fact("planning.edit.changing", "series_changed", count),
+          fact("planning.edit.fromZero", "series_from_zero", count),
+          fact("planning.edit.toZero", "series_to_zero", count),
+          fact("planning.edit.atZero", "series_at_zero", count),
         ];
 
   return (
@@ -170,11 +231,17 @@ export function TotalDialog({
         id: changed ? "planning.edit.confirmOver" : "planning.edit.confirm",
       })}
       ready={preview !== undefined && !waiting}
+      onCheck={() => {
+        if (!needsTick) return true;
+        setUnticked(key);
+        tick.current?.focus();
+        return false;
+      }}
       onSend={async (reason) => {
         if (asked.kind !== "ready") return undefined;
         try {
-          const { preview: seen, key } = asked;
-          onMade(await setTotal(planId, cell, typed.value, seen.seq, reason, key));
+          const { preview: seen, key: once } = asked;
+          onMade(await setTotal(planId, cell, typed.value, share, seen.seq, reason, once));
           return undefined;
         } catch (error) {
           const code = codeOf(error);
@@ -187,60 +254,102 @@ export function TotalDialog({
         }
       }}
     >
-      {demand !== undefined && <p>{demand}</p>}
-      {narrowed && <p>{intl.formatMessage({ id: "planning.edit.narrowed" })}</p>}
-      {changed && (
-        <p
-          ref={warning}
-          role="alert"
-          tabIndex={-1}
-          className="font-medium text-warning focus:outline-none"
-        >
-          {intl.formatMessage({ id: stale ? "planning.edit.stale" : "planning.edit.behind" })}
-        </p>
-      )}
-      <div role="status" className="flex flex-col gap-2">
-        {asked.kind === "loading" && <p>{intl.formatMessage({ id: "planning.edit.checking" })}</p>}
-        {facts.length > 0 && (
-          <dl className="grid grid-cols-[1fr_auto] gap-x-4 gap-y-1">
-            {facts.map(([name, value]) => (
-              <div key={name} className="contents">
-                <dt>{name}</dt>
-                <dd className="text-right font-medium tabular-nums">{value}</dd>
-              </div>
-            ))}
-          </dl>
-        )}
-        {preview !== undefined && (
-          <p className="text-fg-muted">
-            {intl.formatMessage({ id: `planning.edit.basis.${preview.basis}` })}
-          </p>
-        )}
-        {waiting && (
-          <p className="font-medium">{intl.formatMessage({ id: "planning.edit.waiting" })}</p>
-        )}
-      </div>
-      {meanwhile.length > 0 && (
-        <EditLines
-          title={intl.formatMessage({ id: "planning.edit.meanwhile" })}
-          edits={meanwhile}
-          levels={levels}
-        />
-      )}
-      {waiting && stopped && (
-        <Button size="sm" variant="secondary" className="self-start" onClick={onLook}>
-          {intl.formatMessage({ id: "planning.edits.look" })}
-        </Button>
-      )}
-      {asked.kind === "failed" && (
-        <div className="flex flex-wrap items-center gap-3">
-          <p role="alert" className="font-medium text-danger">
-            {intl.formatMessage({ id: editError(asked.code) })}
-          </p>
-          <Button size="sm" variant="secondary" onClick={again}>
-            {intl.formatMessage({ id: "common.retry" })}
-          </Button>
-        </div>
+      {(fixed) => (
+        <>
+          {demand !== undefined && <p>{demand}</p>}
+          {narrowed && <p>{intl.formatMessage({ id: "planning.edit.narrowed" })}</p>}
+          {changed && (
+            <p
+              ref={warning}
+              role="alert"
+              tabIndex={-1}
+              className="font-medium text-warning focus:outline-none"
+            >
+              {intl.formatMessage({ id: stale ? "planning.edit.stale" : "planning.edit.behind" })}
+            </p>
+          )}
+          <RuleChoice
+            value={share}
+            onChange={(next) => {
+              ask(next, true);
+            }}
+            bucket={known?.bucket}
+            same={typed.value === 0 ? "zero" : alone ? "one" : undefined}
+            fixed={fixed}
+          />
+          <div role="status" className="flex flex-col gap-2">
+            {facts.length > 0 && (
+              <dl className="grid grid-cols-[1fr_auto] gap-x-4 gap-y-1">
+                {facts.map(([name, value]) => (
+                  <div key={name} className="contents">
+                    <dt>{name}</dt>
+                    <dd className="text-right font-medium tabular-nums">{value}</dd>
+                  </div>
+                ))}
+              </dl>
+            )}
+            {asked.kind === "loading" && (
+              <p>
+                {intl.formatMessage({
+                  id:
+                    asked.preparing === true ? "planning.edit.preparing" : "planning.edit.checking",
+                })}
+              </p>
+            )}
+            {preview !== undefined &&
+              (share.rule !== "proportional" || preview.basis === "consensus") && (
+                <p className="text-fg-muted">
+                  {intl.formatMessage({ id: `planning.edit.by.${share.rule}` })}
+                </p>
+              )}
+            {waiting && (
+              <p className="font-medium">{intl.formatMessage({ id: "planning.edit.waiting" })}</p>
+            )}
+          </div>
+          {meanwhile.length > 0 && (
+            <EditLines
+              title={intl.formatMessage({ id: "planning.edit.meanwhile" })}
+              edits={meanwhile}
+              levels={levels}
+            />
+          )}
+          {waiting && stopped && (
+            <Button size="sm" variant="secondary" className="self-start" onClick={onLook}>
+              {intl.formatMessage({ id: "planning.edits.look" })}
+            </Button>
+          )}
+          {asked.kind === "failed" && (
+            <div className="flex flex-wrap items-center gap-3">
+              <p role="alert" className="font-medium text-danger">
+                {intl.formatMessage({
+                  id:
+                    share.rule !== "reference" || asked.code !== "nothing_to_spread"
+                      ? editError(asked.code)
+                      : isYear
+                        ? "planning.edit.nothingSoldInYear"
+                        : "planning.edit.nothingSold",
+                })}
+              </p>
+              <Button size="sm" variant="secondary" onClick={again}>
+                {intl.formatMessage({ id: "common.retry" })}
+              </Button>
+            </div>
+          )}
+          {surprises.length > 0 && (
+            <PreviewWarning
+              key={key}
+              ref={tick}
+              surprises={surprises}
+              ticked={ticked === key}
+              onTick={(on) => {
+                if (fixed) return;
+                setTicked(on ? key : undefined);
+                setUnticked(undefined);
+              }}
+              missing={unticked === key}
+            />
+          )}
+        </>
       )}
     </ReasonDialog>
   );
@@ -293,9 +402,12 @@ interface ReasonDialogProps extends Pick<FormProps, "onClose" | "onReturnFocus">
   action: string;
   /** What is to be confirmed is on screen. */
   ready: boolean;
+  /** Whether all but the reason is given; if not, it shows what is missing. */
+  onCheck?: () => boolean;
   /** Sends it. Answers with a problem code when it was refused, or when nobody knows whether it was made. */
   onSend: (reason: string) => Promise<string | undefined>;
-  children: ReactNode;
+  /** `fixed`: what is confirmed cannot change, for it is being sent or may have been. */
+  children: ReactNode | ((fixed: boolean) => ReactNode);
 }
 
 /** A dialog that asks why, and sends once at a time. */
@@ -304,6 +416,7 @@ function ReasonDialog({
   description,
   action,
   ready,
+  onCheck = () => true,
   onSend,
   onClose,
   onReturnFocus,
@@ -339,8 +452,10 @@ function ReasonDialog({
         onSubmit={(event) => {
           event.preventDefault();
           if (!canSend) return;
-          if (reason.trim() === "") {
-            setMissing(true);
+          const noReason = reason.trim() === "";
+          setMissing(noReason);
+          if (!onCheck()) return;
+          if (noReason) {
             field.current?.focus();
             return;
           }
@@ -356,7 +471,7 @@ function ReasonDialog({
             });
         }}
       >
-        {children}
+        {typeof children === "function" ? children(sending || locked) : children}
         <TextField
           ref={field}
           label={intl.formatMessage({ id: "planning.edit.reason" })}
