@@ -40,9 +40,11 @@ from horizon.modules.planning.domain.errors import (
     GridNotReady,
     InvalidAdjustment,
     InvalidGridQuery,
+    LocksExceedTotal,
     NothingToSpread,
     PlanVersionNotFound,
     PlanVersionWrongState,
+    ScopeLocked,
 )
 from horizon.modules.planning.domain.grid import OUTSIDE, Bucket, Filter, Hierarchy
 from horizon.modules.planning.http.grid import Code, LevelIn, starter
@@ -51,6 +53,7 @@ from horizon.modules.planning.workflows.grid_load_starter import start_edits
 router = api_router(tags=["planning"])
 
 LISTED = 20  # the edits that an answer names, at most
+UNSHARED = (Operation.UNDO, Operation.LOCK, Operation.UNLOCK)  # what no rule shares between series
 _EDIT = Depends(require_permission(Permission.CONSENSUS_EDIT))
 _REFUSALS = (
     PlanVersionNotFound,
@@ -144,9 +147,15 @@ class AdjustmentOut(_Model):
     id: UUID
     seq: int = Field(description="Its place among the version's edits, which are applied in this order")
     base_seq: int
-    operation: Operation = Field(description="`undo` takes back what an earlier edit added")
-    value: float = Field(description="Of an undo: what it adds in all")
-    undoes: int | None = Field(description="The `seq` of the edit that an undo takes back; null for the others")
+    operation: Operation = Field(
+        description="`undo` takes back what an earlier edit added. `lock` keeps the cells of its scope as they are in "
+        "every edit after it, until an `unlock`"
+    )
+    value: float = Field(description="Of an undo: what it adds in all. Of a lock and an unlock: 0")
+    undoes: int | None = Field(
+        description="The `seq` of the edit that an undo takes back, or of the lock that an unlock does; null for the "
+        "others"
+    )
     carried_from: int | None = Field(
         description="The `seq` that it has in the version this one was made from (`based_on`); null when made here"
     )
@@ -154,7 +163,9 @@ class AdjustmentOut(_Model):
     first: date = Field(description="The start of its first period")
     last: date = Field(description="The start of its last period")
     demand_type: DemandType | None
-    rule: Rule | None = Field(description="How it is shared between the series of the scope; null for an undo")
+    rule: Rule | None = Field(
+        description="How it is shared between the series of the scope; null for an undo, a lock and an unlock"
+    )
     reference_periods: int | None = Field(
         description="Of the rule `reference`: the periods before the plan it looks at"
     )
@@ -167,10 +178,11 @@ class AdjustmentOut(_Model):
     created_by: str
     created_at: datetime
     status: EditStatus = Field(description="A failed edit changed nothing")
-    series: int | None = Field(description="How many series it changed, once applied")
+    series: int | None = Field(description="How many series it changed, once applied: a lock, none")
     delta: float | None = Field(description="What it added in all, once applied")
     error_code: str | None = Field(
         description="Why it failed: `nothing_to_spread` or `invalid_adjustment` after the edits before it, "
+        "`scope_locked` or `locks_exceed_total` when the locks before it leave it no room, "
         "`periods_gone` or `demand_type_required` when an edit of an earlier version does not fit the run, or "
         "`not_applied` for a fault of the service"
     )
@@ -194,7 +206,7 @@ class AdjustmentOut(_Model):
             first=change.first,
             last=change.last,
             demand_type=change.demand_type,
-            rule=change.rule or (None if change.operation is Operation.UNDO else Rule.PROPORTIONAL),
+            rule=change.rule or (None if change.operation in UNSHARED else Rule.PROPORTIONAL),
             reference_periods=change.reference_periods,
             basis=edit.basis,
             reason=edit.reason,
@@ -220,16 +232,23 @@ class CarriedAdjustmentOut(AdjustmentOut):
 
 class PreviewOut(_Model):
     seq: int = Field(description="The edits that these numbers include. Send it as the edit's `base_seq`")
-    before: float = Field(description="What the scope adds up to in these periods")
+    before: float = Field(description="What the scope adds up to in these periods, locked cells included")
     after: float
     statistical: float = Field(description="What it adds up to in the forecast, without edits")
+    locked: float = Field(
+        description="What the locked cells of the scope have, which the edit does not change: the lowest total possible"
+    )
     basis: Basis = Field(
         description="What the edit is shared by: `consensus`, the plan's own values, `statistical`, the forecast's, "
         "`history`, what each series sold before the plan, or `equal`"
     )
     series: int = Field(description="In the scope")
+    series_locked: int = Field(description="Those with every period of the edit locked: they have no part in it")
+    series_partly_locked: int = Field(description="Those with some of the edit's periods locked")
     series_changed: int
-    series_at_zero: int = Field(description="Those that stay at zero: they have no part in the edit")
+    series_at_zero: int = Field(
+        description="Those that stay at zero, and are not locked: they have no part in the edit"
+    )
     series_from_zero: int = Field(description="Those at zero that get something")
     series_to_zero: int = Field(description="Those with something now that are left with nothing")
     bucket: Bucket = Field(description="The plan's own periods, which `reference_periods` counts")
@@ -242,9 +261,12 @@ class PreviewOut(_Model):
             seq=found.measured.seq,
             before=effect.before,
             after=effect.after,
-            statistical=totals.statistical,
+            statistical=totals.statistical + totals.locked_statistical,
+            locked=totals.locked,
             basis=effect.basis,
-            series=totals.series,
+            series=totals.series + totals.locked_whole,
+            series_locked=totals.locked_whole,
+            series_partly_locked=totals.locked_partly,
             series_changed=effect.changed,
             series_at_zero=effect.at_zero,
             series_from_zero=effect.from_zero,
@@ -256,24 +278,31 @@ class PreviewOut(_Model):
 
 @router.post(
     "/plan-versions/{plan_version_id}/adjustments:preview",
+    response_model=PreviewOut,
     dependencies=[_EDIT, Depends(not_idempotent("a read: it changes nothing"))],
     openapi_extra=cost(5),
 )
 @not_audited("a read: it says what an edit would do")
-@raises(*_REFUSALS)
+@raises(*_REFUSALS, ScopeLocked, LocksExceedTotal, AdjustmentsPending)
 async def preview_plan_adjustment(
     plan_version_id: UUID,
     body: PreviewIn,
+    request: Request,
     identity: Identity,
     database: Database,
     serving: ServingStore,
     workflows: WorkflowsIfAny,
-) -> PreviewOut:
-    """What an edit would do now. It changes nothing."""
+) -> Response:
+    """What an edit would do now. It changes nothing. `409 locks_exceed_total` adds `locked`, what the locked
+    cells of the scope have: the lowest total possible."""
     measured = await service.measure(
         database, serving, identity.tenant, plan_version_id, body.asked(), start_load=starter(workflows)
     )
-    return PreviewOut.of(await service.preview(database, identity.tenant, measured))
+    try:
+        found = PreviewOut.of(await service.preview(database, identity.tenant, measured))
+    except LocksExceedTotal as refused:
+        return _below_locked(refused, request)
+    return JSONResponse(found.model_dump(mode="json"))
 
 
 @router.post(
@@ -284,7 +313,7 @@ async def preview_plan_adjustment(
     openapi_extra=cost(5),
 )
 @audited("plan_version.adjusted")
-@raises(*_REFUSALS, AdjustmentStale)
+@raises(*_REFUSALS, AdjustmentStale, ScopeLocked, LocksExceedTotal, AdjustmentsPending)
 async def create_plan_adjustment(
     plan_version_id: UUID,
     body: AdjustmentIn,
@@ -299,7 +328,9 @@ async def create_plan_adjustment(
     """Edit a draft at any level of its hierarchies. The edit is applied in the background, in the order of `seq`:
     `grid:query` says which `seq` its numbers include. A `set_total` over edits after `base_seq` in the same scope is
     refused with `409 adjustment_stale`, which adds `current`, the scope's total after the edits up to `seq`, and
-    `adjustments`, those edits. Send an `Idempotency-Key`: the same edit is then made once."""
+    `adjustments`, those edits. The locked cells of the scope stay as they are, and the others carry all of the
+    change: `409 scope_locked` when there are none, and `409 locks_exceed_total`, which adds `locked`, for a total under
+    what the locked ones have. Send an `Idempotency-Key`: the same edit is then made once."""
     measured = await service.measure(
         database, serving, identity.tenant, plan_version_id, body.asked(), start_load=starter(workflows)
     )
@@ -315,9 +346,9 @@ async def create_plan_adjustment(
 
             response = await idempotent.respond(connection, create)
     except AdjustmentStale as stale:
-        found = [edit.model_dump(mode="json") for edit in _newest(stale.edits)]
-        extra = {"current": stale.current, "seq": stale.seq, "adjustments": found}
-        return problem(AdjustmentStale, detail=str(stale), instance=request.url.path, extra=extra)
+        return stale_problem(stale, request)
+    except LocksExceedTotal as refused:
+        return _below_locked(refused, request)
     if response.status_code == 202:  # after the commit: the worker finds the edit. A replay asks for it again.
         await start_edits(workflows, identity.tenant, plan_version_id, json.loads(bytes(response.body))["seq"])
     return response
@@ -416,6 +447,17 @@ async def list_carried_adjustments(
         raise
     items = [CarriedAdjustmentOut(**AdjustmentOut.of(edit).model_dump(), delta_before=before) for edit, before in found]
     return CursorPage(items=items, next_cursor=cursor)
+
+
+def stale_problem(stale: AdjustmentStale, request: Request) -> Response:
+    found = [edit.model_dump(mode="json") for edit in _newest(stale.edits)]
+    extra = {"current": stale.current, "seq": stale.seq, "adjustments": found}
+    return problem(AdjustmentStale, detail=str(stale), instance=request.url.path, extra=extra)
+
+
+def _below_locked(refused: LocksExceedTotal, request: Request) -> Response:
+    extra = {"locked": refused.locked}
+    return problem(LocksExceedTotal, detail=str(refused), instance=request.url.path, extra=extra)
 
 
 def _newest(edits: Sequence[Edit]) -> list[AdjustmentOut]:

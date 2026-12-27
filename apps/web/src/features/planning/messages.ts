@@ -24,6 +24,8 @@ const ERRORS = [
   "unreachable",
   "nothing_to_spread",
   "invalid_adjustment",
+  "scope_locked",
+  "locks_exceed_total",
   "adjustment_built_on",
   "adjustments_pending",
 ] as const;
@@ -57,6 +59,8 @@ export function levelLabel(intl: IntlShape, { hierarchy, level }: Level, levels:
 const REFUSALS: Record<string, MessageId | undefined> = {
   nothing_to_spread: "planning.error.nothing_to_spread",
   invalid_adjustment: "planning.error.invalid_adjustment",
+  scope_locked: "planning.error.scope_locked",
+  locks_exceed_total: "planning.error.locks_exceed_total",
   periods_gone: "planning.carried.periodsGone",
   demand_type_required: "planning.carried.demandTypeRequired",
 };

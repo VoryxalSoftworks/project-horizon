@@ -24,7 +24,14 @@ from horizon.core.permissions import Permission
 from horizon.core.tenancy import TenantContext
 from horizon.core.workflows.conventions import TenantWorkflows
 from horizon.modules.planning.application.edits import lost_edits
-from horizon.modules.planning.application.grid import LEVELS, StartLoad, TestedPeriods, query_grid, query_ranges
+from horizon.modules.planning.application.grid import (
+    LEVELS,
+    StartLoad,
+    TestedPeriods,
+    query_grid,
+    query_locks,
+    query_ranges,
+)
 from horizon.modules.planning.domain.demand_types import DemandType
 from horizon.modules.planning.domain.errors import (
     DemandTypeRequired,
@@ -41,6 +48,7 @@ from horizon.modules.planning.domain.grid import (
     GridQuery,
     Hierarchy,
     Level,
+    LockPage,
     NoRanges,
     RangePage,
 )
@@ -203,6 +211,30 @@ class GridRangesOut(_Model):
         )
 
 
+class LockRowOut(_Model):
+    code: str | None = Field(description="As in the grid: null for the series that are under no node")
+    locked: list[int] = Field(description="By period: how many of the row's series are locked")
+    partly: list[int] = Field(
+        description="By period: how many others are locked in some of the forecast's own periods that it adds up"
+    )
+
+
+class GridLocksOut(_Model):
+    demand_type: DemandType | None = Field(description="As in the grid")
+    periods: list[date] = Field(description="As in the grid")
+    rows: list[LockRowOut] = Field(
+        description="Of the rows that `grid:query` answers to the same request, those with a locked series"
+    )
+    seq: int = Field(description="The last of the plan's locks and unlocks that this includes")
+
+    @classmethod
+    def of(cls, page: LockPage) -> GridLocksOut:
+        rows = [
+            LockRowOut(code=row.code or None, locked=list(row.locked), partly=list(row.partly)) for row in page.rows
+        ]
+        return cls(demand_type=page.demand_type, periods=list(page.periods), rows=rows, seq=page.seq)
+
+
 def starter(workflows: TenantWorkflows | None) -> StartLoad:
     async def start(context: TenantContext, version_id: UUID) -> None:
         await start_grid_load(workflows, context, version_id)
@@ -251,6 +283,43 @@ async def query_plan_grid(
         if lost is not None:
             await try_start_edits(workflows, identity.tenant, plan_version_id, lost)
     return GridOut.of(found)
+
+
+@router.post(
+    "/plan-versions/{plan_version_id}/grid:locks",
+    dependencies=[
+        Depends(require_permission(Permission.DATA_READ)),
+        Depends(not_idempotent("a read: it changes nothing")),
+    ],
+    openapi_extra=cost(5),
+)
+@not_audited("a read: it may start the load of the plan version for the grid, which changes no tenant data")
+@raises(
+    PlanVersionNotFound,
+    InvalidGridQuery,
+    DemandTypeRequired,
+    InvalidCursor,
+    GridNotReady,
+    GridLoadFailed,
+    ServingBusy,
+    WorkflowsUnavailable,
+)
+async def query_plan_grid_locks(
+    plan_version_id: UUID,
+    body: GridQueryIn,
+    identity: Identity,
+    database: Database,
+    serving: ServingStore,
+    workflows: WorkflowsIfAny,
+) -> GridLocksOut:
+    """How many series of each cell are locked, for the rows that `grid:query` answers to the same request, its cursor
+    included, so the numbers need not wait for it. Compare with the row's `series`: all, some or none."""
+
+    page = PageParams(body.limit, body.cursor)
+    found = await query_locks(
+        database, serving, identity.tenant, plan_version_id, body.query(), page, start_load=starter(workflows)
+    )
+    return GridLocksOut.of(found)
 
 
 def ranges_router(tested_periods: Callable[[], TestedPeriods]) -> APIRouter:

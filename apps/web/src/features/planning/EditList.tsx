@@ -4,7 +4,7 @@ import { useIntl } from "react-intl";
 import { Badge, Button, Card, focusRing } from "../../design-system";
 import { Failure } from "../../lib/Failure";
 import { MoreButton } from "../../lib/MoreButton";
-import { undone, type Edit } from "./edits";
+import { moves, undone, type Edit } from "./edits";
 import { useEditWords } from "./EditLines";
 import { errorMessage, refusalMessage } from "./messages";
 import type { Edits } from "./useEdits";
@@ -81,21 +81,24 @@ export function EditList({ ref, edits: { pages, look }, levels, onUndo }: EditLi
                   </td>
                   {onUndo !== undefined && (
                     <td className="py-2 text-right">
-                      {edit.status === "applied" && !gone.has(edit.seq) && !going.has(edit.seq) && (
-                        <Button
-                          size="sm"
-                          variant="secondary"
-                          aria-label={intl.formatMessage(
-                            { id: "planning.undo.one" },
-                            { seq: edit.seq },
-                          )}
-                          onClick={(event) => {
-                            onUndo(edit, event.currentTarget);
-                          }}
-                        >
-                          {intl.formatMessage({ id: "planning.undo" })}
-                        </Button>
-                      )}
+                      {moves(edit) &&
+                        edit.status === "applied" &&
+                        !gone.has(edit.seq) &&
+                        !going.has(edit.seq) && (
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            aria-label={intl.formatMessage(
+                              { id: "planning.undo.one" },
+                              { seq: edit.seq },
+                            )}
+                            onClick={(event) => {
+                              onUndo(edit, event.currentTarget);
+                            }}
+                          >
+                            {intl.formatMessage({ id: "planning.undo" })}
+                          </Button>
+                        )}
                     </td>
                   )}
                 </tr>
@@ -136,7 +139,7 @@ function State({ edit, isUndone, added }: StateProps) {
               id: isUndone ? "planning.edits.undone" : "planning.edits.applied",
             })}
           </Badge>
-          {edit.delta !== null && (
+          {moves(edit) && edit.delta !== null && (
             <p>
               {intl.formatMessage(
                 { id: "planning.edits.added" },

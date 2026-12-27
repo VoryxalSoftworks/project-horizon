@@ -33,3 +33,4 @@ The check runs in the same transaction that assigns the new event's `seq`, so tw
 - **Positive:** no silent overwrites; every published number was set by someone who saw the values it replaced; FVA attribution stays defensible.
 - **Negative:** the API must find the last writer per cell in scope cheaply (an index on scope and `seq`); the UI needs a conflict and refresh flow.
 - **Follow-ups:** implemented in `p1-adjustments`. Revisit if conflict rates in design-partner cycles exceed 1 % of edits.
+- **Locks** (#506): a `lock` is refused over edits that its author had not seen, and not over other locks, which change no number. A lock and an unlock count as events that a later `set_total` has to have seen, since they change what it does to the free cells. Any planner may unlock.

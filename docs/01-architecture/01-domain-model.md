@@ -83,7 +83,7 @@ Every source system is mapped into one **canonical model**. Connectors are respo
 | `SeriesModelSelection` | Per run and series: demand class, chosen models and their weights, backtest scores of all candidates, flags |
 | `PlanVersion` | A working or published plan for a cycle. Linked to a base `ForecastRun`. Statuses: draft → in review → published → frozen or superseded → archived ([planning engine §2](05-planning-engine.md#2-plan-version-lifecycle)) |
 | `Adjustment` | One planner action on a scope of the plan: an **append-only** event |
-| `Lock` | A cell scope that cannot be changed by disaggregation |
+| `Lock` | A cell scope that no edit changes until it is unlocked: an event of the same log as the adjustments ([planning engine §5.6](05-planning-engine.md#56-locks)) |
 | `Comment` | Threaded comment attached to a scope and period range |
 | `Snapshot` | Frozen copy of a published plan, used for accuracy measurement at lag |
 | `Scenario` | A fork of a plan version with assumption overrides |

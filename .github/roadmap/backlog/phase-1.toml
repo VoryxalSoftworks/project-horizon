@@ -897,6 +897,21 @@ acceptance = [
 ]
 prereqs = ["p1-disaggregation"]
 
+# #506
+[[issue]]
+key = "p1-plan-locks"
+milestone = "m1-planning"
+area = "planning"
+title = "planning: lock cells that no edit may change"
+outcome = "A planner locks cells of a plan, and every edit works around them: a group still reaches the total that was asked, carried by the cells that are free. First part of #108, whose plan describes it: the engine and the API."
+acceptance = [
+  "No edit, by any rule and at any level, changes a locked cell, and the total is the one that was asked",
+  "An edit that the locks leave no room for is refused with the reason",
+  "An undo, a replay and a copy to a new version keep each lock in its place in the log",
+  "An edit that meets no lock costs what it costs today",
+]
+prereqs = ["p1-disaggregation"]
+
 [[issue]]
 key = "p1-locks-comments"
 milestone = "m1-planning"
@@ -907,7 +922,37 @@ acceptance = [
   "Locked cells are never overwritten by disaggregation",
   "Comments with mentions and notifications",
 ]
-prereqs = ["p1-disaggregation"]
+prereqs = ["p1-disaggregation", "p1-plan-locks"]
+
+# #508
+[[issue]]
+key = "p1-plan-locks-screen"
+milestone = "m1-planning"
+area = "frontend"
+title = "frontend: lock and unlock cells in the planning grid"
+outcome = "A planner sees which cells are locked, locks and unlocks them, and reads why an edit was refused. Third part of #108."
+acceptance = [
+  "The grid marks cells that are locked in whole or in part",
+  "Lock and unlock with a reason, and the list of edits shows both",
+  "The preview says what the locked cells hold, and a refusal says the lowest total possible",
+  "Works by keyboard",
+]
+prereqs = ["p1-plan-locks", "p1-disaggregation-screen"]
+
+# #509
+[[issue]]
+key = "p1-plan-comments-screen"
+milestone = "m1-planning"
+area = "frontend"
+title = "frontend: comments in the planning grid"
+outcome = "Planners read and write comments beside the cell or the edit they are about, and mention colleagues. Fourth part of #108."
+acceptance = [
+  "A side panel with the comments of a cell or an edit, and replies",
+  "A mark on cells that have comments",
+  "Mentions of members of the tenant, and the notices of a mention and of a reply",
+  "Works by keyboard",
+]
+prereqs = ["p1-locks-comments"]
 
 [[issue]]
 key = "p1-collaboration"

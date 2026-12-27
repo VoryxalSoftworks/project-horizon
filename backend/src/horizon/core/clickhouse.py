@@ -33,6 +33,7 @@ from collections.abc import AsyncIterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date
 from typing import TYPE_CHECKING
+from urllib.parse import urlencode
 from uuid import UUID
 
 import httpx
@@ -68,6 +69,7 @@ UNREACHABLE = -1  # no answer: the connection failed or timed out; the statement
 # limit (241) is left out: the same statement on the same data meets it again.
 RETRYABLE = frozenset({UNREACHABLE, 159, 202, 209, 210, 242, 252})
 INSERT_TIMEOUT_SECONDS = 660.0  # the batch profile's 600 s for a statement, and a margin for the upload
+_ADDRESS = 60_000  # characters of a request's address: ClickHouse takes 65,536, and longer parameters go in a form
 _CHUNK = 4 << 20  # an insert's body is streamed in 4 MiB pieces, never copied whole
 
 
@@ -203,9 +205,16 @@ class ClickHouse:
         query: dict[str, str] = {"database": self.database} if in_database else {}
         query |= {f"param_{name}": _param(value) for name, value in (params or {}).items()}
         query |= {name: str(value) for name, value in (settings or {}).items()}
-        content: bytes | AsyncIterator[bytes]
+        content: bytes | AsyncIterator[bytes] | None
+        fields: dict[str, tuple[None, bytes]] | None = None
         timeout = None if seconds is None else httpx.Timeout(seconds, connect=5.0)
-        if body_is_query:
+        if body_is_query and len(urlencode(query)) > _ADDRESS:
+            # A form's fields may be 131,072 characters long, each one.
+            fields = {"query": (None, sql.encode())}
+            for name in [name for name in query if name.startswith("param_")]:
+                fields[name] = (None, query.pop(name).encode())
+            content = None
+        elif body_is_query:
             content = sql.encode()
         else:
             query["query"] = sql
@@ -214,7 +223,12 @@ class ClickHouse:
         headers = {"X-ClickHouse-User": who.user, "X-ClickHouse-Key": who.password}
         try:
             response = await self._http.post(
-                "/", params=query, content=content, headers=headers, timeout=timeout or httpx.USE_CLIENT_DEFAULT
+                "/",
+                params=query,
+                content=content,
+                files=fields,
+                headers=headers,
+                timeout=timeout or httpx.USE_CLIENT_DEFAULT,
             )
         except httpx.TransportError as error:  # no answer; never the request, which holds the credentials
             raise ClickHouseError(UNREACHABLE, type(error).__name__) from None

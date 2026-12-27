@@ -1427,6 +1427,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/plan-versions/{plan_version_id}/grid:locks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Query Plan Grid Locks
+         * @description How many series of each cell are locked, for the rows that `grid:query` answers to the same request, its cursor
+         *     included, so the numbers need not wait for it. Compare with the row's `series`: all, some or none.
+         */
+        post: operations["query_plan_grid_locks_v1_plan_versions__plan_version_id__grid_locks_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/plan-versions/{plan_version_id}/adjustments:preview": {
         parameters: {
             query?: never;
@@ -1438,7 +1459,8 @@ export interface paths {
         put?: never;
         /**
          * Preview Plan Adjustment
-         * @description What an edit would do now. It changes nothing.
+         * @description What an edit would do now. It changes nothing. `409 locks_exceed_total` adds `locked`, what the locked
+         *     cells of the scope have: the lowest total possible.
          */
         post: operations["preview_plan_adjustment_v1_plan_versions__plan_version_id__adjustments_preview_post"];
         delete?: never;
@@ -1465,7 +1487,9 @@ export interface paths {
          * @description Edit a draft at any level of its hierarchies. The edit is applied in the background, in the order of `seq`:
          *     `grid:query` says which `seq` its numbers include. A `set_total` over edits after `base_seq` in the same scope is
          *     refused with `409 adjustment_stale`, which adds `current`, the scope's total after the edits up to `seq`, and
-         *     `adjustments`, those edits. Send an `Idempotency-Key`: the same edit is then made once.
+         *     `adjustments`, those edits. The locked cells of the scope stay as they are, and the others carry all of the
+         *     change: `409 scope_locked` when there are none, and `409 locks_exceed_total`, which adds `locked`, for a total under
+         *     what the locked ones have. Send an `Idempotency-Key`: the same edit is then made once.
          */
         post: operations["create_plan_adjustment_v1_plan_versions__plan_version_id__adjustments_post"];
         delete?: never;
@@ -1514,6 +1538,54 @@ export interface paths {
         get: operations["list_carried_adjustments_v1_plan_versions__plan_version_id__carried_adjustments_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/plan-versions/{plan_version_id}/locks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Plan Locks
+         * @description The version's locks in force, the newest first. Those that were taken away are in the list of its edits.
+         */
+        get: operations["list_plan_locks_v1_plan_versions__plan_version_id__locks_get"];
+        put?: never;
+        /**
+         * Lock Plan Cells
+         * @description Lock cells of a draft: no edit after it changes them, whoever makes it and at any level. It is an event of the
+         *     log of edits, with its place in their order. Over edits after `base_seq` in the same scope it is refused with `409
+         *     adjustment_stale`, as a total is: nobody locks a number they have not seen. Send an `Idempotency-Key`: the same
+         *     request is then one lock.
+         */
+        post: operations["lock_plan_cells_v1_plan_versions__plan_version_id__locks_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/plan-versions/{plan_version_id}/locks/{lock_id}:unlock": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Unlock Plan Cells
+         * @description Take a lock of a draft away, whoever made it: the edits after this one may change its cells again, unless another
+         *     lock has them too. Send an `Idempotency-Key`: the same request is then one unlock.
+         */
+        post: operations["unlock_plan_cells_v1_plan_versions__plan_version_id__locks__lock_id__unlock_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2197,16 +2269,16 @@ export interface components {
             seq: number;
             /** Base Seq */
             base_seq: number;
-            /** @description `undo` takes back what an earlier edit added */
+            /** @description `undo` takes back what an earlier edit added. `lock` keeps the cells of its scope as they are in every edit after it, until an `unlock` */
             operation: components["schemas"]["Operation"];
             /**
              * Value
-             * @description Of an undo: what it adds in all
+             * @description Of an undo: what it adds in all. Of a lock and an unlock: 0
              */
             value: number;
             /**
              * Undoes
-             * @description The `seq` of the edit that an undo takes back; null for the others
+             * @description The `seq` of the edit that an undo takes back, or of the lock that an unlock does; null for the others
              */
             undoes: number | null;
             /**
@@ -2229,7 +2301,7 @@ export interface components {
              */
             last: string;
             demand_type: components["schemas"]["DemandType"] | null;
-            /** @description How it is shared between the series of the scope; null for an undo */
+            /** @description How it is shared between the series of the scope; null for an undo, a lock and an unlock */
             rule: components["schemas"]["Rule"] | null;
             /**
              * Reference Periods
@@ -2251,7 +2323,7 @@ export interface components {
             status: components["schemas"]["EditStatus"];
             /**
              * Series
-             * @description How many series it changed, once applied
+             * @description How many series it changed, once applied: a lock, none
              */
             series: number | null;
             /**
@@ -2261,7 +2333,7 @@ export interface components {
             delta: number | null;
             /**
              * Error Code
-             * @description Why it failed: `nothing_to_spread` or `invalid_adjustment` after the edits before it, `periods_gone` or `demand_type_required` when an edit of an earlier version does not fit the run, or `not_applied` for a fault of the service
+             * @description Why it failed: `nothing_to_spread` or `invalid_adjustment` after the edits before it, `scope_locked` or `locks_exceed_total` when the locks before it leave it no room, `periods_gone` or `demand_type_required` when an edit of an earlier version does not fit the run, or `not_applied` for a fault of the service
              */
             error_code: string | null;
         };
@@ -2536,16 +2608,16 @@ export interface components {
             seq: number;
             /** Base Seq */
             base_seq: number;
-            /** @description `undo` takes back what an earlier edit added */
+            /** @description `undo` takes back what an earlier edit added. `lock` keeps the cells of its scope as they are in every edit after it, until an `unlock` */
             operation: components["schemas"]["Operation"];
             /**
              * Value
-             * @description Of an undo: what it adds in all
+             * @description Of an undo: what it adds in all. Of a lock and an unlock: 0
              */
             value: number;
             /**
              * Undoes
-             * @description The `seq` of the edit that an undo takes back; null for the others
+             * @description The `seq` of the edit that an undo takes back, or of the lock that an unlock does; null for the others
              */
             undoes: number | null;
             /**
@@ -2568,7 +2640,7 @@ export interface components {
              */
             last: string;
             demand_type: components["schemas"]["DemandType"] | null;
-            /** @description How it is shared between the series of the scope; null for an undo */
+            /** @description How it is shared between the series of the scope; null for an undo, a lock and an unlock */
             rule: components["schemas"]["Rule"] | null;
             /**
              * Reference Periods
@@ -2590,7 +2662,7 @@ export interface components {
             status: components["schemas"]["EditStatus"];
             /**
              * Series
-             * @description How many series it changed, once applied
+             * @description How many series it changed, once applied: a lock, none
              */
             series: number | null;
             /**
@@ -2600,7 +2672,7 @@ export interface components {
             delta: number | null;
             /**
              * Error Code
-             * @description Why it failed: `nothing_to_spread` or `invalid_adjustment` after the edits before it, `periods_gone` or `demand_type_required` when an edit of an earlier version does not fit the run, or `not_applied` for a fault of the service
+             * @description Why it failed: `nothing_to_spread` or `invalid_adjustment` after the edits before it, `scope_locked` or `locks_exceed_total` when the locks before it leave it no room, `periods_gone` or `demand_type_required` when an edit of an earlier version does not fit the run, or `not_applied` for a fault of the service
              */
             error_code: string | null;
             /**
@@ -2757,16 +2829,16 @@ export interface components {
             seq: number;
             /** Base Seq */
             base_seq: number;
-            /** @description `undo` takes back what an earlier edit added */
+            /** @description `undo` takes back what an earlier edit added. `lock` keeps the cells of its scope as they are in every edit after it, until an `unlock` */
             operation: components["schemas"]["Operation"];
             /**
              * Value
-             * @description Of an undo: what it adds in all
+             * @description Of an undo: what it adds in all. Of a lock and an unlock: 0
              */
             value: number;
             /**
              * Undoes
-             * @description The `seq` of the edit that an undo takes back; null for the others
+             * @description The `seq` of the edit that an undo takes back, or of the lock that an unlock does; null for the others
              */
             undoes: number | null;
             /**
@@ -2789,7 +2861,7 @@ export interface components {
              */
             last: string;
             demand_type: components["schemas"]["DemandType"] | null;
-            /** @description How it is shared between the series of the scope; null for an undo */
+            /** @description How it is shared between the series of the scope; null for an undo, a lock and an unlock */
             rule: components["schemas"]["Rule"] | null;
             /**
              * Reference Periods
@@ -2811,7 +2883,7 @@ export interface components {
             status: components["schemas"]["EditStatus"];
             /**
              * Series
-             * @description How many series it changed, once applied
+             * @description How many series it changed, once applied: a lock, none
              */
             series: number | null;
             /**
@@ -2821,7 +2893,7 @@ export interface components {
             delta: number | null;
             /**
              * Error Code
-             * @description Why it failed: `nothing_to_spread` or `invalid_adjustment` after the edits before it, `periods_gone` or `demand_type_required` when an edit of an earlier version does not fit the run, or `not_applied` for a fault of the service
+             * @description Why it failed: `nothing_to_spread` or `invalid_adjustment` after the edits before it, `scope_locked` or `locks_exceed_total` when the locks before it leave it no room, `periods_gone` or `demand_type_required` when an edit of an earlier version does not fit the run, or `not_applied` for a fault of the service
              */
             error_code: string | null;
             /**
@@ -3681,6 +3753,26 @@ export interface components {
              * @description Active items in master data when the snapshot was made
              */
             active_items: number;
+        };
+        /** GridLocksOut */
+        GridLocksOut: {
+            /** @description As in the grid */
+            demand_type: components["schemas"]["DemandType"] | null;
+            /**
+             * Periods
+             * @description As in the grid
+             */
+            periods: string[];
+            /**
+             * Rows
+             * @description Of the rows that `grid:query` answers to the same request, those with a locked series
+             */
+            rows: components["schemas"]["LockRowOut"][];
+            /**
+             * Seq
+             * @description The last of the plan's locks and unlocks that this includes
+             */
+            seq: number;
         };
         /** GridOut */
         GridOut: {
@@ -4582,6 +4674,51 @@ export interface components {
              */
             batch_id: string | null;
         };
+        /** LockIn */
+        LockIn: {
+            /**
+             * Scope
+             * @description As of an edit: a series passes all of them. Empty: the whole plan. What the plan's hierarchies have there is locked, at whatever level an edit is made
+             */
+            scope: components["schemas"]["ScopeIn"][];
+            /**
+             * First
+             * @description Only the plan's periods that start on this day or later
+             */
+            first?: string | null;
+            /**
+             * Last
+             * @description Only the plan's periods that start on this day or before
+             */
+            last?: string | null;
+            /** @description Needed when the plan's series are of several demand types */
+            demand_type?: components["schemas"]["DemandType"] | null;
+            /**
+             * Base Seq
+             * @description The `seq` of the numbers that its author saw
+             */
+            base_seq: number;
+            /** Reason */
+            reason: string;
+        };
+        /** LockRowOut */
+        LockRowOut: {
+            /**
+             * Code
+             * @description As in the grid: null for the series that are under no node
+             */
+            code: string | null;
+            /**
+             * Locked
+             * @description By period: how many of the row's series are locked
+             */
+            locked: number[];
+            /**
+             * Partly
+             * @description By period: how many others are locked in some of the forecast's own periods that it adds up
+             */
+            partly: number[];
+        };
         /** MappingIn */
         MappingIn: {
             /**
@@ -4912,7 +5049,7 @@ export interface components {
          * Operation
          * @enum {string}
          */
-        Operation: "set_total" | "delta" | "scale" | "undo";
+        Operation: "set_total" | "delta" | "scale" | "undo" | "lock" | "unlock";
         /** OptionsIn */
         OptionsIn: {
             /**
@@ -5188,7 +5325,7 @@ export interface components {
             seq: number;
             /**
              * Before
-             * @description What the scope adds up to in these periods
+             * @description What the scope adds up to in these periods, locked cells included
              */
             before: number;
             /** After */
@@ -5198,6 +5335,11 @@ export interface components {
              * @description What it adds up to in the forecast, without edits
              */
             statistical: number;
+            /**
+             * Locked
+             * @description What the locked cells of the scope have, which the edit does not change: the lowest total possible
+             */
+            locked: number;
             /** @description What the edit is shared by: `consensus`, the plan's own values, `statistical`, the forecast's, `history`, what each series sold before the plan, or `equal` */
             basis: components["schemas"]["Basis"];
             /**
@@ -5205,11 +5347,21 @@ export interface components {
              * @description In the scope
              */
             series: number;
+            /**
+             * Series Locked
+             * @description Those with every period of the edit locked: they have no part in it
+             */
+            series_locked: number;
+            /**
+             * Series Partly Locked
+             * @description Those with some of the edit's periods locked
+             */
+            series_partly_locked: number;
             /** Series Changed */
             series_changed: number;
             /**
              * Series At Zero
-             * @description Those that stay at zero: they have no part in the edit
+             * @description Those that stay at zero, and are not locked: they have no part in the edit
              */
             series_at_zero: number;
             /**
@@ -6099,6 +6251,11 @@ export interface components {
         };
         /** UndoIn */
         UndoIn: {
+            /** Reason */
+            reason: string;
+        };
+        /** UnlockIn */
+        UnlockIn: {
             /** Reason */
             reason: string;
         };
@@ -18167,6 +18324,152 @@ export interface operations {
             };
         };
     };
+    query_plan_grid_locks_v1_plan_versions__plan_version_id__grid_locks_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                plan_version_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GridQueryIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GridLocksOut"];
+                };
+            };
+            /** @description Invalid cursor */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "invalid_cursor";
+                    };
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "unauthenticated";
+                    };
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "forbidden";
+                    };
+                };
+            };
+            /** @description Plan version not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "plan_version_not_found";
+                    };
+                };
+            };
+            /** @description The grid could not be prepared; The grid is being prepared */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "grid_load_failed" | "grid_not_ready";
+                    };
+                };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "request_too_large";
+                    };
+                };
+            };
+            /** @description Demand type required; Invalid grid query; Request validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "demand_type_required" | "invalid_grid_query" | "validation_failed";
+                    };
+                };
+            };
+            /** @description Too many requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "rate_limited";
+                    };
+                };
+            };
+            /** @description Tenant context missing */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "tenant_context_missing";
+                    };
+                };
+            };
+            /** @description Identity provider unavailable; Serving store busy; Serving store unavailable; Background work unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "identity_unavailable" | "serving_busy" | "serving_unavailable" | "workflows_unavailable";
+                    };
+                };
+            };
+        };
+    };
     preview_plan_adjustment_v1_plan_versions__plan_version_id__adjustments_preview_post: {
         parameters: {
             query?: never;
@@ -18227,7 +18530,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description The grid could not be prepared; The grid is being prepared; Plan version is in another state */
+            /** @description Edits are still being applied; The grid could not be prepared; The grid is being prepared; The locked cells have more than this total; Plan version is in another state; The scope is locked */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -18235,7 +18538,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "grid_load_failed" | "grid_not_ready" | "plan_version_wrong_state";
+                        code?: "adjustments_pending" | "grid_load_failed" | "grid_not_ready" | "locks_exceed_total" | "plan_version_wrong_state" | "scope_locked";
                     };
                 };
             };
@@ -18509,7 +18812,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description The plan changed since; The grid could not be prepared; The grid is being prepared; Idempotency-Key in use; Plan version is in another state */
+            /** @description The plan changed since; Edits are still being applied; The grid could not be prepared; The grid is being prepared; Idempotency-Key in use; The locked cells have more than this total; Plan version is in another state; The scope is locked */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -18517,7 +18820,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "adjustment_stale" | "grid_load_failed" | "grid_not_ready" | "idempotency_key_in_use" | "plan_version_wrong_state";
+                        code?: "adjustment_stale" | "adjustments_pending" | "grid_load_failed" | "grid_not_ready" | "idempotency_key_in_use" | "locks_exceed_total" | "plan_version_wrong_state" | "scope_locked";
                     };
                 };
             };
@@ -18863,6 +19166,438 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
                         code?: "tenant_context_missing";
+                    };
+                };
+            };
+            /** @description Identity provider unavailable; Background work unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "identity_unavailable" | "workflows_unavailable";
+                    };
+                };
+            };
+        };
+    };
+    list_plan_locks_v1_plan_versions__plan_version_id__locks_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string | null;
+            };
+            header?: never;
+            path: {
+                plan_version_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CursorPage_AdjustmentOut_"];
+                };
+            };
+            /** @description Invalid cursor */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "invalid_cursor";
+                    };
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "unauthenticated";
+                    };
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "forbidden";
+                    };
+                };
+            };
+            /** @description Plan version not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "plan_version_not_found";
+                    };
+                };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "request_too_large";
+                    };
+                };
+            };
+            /** @description Request validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "validation_failed";
+                    };
+                };
+            };
+            /** @description Too many requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "rate_limited";
+                    };
+                };
+            };
+            /** @description Tenant context missing */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "tenant_context_missing";
+                    };
+                };
+            };
+            /** @description Identity provider unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "identity_unavailable";
+                    };
+                };
+            };
+        };
+    };
+    lock_plan_cells_v1_plan_versions__plan_version_id__locks_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Retry with the same key to get the first answer again (09-api-design §3.4) */
+                "Idempotency-Key"?: string;
+            };
+            path: {
+                plan_version_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LockIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdjustmentOut"];
+                };
+            };
+            /** @description Invalid Idempotency-Key */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "invalid_idempotency_key";
+                    };
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "unauthenticated";
+                    };
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "forbidden";
+                    };
+                };
+            };
+            /** @description Plan version not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "plan_version_not_found";
+                    };
+                };
+            };
+            /** @description The plan changed since; The grid could not be prepared; The grid is being prepared; Idempotency-Key in use; Plan version is in another state; Too many locks */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "adjustment_stale" | "grid_load_failed" | "grid_not_ready" | "idempotency_key_in_use" | "plan_version_wrong_state" | "too_many_locks";
+                    };
+                };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "request_too_large";
+                    };
+                };
+            };
+            /** @description Demand type required; Idempotency-Key reused with another request; Invalid adjustment; Invalid grid query; Request validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "demand_type_required" | "idempotency_key_reused" | "invalid_adjustment" | "invalid_grid_query" | "validation_failed";
+                    };
+                };
+            };
+            /** @description Too many requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "rate_limited";
+                    };
+                };
+            };
+            /** @description Internal error; Tenant context missing */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "idempotent_response_too_large" | "tenant_context_missing";
+                    };
+                };
+            };
+            /** @description Identity provider unavailable; Serving store busy; Serving store unavailable; Background work unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "identity_unavailable" | "serving_busy" | "serving_unavailable" | "workflows_unavailable";
+                    };
+                };
+            };
+        };
+    };
+    unlock_plan_cells_v1_plan_versions__plan_version_id__locks__lock_id__unlock_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Retry with the same key to get the first answer again (09-api-design §3.4) */
+                "Idempotency-Key"?: string;
+            };
+            path: {
+                plan_version_id: string;
+                lock_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UnlockIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdjustmentOut"];
+                };
+            };
+            /** @description Invalid Idempotency-Key */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "invalid_idempotency_key";
+                    };
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "unauthenticated";
+                    };
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "forbidden";
+                    };
+                };
+            };
+            /** @description Edit not found; Plan version not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "adjustment_not_found" | "plan_version_not_found";
+                    };
+                };
+            };
+            /** @description Idempotency-Key in use; Plan version is in another state */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "idempotency_key_in_use" | "plan_version_wrong_state";
+                    };
+                };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "request_too_large";
+                    };
+                };
+            };
+            /** @description Idempotency-Key reused with another request; Invalid adjustment; Request validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "idempotency_key_reused" | "invalid_adjustment" | "validation_failed";
+                    };
+                };
+            };
+            /** @description Too many requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "rate_limited";
+                    };
+                };
+            };
+            /** @description Internal error; Tenant context missing */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "idempotent_response_too_large" | "tenant_context_missing";
                     };
                 };
             };

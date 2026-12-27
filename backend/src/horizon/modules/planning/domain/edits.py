@@ -6,6 +6,9 @@ below zero.
 
 An undo is an edit too (issue #31): it takes away what an earlier one added, and only while nothing is built on that.
 
+A lock and its unlock are events of the same log (issue #506): they change no number, and an edit leaves the cells that
+are locked when its turn comes as they are (`horizon.modules.planning.domain.locks`).
+
 A version made from an earlier one has that one's edits (issue #433): `to_carry` says which, and `check_periods` whether
 the new run has the periods of one.
 """
@@ -20,7 +23,13 @@ from enum import StrEnum
 from uuid import UUID
 
 from horizon.modules.planning.domain.demand_types import DemandType
-from horizon.modules.planning.domain.errors import InvalidAdjustment, NothingToSpread, PeriodsGone
+from horizon.modules.planning.domain.errors import (
+    InvalidAdjustment,
+    LocksExceedTotal,
+    NothingToSpread,
+    PeriodsGone,
+    ScopeLocked,
+)
 from horizon.modules.planning.domain.grid import OUTSIDE, Bucket, Filter, Hierarchy, step
 
 # Less than this is zero: a value multiplied by 0 and added to again leaves the last bits of a sum behind.
@@ -28,6 +37,7 @@ ZERO = 1e-9
 NOISE = 1e-15  # and so is less than this share of the largest edit: what is left of it once it is undone
 MAX_SERIES = 2_000_000  # that one edit changes: the design limit of a tenant (00-overview §8)
 ROUNDING = 1e-13  # of a series's own amounts: a sum of them that is less is what rounding left, over up to 156 periods
+READ = 1e-5  # a person who types what the locked cells have reads it with six decimals
 FOLD_ROWS = 10_000  # fewer cost a read nothing
 LARGEST = 1e15  # above it, a float no longer tells one unit from the next
 YEAR = {Bucket.DAY: 365, Bucket.WEEK: 52, Bucket.MONTH: 12}  # periods of history that a rule may look at, by the run's
@@ -38,6 +48,8 @@ class Operation(StrEnum):
     DELTA = "delta"
     SCALE = "scale"
     UNDO = "undo"  # of an earlier edit, with its scope; the value is what it adds in all
+    LOCK = "lock"  # no later edit changes the cells of its scope
+    UNLOCK = "unlock"  # of an earlier lock, with its scope
 
 
 class Rule(StrEnum):
@@ -81,6 +93,11 @@ class Change:
         """Whether the values of the scope give way to new ones. If not, the edit adds to them."""
         return self.operation is Operation.SET_TOTAL
 
+    @property
+    def moves(self) -> bool:
+        """Whether it can change a number. A lock and an unlock never do."""
+        return self.operation not in (Operation.LOCK, Operation.UNLOCK)
+
     def __post_init__(self) -> None:
         largest = math.inf if self.operation is Operation.UNDO else LARGEST  # an edit may have added more than it asked
         if not math.isfinite(self.value) or abs(self.value) > largest:
@@ -111,7 +128,7 @@ class Edit:
     delta: float | None  # what it added in all
     error_code: str | None
     ended_at: datetime | None
-    undoes: int | None = None  # the `seq` of the edit that an undo takes back
+    undoes: int | None = None  # the `seq` of the edit that an undo takes back, or of the lock that an unlock does
     carried_from: int | None = None  # its `seq` in the version that this one was made from
     basis: Basis | None = None  # what it was shared by, and the shares, once applied: only of one with a rule
     shares: tuple[float, ...] | None = None
@@ -139,7 +156,8 @@ class Progress:
 
 @dataclass(frozen=True, slots=True)
 class Totals:
-    """What a scope has before an edit, in the edit's periods."""
+    """What a scope has before an edit, in the edit's periods. With locks, it is what the cells have that are not
+    locked, and `series` are those with such a cell; `locked` and what follows it are about the others."""
 
     series: int
     current: float
@@ -149,6 +167,13 @@ class Totals:
     sold: float = 0.0  # in the periods of the history that were looked at; 0 when nobody looked
     sellers: int = 0  # the series that sold something there
     both: int = 0  # those that also have current values
+    locked: float = 0.0  # the current values of the locked cells
+    locked_statistical: float = 0.0
+    locked_whole: int = 0  # series with every period of the edit locked
+    locked_partly: int = 0  # and with some
+    # Only around locks, and only for what is shared by weight: the weights that take part in each period, added up.
+    # `sellers` are then the series that get something, whatever the weight is.
+    takers: tuple[float, ...] = ()
 
     @classmethod
     def of(cls, parts: Sequence[Totals]) -> Totals:
@@ -162,6 +187,11 @@ class Totals:
             math.fsum(one.sold for one in parts),
             sum(one.sellers for one in parts),
             sum(one.both for one in parts),
+            math.fsum(one.locked for one in parts),
+            math.fsum(one.locked_statistical for one in parts),
+            sum(one.locked_whole for one in parts),
+            sum(one.locked_partly for one in parts),
+            tuple(math.fsum(period) for period in zip(*(one.takers for one in parts if one.takers), strict=True)),
         )
 
     def changed_by(self, change: Change, basis: Basis, shares: Sequence[float]) -> int:
@@ -170,10 +200,15 @@ class Totals:
             return self.selling
         if basis is Basis.STATISTICAL:
             return self.forecast
-        sellers, both = (self.series, self.selling) if basis is Basis.EQUAL else (self.sellers, self.both)
+        sellers, both = self.taking(basis)
         if not any(shares):
             sellers = both = 0
         return sellers + (self.selling - both if change.replaces else 0)
+
+    def taking(self, basis: Basis) -> tuple[int, int]:
+        """The series that get a part of what is shared by weight, and those of them with current values."""
+        everyone = basis is Basis.EQUAL and not self.takers
+        return (self.series, self.selling) if everyone else (self.sellers, self.both)
 
     @property
     def at_zero(self) -> bool:
@@ -239,9 +274,16 @@ def effect(change: Change, totals: Totals, shape: Sequence[float] = ()) -> Effec
     - `proportional`: by the plan's values; where they add up to zero, by the forecast's; then by the history of the
       last year; then equally. An edit from before there were rules stops at the forecast, and so does a factor.
     - `equal`: every series of the scope has the same weight.
-    - `reference`: the weight of a series is what it sold. Where none sold there is nothing to go by."""
+    - `reference`: the weight of a series is what it sold. Where none sold there is nothing to go by.
+
+    The total is always that of the whole scope, locked cells included: what is not locked carries all of the change,
+    and is what the weights and the shape are of. Raises ScopeLocked when there is no such cell, and LocksExceedTotal
+    when the locked ones have more than the total asked."""
+    if totals.locked_whole and not totals.series:
+        raise ScopeLocked("every cell of this scope is locked in these periods")
     from_zero = totals.current <= ZERO
-    before = 0.0 if from_zero else totals.current
+    locked = totals.locked if totals.locked > ZERO else 0.0
+    before = (0.0 if from_zero else totals.current) + locked
     match change.operation:
         case Operation.SET_TOTAL:
             after = change.value
@@ -251,36 +293,47 @@ def effect(change: Change, totals: Totals, shape: Sequence[float] = ()) -> Effec
             after = before * change.value
         case Operation.UNDO:
             raise InvalidAdjustment("an undo takes back what an edit added: it is not spread")
-    if abs(after) <= ROUNDING * before:  # all of it is taken away, but for what rounding left of the sum
-        after = 0.0
+    free = after - locked  # what the cells that are not locked add up to
+    # All of it is taken away, but for what rounding left of the sum, or of the locked cells as a person reads them.
+    if abs(free) <= max(ROUNDING * before, READ if locked else 0.0):
+        free, after = 0.0, locked
     if after < 0:
         raise InvalidAdjustment("the edit takes away more than there is")
+    if free < 0:
+        raise LocksExceedTotal("the locked cells of this scope have more than the total asked", locked=locked)
     basis = _basis(change, totals)
-    if basis is None or (from_zero and after == 0):
+    if basis is None or (from_zero and free == 0):
         raise NothingToSpread("the series of this scope are at zero in these periods, and so is what they go by")
     if basis is Basis.CONSENSUS:
-        shares: tuple[float, ...] = (after / totals.current,)
+        shares: tuple[float, ...] = (free / totals.current,)
     elif basis is Basis.STATISTICAL:
-        shares = (after / totals.statistical,)
+        shares = (free / totals.statistical,)
     else:
-        weight = float(totals.series) if basis is Basis.EQUAL else totals.sold
-        amount = after if change.replaces else change.value
-        shares = tuple(amount * part / weight for part in _parts(shape))
+        amount = free if change.replaces else change.value
+        if totals.takers:
+            parts = parts_among(shape, totals.takers)
+            shares = tuple(
+                amount * part / weight if part else 0.0 for part, weight in zip(parts, totals.takers, strict=True)
+            )
+        else:
+            weight = float(totals.series) if basis is Basis.EQUAL else totals.sold
+            shares = tuple(amount * part / weight for part in _parts(shape))
     changed = totals.changed_by(change, basis, shares)
     if changed > MAX_SERIES:
         raise InvalidAdjustment(f"an edit changes at most {MAX_SERIES} series: name a smaller scope")
     gaining = losing = 0
+    sellers, both = totals.taking(basis)
     if any(shares):
         gaining = {
             Basis.CONSENSUS: 0,
             Basis.STATISTICAL: totals.forecast,
-            Basis.HISTORY: totals.sellers - totals.both,
-            Basis.EQUAL: totals.series - totals.selling,
+            Basis.HISTORY: sellers - both,
+            Basis.EQUAL: sellers - both,
         }[basis]
-    if after == 0:
+    if free == 0:
         losing = totals.selling
-    elif basis is Basis.HISTORY and change.replaces:
-        losing = totals.selling - totals.both
+    elif basis in (Basis.HISTORY, Basis.EQUAL) and change.replaces:
+        losing = totals.selling - both
     left = totals.series - totals.selling - gaining
     return Effect(basis, shares, before, after, changed, left, gaining, losing)
 
@@ -307,6 +360,17 @@ def _parts(shape: Sequence[float]) -> list[float]:
     values = [max(one, 0.0) for one in shape]
     total = math.fsum(values)
     return [one / total for one in values] if total > ZERO else [1 / len(values)] * len(values)
+
+
+def parts_among(shape: Sequence[float], takers: Sequence[float]) -> list[float]:
+    """The part of each period where only some have cells that are not locked. One in which nobody takes part has
+    none, and leaves it to the others."""
+    open_ = [place for place, weight in enumerate(takers) if weight > 0]
+    found = [0.0] * len(takers)
+    if open_:
+        for place, part in zip(open_, _parts([shape[place] for place in open_]), strict=True):
+            found[place] = part
+    return found
 
 
 def tolerance(before: float, after: float) -> float:
@@ -363,12 +427,14 @@ def needs_fold(rows: int, series: int) -> bool:
 
 def built_on(later: Sequence[Edit]) -> list[Edit]:
     """Of the edits after one that changed the same numbers, in order, those that stand on it. An edit and its undo,
-    both later, leave what was there before them; an undo of something earlier changes it as any edit does."""
+    both later, leave what was there before them; an undo of something earlier changes it as any edit does. So do a
+    lock and its unlock, while a lock that is left stands on the edit: its cells would change. An unlock of something
+    earlier changes no number."""
     left = {edit.seq: edit for edit in later}
     for edit in reversed(later):
         if edit.seq in left and edit.undoes in left:
             del left[edit.seq], left[edit.undoes]
-    return list(left.values())
+    return [edit for edit in left.values() if edit.change.operation is not Operation.UNLOCK]
 
 
 # ---- edits of an earlier version ------------------------------------------------------------------------------ #
@@ -376,9 +442,20 @@ def built_on(later: Sequence[Edit]) -> list[Edit]:
 
 def to_carry(edits: Sequence[Edit], types: Sequence[DemandType]) -> list[Edit]:
     """Of all the edits of a version, in order, those that its numbers have: not one that failed, nor an edit and its
-    undo. `types` are the demand types of its run: an edit made where there was only one names it from here on, so it
-    is never spread over others that a newer run has."""
-    kept = built_on([edit for edit in edits if edit.status is EditStatus.APPLIED])
+    undo. The locks and unlocks stay in their places between them, or an edit would fall on cells that were locked when
+    it was made. A lock that was removed before the next edit that is kept is left out.
+
+    `types` are the demand types of its run: an edit made where there was only one names it from here on, so it is never
+    spread over others that a newer run has."""
+    applied = [edit for edit in edits if edit.status is EditStatus.APPLIED]
+    moved = built_on([edit for edit in applied if edit.change.moves])
+    locks = {edit.seq: edit for edit in applied if edit.change.operation is Operation.LOCK}
+    unlocks = [edit for edit in applied if edit.change.operation is Operation.UNLOCK and edit.undoes in locks]
+    for unlock in unlocks:
+        if unlock.undoes is not None and not any(unlock.undoes < edit.seq < unlock.seq for edit in moved):
+            del locks[unlock.undoes]
+    marks = [*locks.values(), *(unlock for unlock in unlocks if unlock.undoes in locks)]
+    kept = sorted([*moved, *marks], key=lambda edit: edit.seq)
     if len(types) != 1:
         return kept
     return [
@@ -388,12 +465,17 @@ def to_carry(edits: Sequence[Edit], types: Sequence[DemandType]) -> list[Edit]:
 
 def check_periods(change: Change, made_in: Bucket, run_first: date, periods: int, own: Bucket) -> None:
     """Whether an edit of a version whose run has `made_in` buckets can be applied to a run of `periods` buckets of
-    `own` from `run_first`. A factor holds for those of its periods that are left; an amount needs them all. Raises
+    `own` from `run_first`. A factor, or a lock, holds for those of its periods that are left; an amount needs them all.
+    An unlock needs none. Raises
     PeriodsGone."""
+    if change.operation is Operation.UNLOCK:
+        return
     starts = [step(run_first, place, own) for place in range(periods)]
     if own is made_in:
         if change.first in starts and change.last in starts:
             return
-        if change.operation is Operation.SCALE and any(change.first <= start <= change.last for start in starts):
+        if change.operation in (Operation.SCALE, Operation.LOCK) and any(
+            change.first <= start <= change.last for start in starts
+        ):
             return
     raise PeriodsGone("the plan's run does not have the periods of this edit")

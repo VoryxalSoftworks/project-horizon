@@ -44,7 +44,7 @@ SENTINEL = "SENTINEL-4711-VALUE"
 
 
 class HeaderIdentity:
-    """Sets the caller from `x-test-tenant` and `x-test-roles` (comma-separated); tests only."""
+    """Sets the caller from `x-test-tenant`, `x-test-roles` (comma-separated) and `x-test-user`; tests only."""
 
     def __init__(self, app: ASGIApp) -> None:
         self.app = app
@@ -55,7 +55,8 @@ class HeaderIdentity:
             tenant = headers.get(b"x-test-tenant")
             if tenant is not None:
                 roles = frozenset(filter(None, headers.get(b"x-test-roles", b"").decode().split(",")))
-                identity = RequestIdentity(TenantContext(uuid.UUID(tenant.decode())), "user-1", roles)
+                user = headers.get(b"x-test-user", b"user-1").decode()
+                identity = RequestIdentity(TenantContext(uuid.UUID(tenant.decode())), user, roles)
                 scope.setdefault("state", {})["identity"] = identity
         await self.app(scope, receive, send)
 

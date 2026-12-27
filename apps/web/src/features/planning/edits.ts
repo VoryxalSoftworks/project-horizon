@@ -112,12 +112,17 @@ export function readNumber(text: string, sample: Intl.NumberFormatPart[]): numbe
   return value <= LARGEST ? value : undefined;
 }
 
+/** Whether an event of the log can change a number: a lock and an unlock never do, and are not undone. */
+export const moves = ({ operation }: Edit): boolean =>
+  operation !== "lock" && operation !== "unlock";
+
 /** The edits that an undo took back, by `seq`; with `started`, also those that one is taking back now. An undo that was
  * itself undone counts no more. */
 export function undone(edits: readonly Edit[], started = false): ReadonlySet<number> {
   const gone = new Set<number>();
   for (const edit of [...edits].sort((one, other) => other.seq - one.seq))
     if (
+      moves(edit) &&
       edit.undoes !== null &&
       (edit.status === "applied" || (started && edit.status === "pending")) &&
       !gone.has(edit.seq)

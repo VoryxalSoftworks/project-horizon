@@ -189,3 +189,20 @@ class RangePage:
     measured_periods: int = 0  # the first ones of `periods`, as far ahead as the backtest went
     rows: tuple[RangeRow, ...] = ()
     next_cursor: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class LockRow:
+    """The locked series of a row, by column."""
+
+    code: str
+    locked: tuple[int, ...]  # with every period of the column locked
+    partly: tuple[int, ...]  # with some of them
+
+
+@dataclass(frozen=True, slots=True)
+class LockPage:
+    demand_type: DemandType | None
+    periods: tuple[date, ...]
+    rows: tuple[LockRow, ...]  # those with a locked series only
+    seq: int  # the locks and unlocks up to it are in

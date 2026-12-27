@@ -235,3 +235,19 @@ def test_no_answer_is_a_retryable_error_and_an_insert_may_run_long() -> None:
     assert unanswered.value.code == UNREACHABLE and UNREACHABLE in RETRYABLE
     assert "secret" not in str(unanswered.value)
     assert seen[0].extensions["timeout"]["read"] == INSERT_TIMEOUT_SECONDS
+
+
+def test_long_parameters_travel_in_the_body() -> None:
+    """The address of a request has room for 65,536 characters."""
+    clickhouse, sent = recording(text='{"n":1}')
+    sql = "SELECT count() AS n FROM t WHERE code IN {codes:Array(String)}"
+    codes = [f"é{place:05d}" for place in range(7_000)]
+    for some in (codes[:10], codes):
+        assert asyncio.run(clickhouse.query(WHO, sql, {"codes": some, "run": 7})) == [{"n": 1}]
+    short, long = sent
+    assert short.content.decode().startswith(sql) and "param_codes" in parse_qs(urlsplit(str(short.url)).query)
+    assert parse_qs(urlsplit(str(long.url)).query) == {"database": ["horizon"]}
+    assert long.headers["content-type"].startswith("multipart/form-data")
+    body = long.content.decode()
+    assert f'name="query"\r\n\r\n{sql}\nFORMAT JSONEachRow\r\n' in body
+    assert 'name="param_run"\r\n\r\n7\r\n' in body and f"'{codes[-1]}']\r\n" in body

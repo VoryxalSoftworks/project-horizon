@@ -71,7 +71,8 @@ export function useEditWords(levels: Levels) {
           seq: edit.undoes ?? 0,
         },
       ),
-    /** How it is shared between its series, or what it was shared by instead; undefined for an undo. */
+    /** How it is shared between its series, or what it was shared by instead; undefined for an undo, a lock
+     * and an unlock. */
     how: (edit: Edit) =>
       edit.rule === null
         ? undefined

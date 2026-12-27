@@ -1,5 +1,5 @@
-"""`planning.adjustments` and `planning.adjustment_folds` (migrations 9b2d5f7a1c38, 4e8a1c6d9f27, a4f8d2c6b173 and
-7c3e9a1d5f84). Every function runs inside a tenant transaction."""
+"""`planning.adjustments` and `planning.adjustment_folds` (migrations 9b2d5f7a1c38, 4e8a1c6d9f27, a4f8d2c6b173,
+7c3e9a1d5f84 and 2f8c6a1e9b35). Every function runs inside a tenant transaction."""
 
 from __future__ import annotations
 
@@ -26,12 +26,14 @@ from sqlalchemy import (
     insert,
     or_,
     select,
+    true,
     type_coerce,
     update,
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.postgresql import insert as upsert
 from sqlalchemy.ext.asyncio import AsyncConnection
+from sqlalchemy.sql import ColumnElement
 
 from horizon.core.http.pagination import PageParams, paginate, query_digest
 from horizon.core.ids import uuid7
@@ -169,7 +171,8 @@ async def carry_edits(
     connection: AsyncConnection, tenant_id: UUID, plan_version_id: UUID, edits: Sequence[Edit]
 ) -> None:
     """The first edits of a new version: these of the one it was made from, in their order, one row each, which the
-    trigger that keeps the log without gaps needs."""
+    trigger that keeps the log without gaps needs. An unlock names its lock by the place that it has here."""
+    here = {edit.seq: seq for seq, edit in enumerate(edits, start=1)}
     rows = [
         _asked(edit.change)
         | {
@@ -181,6 +184,7 @@ async def carry_edits(
             "reason": edit.reason,
             "created_by": edit.created_by,
             "carried_from": edit.seq,
+            "undoes": None if edit.undoes is None else here[edit.undoes],
         }
         for seq, edit in enumerate(edits, start=1)
     ]
@@ -249,6 +253,53 @@ async def edits_after(
         adjustments.c.last_period >= first,
     )
     return [_edit(row) for row in (await connection.execute(query.order_by(adjustments.c.seq))).mappings()]
+
+
+def _in_force(plan_version_id: UUID, up_to: int | None) -> ColumnElement[bool]:
+    """Of the events of a version, up to `up_to` or all: the locks that none of them took away."""
+    unlocks = adjustments.alias("unlocks")
+    removed = select(unlocks.c.undoes).where(
+        unlocks.c.plan_version_id == plan_version_id,
+        unlocks.c.operation == Operation.UNLOCK.value,
+        true() if up_to is None else unlocks.c.seq <= up_to,
+    )
+    return and_(
+        adjustments.c.plan_version_id == plan_version_id,
+        adjustments.c.operation == Operation.LOCK.value,
+        adjustments.c.status != EditStatus.FAILED.value,
+        true() if up_to is None else adjustments.c.seq <= up_to,
+        adjustments.c.seq.not_in(removed),
+    )
+
+
+async def locks_in_force(
+    connection: AsyncConnection,
+    plan_version_id: UUID,
+    up_to: int | None = None,
+    first: date = date.min,
+    last: date = date.max,
+) -> list[Edit]:
+    """The version's locks that are in force after its event `up_to`, or now, and hold something in the periods from
+    `first` to `last`, in order. There are at most `domain.locks.MAX_LOCKS`."""
+    query = select(adjustments).where(
+        _in_force(plan_version_id, up_to), adjustments.c.first_period <= last, adjustments.c.last_period >= first
+    )
+    return [_edit(row) for row in (await connection.execute(query.order_by(adjustments.c.seq))).mappings()]
+
+
+async def read_locks(
+    connection: AsyncConnection, plan_version_id: UUID, page: PageParams
+) -> tuple[list[Edit], str | None]:
+    """One page of the version's locks in force, the newest first."""
+    rows, cursor = await paginate(
+        connection,
+        select(adjustments).where(_in_force(plan_version_id, None)),
+        [adjustments.c.seq],
+        page,
+        query_id=query_digest("planning.locks", str(plan_version_id)),
+        descending=True,
+    )
+    return [_edit(row._mapping) for row in rows], cursor
 
 
 async def get_edit(

@@ -1,7 +1,10 @@
 """What an edit reads of the serving store (issues #431 and #31, 02-data-platform §4.3): the values of its scope, the
 rows it adds, and those of an undo and of a fold. All are read as the tenant's reader, one row per series and a slice
 of the series at a time, so that no query meets the reader's limits however large the plan is (issue #477). The SQL is
-put together from fixed pieces."""
+put together from fixed pieces.
+
+An edit that meets a lock (issue #506) takes queries of its own, `_around` and those on it, which know of each cell of a
+series whether it is locked. One that meets none sends the queries it sent before there were locks."""
 
 from __future__ import annotations
 
@@ -23,10 +26,12 @@ from horizon.modules.planning.domain.edits import (
     Rule,
     Span,
     Totals,
+    parts_among,
 )
 from horizon.modules.planning.domain.errors import GridNotReady
 from horizon.modules.planning.domain.grid import Hierarchy
 from horizon.modules.planning.infrastructure.grid_reads import Applied, added_parts, condition
+from horizon.modules.planning.infrastructure.lock_reads import Held, covering
 
 # Series times periods in one query, and in one insert. Workers that apply one edit at the same time must cut it alike,
 # or ClickHouse does not know the inserts of one for repeats of the other's, and a late one counts twice: stop the
@@ -48,6 +53,7 @@ class Numbers:
     progress: Progress
     forecast_table: str  # the run's (`RunPeriods.forecast_table`)
     history: bool = False  # whether what its series sold is loaded
+    held: Held | None = None  # the locks that the edit meets, by its own periods
 
 
 @dataclass(frozen=True, slots=True)
@@ -157,6 +163,8 @@ async def read_scope(
 ) -> tuple[list[Totals], Sequence[float]]:
     """What `effect` needs to know of the scope: its totals, by slice, and its shape over the periods. Raises
     GridNotReady when that takes a history that is not loaded."""
+    if numbers.held is not None:
+        return await _read_around(ask, numbers, change, span, slices)
     history = change.rule is Rule.REFERENCE
     totals = [await read_totals(ask, numbers, change, span, part, history=history) for part in slices]
     whole = Totals.of(totals)
@@ -217,6 +225,8 @@ def added_rows(
 ) -> tuple[str, dict[str, Value]]:
     """The query for the rows that the edit adds in the slice: for each series it changes, the amount for every period
     of the run, zero outside its own."""
+    if numbers.held is not None:
+        return _added_around(numbers, change, span, found, part)
     if change.rule is None:
         return _added_without_a_rule(numbers, change, span, found, part)
     params: dict[str, Value] = {
@@ -230,18 +240,7 @@ def added_rows(
         "shares": list(found.shares),
     }
     scope = _scope(change, numbers.hierarchies, params) + part.where(params)
-    # A series is added up in one order, or its last bits would not be the same each time: the forecast, whose rows of
-    # a series have different periods, then the fold, then the edits after it by `seq`.
-    edits = "".join(
-        f" UNION ALL SELECT series_id, {COLUMNS}, seq AS place, "  # noqa: S608 - fixed pieces
-        f"arraySlice(added, {{first:UInt32}}, {{length:UInt32}}) AS amounts FROM {table} WHERE {of}{scope}"
-        for table, of in added_parts(Applied(numbers.version_id, numbers.progress), params)
-    )
-    rows = (
-        f"SELECT series_id, {COLUMNS}, toUInt32(0) AS place, "  # noqa: S608
-        f"arraySlice(forecast, {{first:UInt32}}, {{length:UInt32}}) AS amounts FROM {numbers.forecast_table} "
-        f"WHERE run_id = {{run:UUID}}{scope}{edits}"
-    )
+    rows = _placed(numbers, scope, params)
     weighed = "1. AS weight"
     joined = ""
     match found.basis:
@@ -273,6 +272,22 @@ def added_rows(
     return sql, params
 
 
+def _placed(numbers: Numbers, scope: str, params: dict[str, Value]) -> str:
+    """The rows of the forecast and of the edits in the scope, each with its place in the order they are added up in.
+    A series is added up in one order, or its last bits would not be the same each time: the forecast, whose rows of a
+    series have different periods, then the fold, then the edits after it by `seq`."""
+    edits = "".join(
+        f" UNION ALL SELECT series_id, {COLUMNS}, seq AS place, "  # noqa: S608 - fixed pieces
+        f"arraySlice(added, {{first:UInt32}}, {{length:UInt32}}) AS amounts FROM {table} WHERE {of}{scope}"
+        for table, of in added_parts(Applied(numbers.version_id, numbers.progress), params)
+    )
+    return (
+        f"SELECT series_id, {COLUMNS}, toUInt32(0) AS place, "  # noqa: S608
+        f"arraySlice(forecast, {{first:UInt32}}, {{length:UInt32}}) AS amounts FROM {numbers.forecast_table} "
+        f"WHERE run_id = {{run:UUID}}{scope}{edits}"
+    )
+
+
 def _in_order(parts: str) -> str:
     """The arrays of these pairs of a place and an array, in their order, added up by period."""
     return f"arrayReduce('sumForEach', arrayMap(one -> one.2, {parts}))"
@@ -296,6 +311,176 @@ def _added_without_a_rule(
         f"FROM ({rows}) GROUP BY series_id, {COLUMNS}) WHERE {changed}"
     )
     return sql, params
+
+
+# ---- around locks --------------------------------------------------------------------------------------------- #
+
+
+def _around(
+    numbers: Numbers, held: Held, change: Change, span: Span, part: Slice, weigh: Basis | None = None
+) -> tuple[str, dict[str, Value]]:
+    """One row per series of the slice. By period: `plan_values` and `own`, its values in the plan and in the forecast,
+    and `open`, whether it is not locked there. `current`, `size` and `statistical` are what `_SELLS` and `_FORECAST`
+    look at, of the open periods only. `weight` is what the series weighs by `weigh`, history or equal shares."""
+    params: dict[str, Value] = {
+        "run": numbers.run_id,
+        "zero": numbers.progress.zero,
+        "rounding": ROUNDING,
+        "first": span.skipped + 1,
+        "length": span.length,
+        "held": held.at,
+    }
+    scope = _scope(change, numbers.hierarchies, params) + part.where(params)
+    joins, covers = covering(held.locks, numbers.hierarchies, params)
+    weight = "1."
+    if weigh is Basis.HISTORY:
+        joins += f" ANY LEFT JOIN ({_weights(numbers, change, part, params)}) AS past USING (series_id)"
+        weight = "past.weight"
+    in_open = "arrayMap((value, is_open) -> if(is_open, {}, 0.), {}, open)"
+    sql = (
+        f"SELECT *, {in_open.format('value', 'plan_values')} AS open_values, "  # noqa: S608 - fixed pieces
+        f"{in_open.format('value', 'own')} AS open_own, arraySum(open_values) AS current, "
+        f"arraySum(arrayMap(one -> arraySum({in_open.format('abs(value)', 'one.2')}), parts)) AS size, "
+        "arraySum(open_own) AS statistical FROM ("
+        f"SELECT series_id, {COLUMNS}, parts, plan_values, own, {weight} AS weight, {covers} AS covered, "
+        "arrayMap(locks -> bitAnd(covered, locks) = 0, {held:Array(UInt256)}) AS open FROM ("
+        f"SELECT series_id, {COLUMNS}, arraySort(one -> one.1, groupArray((place, amounts))) AS parts, "
+        f"{_in_order('parts')} AS plan_values, {_in_order('arrayFilter(one -> one.1 = 0, parts)')} AS own "
+        f"FROM ({_placed(numbers, scope, params)}) GROUP BY series_id, {COLUMNS}) AS plan{joins})"
+    )
+    return sql, params
+
+
+_OPEN = "has(open, 1)"
+_GETS = f"({_SOLD} AND arrayExists((is_open, share) -> is_open AND share > 0, open, {{shares:Array(Float64)}}))"
+
+
+async def _read_around(
+    ask: Ask, numbers: Numbers, change: Change, span: Span, slices: Sequence[Slice]
+) -> tuple[list[Totals], Sequence[float]]:
+    """`read_scope` for an edit that meets locks. What is shared by weight is shared in each period between the series
+    that are open there, so the weights are added up by period, and a period that has no part gives nothing."""
+    totals = [await _totals_around(ask, numbers, change, span, part) for part in slices]
+    whole = Totals.of(totals)
+    ways: tuple[Basis, ...] = ()
+    if change.rule is Rule.EQUAL:
+        ways = (Basis.EQUAL,)
+    elif change.rule is Rule.REFERENCE:
+        ways = (Basis.HISTORY,)
+    elif change.rule is Rule.PROPORTIONAL and change.operation is not Operation.SCALE and whole.at_zero:
+        ways = (Basis.HISTORY, Basis.EQUAL)
+    shape: Sequence[float] = [0.0] * span.length
+    if not whole.series:
+        return totals, shape
+    for weigh in ways:
+        if weigh is Basis.HISTORY and not numbers.history:
+            raise GridNotReady("the edit is shared by what the series sold, which is not loaded yet", retry_after=3)
+        values = "open_values" if whole.current > ZERO else "open_own"
+        found = [await _shape_around(ask, numbers, change, span, part, weigh, values) for part in slices]
+        shape, takers = ([math.fsum(one) for one in zip(*lines, strict=True)] for lines in zip(*found, strict=True))
+        if any(takers):
+            gives = [float(part > 0) for part in parts_among(shape, takers)]
+            return [
+                await _totals_around(ask, numbers, change, span, part, weigh, gives, weights)
+                for part, (_, weights) in zip(slices, found, strict=True)
+            ], shape
+    return totals, shape
+
+
+async def _shape_around(
+    ask: Ask, numbers: Numbers, change: Change, span: Span, part: Slice, weigh: Basis, values: str
+) -> tuple[list[float], list[float]]:
+    """What the open cells of the slice have in each period, and the weights that take part there."""
+    if numbers.held is None:
+        raise ValueError("an edit that meets no lock has no cells to leave out")
+    rows, params = _around(numbers, numbers.held, change, span, part, weigh)
+    (row,) = await ask(
+        f"SELECT sumForEach({values}) AS shape, "  # noqa: S608 - fixed pieces
+        f"sumForEach(arrayMap(is_open -> if(is_open, weight, 0.), open)) AS takers FROM ({rows})",
+        params,
+    )
+    empty = [0.0] * span.length
+    return _floats(row["shape"]) or empty, _floats(row["takers"]) or empty
+
+
+async def _totals_around(
+    ask: Ask,
+    numbers: Numbers,
+    change: Change,
+    span: Span,
+    part: Slice,
+    weigh: Basis | None = None,
+    gives: Sequence[float] = (),
+    takers: Sequence[float] = (),
+) -> Totals:
+    """Those of the slice. With `weigh`, also the series that get something: those with a weight and an open cell in a
+    period that `gives`."""
+    if numbers.held is None:
+        raise ValueError("an edit that meets no lock has no cells to leave out")
+    rows, params = _around(numbers, numbers.held, change, span, part, weigh)
+    sold = ""
+    if weigh is not None:
+        params["shares"] = gives
+        sold = f", sumIf(weight, {_GETS}) AS taken, countIf({_GETS}) AS sellers, countIf({_GETS} AND {_SELLS}) AS both"
+    locked = "sum(arraySum(arrayMap((value, is_open) -> if(is_open, 0., value), {}, open)))"
+    (row,) = await ask(
+        f"SELECT countIf({_OPEN}) AS series, sumIf(current, {_SELLS}) AS current_total, "  # noqa: S608
+        f"sum(statistical) AS statistical_total, countIf({_SELLS}) AS selling, countIf({_FORECAST}) AS forecast, "
+        f"{locked.format('plan_values')} AS locked, {locked.format('own')} AS locked_statistical, "
+        f"countIf(NOT {_OPEN}) AS locked_whole, countIf({_OPEN} AND has(open, 0)) AS locked_partly{sold} FROM ({rows})",
+        params,
+    )
+    return Totals(
+        int(str(row["series"])),
+        float(str(row["current_total"])),
+        float(str(row["statistical_total"])),
+        int(str(row["selling"])),
+        int(str(row["forecast"])),
+        float(str(row["taken"])) if weigh is Basis.HISTORY else 0.0,
+        int(str(row.get("sellers", 0))),
+        int(str(row.get("both", 0))),
+        float(str(row["locked"])),
+        float(str(row["locked_statistical"])),
+        int(str(row["locked_whole"])),
+        int(str(row["locked_partly"])),
+        tuple(takers),
+    )
+
+
+def _added_around(
+    numbers: Numbers, change: Change, span: Span, found: Effect, part: Slice
+) -> tuple[str, dict[str, Value]]:
+    """`added_rows` for an edit that meets locks: a locked cell gets exactly zero."""
+    if numbers.held is None:
+        raise ValueError("an edit that meets no lock has no cells to leave out")
+    weigh = found.basis if found.basis in (Basis.HISTORY, Basis.EQUAL) else None
+    rows, params = _around(numbers, numbers.held, change, span, part, weigh)
+    params |= {
+        "before": span.skipped,
+        "after": numbers.periods - span.skipped - span.length,
+        "shares": list(found.shares),
+    }
+    in_open = "arrayMap((is_open, value, other) -> if(is_open, {}, 0.), open, plan_values, {})"
+    if found.basis is Basis.CONSENSUS:
+        changed = _SELLS
+        amount = in_open.format("value * {shares:Array(Float64)}[1] - value", "plan_values")
+    elif found.basis is Basis.STATISTICAL:
+        changed, amount = _FORECAST, in_open.format("other * {shares:Array(Float64)}[1] - value", "own")
+    else:
+        changed = f"({_GETS} OR {_SELLS})" if change.replaces else _GETS
+        taken = " - value" if change.replaces else ""
+        amount = in_open.format(f"weight * other{taken}", "{shares:Array(Float64)}")
+    sql = (
+        f"SELECT series_id, {COLUMNS}, arrayConcat(arrayWithConstant({{before:UInt32}}, 0.), {amount}, "  # noqa: S608
+        f"arrayWithConstant({{after:UInt32}}, 0.)) AS added FROM ({rows}) WHERE {changed}"
+    )
+    return sql, params
+
+
+def _floats(value: object) -> list[float]:
+    if not isinstance(value, list):
+        raise TypeError("expected an array")
+    return [float(one) for one in value]
 
 
 def undone_rows(version_id: UUID, seq: int, part: Slice) -> tuple[str, dict[str, Value]]:
