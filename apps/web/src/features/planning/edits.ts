@@ -37,7 +37,7 @@ export const yearOf = (bucket: PlanBucket): number => Math.max(...WINDOWS[bucket
 
 /** Something that an edit does and that its author may not expect. */
 export interface Surprise {
-  kind: "lost" | "equal" | "history" | "statistical" | "gained";
+  kind: "rest" | "lost" | "equal" | "history" | "statistical" | "gained";
   /** Series. */
   count: number;
   /** It takes numbers away, or nobody chose it: it is confirmed on its own. */
@@ -47,8 +47,11 @@ export interface Surprise {
 /** What to warn of before a total is set. */
 export function surprisesOf(preview: Preview, { rule }: Share): Surprise[] {
   const found: Surprise[] = [];
-  const { basis, series_to_zero: lost, series_from_zero: gained } = preview;
-  if (lost > 0 && preview.after > 0) found.push({ kind: "lost", count: lost, serious: true });
+  const { basis, locked, series_to_zero: lost, series_from_zero: gained } = preview;
+  // Just what the locked cells have: that is why the others are left with nothing, however it is shared.
+  if (lost > 0 && locked > 0 && preview.after <= locked)
+    found.push({ kind: "rest", count: lost, serious: true });
+  else if (lost > 0 && preview.after > 0) found.push({ kind: "lost", count: lost, serious: true });
   if (rule !== "proportional") {
     if (gained > 0) found.push({ kind: "gained", count: gained, serious: false });
   } else if (basis !== "consensus")
@@ -71,6 +74,17 @@ function endOf(start: string, bucket: Bucket | undefined): string {
   return DAYS[bucket](new Date(`${start}T00:00:00Z`))
     .toISOString()
     .slice(0, 10);
+}
+
+/** What a row adds up to in all the periods of the view, and the days that they go from and to. */
+export function rowOf(view: View, path: Path, periods: readonly string[]) {
+  const [first = "", last = first] = [periods[0], periods.at(-1)];
+  const { scope, demand_type } = cellOf(view, path, first);
+  return {
+    cell: { scope, demand_type, first: view.first, last: view.last } satisfies Cell,
+    first: view.first !== undefined && view.first > first ? view.first : first,
+    last: cellOf(view, path, last).last ?? last,
+  };
 }
 
 /** What the cell of a row and a column adds up: the series inside the row that pass the view's filters, in the
@@ -196,6 +210,19 @@ export function undoEdit(planId: string, id: string, reason: string, key: string
       body: { reason },
     }),
   );
+}
+
+/** Whether locks have any of the cells of the edit. */
+export const meetsLocks = (preview: Preview): boolean =>
+  preview.series_locked + preview.series_partly_locked > 0;
+
+/** The lowest total that the locked cells leave, of a total refused for being under it; undefined for another
+ * refusal. */
+export function lowestOf(error: unknown): number | undefined {
+  if (!(error instanceof ApiError) || error.code !== "locks_exceed_total") return undefined;
+  const locked = (error.problem as { locked?: number } | undefined)?.locked;
+  // Up, to what the screen shows: rounded down, it would be refused again.
+  return locked === undefined ? undefined : Math.ceil(locked * 100 - 1e-6) / 100;
 }
 
 /** The edits that a refused undo has to wait for, the newest first. */

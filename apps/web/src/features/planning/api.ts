@@ -81,7 +81,8 @@ function ask(planId: string, query: GridQuery): Promise<Grid> {
   );
 }
 
-function pageOf(view: View, path: Path, cursor?: string): GridQuery {
+/** The request of one page of rows, for their numbers and for all that goes with them. */
+export function pageOf(view: View, path: Path, cursor?: string): GridQuery {
   return {
     rows: view.rows,
     parents: path,
