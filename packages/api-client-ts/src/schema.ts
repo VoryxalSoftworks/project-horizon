@@ -4999,6 +4999,8 @@ export interface components {
              * @description Those with something now that are left with nothing
              */
             series_to_zero: number;
+            /** @description The plan's own periods, which `reference_periods` counts */
+            bucket: components["schemas"]["Bucket"];
             /**
              * Others
              * @description The edits of the same scope, the newest 20
