@@ -107,6 +107,7 @@ export function planApi(path: string, made = plan): Response | undefined {
   if (path === `/api/v1/plan-versions/${PLAN_ID}`) return Response.json(made);
   if (/^\/api\/v1\/plan-versions\/[^/]+\/locks$/.test(path))
     return Response.json({ items: [], next_cursor: null });
+  if (path.endsWith("/grid:comments")) return Response.json({ periods: [], rows: [] });
   const hierarchy = /^\/api\/v1\/hierarchies\/(\w+)\/versions\/(\d+)$/.exec(path);
   if (hierarchy === null) return undefined;
   const [, name = "", version] = hierarchy;

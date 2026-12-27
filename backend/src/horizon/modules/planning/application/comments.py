@@ -191,6 +191,19 @@ async def list_threads(
         return found, cursor, await _people(connection, found)
 
 
+async def read_comment(
+    unit_of_work: UnitOfWork, context: TenantContext, version_id: UUID, comment_id: UUID
+) -> tuple[Comment, dict[str, tenancy.Member]]:
+    """One comment or reply, and the members it names. Raises CommentNotFound, also for one that was deleted, unless
+    something replies to it."""
+    async with unit_of_work.transaction(context) as connection:
+        await _version(connection, version_id)
+        comment = await comments_table.get_comment(connection, version_id, comment_id)
+        if comment is None:
+            raise CommentNotFound("the plan version has no such comment")
+        return comment, await _people(connection, [comment])
+
+
 async def list_replies(
     unit_of_work: UnitOfWork, context: TenantContext, version_id: UUID, comment_id: UUID, page: PageParams
 ) -> tuple[list[Comment], str | None, dict[str, tenancy.Member]]:

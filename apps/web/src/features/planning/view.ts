@@ -47,8 +47,11 @@ export interface ViewSearch {
   last?: string;
   type?: DemandType;
   ranges?: true;
+  /** The comment to open, as a notice and its mail name it. It is no part of the view. */
+  comment?: string;
 }
 
+const ID = /^[\da-f-]{36}$/i;
 const MAX_CODES = 200; // of a level's filter, as the API takes
 /** Servers refuse a longer address when the page is loaded again. */
 const MAX_ADDRESS = 6000;
@@ -117,6 +120,8 @@ export function searchOf(search: Record<string, unknown>): ViewSearch {
     last: dayOf(search.last),
     type: DEMAND_TYPES.find((one) => one === search.type),
     ranges: search.ranges === true || undefined,
+    comment:
+      typeof search.comment === "string" && ID.test(search.comment) ? search.comment : undefined,
   };
   return Object.fromEntries(Object.entries(kept).filter(([, value]) => value !== undefined));
 }

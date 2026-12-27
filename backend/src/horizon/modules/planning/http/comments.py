@@ -250,6 +250,17 @@ async def query_plan_comments(
     return CursorPage(items=[CommentOut.of(one, people) for one in found], next_cursor=cursor)
 
 
+@router.get("/plan-versions/{plan_version_id}/comments/{comment_id}", dependencies=_READ)
+@raises(PlanVersionNotFound, CommentNotFound)
+async def get_plan_comment(
+    plan_version_id: UUID, comment_id: UUID, identity: Identity, database: Database
+) -> CommentOut:
+    """One comment or reply, such as the one that a notice is about: what it is on, or the comment that it replies to
+    (`reply_to`). `404 comment_not_found` once it was deleted, unless something replies to it."""
+    comment, people = await service.read_comment(database, identity.tenant, plan_version_id, comment_id)
+    return CommentOut.of(comment, people)
+
+
 @router.get("/plan-versions/{plan_version_id}/comments/{comment_id}/replies", dependencies=_READ)
 @raises(PlanVersionNotFound, CommentNotFound)
 async def list_plan_comment_replies(

@@ -15,10 +15,12 @@ import { useIntl } from "react-intl";
 import { Button, cx, focusRing } from "../../design-system";
 import type { MessageId } from "../../i18n/locales";
 import { useFormat } from "../../lib/format";
+import { CommentMark } from "./CommentMark";
 import { readNumber } from "./edits";
 import { LockMark } from "./LockMark";
 import { markOf, type CellLock, type Known } from "./locks";
 import { errorMessage } from "./messages";
+import type { CommentCounts } from "./useCommentCounts";
 import type { Line, RowsPage } from "./useGrid";
 import type { Locks } from "./useLocks";
 import type { Ranges } from "./useRanges";
@@ -86,6 +88,7 @@ export interface GridTableProps {
   /** The second line of the cells; without them, the cells have one. */
   ranges: Ranges | undefined;
   locks: Pick<Locks, "of" | "pending">;
+  comments: Pick<CommentCounts, "of">;
   /** The pages whose rows are in sight, each time that they change. */
   onShown: (pages: RowsPage[]) => void;
   onToggle: (path: Path) => void;
@@ -96,6 +99,8 @@ export interface GridTableProps {
   /** Lock and unlock the current cell. Without them, the locks are only read. */
   onLock?: (target: Target) => void;
   onUnlock?: (target: Target) => void;
+  /** Opens the comments on the current cell. */
+  onComments: (target: Target) => void;
 }
 
 /** The rows of a view as a tree with the periods beside them. Only what is on screen is in the page, so thousands of
@@ -110,12 +115,14 @@ export function GridTable({
   levels,
   ranges,
   locks,
+  comments,
   onShown,
   onToggle,
   onRead,
   onType,
   onLock,
   onUnlock,
+  onComments,
 }: GridTableProps) {
   const intl = useIntl();
   const { number, day, month } = useFormat();
@@ -267,8 +274,12 @@ export function GridTable({
       startTyping(line, activeColumn, event.key.length === 1 ? event.key : undefined);
       return;
     }
-    const lockKeys: Record<string, GridTableProps["onLock"]> = { l: onLock, u: onUnlock };
-    const change = event.ctrlKey ? undefined : lockKeys[event.key.toLowerCase()];
+    const letters: Record<string, GridTableProps["onLock"]> = {
+      l: onLock,
+      u: onUnlock,
+      c: onComments,
+    };
+    const change = event.ctrlKey ? undefined : letters[event.key.toLowerCase()];
     if (change !== undefined && line.kind === "row") {
       event.preventDefault();
       change(targetOf(line));
@@ -474,6 +485,24 @@ export function GridTable({
     return [...new Set([words, ...said])].filter((one) => one !== undefined).join(" · ");
   };
 
+  const commentsOf = (line: Line & { kind: "row" }, column: number) =>
+    comments.of(line.page, line.key).counts[column - BEFORE_PERIODS] ?? 0;
+  const commentWords = (count: number) =>
+    intl.formatMessage({ id: "planning.comment.count" }, { count });
+  /** What the current cell, or its whole row, has of comments; undefined for none. */
+  const activeComments = (line: Line & { kind: "row" }) => {
+    const { counts, known } = comments.of(line.page, line.key);
+    if (known !== "known") return intl.formatMessage({ id: `planning.comment.${known}` });
+    if (activeColumn >= BEFORE_PERIODS) {
+      const count = commentsOf(line, activeColumn);
+      return count > 0 ? commentWords(count) : undefined;
+    }
+    const count = counts.filter((one) => one > 0).length;
+    return count > 0
+      ? intl.formatMessage({ id: "planning.comment.inRow" }, { count, periods: periods.length })
+      : undefined;
+  };
+
   const cellId = (row: number, column: number) => `${id}-${String(row)}-${String(column)}`;
   const cell = (row: number, column: number, className?: string) => ({
     id: cellId(row, column),
@@ -511,7 +540,9 @@ export function GridTable({
                 : `${nameOf(activeLine)}, ${period(periods[activeColumn - BEFORE_PERIODS] ?? "")}`}
               :
             </span>{" "}
-            {activeWords(activeLine)}
+            {[activeWords(activeLine), activeComments(activeLine)]
+              .filter((one) => one !== undefined && one !== "")
+              .join(" · ")}
           </p>
           {(["lock", "unlock"] as const).map((name) => {
             const change = name === "lock" ? onLock : onUnlock;
@@ -531,6 +562,16 @@ export function GridTable({
               )
             );
           })}
+          <Button
+            size="sm"
+            variant="secondary"
+            aria-keyshortcuts="C"
+            onClick={() => {
+              onComments(targetOf(activeLine));
+            }}
+          >
+            {intl.formatMessage({ id: "planning.comment.title" })}
+          </Button>
         </div>
       )}
       <div
@@ -676,6 +717,7 @@ export function GridTable({
                   const lock: CellLock =
                     place + 1 === SERIES ? { known: "known" } : lockOf(line, place + 1);
                   const locked = lockWords(lock);
+                  const commented = commentsOf(line, place + 1);
                   return (
                     <div
                       key={place}
@@ -691,6 +733,7 @@ export function GridTable({
                       style={atColumn(left)}
                     >
                       <LockMark lock={lock} />
+                      {commented > 0 && <CommentMark />}
                       {typed !== undefined && (
                         <CellField
                           label={intl.formatMessage(
@@ -732,6 +775,9 @@ export function GridTable({
                         </>
                       )}
                       {locked !== undefined && <span className="sr-only">, {locked}</span>}
+                      {commented > 0 && (
+                        <span className="sr-only">, {commentWords(commented)}</span>
+                      )}
                     </div>
                   );
                 })}
