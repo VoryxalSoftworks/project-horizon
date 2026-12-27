@@ -1592,6 +1592,132 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/plan-versions/{plan_version_id}/comments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create Plan Comment
+         * @description Comment on a cell of the plan, on an edit of it, or on a comment, in any state of the plan. It cannot be changed,
+         *     only deleted. Those it mentions are told, and so are the others of its thread and whoever made the edit. Only
+         *     active members of the tenant who may see the plan can be mentioned. A plan version has at most 10,000 comments, and
+         *     a comment 200 replies: `409 too_many_comments`. Send an `Idempotency-Key`: the same request is then one comment.
+         */
+        post: operations["create_plan_comment_v1_plan_versions__plan_version_id__comments_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/plan-versions/{plan_version_id}/comments:query": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Query Plan Comments
+         * @description The comments on the plan version, on a cell of it or on an edit, the newest first. Their replies are read one by
+         *     one (`replies`).
+         */
+        post: operations["query_plan_comments_v1_plan_versions__plan_version_id__comments_query_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/plan-versions/{plan_version_id}/comments/{comment_id}/replies": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Plan Comment Replies
+         * @description The replies to a comment, the oldest first, without those that were deleted.
+         */
+        get: operations["list_plan_comment_replies_v1_plan_versions__plan_version_id__comments__comment_id__replies_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/plan-versions/{plan_version_id}/comments/{comment_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete Plan Comment
+         * @description Delete one's own comment, or as a tenant admin (`users.manage`) anybody's. Its text and its mentions are gone at
+         *     once. While something replies to it, its place stays, without them.
+         */
+        delete: operations["delete_plan_comment_v1_plan_versions__plan_version_id__comments__comment_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/plan-versions/{plan_version_id}/grid:comments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Count Plan Grid Comments
+         * @description How many comments are on the cells of these rows of a `grid:query`, by period. Those on cells inside them, or
+         *     around them, are not counted.
+         */
+        post: operations["count_plan_grid_comments_v1_plan_versions__plan_version_id__grid_comments_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/plan-versions/{plan_version_id}/people": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Find Plan People
+         * @description The people whom a comment on the plan version may mention: active members of the tenant who may see it.
+         */
+        get: operations["find_plan_people_v1_plan_versions__plan_version_id__people_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/plan-versions/{plan_version_id}/grid:ranges": {
         parameters: {
             query?: never;
@@ -1897,7 +2023,7 @@ export interface paths {
         /**
          * List Notifications
          * @description The signed-in user's notifications in their active tenant, the newest first: the forecast runs they started or
-         *     scheduled that finished or failed. Kept for 90 days.
+         *     scheduled that finished or failed, and the comments on plans that mention or answer them. Kept for 90 days.
          */
         get: operations["list_notifications_v1_notifications_get"];
         put?: never;
@@ -2681,6 +2807,26 @@ export interface components {
              */
             delta_before: number;
         };
+        /** CellIn */
+        CellIn: {
+            /**
+             * Scope
+             * @description As of an edit: the levels and codes of the cell's row, and the grid's filters. Empty: the whole plan. The same series are the same cell, however the grid was opened to them
+             */
+            scope: components["schemas"]["ScopeIn"][];
+            /**
+             * First
+             * @description Only the plan's periods that start on this day or later
+             */
+            first?: string | null;
+            /**
+             * Last
+             * @description Only the plan's periods that start on this day or before
+             */
+            last?: string | null;
+            /** @description Needed when the plan's series are of several demand types */
+            demand_type?: components["schemas"]["DemandType"] | null;
+        };
         /** ChannelIn */
         ChannelIn: {
             /**
@@ -2815,6 +2961,115 @@ export interface components {
              */
             value?: string | null;
         };
+        /** CommentCellOut */
+        CommentCellOut: {
+            /** Scope */
+            scope: components["schemas"]["ScopeOut"][];
+            /**
+             * First
+             * Format: date
+             * @description The start of its first period
+             */
+            first: string;
+            /**
+             * Last
+             * Format: date
+             * @description The start of its last period
+             */
+            last: string;
+            demand_type: components["schemas"]["DemandType"] | null;
+        };
+        /** CommentCountOut */
+        CommentCountOut: {
+            /**
+             * Code
+             * @description As in the grid: null for the series that are under no node
+             */
+            code: string | null;
+            /**
+             * Comments
+             * @description By period: how many are on the cell, without their replies
+             */
+            comments: number[];
+        };
+        /** CommentIn */
+        CommentIn: {
+            /**
+             * Text
+             * @description `@[1]` stands for the first person of `mentions`, `@[2]` for the second, and so on
+             */
+            text: string;
+            /**
+             * Mentions
+             * @description Their user ids (`people`), each one once and in the text
+             * @default []
+             */
+            mentions: string[];
+            /** @description What it is on: this, */
+            cell?: components["schemas"]["CellIn"] | null;
+            /**
+             * Adjustment Id
+             * @description or this edit or lock,
+             */
+            adjustment_id?: string | null;
+            /**
+             * Reply To
+             * @description or the comment that it replies to, which is no reply
+             */
+            reply_to?: string | null;
+        };
+        /** CommentOut */
+        CommentOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Text
+             * @description Plain text; null for a comment that was deleted, which is shown while something replies to it. A place `@[n]` that is not in `mentions` was of somebody whose account was deleted
+             */
+            text: string | null;
+            /** Mentions */
+            mentions: components["schemas"]["MentionOut"][];
+            author: components["schemas"]["PersonOut"];
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** @description What it is on: this, an edit, or the comment it replies to */
+            cell: components["schemas"]["CommentCellOut"] | null;
+            /** Adjustment Id */
+            adjustment_id: string | null;
+            /** Reply To */
+            reply_to: string | null;
+            /**
+             * Replies
+             * @description How many reply to it
+             */
+            replies: number;
+        };
+        /** CommentQueryIn */
+        CommentQueryIn: {
+            /** @description Only those on this cell, in periods that meet its own */
+            cell?: components["schemas"]["CellIn"] | null;
+            /**
+             * Adjustment Id
+             * @description Only those on this edit or lock
+             */
+            adjustment_id?: string | null;
+            /**
+             * Limit
+             * @default 50
+             */
+            limit: number;
+            /**
+             * Cursor
+             * @description The `next_cursor` of the page before
+             */
+            cursor?: string | null;
+        };
         /** CreatedAdjustmentOut */
         CreatedAdjustmentOut: {
             /**
@@ -2902,6 +3157,14 @@ export interface components {
              */
             unseen: components["schemas"]["AdjustmentOut"][];
         };
+        /** CreatedCommentOut */
+        CreatedCommentOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+        };
         /** CreatedOut */
         CreatedOut: {
             /**
@@ -2956,6 +3219,13 @@ export interface components {
         CursorPage_ChannelVersionOut_: {
             /** Items */
             items: components["schemas"]["ChannelVersionOut"][];
+            /** Next Cursor */
+            next_cursor: string | null;
+        };
+        /** CursorPage[CommentOut] */
+        CursorPage_CommentOut_: {
+            /** Items */
+            items: components["schemas"]["CommentOut"][];
             /** Next Cursor */
             next_cursor: string | null;
         };
@@ -3753,6 +4023,58 @@ export interface components {
              * @description Active items in master data when the snapshot was made
              */
             active_items: number;
+        };
+        /** GridCommentsIn */
+        GridCommentsIn: {
+            /**
+             * Rows
+             * @description The levels of the rows, each inside the one before
+             */
+            rows: components["schemas"]["LevelIn"][];
+            /**
+             * Parents
+             * @description The codes of the open rows, one for each of the first levels of `rows`: the answer has the rows of the next level inside them. null: the row of the series under no node
+             * @default []
+             */
+            parents: (string | null)[];
+            /**
+             * Filters
+             * @description A series passes all of them
+             * @default []
+             */
+            filters: components["schemas"]["FilterIn"][];
+            /** @description Sum the forecast's periods into longer ones; without it, its own. A week counts in the month and the quarter it starts in */
+            bucket?: components["schemas"]["Bucket"] | null;
+            /**
+             * First
+             * @description Only the forecast's periods that start on this day or later
+             */
+            first?: string | null;
+            /**
+             * Last
+             * @description Only the forecast's periods that start on this day or before
+             */
+            last?: string | null;
+            /** @description Which demand the numbers are of. Needed when the plan has several (its `demand_types`): two types are never added */
+            demand_type?: components["schemas"]["DemandType"] | null;
+            /**
+             * Codes
+             * @description The rows to look at: the codes of a page of `grid:query`
+             */
+            codes: (string | null)[];
+        };
+        /** GridCommentsOut */
+        GridCommentsOut: {
+            /**
+             * Periods
+             * @description As in the grid
+             */
+            periods: string[];
+            /**
+             * Rows
+             * @description Those of `codes` with a comment
+             */
+            rows: components["schemas"]["CommentCountOut"][];
         };
         /** GridLocksOut */
         GridLocksOut: {
@@ -4854,6 +5176,21 @@ export interface components {
              */
             expires_at: string | null;
         };
+        /** MentionOut */
+        MentionOut: {
+            /** User Id */
+            user_id: string;
+            /**
+             * Email
+             * @description null for one who is no member of the tenant any more, or whose address only their identity provider has
+             */
+            email: string | null;
+            /**
+             * Place
+             * @description `@[place]` in the text
+             */
+            place: number;
+        };
         /**
          * Meter
          * @enum {string}
@@ -5014,7 +5351,7 @@ export interface components {
          * @description What happened. A kind is added with the event it comes from.
          * @enum {string}
          */
-        NoticeKind: "run_completed" | "run_failed";
+        NoticeKind: "run_completed" | "run_failed" | "comment_mention" | "comment_reply";
         /** NotificationOut */
         NotificationOut: {
             /**
@@ -5022,16 +5359,26 @@ export interface components {
              * Format: uuid
              */
             id: string;
-            /** @description What happened to the forecast run */
+            /** @description What happened */
             kind: components["schemas"]["NoticeKind"];
             /**
              * Run Id
-             * Format: uuid
+             * @description The forecast run it is about; null for a comment
              */
-            run_id: string;
+            run_id: string | null;
+            /**
+             * Plan Version Id
+             * @description The plan version that was commented on; null for a run
+             */
+            plan_version_id: string | null;
+            /**
+             * Comment Id
+             * @description The comment, which may have been deleted since; null for a run
+             */
+            comment_id: string | null;
             /**
              * Scope
-             * @description The run's scope
+             * @description The scope of the run or of the plan version
              */
             scope: string;
             /**
@@ -5063,6 +5410,14 @@ export interface components {
              */
             decimal_separator: string;
         };
+        /** PeopleOut */
+        PeopleOut: {
+            /**
+             * Items
+             * @description The first 10, by address
+             */
+            items: components["schemas"]["PersonOut"][];
+        };
         /** PeriodValue */
         PeriodValue: {
             /**
@@ -5082,6 +5437,16 @@ export interface components {
          * @enum {string}
          */
         Permission: "users.manage" | "api_keys.manage" | "sso.manage" | "connectors.manage" | "billing.manage" | "audit.read" | "usage.read" | "feature_flags.manage" | "data.read" | "data.ingest" | "data_quality.configure" | "hierarchies.configure" | "forecast_configs.configure" | "forecast_runs.start" | "forecast_schedules.manage" | "sop_templates.configure" | "planning_policies.configure" | "overrides.edit" | "consensus.edit" | "events.manage" | "inventory_policies.manage" | "recommendations.manage" | "input_measures.edit" | "comments.write" | "stages.approve" | "plans.publish";
+        /** PersonOut */
+        PersonOut: {
+            /** User Id */
+            user_id: string;
+            /**
+             * Email
+             * @description null for one who is no member of the tenant any more, or whose address only their identity provider has
+             */
+            email: string | null;
+        };
         /**
          * PinModel
          * @description A model chosen by hand for the series that have every code given: all the keys of the data's grain name one
@@ -19610,6 +19975,807 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
                         code?: "identity_unavailable" | "workflows_unavailable";
+                    };
+                };
+            };
+        };
+    };
+    create_plan_comment_v1_plan_versions__plan_version_id__comments_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Retry with the same key to get the first answer again (09-api-design §3.4) */
+                "Idempotency-Key"?: string;
+            };
+            path: {
+                plan_version_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CommentIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreatedCommentOut"];
+                };
+            };
+            /** @description Invalid Idempotency-Key */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "invalid_idempotency_key";
+                    };
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "unauthenticated";
+                    };
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "forbidden";
+                    };
+                };
+            };
+            /** @description Edit not found; Comment not found; Plan version not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "adjustment_not_found" | "comment_not_found" | "plan_version_not_found";
+                    };
+                };
+            };
+            /** @description The grid is being prepared; Idempotency-Key in use; Too many comments */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "grid_not_ready" | "idempotency_key_in_use" | "too_many_comments";
+                    };
+                };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "request_too_large";
+                    };
+                };
+            };
+            /** @description Demand type required; Idempotency-Key reused with another request; Invalid adjustment; Invalid comment; Invalid grid query; Nobody to mention; Request validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "demand_type_required" | "idempotency_key_reused" | "invalid_adjustment" | "invalid_comment" | "invalid_grid_query" | "unknown_mention" | "validation_failed";
+                    };
+                };
+            };
+            /** @description Too many requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "rate_limited";
+                    };
+                };
+            };
+            /** @description Internal error; Tenant context missing */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "idempotent_response_too_large" | "tenant_context_missing";
+                    };
+                };
+            };
+            /** @description Identity provider unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "identity_unavailable";
+                    };
+                };
+            };
+        };
+    };
+    query_plan_comments_v1_plan_versions__plan_version_id__comments_query_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                plan_version_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CommentQueryIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CursorPage_CommentOut_"];
+                };
+            };
+            /** @description Invalid cursor */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "invalid_cursor";
+                    };
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "unauthenticated";
+                    };
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "forbidden";
+                    };
+                };
+            };
+            /** @description Plan version not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "plan_version_not_found";
+                    };
+                };
+            };
+            /** @description The grid is being prepared */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "grid_not_ready";
+                    };
+                };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "request_too_large";
+                    };
+                };
+            };
+            /** @description Demand type required; Invalid adjustment; Invalid comment; Invalid grid query; Request validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "demand_type_required" | "invalid_adjustment" | "invalid_comment" | "invalid_grid_query" | "validation_failed";
+                    };
+                };
+            };
+            /** @description Too many requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "rate_limited";
+                    };
+                };
+            };
+            /** @description Tenant context missing */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "tenant_context_missing";
+                    };
+                };
+            };
+            /** @description Identity provider unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "identity_unavailable";
+                    };
+                };
+            };
+        };
+    };
+    list_plan_comment_replies_v1_plan_versions__plan_version_id__comments__comment_id__replies_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string | null;
+            };
+            header?: never;
+            path: {
+                plan_version_id: string;
+                comment_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CursorPage_CommentOut_"];
+                };
+            };
+            /** @description Invalid cursor */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "invalid_cursor";
+                    };
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "unauthenticated";
+                    };
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "forbidden";
+                    };
+                };
+            };
+            /** @description Comment not found; Plan version not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "comment_not_found" | "plan_version_not_found";
+                    };
+                };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "request_too_large";
+                    };
+                };
+            };
+            /** @description Request validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "validation_failed";
+                    };
+                };
+            };
+            /** @description Too many requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "rate_limited";
+                    };
+                };
+            };
+            /** @description Tenant context missing */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "tenant_context_missing";
+                    };
+                };
+            };
+            /** @description Identity provider unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "identity_unavailable";
+                    };
+                };
+            };
+        };
+    };
+    delete_plan_comment_v1_plan_versions__plan_version_id__comments__comment_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                plan_version_id: string;
+                comment_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "unauthenticated";
+                    };
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "forbidden";
+                    };
+                };
+            };
+            /** @description Comment not found; Plan version not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "comment_not_found" | "plan_version_not_found";
+                    };
+                };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "request_too_large";
+                    };
+                };
+            };
+            /** @description Request validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "validation_failed";
+                    };
+                };
+            };
+            /** @description Too many requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "rate_limited";
+                    };
+                };
+            };
+            /** @description Tenant context missing */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "tenant_context_missing";
+                    };
+                };
+            };
+            /** @description Identity provider unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "identity_unavailable";
+                    };
+                };
+            };
+        };
+    };
+    count_plan_grid_comments_v1_plan_versions__plan_version_id__grid_comments_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                plan_version_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GridCommentsIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GridCommentsOut"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "unauthenticated";
+                    };
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "forbidden";
+                    };
+                };
+            };
+            /** @description Plan version not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "plan_version_not_found";
+                    };
+                };
+            };
+            /** @description The grid is being prepared */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "grid_not_ready";
+                    };
+                };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "request_too_large";
+                    };
+                };
+            };
+            /** @description Demand type required; Invalid adjustment; Invalid comment; Invalid grid query; Request validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "demand_type_required" | "invalid_adjustment" | "invalid_comment" | "invalid_grid_query" | "validation_failed";
+                    };
+                };
+            };
+            /** @description Too many requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "rate_limited";
+                    };
+                };
+            };
+            /** @description Tenant context missing */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "tenant_context_missing";
+                    };
+                };
+            };
+            /** @description Identity provider unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "identity_unavailable";
+                    };
+                };
+            };
+        };
+    };
+    find_plan_people_v1_plan_versions__plan_version_id__people_get: {
+        parameters: {
+            query: {
+                /** @description How their e-mail address starts */
+                q: string;
+            };
+            header?: never;
+            path: {
+                plan_version_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PeopleOut"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "unauthenticated";
+                    };
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "forbidden";
+                    };
+                };
+            };
+            /** @description Plan version not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "plan_version_not_found";
+                    };
+                };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "request_too_large";
+                    };
+                };
+            };
+            /** @description Request validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "validation_failed";
+                    };
+                };
+            };
+            /** @description Too many requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "rate_limited";
+                    };
+                };
+            };
+            /** @description Tenant context missing */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "tenant_context_missing";
+                    };
+                };
+            };
+            /** @description Identity provider unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "identity_unavailable";
                     };
                 };
             };

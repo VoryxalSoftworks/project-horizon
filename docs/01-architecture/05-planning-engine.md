@@ -219,6 +219,20 @@ A lock has a scope, periods and a demand type, as an edit has. No edit changes t
 - **A new version** (§5.4) gets the locks and unlocks in their places between the edits. A lock taken away with no edit in between is left out. On a newer run, the protection is copied and not the number: a cell with an agreed total keeps it, since the total is an edit, and one that only had the forecast gets the new forecast. A lock holds those of its periods that the new run has; with none it fails with `periods_gone`, and with no series of its scope with `nothing_to_spread`, and is in the report.
 - **What it costs.** Only the locks whose scope and periods meet the edit's are looked at; with none, the edit sends the same queries as before there were locks. Each of the others is a bit of a number that ClickHouse works out for a series with a lookup per level that the locks name, so the cost is that of meeting any lock, and does not grow with their number ([data platform §4.3](02-data-platform.md#43-grid-query-pattern)). A version has at most 200 in force: `409 too_many_locks`, also when they name too many codes.
 
+### 5.7 Comments
+
+**Implemented** (#108), through the API ([API §4](09-api-design.md#4-bulk-data-endpoints)). The screen is #509.
+
+A comment is on **cells** (a scope, periods and a demand type, as an edit has) or on an **event of the log**, an edit or a lock. Others reply to it, one level deep. It has up to 2,000 characters of plain text.
+
+- **The same cells are found by any path.** The scope is kept in one way of saying it: a level that says no more than a lower one of its hierarchy is left out. An item inside its category, or alone, is one cell. Periods are not part of it: a month shows the comments on its weeks.
+- **Nothing moves.** A version never changes its hierarchies, so a comment stays on what it was written on. A new version (§5.4) does not copy comments: `based_on` and `carried_from` say where to read the earlier ones.
+- **In any state of the plan,** also a published one: a comment changes no number. They go with their plan version.
+- **Who:** `comments.write` writes and `data.read` reads. An API key does neither. A comment does not change. Its author deletes it, or a tenant admin (`users.manage`): the text and the mentions are gone, and while something replies to it an empty place stays.
+- **Mentions,** at most 10, are of active members of the tenant whose role may see the plan. Anybody else, of another tenant or of none, is the same `422 unknown_mention`. The text has `@[1]` in the place of the first one, and the user's id is beside it. They get a notice, and so do the others of the thread and whoever made the edit ([security §9.1](08-multi-tenancy-and-security.md#91-notifications)). Nobody is told who, when the event is handled, is no longer an active member that may see the plan.
+- **Bounds:** 10,000 comments in a version and 200 replies to one, those that were deleted included: `409 too_many_comments`.
+- **Audit:** `plan_comment.added` and `plan_comment.deleted`, with ids and counts and never the text.
+
 ## 6. Forecast Value Added (FVA)
 
 Because each measure corresponds to a process step and every change is an attributed event:
