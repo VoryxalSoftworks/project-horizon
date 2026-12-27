@@ -9,7 +9,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
-from enum import StrEnum
+from enum import IntEnum, StrEnum
 from ipaddress import IPv4Address, IPv6Address, ip_address
 from uuid import UUID
 
@@ -65,8 +65,19 @@ class Actor:
         return cls(ActorType.API_KEY, key_id, _ip(host), _clean(user_agent))
 
 
+class HashFormat(IntEnum):
+    """What an event was written before or after (issue #498). It says what its proof covers and what goes with its
+    address."""
+
+    PLAIN = 1  # before: a locked digest may hold a hash of its address, so its request and trace ids go too
+    PROOF = 2  # since: no digest ever depends on the address alone
+
+
 @dataclass(frozen=True, slots=True)
 class Event:
+    """`ip`, `user_agent` and `address_salt` go 6 months after the event (`domain.address`). `address_proof` stays: the
+    event's hash covers it instead of them."""
+
     id: UUID
     occurred_at: datetime
     actor_type: ActorType
@@ -79,6 +90,17 @@ class Event:
     trace_id: str | None = None
     ip: str | None = None
     user_agent: str | None = None
+    address_salt: bytes | None = None
+    address_proof: bytes | None = None
+    hash_format: HashFormat = HashFormat.PROOF
+
+    @property
+    def address_cleared(self) -> bool:
+        """Whether it had an address or a browser, and all that has to go is gone."""
+        left: tuple[str | bytes | None, ...] = (self.ip, self.user_agent, self.address_salt)
+        if self.hash_format is HashFormat.PLAIN:
+            left += (self.request_id, self.trace_id)
+        return self.address_proof is not None and all(value is None for value in left)
 
 
 def _ip(host: str | None) -> IPv4Address | IPv6Address | None:

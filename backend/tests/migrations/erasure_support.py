@@ -35,7 +35,7 @@ async def closed(admin: asyncpg.Connection, tenant: UUID, slug: str, *, days_ago
 
 
 async def address_rule(owner: asyncpg.Connection, period: str = "6 months") -> None:
-    """What #498 brings: the function that says how long the audit log keeps addresses and browsers."""
+    """Another period than the one of the migration of #498, or that one again after a test dropped it."""
     await owner.execute(
         "CREATE OR REPLACE FUNCTION audit.address_retention() RETURNS interval LANGUAGE sql IMMUTABLE "
         f"AS $$ SELECT interval '{period}' $$"  # noqa: S608 - the tests' own values

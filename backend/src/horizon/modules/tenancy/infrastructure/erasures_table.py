@@ -112,7 +112,9 @@ async def certify(connection: AsyncConnection, sha256: str, *, clock: datetime) 
         return certified
 
 
-async def expire(connection: AsyncConnection, *, clock: datetime) -> bool:
-    """Delete what the erased tenant kept and is past its period; whether nothing of it is left."""
+async def look_at_erased(connection: AsyncConnection, *, clock: datetime) -> datetime | None:
+    """Clear and delete what the tenant kept and is past its period. When to look again; None once nothing is left."""
     async with refusals():
-        return bool((await connection.execute(text("SELECT tenancy.expire_erased(:clock)"), {"clock": clock})).scalar())
+        query = text("SELECT tenancy.look_at_erased(:clock)")
+        again: datetime | None = (await connection.execute(query, {"clock": clock})).scalar_one()
+        return again
