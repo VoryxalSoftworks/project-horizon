@@ -1,5 +1,6 @@
-"""What starts a forecast run and how long it may take, without the `ml` group: the API starts runs, and its
-image does not have that group. The workflow and its steps (`forecast_run`) import these names from here."""
+"""What starts a forecast run and how long it may take, without the `ml` group: the API and the scheduler start
+runs, and their image does not have that group. The workflow and its steps (`forecast_run`) import these names from
+here."""
 
 from __future__ import annotations
 
@@ -50,6 +51,13 @@ class RunInput(TenantScoped):
     # Whether the run has the step of the segments. A run started before the step existed has a grant for the time
     # without it, so it goes on without.
     segments: bool = False
+
+
+@dataclass(frozen=True, kw_only=True)
+class ProjectInput(TenantScoped):
+    """The load of one run's projections: a step of the run, and the re-drive, which the operator command starts."""
+
+    run_id: str
 
 
 def _inventory(snapshot_id: UUID | None) -> dict[str, str]:

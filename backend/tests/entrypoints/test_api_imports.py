@@ -1,5 +1,5 @@
-"""The API's image installs no `ml` dependency group: the API imports none of it (issue #151 adds the forecasting
-router, which must stay light)."""
+"""The API's image installs no `ml` dependency group, and the API and the scheduler (#279) run in it: neither imports
+any of it (issue #151 adds the forecasting router, which must stay light)."""
 
 from __future__ import annotations
 
@@ -10,10 +10,11 @@ import pytest
 
 
 @pytest.mark.slow
-def test_the_api_imports_nothing_from_the_ml_group() -> None:
+@pytest.mark.parametrize("process", ["api", "scheduler"])
+def test_what_runs_in_the_api_image_imports_nothing_from_the_ml_group(process: str) -> None:
     # An import of numpy fails here, as in the image. (pyarrow does without it.)
     probe = (
-        "import sys; sys.modules['numpy'] = None; import horizon.entrypoints.api; "
+        f"import sys; sys.modules['numpy'] = None; import horizon.entrypoints.{process}; "
         "heavy = ('polars', 'statsforecast', 'xlsxwriter', 'horizon.ml', "
         "'horizon.modules.forecasting.application.export_files', 'horizon.modules.forecasting.api'); "
         "print(sorted(m for m in sys.modules if m.startswith(heavy)))"

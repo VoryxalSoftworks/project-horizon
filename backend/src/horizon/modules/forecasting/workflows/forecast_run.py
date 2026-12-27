@@ -51,6 +51,7 @@ with workflow.unsafe.imports_passed_through():
         SEGMENT_ATTEMPTS,
         SEGMENT_WINDOW,
         STEP_WINDOW,
+        ProjectInput,
         RunInput,
         parse_manifest,
         parse_request,
@@ -79,11 +80,6 @@ class VerifyInput(TenantScoped):
 class CompleteInput(TenantScoped):
     run_id: str
     output_manifest_sha256: str
-
-
-@dataclass(frozen=True, kw_only=True)
-class ProjectInput(TenantScoped):
-    run_id: str
 
 
 @dataclass(frozen=True, kw_only=True)

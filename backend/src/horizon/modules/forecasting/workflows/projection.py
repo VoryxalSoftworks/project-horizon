@@ -32,9 +32,8 @@ from horizon.modules.forecasting.application.projections import project_run, red
 from horizon.modules.forecasting.application.retention import prune_projections
 from horizon.modules.forecasting.application.run_retention import expire_runs
 from horizon.modules.forecasting.domain.errors import ForecastingError
-from horizon.modules.forecasting.workflows.forecast_run import ProjectInput
 from horizon.modules.forecasting.workflows.retention import PRUNE, REDRIVE, RetentionInput
-from horizon.modules.forecasting.workflows.run_input import PROJECT
+from horizon.modules.forecasting.workflows.run_input import PROJECT, ProjectInput
 from horizon.modules.forecasting.workflows.run_retention import EXPIRE_RUNS
 from horizon.modules.ingestion.api import IngestionError
 
