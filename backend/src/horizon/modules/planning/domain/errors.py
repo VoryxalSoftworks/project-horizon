@@ -205,3 +205,44 @@ class TooManyComments(PlanningError):
     code = "too_many_comments"
     status = 409
     title = "Too many comments"
+
+
+class DemandReviewNotFound(PlanningError):
+    """The plan version has no demand review."""
+
+    code = "demand_review_not_found"
+    status = 404
+    title = "Demand review not found"
+
+
+class InvalidDemandReview(PlanningError):
+    """The review has no owner, or too many, or its deadline is past or too far away."""
+
+    code = "invalid_demand_review"
+    status = 422
+    title = "Invalid demand review"
+
+
+class UnknownReviewOwner(PlanningError):
+    """Somebody named as an owner is no active member of the tenant who may approve stages. Whether they are somebody
+    elsewhere is not said."""
+
+    code = "unknown_review_owner"
+    status = 422
+    title = "Nobody to own the review"
+
+
+class DemandReviewStale(PlanningError):
+    """The plan was edited after the numbers that the owner signs off."""
+
+    code = "demand_review_stale"
+    status = 409
+    title = "The plan changed since it was read"
+
+
+class DemandReviewOpen(PlanningError):
+    """The plan has a demand review: it goes to review when the last owner signs off, and not before."""
+
+    code = "demand_review_open"
+    status = 409
+    title = "The demand review is not signed off"
