@@ -60,6 +60,10 @@ class BucketState(StrEnum):
 # SigV4 query signatures last at most seven days; S3 refuses a longer expiry.
 _MAX_PRESIGN = timedelta(days=7)
 
+_TENANT_KEY = re.compile(r"tenant=([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})/")
+# The requests that choose an object's encryption. The parts of an upload and its join take what its start chose.
+_ENCRYPTING = ("PutObject", "CreateMultipartUpload", "CopyObject")
+
 _DOWNLOAD_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,199}")  # nothing to escape in Content-Disposition
 
 
@@ -161,10 +165,12 @@ def _contract_errors(bucket: str) -> Iterator[None]:
             raise ObjectAccessDenied(f"access denied to an object in bucket {bucket}") from exc
         if code in _CHANGED_CODES:
             raise ObjectStorageError(f"an object in bucket {bucket} was replaced while it was read") from exc
-        raise ObjectStorageError(f"the store refused a read in bucket {bucket} ({code})") from exc
+        raise ObjectStorageError(f"the store refused a request in bucket {bucket} ({code})") from exc
     # boto3's transfers raise their own types when a body breaks off and their retries run out.
     except (BotoCoreError, Boto3Error, RetriesExceededError, S3DownloadFailedError, S3ValidationError) as exc:
-        raise ObjectStorageError(f"the store could not be read for bucket {bucket} ({type(exc).__name__})") from exc
+        raise ObjectStorageError(
+            f"the store could not be read or written for bucket {bucket} ({type(exc).__name__})"
+        ) from exc
 
 
 def _multipart_error(error: ObjectStorageError, bucket: str) -> Exception:
@@ -184,10 +190,22 @@ class ObjectStorage:
     """The configured bucket on an S3-API object store (MinIO locally, S3 or OCI Object Storage deployed)."""
 
     def __init__(
-        self, client: S3Client, bucket: str, *, object_tags: bool = True, object_retention: bool = True
+        self,
+        client: S3Client,
+        bucket: str,
+        *,
+        object_tags: bool = True,
+        object_retention: bool = True,
+        tenant_key_pattern: str | None = None,
     ) -> None:
         self._client = client
         self.bucket = bucket
+        # Where each tenant has a KMS key, the name of it: every object under `tenant={id}/` is encrypted under it.
+        self._tenant_key_pattern = tenant_key_pattern
+        if tenant_key_pattern is not None:
+            # On the client, below boto3's transfers, which refuse `BucketKeyEnabled`: no write can leave the key out.
+            for operation in _ENCRYPTING:
+                client.meta.events.register(f"provide-client-params.s3.{operation}", self._under_the_tenants_key)
         self._object_tags = object_tags  # off where the store's S3 API has no object tags (OCI)
         # Each download holds up to four parts of 16 MiB and four connections: as many downloads at once as the
         # client's connection pool serves, so a process holds at most that many times 64 MiB of parts.
@@ -218,6 +236,7 @@ class ObjectStorage:
             _bucket(settings),
             object_tags=settings.object_tags,
             object_retention=settings.object_retention,
+            tenant_key_pattern=settings.lake_key_pattern,
         )
 
     @classmethod
@@ -226,6 +245,27 @@ class ObjectStorage:
         timeout = settings.readiness_timeout_seconds
         config = Config(connect_timeout=timeout, read_timeout=timeout, retries={"max_attempts": 1})
         return cls(_client(settings, config), _bucket(settings))
+
+    def _under_the_tenants_key(self, params: dict[str, object], **_: object) -> None:
+        """Add to a write's parameters the encryption of the tenant whose prefix the key is in."""
+        params.update(self._encryption(str(params["Key"])))
+
+    def _encryption(self, key: str) -> dict[str, object]:
+        """How the object at `key` is encrypted: under its tenant's KMS key, or as the bucket does by default (nothing
+        here) for an object of no tenant and where tenants have no key of their own.
+
+        No S3 Bucket Key: with one, KMS is told the bucket and not the object, and the policy of a tenant's key could
+        not hold it to the tenant's prefix (08 §6)."""
+        if self._tenant_key_pattern is None or not key.startswith("tenant="):
+            return {}
+        tenant = _TENANT_KEY.match(key)
+        if tenant is None:
+            raise ValueError("a key under tenant= names the tenant by its id")
+        return {
+            "ServerSideEncryption": "aws:kms",
+            "SSEKMSKeyId": self._tenant_key_pattern.replace("{tenant_id}", tenant.group(1)),
+            "BucketKeyEnabled": False,
+        }
 
     async def bucket_state(self) -> BucketState:
         """`PRESENT` or `MISSING`. Raises when the store is unreachable or rejects the credentials.
@@ -244,12 +284,16 @@ class ObjectStorage:
     async def put(self, key: str, body: IO[bytes], *, tags: Mapping[str, str], content_type: str) -> None:
         """Upload `body` (multipart above 16 MiB) with object tags, which lifecycle rules filter on.
 
-        Where object tags are off, the tags are not sent: the lifecycle there matches key patterns instead.
+        Where object tags are off, the tags are not sent: the lifecycle there matches key patterns instead. Raises
+        `ObjectStorageError` when the store refuses it: a tenant's KMS key that is missing or disabled, for one.
         """
         extra = {"ContentType": content_type}
         if self._object_tags:
             extra["Tagging"] = urlencode(tags)
-        await asyncio.to_thread(self._client.upload_fileobj, body, self.bucket, key, ExtraArgs=extra, Config=_TRANSFER)
+        with _contract_errors(self.bucket):
+            await asyncio.to_thread(
+                self._client.upload_fileobj, body, self.bucket, key, ExtraArgs=extra, Config=_TRANSFER
+            )
 
     async def put_locked(self, key: str, body: bytes, *, content_type: str, retain_until: datetime) -> None:
         """Write `body` once, locked in compliance mode until `retain_until`: nobody, not even the bucket's owner,
@@ -342,12 +386,19 @@ class ObjectStorage:
         headers = {"Content-Type": content_type, "Content-Length": str(content_length), "If-None-Match": "*"}
         if self._object_tags:
             params["Tagging"] = headers["x-amz-tagging"] = urlencode(tags)
+        if encryption := self._encryption(key):  # the client signs these; the holder of the URL must send them
+            headers |= {
+                "x-amz-server-side-encryption": str(encryption["ServerSideEncryption"]),
+                "x-amz-server-side-encryption-aws-kms-key-id": str(encryption["SSEKMSKeyId"]),
+                "x-amz-server-side-encryption-bucket-key-enabled": "false",
+            }
         url = self._client.generate_presigned_url("put_object", Params=params, ExpiresIn=int(expires.total_seconds()))
         return PresignedPut(url=url, headers=headers, expires_at=datetime.now(UTC) + expires)
 
     async def create_multipart(self, key: str, *, content_type: str, tags: Mapping[str, str]) -> str:
         """Start an object that arrives in parts and return the store's id for it. Nothing is at `key` until
-        `complete_multipart`; an upload that is never joined goes with the bucket's lifecycle."""
+        `complete_multipart`; an upload that is never joined goes with the bucket's lifecycle. The tenant's KMS key is
+        named here, and the store uses it for every part."""
         extra = {"Tagging": urlencode(tags)} if self._object_tags else {}
         with _contract_errors(self.bucket):
             started = await asyncio.to_thread(

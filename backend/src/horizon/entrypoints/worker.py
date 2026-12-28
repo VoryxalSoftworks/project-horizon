@@ -36,7 +36,14 @@ from horizon.core.db_roles import AUDITOR, IDENTITY, WORKER
 from horizon.core.grants import tenant_grants_from_settings
 from horizon.core.logging import configure_logging
 from horizon.core.platform.object_storage import ObjectStorage
-from horizon.core.settings import ENV_PREFIX, Settings, SettingsError, load_settings, refuse_job_credentials
+from horizon.core.settings import (
+    ENV_PREFIX,
+    Settings,
+    SettingsError,
+    load_settings,
+    refuse_job_credentials,
+    require_lake_keys,
+)
 from horizon.core.telemetry import configure_telemetry
 from horizon.core.temporal import build_runtime, connect, tenant_keys
 from horizon.core.tenancy import TenantContext
@@ -343,6 +350,7 @@ def refuse_other_credentials(settings: Settings, task_queue: str) -> None:
     refuse_job_credentials(  # secrets of other runtimes
         settings, manages_members=registration.manages_members, sends_mail=registration.sends_mail
     )
+    require_lake_keys(settings)
     if settings.is_local:
         return
     foreign = [*_NEVER_A_WORKERS]

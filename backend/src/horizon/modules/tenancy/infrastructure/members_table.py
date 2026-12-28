@@ -124,10 +124,15 @@ async def standing_of_users(
     return [(row.user_id, MemberState(row.state), frozenset(row.roles)) for row in await connection.execute(query)]
 
 
-async def members_by_address(connection: AsyncConnection, start: str, most: int = 200) -> list[Member]:
-    """Active members whose address starts like this, in the order of their addresses; at most `most`."""
+async def members_by_address(
+    connection: AsyncConnection, start: str, roles: Collection[str], most: int
+) -> list[Member]:
+    """Active members with one of these roles whose address starts like this, in the order of their addresses; at most
+    `most`."""
     query = select(members).where(
-        members.c.state == MemberState.ACTIVE.value, func.lower(members.c.email).startswith(start, autoescape=True)
+        members.c.state == MemberState.ACTIVE.value,
+        func.lower(members.c.email).startswith(start, autoescape=True),
+        members.c.roles.overlap(sorted(roles)),
     )
     return [_member(row) for row in await connection.execute(query.order_by(members.c.email).limit(most))]
 

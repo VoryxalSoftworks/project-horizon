@@ -33,6 +33,10 @@ type Notice =
 
 export interface PlanHeaderProps {
   plan: Plan;
+  /** Whether it is known to have no demand review: with one, nobody submits it directly. */
+  isDirect: boolean;
+  /** The API says that it has one: somebody else gave it. */
+  onReview: () => void;
   /** The plan as it is now: a step was taken, here or by someone else. */
   onPlan: (plan: Plan) => void;
   /** A new version was made from this one. */
@@ -40,7 +44,13 @@ export interface PlanHeaderProps {
 }
 
 /** What a plan is, where its life is, and the steps that the person may take from there. */
-export function PlanHeader({ plan, onPlan: setPlan, onCopied }: PlanHeaderProps) {
+export function PlanHeader({
+  plan,
+  isDirect,
+  onReview,
+  onPlan: setPlan,
+  onCopied,
+}: PlanHeaderProps) {
   const intl = useIntl();
   const can = useCan();
   const { me } = useAccount();
@@ -98,6 +108,11 @@ export function PlanHeader({ plan, onPlan: setPlan, onCopied }: PlanHeaderProps)
       end({ kind: "failed", code });
       return;
     }
+    if (code === "demand_review_open") {
+      onReview();
+      end({ kind: "failed", code });
+      return;
+    }
     if (NOT_TAKEN.has(code)) {
       setAsked({ move, seen, code });
       return;
@@ -140,7 +155,7 @@ export function PlanHeader({ plan, onPlan: setPlan, onCopied }: PlanHeaderProps)
     }
   };
 
-  const moves = refused ? [] : movesFor(plan, can);
+  const moves = refused ? [] : movesFor(plan, can).filter((move) => move !== "submit" || isDirect);
   const canCopy = can("consensus.edit");
   return (
     <>

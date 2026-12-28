@@ -108,6 +108,8 @@ export function planApi(path: string, made = plan): Response | undefined {
   if (path === `/api/v1/plan-versions/${PLAN_ID}`) return Response.json(made);
   if (/^\/api\/v1\/plan-versions\/[^/]+\/locks$/.test(path))
     return Response.json({ items: [], next_cursor: null });
+  if (path.endsWith("/demand-review"))
+    return Response.json({ code: "demand_review_not_found" }, { status: 404 });
   if (path.endsWith("/grid:comments")) return Response.json({ periods: [], rows: [] });
   const hierarchy = /^\/api\/v1\/hierarchies\/(\w+)\/versions\/(\d+)$/.exec(path);
   if (hierarchy === null) return undefined;

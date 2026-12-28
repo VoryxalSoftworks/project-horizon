@@ -71,11 +71,18 @@ export async function deleteComment(planId: string, id: string): Promise<void> {
   await body(call.then(({ error, response }) => ({ data: response.ok || undefined, error })));
 }
 
-/** Whom a comment may mention, by the start of their address. */
-export async function findPeople(planId: string, start: string): Promise<Person[]> {
+/** Whom a comment may mention, by the start of their address; with `mayApprove`, who may own a demand review. */
+export async function findPeople(
+  planId: string,
+  start: string,
+  mayApprove = false,
+): Promise<Person[]> {
   const { items } = await body(
     api.GET("/v1/plan-versions/{plan_version_id}/people", {
-      params: { path: { plan_version_id: planId }, query: { q: start } },
+      params: {
+        path: { plan_version_id: planId },
+        query: { q: start, ...(mayApprove && { may_approve: true }) },
+      },
     }),
   );
   return items;

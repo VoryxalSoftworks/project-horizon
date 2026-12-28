@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Accepted |
-| **Last reviewed** | 2026-12-27 |
+| **Last reviewed** | 2026-12-28 |
 | **Related** | [ADR-0009](../02-adr/0009-event-sourced-adjustments.md) · [Domain model](01-domain-model.md) · [Frontend §3](10-frontend.md#3-the-planning-grid) |
 
 The planning engine turns a statistical forecast into an **agreed plan**. It is the part of the product planners use every day, so it must be fast, safe and fully traceable.
@@ -65,7 +65,7 @@ stateDiagram-v2
 
 ### 2.1 Demand review
 
-**Implemented** (#110), through the API ([API §4](09-api-design.md#4-bulk-data-endpoints)). The screen is #525.
+**Implemented** (#110), through the API ([API §4](09-api-design.md#4-bulk-data-endpoints)) and on the page of a plan ([frontend §3](10-frontend.md#3-the-planning-grid), #525).
 
 A draft can have a **demand review**: 1 to 10 owners and a deadline. Each owner signs the plan off, and the last sign-off moves it from draft to in review, in the same transaction. It is the first stage of the S&OP cycle (§7), of one plan version. The other stages, checklists, templates and reminders are #45.
 
