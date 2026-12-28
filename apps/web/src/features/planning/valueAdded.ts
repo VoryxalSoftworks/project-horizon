@@ -28,9 +28,9 @@ export function readValueAdded(
 
 /** Whether edits brought the numbers closer to what was sold, as far as the number on screen tells: one decimal. */
 export function directionOf({ percent, units }: Share): "closer" | "further" | "same" {
-  const shown = Math.round((percent ?? units) * 10);
-  if (shown === 0) return "same";
-  return shown > 0 ? "closer" : "further";
+  const value = percent ?? units;
+  if (Math.round(Math.abs(value) * 10) === 0) return "same";
+  return value > 0 ? "closer" : "further";
 }
 
 const sum = (values: number[]) => values.reduce((all, one) => all + one, 0);

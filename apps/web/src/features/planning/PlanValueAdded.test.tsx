@@ -144,12 +144,14 @@ describe("the errors of a frozen plan", () => {
         : measured;
     open();
     const field = await level();
+    const status = within(await card()).getByRole("status");
     expect(within(field).getAllByRole("option")[0]).toHaveTextContent("Each series on its own");
     field.focus();
     fireEvent.change(field, { target: { value: "product.3" } });
     await says(words["planning.value.headline.further"]);
     expect(asked).toEqual(["", "hierarchy=product&level=3"]);
     expect(await level()).toBe(field);
+    expect(within(await card()).getByRole("status")).toBe(status); // so that the change is heard
     expect(field).toHaveFocus();
   });
 
@@ -161,20 +163,43 @@ describe("the errors of a frozen plan", () => {
     expect(asked).toEqual(["demand_type=invoice"]);
   });
 
-  it("asks again once the grid says which kinds of demand there are", async () => {
+  it("waits for the grid to say which kinds of demand there are, and asks again", async () => {
     made = { ...frozen, demand_types: null };
-    results = () =>
-      made.demand_types === null
-        ? Response.json({ code: "demand_type_required" }, { status: 422 })
-        : uncompared;
+    results = () => Response.json({ code: "demand_type_required" }, { status: 422 });
+    let release = () => {};
+    const held = new Promise<void>((done) => {
+      release = done;
+    });
     provider.api = async (request) => {
-      const path = new URL(request.url).pathname;
-      if (path === `${ROOT}/grid:query`) made = { ...frozen, demand_types: ["order", "invoice"] };
+      if (new URL(request.url).pathname === `${ROOT}/grid:query`) await held;
       return api(request, viewer);
     };
     openApp(PAGE, session);
+    await waitFor(() => {
+      expect(asked).toEqual([""]);
+    });
+    await new Promise((done) => setTimeout(done, 50)); // the refusal is there
+    expect(await says(words["common.loading"])).not.toHaveTextContent(
+      words["planning.value.unread"],
+    );
+    made = { ...frozen, demand_types: ["order", "invoice"] };
+    results = () => uncompared;
+    release();
     await says(words["planning.value.afterwards"]);
     expect(asked.at(-1)).toBe("demand_type=order");
+  });
+
+  it("does not wait for kinds of demand that cannot be read", async () => {
+    made = { ...frozen, demand_types: null }; // also once the grid was read
+    provider.api = (request) =>
+      new URL(request.url).pathname === `${ROOT}/grid:query`
+        ? Response.json({ code: "demand_type_required" }, { status: 422 })
+        : api(request, viewer);
+    results = () => Response.json({ code: "demand_type_required" }, { status: 422 });
+    openApp(PAGE, session);
+    const found = await says(words["planning.value.unread"]);
+    expect(within(found).getByRole("button", { name: words["common.retry"] })).toBeVisible();
+    expect(found).not.toHaveTextContent(words["common.loading"]);
   });
 
   it("says a gain and a loss in words and with a sign", async () => {
@@ -347,7 +372,7 @@ describe("how much a result says", () => {
 
   it("names no direction that the number on screen does not show", () => {
     expect(directionOf({ percent: 0.04, units: 900 })).toBe("same");
-    expect(directionOf({ percent: -0.06, units: -900 })).toBe("further");
+    expect(directionOf({ percent: -0.05, units: -900 })).toBe("further"); // "-0.1" on screen
     expect(directionOf({ percent: null, units: 0.2 })).toBe("closer");
   });
 });
@@ -396,7 +421,8 @@ describe("for everybody", () => {
     open(approver);
     const found = await says(words["planning.value.headline.closer"]);
     const stops = [...found.querySelectorAll("select, button, summary, [tabindex='0']")];
-    expect(stops.map((one) => one.tagName)).toEqual(["SELECT", "SUMMARY"]); // native ones
+    expect(stops.map((one) => one.tagName)).toEqual(["SELECT", "SUMMARY", "DIV"]);
+    expect(stops[2]).toHaveAccessibleName(words["planning.value.byPeriod"]); // to scroll it
     fireEvent.click(within(found).getByText(words["planning.value.byPeriod"]));
     expect(await axeViolations()).toEqual([]);
   });

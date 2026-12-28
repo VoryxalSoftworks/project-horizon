@@ -726,7 +726,7 @@
   "planning.about.replacesNone": "Nenhum plano publicado é substituído neste escopo.",
   "planning.about.replacesNewer": "Atenção: o plano substituído é mais novo do que este.",
   "planning.about.own": "Foi você quem enviou este plano para revisão.",
-  "planning.about.freeze": "Congelar não pode ser desfeito, e uma publicação futura não substitui este plano. Por enquanto, um plano congelado também fica sem o registro da precisão da previsão.",
+  "planning.about.freeze": "Congelar não pode ser desfeito, e uma publicação futura não substitui este plano. Depois, o plano é comparado com o que foi vendido, e esta página mostra se os ajustes ajudaram.",
   "planning.moved.submit": "Plano enviado para revisão.",
   "planning.moved.reopen": "Plano devolvido para rascunho.",
   "planning.moved.publish": "Plano publicado.",

@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useIntl } from "react-intl";
 
 import { useAccount } from "../../auth/AuthProvider";
-import { Badge, Button, Card, cx } from "../../design-system";
+import { Badge, Button, Card, cx, focusRing } from "../../design-system";
 import type { MessageId } from "../../i18n/locales";
 import { Failure } from "../../lib/Failure";
 import { useFormat } from "../../lib/format";
@@ -25,8 +25,10 @@ import { HIERARCHIES, levelName, rowsOf, type DemandType, type Levels } from "./
 export interface ValueAddedCardProps {
   plan: Plan;
   levels: Levels;
-  /** The demand types of the plan; null while they are not known. */
+  /** The demand types of the plan; null when they are not known. */
   types: readonly DemandType[] | null;
+  /** They are not known yet, and the grid is about to say them. */
+  typesAwaited: boolean;
   /** The demand that the grid shows, for a plan of several. */
   type: DemandType | undefined;
 }
@@ -51,7 +53,7 @@ export function ValueAddedCard(props: ValueAddedCardProps) {
   );
 }
 
-function Result({ plan, levels, types, type }: ValueAddedCardProps) {
+function Result({ plan, levels, types, typesAwaited, type }: ValueAddedCardProps) {
   const intl = useIntl();
   const [chosen, setChosen] = useState("");
   const [attempt, setAttempt] = useState(0);
@@ -59,17 +61,18 @@ function Result({ plan, levels, types, type }: ValueAddedCardProps) {
   const [offered, setOffered] = useState(false);
   const content = useRef<HTMLDivElement>(null);
   const [level] = rowsOf(chosen);
-  const asked = types === null ? undefined : type;
+  const asked = typesAwaited ? undefined : type;
   const found = useLoad(
     () => readValueAdded(plan.id, level, asked),
     JSON.stringify([plan.id, chosen, asked, attempt]),
   );
+  const reasonOf = useReason();
   const value = found.kind === "ready" ? found.value : undefined;
   const measuredAt = value?.measured_at ?? null;
   if (measuredAt !== null && !offered) setOffered(true);
-  // The grid's first answer says which types the plan has, and the card asks again with one.
-  const isEarly =
-    found.kind === "failed" && found.code === "demand_type_required" && types === null;
+  // The card asks again once the types are known.
+  const isEarly = found.kind === "failed" && found.code === "demand_type_required" && typesAwaited;
+  const isLoading = found.kind === "loading" || isEarly;
   return (
     <Card
       title={intl.formatMessage({ id: "planning.value.title" })}
@@ -107,9 +110,15 @@ function Result({ plan, levels, types, type }: ValueAddedCardProps) {
             </p>
           </div>
         )}
-        {(found.kind === "loading" || isEarly) && (
-          <p role="status">{intl.formatMessage({ id: "common.loading" })}</p>
-        )}
+        {/* Always there, so that a screen reader hears what each level says. */}
+        <p
+          role="status"
+          className={cx("empty:sr-only", measuredAt !== null && "text-base font-medium")}
+        >
+          {isLoading && intl.formatMessage({ id: "common.loading" })}
+          {value !== undefined &&
+            (measuredAt === null ? reasonOf(value) : intl.formatMessage({ id: headlineOf(value) }))}
+        </p>
         {found.kind === "failed" && !isEarly && (
           <Failure
             code={found.code}
@@ -122,12 +131,9 @@ function Result({ plan, levels, types, type }: ValueAddedCardProps) {
             }}
           />
         )}
-        {value !== undefined &&
-          (measuredAt === null ? (
-            <Waiting value={value} />
-          ) : (
-            <Measured value={value} measuredAt={measuredAt} ofSeveral={(types?.length ?? 0) > 1} />
-          ))}
+        {value !== undefined && measuredAt !== null && (
+          <Measured value={value} measuredAt={measuredAt} ofSeveral={types?.length !== 1} />
+        )}
       </div>
     </Card>
   );
@@ -141,24 +147,21 @@ const REASONS: Partial<Record<NonNullable<ValueAdded["awaits"]>, MessageId>> = {
   level: "planning.value.awaits.level",
 };
 
-/** Why there is no result; an API that does not say it leaves what has to happen first. */
-function Waiting({ value: { awaits, expected_from } }: { value: ValueAdded }) {
+/** Why there is no result, in words; an API that does not say it leaves what has to happen first. */
+function useReason() {
   const intl = useIntl();
   const { day } = useFormat();
-  const reason = REASONS[awaits ?? "freeze"] ?? "planning.value.afterwards";
-  return (
-    <p role="status">
-      {intl.formatMessage(
-        { id: reason },
-        { day: typeof expected_from === "string" ? day(expected_from) : undefined },
-      )}
-    </p>
-  );
+  return ({ awaits, expected_from }: ValueAdded) =>
+    intl.formatMessage(
+      { id: REASONS[awaits ?? "freeze"] ?? "planning.value.afterwards" },
+      { day: typeof expected_from === "string" ? day(expected_from) : undefined },
+    );
 }
 
 /** What the edits did, in a sentence. */
-function headlineOf({ added, adjusters }: ValueAdded, isCompared: boolean): MessageId {
-  if (!isCompared || added === null) return "planning.value.nothing";
+function headlineOf(value: ValueAdded): MessageId {
+  const { added, adjusters } = value;
+  if (coverageOf(value).compared === 0 || added === null) return "planning.value.nothing";
   if (adjusters?.length === 0) return "planning.value.headline.none";
   return `planning.value.headline.${directionOf(added)}`;
 }
@@ -181,9 +184,6 @@ function Measured({ value, measuredAt, ofSeveral }: MeasuredProps) {
   const adjusters = value.adjusters ?? [];
   return (
     <>
-      <p role="status" className="text-base font-medium">
-        {intl.formatMessage({ id: headlineOf(value, isCompared) })}
-      </p>
       {ofSeveral && demand_type !== null && (
         <p>
           {intl.formatMessage(
@@ -334,41 +334,39 @@ function Adjusters({ adjusters }: { adjusters: Adjuster[] }) {
         {intl.formatMessage({ id: "planning.value.noJudgement" })}
         {hasOthers && ` ${intl.formatMessage({ id: "planning.value.whoSees" })}`}
       </p>
-      <div className="overflow-x-auto">
-        <table className="w-full text-sm" aria-labelledby={titleId}>
-          <thead className="text-left text-fg-muted">
-            <tr>
-              <th scope="col" className="pr-3">
-                {intl.formatMessage({ id: "planning.value.who" })}
+      <table className="w-full text-sm" aria-labelledby={titleId}>
+        <thead className="text-left text-fg-muted">
+          <tr>
+            <th scope="col" className="pr-3">
+              {intl.formatMessage({ id: "planning.value.who" })}
+            </th>
+            <th scope="col" className="pr-3">
+              {intl.formatMessage({ id: "planning.value.effect" })}
+            </th>
+            <th scope="col" className="text-right">
+              {intl.formatMessage({ id: "planning.value.inUnits" })}
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          {people.slice(0, all ? undefined : SHOWN).map((one, place) => (
+            <tr key={one.person?.user_id ?? ""} className="border-t border-line-subtle">
+              <th
+                ref={place === SHOWN ? next : undefined}
+                tabIndex={place === SHOWN ? -1 : undefined}
+                scope="row"
+                className="py-2 pr-3 text-left font-normal wrap-anywhere focus:outline-none"
+              >
+                {name(one)}
               </th>
-              <th scope="col" className="pr-3">
-                {intl.formatMessage({ id: "planning.value.effect" })}
-              </th>
-              <th scope="col" className="text-right">
-                {intl.formatMessage({ id: "planning.value.inUnits" })}
-              </th>
+              <td className="py-2 pr-3 tabular-nums">
+                <Effect share={one.added} />
+              </td>
+              <td className="py-2 text-right tabular-nums">{units(one.added.units, true)}</td>
             </tr>
-          </thead>
-          <tbody>
-            {people.slice(0, all ? undefined : SHOWN).map((one, place) => (
-              <tr key={one.person?.user_id ?? ""} className="border-t border-line-subtle">
-                <th
-                  ref={place === SHOWN ? next : undefined}
-                  tabIndex={place === SHOWN ? -1 : undefined}
-                  scope="row"
-                  className="py-2 pr-3 text-left font-normal wrap-anywhere focus:outline-none"
-                >
-                  {name(one)}
-                </th>
-                <td className="py-2 pr-3 tabular-nums">
-                  <Effect share={one.added} />
-                </td>
-                <td className="py-2 text-right tabular-nums">{units(one.added.units, true)}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+          ))}
+        </tbody>
+      </table>
       {!all && people.length > SHOWN && (
         <Button
           size="sm"
@@ -405,7 +403,14 @@ function Periods({ value }: { value: ValueAdded }) {
       <summary className="cursor-pointer">
         {intl.formatMessage({ id: "planning.value.byPeriod" })}
       </summary>
-      <div className="mt-2 overflow-x-auto">
+      {/* Focusable, so that a keyboard can scroll it. */}
+      <div
+        role="group"
+        aria-label={intl.formatMessage({ id: "planning.value.byPeriod" })}
+        // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex
+        tabIndex={0}
+        className={cx("mt-2 overflow-x-auto", focusRing)}
+      >
         <table className="w-full text-sm">
           <thead className="text-fg-muted">
             <tr>
