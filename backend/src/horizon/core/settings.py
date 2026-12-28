@@ -248,7 +248,8 @@ class Settings(BaseSettings):
     # The key that signs the job plans of Bridge Agents (#507): an ECC_NIST_P256 KMS key's alias or ARN on AWS. Only the
     # API has it, and the gateway refuses to start with it. None: not configured, and no source mapping is approved.
     plan_key: str | None = None
-    # Each tenant's key, which wraps the data keys of its workflow payloads (horizon.core.workflows.codec):
+    # Each tenant's key, which wraps the data keys of its workflow payloads (horizon.core.workflows.codec) and, with
+    # `aws-kms`, encrypts its objects in the lake (horizon.core.platform.object_storage):
     # `{tenant_id}` is replaced by the tenant's id, e.g. `alias/horizon-dev-tenant-{tenant_id}` on AWS.
     # None: not configured, and no client of Temporal connects (payloads are never sent in plaintext).
     tenant_key_pattern: str | None = None
@@ -470,6 +471,12 @@ class Settings(BaseSettings):
         return not self._oci_object_storage
 
     @property
+    def lake_key_pattern(self) -> str | None:
+        """The name of the KMS key that encrypts each tenant's objects: the tenant's own. None where tenants have no
+        key at the object store, which then encrypts as the bucket does by default (13-hosting-substrates §3)."""
+        return self.tenant_key_pattern if self.key_service == "aws-kms" else None
+
+    @property
     def _oci_object_storage(self) -> bool:
         return (urlsplit(self.s3_endpoint or "").hostname or "").endswith(".oraclecloud.com")
 
@@ -564,3 +571,9 @@ def refuse_job_credentials(settings: Settings, *, manages_members: bool = False,
         )
     if not settings.is_local and settings.tenant_key_policy is not None:
         raise SettingsError("creating tenant keys (HORIZON_TENANT_KEY_POLICY) is for jobs, never a runtime")
+
+
+def require_lake_keys(settings: Settings) -> None:
+    """Refuse a runtime that would write tenants' objects without the tenant's key, where tenants have one."""
+    if settings.key_service == "aws-kms" and settings.object_storage_configured and settings.tenant_key_pattern is None:
+        raise SettingsError("each tenant's objects are encrypted under its key; set HORIZON_TENANT_KEY_PATTERN")
