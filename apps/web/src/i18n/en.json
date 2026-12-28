@@ -965,6 +965,7 @@
   "planning.review.deadline.missing": "Enter the date and time of the deadline.",
   "planning.review.deadline.range": "The deadline has to be in the future, within a year.",
   "planning.review.restarts": "The owners changed: whoever has signed has to sign again.",
+  "planning.review.said.read": "Demand review updated.",
   "planning.review.said.set": "Demand review saved.",
   "planning.review.said.signed": "Plan signed off. Other owners are still to sign.",
   "planning.review.said.sent": "Every owner has signed off the plan, and it went to review.",

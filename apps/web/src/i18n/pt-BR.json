@@ -965,6 +965,7 @@
   "planning.review.deadline.missing": "Informe a data e a hora do prazo.",
   "planning.review.deadline.range": "O prazo precisa estar no futuro, dentro de um ano.",
   "planning.review.restarts": "Os responsáveis mudaram: quem já assinou terá de assinar de novo.",
+  "planning.review.said.read": "Revisão de demanda atualizada.",
   "planning.review.said.set": "Revisão de demanda salva.",
   "planning.review.said.signed": "Plano assinado. Faltam outros responsáveis.",
   "planning.review.said.sent": "Plano assinado por todos e enviado para revisão.",

@@ -276,7 +276,42 @@ describe("setting a demand review", () => {
     });
   });
 
-  it("is offered to planners alone, on a draft", async () => {
+  it("shows a change whose answer was lost once the form is closed", async () => {
+    open(planner);
+    await click(ptBR["planning.review.set"]);
+    await type("an");
+    fireEvent.click(await screen.findByRole("option", { name: "ana@acme.test" }));
+    deadline(fieldOf(new Date(Date.now() + 72 * HOUR)));
+    before = (change) => {
+      change();
+      return new Response("bad gateway", { status: 502 });
+    };
+    await click(ptBR["planning.review.save"]);
+    expect(await screen.findByText(ptBR["planning.error.outcome_unknown"])).toBeInTheDocument();
+    await waitFor(async () => {
+      expect(await button(ptBR["common.close"])).toBeEnabled();
+    });
+    await click(ptBR["common.close"]);
+    expect(await screen.findByText(ptBR["planning.review.unsigned"])).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: ptBR["planning.move.submit"] }),
+    ).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["a planner on a draft", planner, "draft", true],
+    ["a planner on a plan in review", planner, "in_review", false],
+    ["who only reads", viewer, "draft", false],
+  ])("is or is not offered to %s", async (_, me, status, isOffered) => {
+    made = { ...made, status };
+    review = reviewOf();
+    open(me);
+    await within(await card()).findByText("ana@acme.test");
+    const change = screen.queryByRole("button", { name: ptBR["planning.review.change"] });
+    expect(change !== null).toBe(isOffered);
+  });
+
+  it("shows no card to who only reads a plan without a review", async () => {
     open(viewer);
     await screen.findByRole("treegrid");
     expect(
@@ -326,6 +361,7 @@ describe("the state of a demand review", () => {
     unread = false;
     fireEvent.click(within(await card()).getByRole("button", { name: ptBR["common.retry"] }));
     expect(await screen.findByText("ana@acme.test")).toBeInTheDocument();
+    await focused(screen.getByText(ptBR["planning.review.said.read"]).parentElement);
   });
 });
 
@@ -437,6 +473,20 @@ describe("signing off", () => {
     expect(await screen.findByText(ptBR["planning.error.outcome_unknown"])).toBeInTheDocument();
     await click(ptBR["planning.review.confirm"]);
     expect(await screen.findByText(ptBR["planning.review.said.signed"])).toBeInTheDocument();
+  });
+
+  it("closes the confirmation when the plan was submitted and sent back meanwhile", async () => {
+    review = reviewOf();
+    open(ana);
+    fireEvent.click(await ready());
+    await screen.findByRole("form", { name: ptBR["planning.review.sign"] });
+    revision += 2;
+    await click(ptBR["planning.review.confirm"]);
+    expect(await screen.findByText(/Este plano mudou enquanto isso/)).toBeInTheDocument();
+    expect(
+      screen.queryByRole("form", { name: ptBR["planning.review.sign"] }),
+    ).not.toBeInTheDocument();
+    expect(review.owners.every(({ signed_at }) => signed_at === null)).toBe(true);
   });
 
   it("says that somebody else owns the review now", async () => {

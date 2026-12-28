@@ -13,7 +13,7 @@ import { ReviewForm } from "./ReviewForm";
 import type { DemandReviewRead } from "./useDemandReview";
 
 type Notice =
-  | { kind: "set" | "signed" | "sent" | "stale" | "gone" }
+  | { kind: "read" | "set" | "signed" | "sent" | "stale" | "gone" }
   /** The plan is no draft any more. */
   | { kind: "changed"; status: string }
   | { kind: "failed"; code: string };
@@ -128,8 +128,8 @@ export function DemandReviewCard({
       const own = now === null ? undefined : ownerOf(now.review, me.user_id);
       if (now === null || own === undefined) end({ kind: "gone" });
       else if (own.signed_at !== null) signed(now);
-      else if (now.review.plan_status !== "draft")
-        end({ kind: "changed", status: now.review.plan_status });
+      else if (now.review.plan_status !== "draft" || refused === "precondition_failed")
+        end({ kind: "changed", status: now.review.plan_status }); // also one that was sent back since
       else if (now.review.seq !== of.seq) stale();
       else if (refused === "forbidden") end({ kind: "failed", code: refused });
       else setAsked({ kind: "sign", seq: of.seq, version: now.version, code: refused });
@@ -173,7 +173,12 @@ export function DemandReviewCard({
               one === "unauthenticated" ? errorMessage(one) : "planning.review.unread"
             }
             onRetry={() => {
-              read().catch(() => {}); // `code` says why
+              read().then(
+                () => {
+                  setNotice({ kind: "read" }); // the button that had the focus is gone
+                },
+                () => {}, // `code` says why
+              );
             }}
           />
         )}
@@ -235,7 +240,10 @@ export function DemandReviewCard({
               onMoved();
               end({ kind: "failed", code: "plan_version_wrong_state" });
             }}
-            onClose={close}
+            onClose={() => {
+              read().catch(() => {}); // a change whose answer was lost is there
+              close();
+            }}
           />
         )}
       </div>
@@ -246,6 +254,7 @@ export function DemandReviewCard({
 function Said({ notice }: { notice: Notice }) {
   const intl = useIntl();
   switch (notice.kind) {
+    case "read":
     case "set":
     case "signed":
     case "sent":
