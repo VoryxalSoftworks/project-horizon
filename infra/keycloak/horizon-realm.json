@@ -234,7 +234,7 @@
     {
       "clientId": "horizon-members",
       "name": "Horizon tenant members",
-      "description": "Service account of the identity worker and of the operator's set-member-roles (ADR-0023): invites, changes and removes the members of tenants. Its secret is set per environment.",
+      "description": "Service account of the identity worker and of the operator's set-member-roles (ADR-0023): invites, changes and removes the members of tenants, and connects tenants' own identity providers (ADR-0032). Its secret is set per environment.",
       "enabled": true,
       "publicClient": false,
       "clientAuthenticatorType": "client-secret",
@@ -372,7 +372,8 @@
         "realm-management": [
           "manage-organizations",
           "view-organizations",
-          "manage-users"
+          "manage-users",
+          "manage-identity-providers"
         ]
       }
     }
@@ -408,8 +409,21 @@
         "roles": [
           "manage-organizations",
           "view-organizations",
-          "manage-users"
+          "manage-users",
+          "manage-identity-providers"
         ]
+      }
+    ]
+  },
+  "components": {
+    "org.keycloak.userprofile.UserProfileProvider": [
+      {
+        "providerId": "declarative-user-profile",
+        "config": {
+          "kc.user.profile.config": [
+            "{\"attributes\": [{\"name\": \"username\", \"displayName\": \"${username}\", \"validations\": {\"length\": {\"min\": 3, \"max\": 255}, \"username-prohibited-characters\": {}, \"up-username-not-idn-homograph\": {}}, \"permissions\": {\"view\": [\"admin\", \"user\"], \"edit\": [\"admin\"]}, \"multivalued\": false}, {\"name\": \"email\", \"displayName\": \"${email}\", \"validations\": {\"email\": {}, \"length\": {\"max\": 255}}, \"required\": {\"roles\": [\"user\"]}, \"permissions\": {\"view\": [\"admin\", \"user\"], \"edit\": [\"admin\"]}, \"multivalued\": false}, {\"name\": \"firstName\", \"displayName\": \"${firstName}\", \"validations\": {\"length\": {\"max\": 255}, \"person-name-prohibited-characters\": {}}, \"required\": {\"roles\": [\"user\"]}, \"permissions\": {\"view\": [\"admin\", \"user\"], \"edit\": [\"admin\", \"user\"]}, \"multivalued\": false}, {\"name\": \"lastName\", \"displayName\": \"${lastName}\", \"validations\": {\"length\": {\"max\": 255}, \"person-name-prohibited-characters\": {}}, \"required\": {\"roles\": [\"user\"]}, \"permissions\": {\"view\": [\"admin\", \"user\"], \"edit\": [\"admin\", \"user\"]}, \"multivalued\": false}], \"groups\": [{\"name\": \"user-metadata\", \"displayHeader\": \"User metadata\", \"displayDescription\": \"Attributes, which refer to user metadata\"}]}"
+          ]
+        }
       }
     ]
   },
@@ -753,7 +767,7 @@
           "userSetupAllowed": false,
           "authenticator": "idp-review-profile",
           "authenticatorFlow": false,
-          "authenticatorConfig": "review profile when missing"
+          "authenticatorConfig": "never review the profile"
         },
         {
           "requirement": "REQUIRED",
@@ -812,9 +826,9 @@
       }
     },
     {
-      "alias": "review profile when missing",
+      "alias": "never review the profile",
       "config": {
-        "update.profile.on.first.login": "missing"
+        "update.profile.on.first.login": "off"
       }
     },
     {

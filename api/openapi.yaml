@@ -18958,6 +18958,678 @@ paths:
       security:
       - bearerAuth: []
       x-permission: users.manage
+  /v1/sso:
+    get:
+      tags:
+      - tenancy
+      summary: Read Sso
+      description: 'The organization''s domains, its connection and what to register at its provider. The `ETag` is the connection''s
+
+        version, also while there is none.'
+      operationId: read_sso_v1_sso_get
+      responses:
+        '200':
+          description: Successful Response
+          headers:
+            ETag:
+              description: The version, for If-Match (09-api-design §3.5)
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SsoOut'
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+      security:
+      - bearerAuth: []
+      x-permission: sso.manage
+  /v1/sso/domains:
+    post:
+      tags:
+      - tenancy
+      summary: Add Sso Domain
+      description: Add a domain. Publish the DNS TXT record in the answer, then ask for it to be verified.
+      operationId: add_sso_domain_v1_sso_domains_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SsoDomainIn'
+        required: true
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SsoDomainOut'
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '409':
+          description: No further domain
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - sso_domain_limit
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - validation_failed
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+      security:
+      - bearerAuth: []
+      x-permission: sso.manage
+  /v1/sso/domains/{domain_id}:verify:
+    post:
+      tags:
+      - tenancy
+      summary: Verify Sso Domain
+      description: Look the DNS record up. Poll `GET /v1/sso` until the domain is no longer `checking`.
+      operationId: verify_sso_domain_v1_sso_domains__domain_id__verify_post
+      parameters:
+      - name: domain_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Domain Id
+      responses:
+        '202':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SsoDomainOut'
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '404':
+          description: Domain not found
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - sso_domain_not_found
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - validation_failed
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable; Background work unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+                      - workflows_unavailable
+      x-rate-cost: 10
+      security:
+      - bearerAuth: []
+      x-permission: sso.manage
+  /v1/sso/domains/{domain_id}:
+    delete:
+      tags:
+      - tenancy
+      summary: Remove Sso Domain
+      description: 'Remove a domain. The accounts of its addresses that came through the provider are signed out and disabled. Ask
+
+        again when it stays `removing` with an `error_code`.'
+      operationId: remove_sso_domain_v1_sso_domains__domain_id__delete
+      parameters:
+      - name: domain_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Domain Id
+      responses:
+        '202':
+          description: Successful Response
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '404':
+          description: Domain not found
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - sso_domain_not_found
+        '409':
+          description: Domain in use
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - sso_domain_in_use
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - validation_failed
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable; Background work unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+                      - workflows_unavailable
+      security:
+      - bearerAuth: []
+      x-permission: sso.manage
+  /v1/sso/connection:
+    put:
+      tags:
+      - tenancy
+      summary: Put Sso Connection
+      description: 'Make the connection exactly this, on or off. `If-Match` names the version of `GET /v1/sso`. A change of the
+
+        groups, or switching it off, signs out everybody who came through it. Without the last group, they also lose the
+
+        roles that groups gave: give them roles in Horizon. It can fail with `sso_needs_local_admin`,
+
+        `sso_provider_fixed` or `sso_domain_required`: poll `GET /v1/sso`.'
+      operationId: put_sso_connection_v1_sso_connection_put
+      parameters:
+      - name: If-Match
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          description: The ETag of the version the change was made from (09-api-design §3.5)
+          title: If-Match
+        description: The ETag of the version the change was made from (09-api-design §3.5)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SsoConnectionIn'
+      responses:
+        '202':
+          description: Successful Response
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '409':
+          description: No proven domain
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - sso_domain_required
+        '412':
+          description: Resource changed meanwhile
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - precondition_failed
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Invalid single sign-on settings; Client secret required; Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - invalid_sso_settings
+                      - sso_secret_required
+                      - validation_failed
+        '428':
+          description: If-Match required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - precondition_required
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable; Single sign-on cannot be set up now; Background work unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+                      - sso_unavailable
+                      - workflows_unavailable
+      x-rate-cost: 10
+      security:
+      - bearerAuth: []
+      x-permission: sso.manage
   /v1/me:
     get:
       tags:
@@ -23711,6 +24383,47 @@ components:
       - applied
       - failed
       title: EditStatus
+    EntraIn:
+      properties:
+        client_id:
+          type: string
+          maxLength: 255
+          minLength: 1
+          pattern: ^[\x21-\x7e]+$
+          title: Client Id
+        client_secret:
+          anyOf:
+          - type: string
+            maxLength: 1024
+            minLength: 1
+            format: password
+            writeOnly: true
+          - type: 'null'
+          title: Client Secret
+          description: Leave out to keep the one there is. It cannot be read again
+        client_secret_ends_on:
+          anyOf:
+          - type: string
+            format: date
+          - type: 'null'
+          title: Client Secret Ends On
+          description: The last day it works, when it has one
+        provider:
+          type: string
+          const: entra
+          title: Provider
+        directory_id:
+          type: string
+          format: uuid
+          title: Directory Id
+          description: The directory (tenant) id in Microsoft Entra ID
+      additionalProperties: false
+      type: object
+      required:
+      - client_id
+      - provider
+      - directory_id
+      title: EntraIn
     ErrorOut:
       properties:
         units:
@@ -24218,6 +24931,41 @@ components:
       - added
       - adjusters
       title: FvaOut
+    GoogleIn:
+      properties:
+        client_id:
+          type: string
+          maxLength: 255
+          minLength: 1
+          pattern: ^[\x21-\x7e]+$
+          title: Client Id
+        client_secret:
+          anyOf:
+          - type: string
+            maxLength: 1024
+            minLength: 1
+            format: password
+            writeOnly: true
+          - type: 'null'
+          title: Client Secret
+          description: Leave out to keep the one there is. It cannot be read again
+        client_secret_ends_on:
+          anyOf:
+          - type: string
+            format: date
+          - type: 'null'
+          title: Client Secret Ends On
+          description: The last day it works, when it has one
+        provider:
+          type: string
+          const: google
+          title: Provider
+      additionalProperties: false
+      type: object
+      required:
+      - client_id
+      - provider
+      title: GoogleIn
     GrainIn:
       properties:
         keys:
@@ -26512,6 +27260,48 @@ components:
       - created_at
       - read_at
       title: NotificationOut
+    OktaIn:
+      properties:
+        client_id:
+          type: string
+          maxLength: 255
+          minLength: 1
+          pattern: ^[\x21-\x7e]+$
+          title: Client Id
+        client_secret:
+          anyOf:
+          - type: string
+            maxLength: 1024
+            minLength: 1
+            format: password
+            writeOnly: true
+          - type: 'null'
+          title: Client Secret
+          description: Leave out to keep the one there is. It cannot be read again
+        client_secret_ends_on:
+          anyOf:
+          - type: string
+            format: date
+          - type: 'null'
+          title: Client Secret Ends On
+          description: The last day it works, when it has one
+        provider:
+          type: string
+          const: okta
+          title: Provider
+        host:
+          type: string
+          maxLength: 80
+          pattern: ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.okta\.com$
+          title: Host
+          description: Such as `example.okta.com`
+      additionalProperties: false
+      type: object
+      required:
+      - client_id
+      - provider
+      - host
+      title: OktaIn
     Operation:
       type: string
       enum:
@@ -27850,6 +28640,68 @@ components:
       - failed
       - cancelled
       title: RunStatus
+    SamlIn:
+      properties:
+        provider:
+          type: string
+          const: saml
+          title: Provider
+        entity_id:
+          type: string
+          maxLength: 1024
+          minLength: 1
+          pattern: ^[\x21-\x7e]+$
+          title: Entity Id
+        sign_in_url:
+          type: string
+          maxLength: 2048
+          title: Sign In Url
+          description: Where the browser is sent to sign in, over HTTPS
+        certificates:
+          items:
+            type: string
+            maxLength: 16384
+          type: array
+          maxItems: 2
+          minItems: 1
+          title: Certificates
+          description: 'The provider''s signing certificates in PEM: two while one replaces the other'
+        email_attribute:
+          type: string
+          maxLength: 255
+          minLength: 1
+          pattern: ^[\x21-\x7e]+$
+          title: Email Attribute
+          default: email
+        groups_attribute:
+          type: string
+          maxLength: 255
+          minLength: 1
+          pattern: ^[\x21-\x7e]+$
+          title: Groups Attribute
+          default: groups
+        first_name_attribute:
+          type: string
+          maxLength: 255
+          minLength: 1
+          pattern: ^[\x21-\x7e]+$
+          title: First Name Attribute
+          default: firstName
+        last_name_attribute:
+          type: string
+          maxLength: 255
+          minLength: 1
+          pattern: ^[\x21-\x7e]+$
+          title: Last Name Attribute
+          default: lastName
+      additionalProperties: false
+      type: object
+      required:
+      - provider
+      - entity_id
+      - sign_in_url
+      - certificates
+      title: SamlIn
     ScheduleIn:
       properties:
         every:
@@ -28377,6 +29229,285 @@ components:
       - approved_at
       - mapping
       title: SourceMappingVersionOut
+    SsoCertificateOut:
+      properties:
+        certificate:
+          type: string
+          title: Certificate
+          description: Base64 of its DER
+        ends_at:
+          type: string
+          format: date-time
+          title: Ends At
+        ends_soon:
+          type: boolean
+          title: Ends Soon
+          description: Within 30 days, or ended
+      additionalProperties: false
+      type: object
+      required:
+      - certificate
+      - ends_at
+      - ends_soon
+      title: SsoCertificateOut
+    SsoConnectionIn:
+      properties:
+        provider:
+          oneOf:
+          - $ref: '#/components/schemas/EntraIn'
+          - $ref: '#/components/schemas/GoogleIn'
+          - $ref: '#/components/schemas/OktaIn'
+          - $ref: '#/components/schemas/SamlIn'
+          title: Provider
+          discriminator:
+            propertyName: provider
+            mapping:
+              entra: '#/components/schemas/EntraIn'
+              google: '#/components/schemas/GoogleIn'
+              okta: '#/components/schemas/OktaIn'
+              saml: '#/components/schemas/SamlIn'
+        groups:
+          items:
+            $ref: '#/components/schemas/SsoGroupRole'
+          type: array
+          maxItems: 50
+          title: Groups
+          description: With any, the provider's groups decide every role at each sign-in. Without, tenant admins give roles in Horizon
+        enabled:
+          type: boolean
+          title: Enabled
+      additionalProperties: false
+      type: object
+      required:
+      - provider
+      - enabled
+      title: SsoConnectionIn
+    SsoConnectionOut:
+      properties:
+        provider:
+          type: string
+          title: Provider
+          description: entra, google, okta or saml
+        client_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Client Id
+        directory_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Directory Id
+        host:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Host
+        entity_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Entity Id
+        sign_in_url:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Sign In Url
+        certificates:
+          items:
+            $ref: '#/components/schemas/SsoCertificateOut'
+          type: array
+          title: Certificates
+        email_attribute:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Email Attribute
+        groups_attribute:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Groups Attribute
+        first_name_attribute:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: First Name Attribute
+        last_name_attribute:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Last Name Attribute
+        client_secret_ends_on:
+          anyOf:
+          - type: string
+            format: date
+          - type: 'null'
+          title: Client Secret Ends On
+        client_secret_ends_soon:
+          type: boolean
+          title: Client Secret Ends Soon
+          description: Within 30 days, or ended
+        groups:
+          items:
+            $ref: '#/components/schemas/SsoGroupRole'
+          type: array
+          title: Groups
+        enabled:
+          type: boolean
+          title: Enabled
+          description: What was asked for. It holds once `status` is done
+        status:
+          type: string
+          title: Status
+          description: 'How the last change is going: running, done or failed'
+        error_code:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Error Code
+          description: Why it failed
+      additionalProperties: false
+      type: object
+      required:
+      - provider
+      - client_id
+      - directory_id
+      - host
+      - entity_id
+      - sign_in_url
+      - certificates
+      - email_attribute
+      - groups_attribute
+      - first_name_attribute
+      - last_name_attribute
+      - client_secret_ends_on
+      - client_secret_ends_soon
+      - groups
+      - enabled
+      - status
+      - error_code
+      title: SsoConnectionOut
+    SsoDomainIn:
+      properties:
+        name:
+          type: string
+          maxLength: 254
+          minLength: 4
+          title: Name
+          description: A domain of the organization's e-mail addresses, such as `example.com`. Subdomains are their own
+      additionalProperties: false
+      type: object
+      required:
+      - name
+      title: SsoDomainIn
+    SsoDomainOut:
+      properties:
+        id:
+          type: string
+          format: uuid
+          title: Id
+        name:
+          type: string
+          title: Name
+        state:
+          type: string
+          title: State
+          description: pending, checking, proven or removing
+        error_code:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Error Code
+          description: Why the last check did not prove it, or why it could not be removed
+        record_name:
+          type: string
+          title: Record Name
+          description: The name of the DNS TXT record that proves the domain
+        record_value:
+          type: string
+          title: Record Value
+          description: Its value
+        proven_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Proven At
+      additionalProperties: false
+      type: object
+      required:
+      - id
+      - name
+      - state
+      - error_code
+      - record_name
+      - record_value
+      - proven_at
+      title: SsoDomainOut
+    SsoGroupRole:
+      properties:
+        group:
+          type: string
+          maxLength: 256
+          minLength: 1
+          pattern: ^[^\x00-\x1f\x7f]+$
+          title: Group
+          description: 'The group as the provider sends it: Entra ID, its id'
+        role:
+          type: string
+          enum:
+          - tenant-admin
+          - planning-admin
+          - demand-planner
+          - supply-planner
+          - contributor
+          - approver
+          - viewer
+          title: Role
+      additionalProperties: false
+      type: object
+      required:
+      - group
+      - role
+      title: SsoGroupRole
+    SsoOut:
+      properties:
+        sign_in_path:
+          type: string
+          title: Sign In Path
+          description: The page of the web app where the organization's people sign in
+        redirect_uri:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Redirect Uri
+          description: 'What to register at the provider: the redirect URI of OIDC, or the reply (ACS) URL of SAML'
+        entity_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Entity Id
+          description: What a SAML provider calls Horizon (the audience)
+        domains:
+          items:
+            $ref: '#/components/schemas/SsoDomainOut'
+          type: array
+          title: Domains
+          description: At most 10
+        connection:
+          anyOf:
+          - $ref: '#/components/schemas/SsoConnectionOut'
+          - type: 'null'
+      additionalProperties: false
+      type: object
+      required:
+      - sign_in_path
+      - redirect_uri
+      - entity_id
+      - domains
+      - connection
+      title: SsoOut
     StockBalancesOut:
       properties:
         inventory_snapshot_id:

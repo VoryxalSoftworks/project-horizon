@@ -27,9 +27,9 @@ from horizon.core.tenancy import TenantContext, current_tenant
 from horizon.core.unit_of_work import UnitOfWork
 from horizon.core.workflows.conventions import TenantScoped
 from horizon.modules.audit.api import Actor
-from horizon.modules.tenancy.application.member_changes import MembersDirectory
 from horizon.modules.tenancy.application.members_sync import sync_members
 from horizon.modules.tenancy.application.organizations import IdentityProviderRefused
+from horizon.modules.tenancy.application.sso_outsiders import OutsiderDirectory, delete_outsiders, settle_domains
 from horizon.modules.tenancy.domain.errors import MembersSyncRefused, TenancyError
 from horizon.modules.tenancy.workflows.members_sync import COMPARE, FAIL
 
@@ -55,7 +55,7 @@ def _tenant() -> TenantContext:
 
 
 class MembersSyncActivities:
-    def __init__(self, unit_of_work: UnitOfWork, directory: MembersDirectory) -> None:
+    def __init__(self, unit_of_work: UnitOfWork, directory: OutsiderDirectory) -> None:
         self._unit_of_work = unit_of_work
         self._directory = directory
         self._running = 0
@@ -72,7 +72,7 @@ class MembersSyncActivities:
         self._admins_lost.add(0)
 
     @activity.defn(name=COMPARE)
-    @audited("member.list_corrected")
+    @audited("member.list_corrected", "sso.account_deleted")
     async def compare(self, _arg: TenantScoped) -> str:
         """Compare the tenant's list and correct it. Without room, give the slot back and come again."""
         if self._running >= COMPARED_AT_ONCE:
@@ -92,12 +92,13 @@ class MembersSyncActivities:
     async def _compare(self, context: TenantContext) -> Outcome:
         names = {"tenant_id": str(context.tenant_id)}
         try:
-            synced = await sync_members(
-                self._unit_of_work,
-                context,
-                actor=Actor.system(activity.info().workflow_id or "unknown"),
-                directory=self._directory,
-            )
+            actor = Actor.system(activity.info().workflow_id or "unknown")
+            synced = await sync_members(self._unit_of_work, context, actor=actor, directory=self._directory)
+            if not synced.closed:
+                await settle_domains(self._unit_of_work, context, directory=self._directory)
+                deleted = await delete_outsiders(self._unit_of_work, context, actor=actor, directory=self._directory)
+                if deleted:
+                    logger.warning("accounts outside the tenant's domains deleted", extra={**names, "count": deleted})
         except MembersSyncRefused as error:
             logger.error("members not compared: %s", error, extra=names)
             self._ended(Outcome.REFUSED)
@@ -128,6 +129,6 @@ class MembersSyncActivities:
         self._runs.add(1, {"outcome": Outcome.FAILED.value})
 
 
-def members_sync_activities(unit_of_work: UnitOfWork, directory: MembersDirectory) -> Sequence[Callable[..., Any]]:
+def members_sync_activities(unit_of_work: UnitOfWork, directory: OutsiderDirectory) -> Sequence[Callable[..., Any]]:
     activities = MembersSyncActivities(unit_of_work, directory)
     return [activities.compare, activities.fail]

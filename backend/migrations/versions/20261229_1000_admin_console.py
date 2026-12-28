@@ -9,7 +9,7 @@
   after the first one a rollback breaks `GET /v1/audit-events` for its tenant.
 
 Revision ID: a7e2c4d81f39
-Revises: 6f2b9d4e8a13
+Revises: 8c4e1a7f3d92
 Create Date: 2026-12-29 10:00:00
 """
 
@@ -18,7 +18,7 @@ from collections.abc import Sequence
 from alembic import op
 
 revision: str = "a7e2c4d81f39"
-down_revision: str | Sequence[str] | None = "6f2b9d4e8a13"
+down_revision: str | Sequence[str] | None = "8c4e1a7f3d92"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

@@ -4,12 +4,15 @@ from __future__ import annotations
 
 import asyncio
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime
 from uuid import UUID
 
 from horizon.modules.tenancy import api as tenancy
 from horizon.modules.tenancy.application.organizations import Account
-from horizon.modules.tenancy.domain.errors import InvitationNotPossible
+from horizon.modules.tenancy.application.sso_outsiders import FederatedAccount
+from horizon.modules.tenancy.domain.errors import InvitationNotPossible, SsoDomainTaken
+from horizon.modules.tenancy.domain.sso import ROLE_MAPPER, Federation
 
 
 @dataclass
@@ -19,10 +22,13 @@ class User:
     locale: str = "pt-BR"
     enabled: bool = True
     federated: bool = False
+    providers: set[str] = field(default_factory=set)  # the aliases of the ones a federated user comes through
     roles: set[str] = field(default_factory=set)
     organizations: set[str] = field(default_factory=set)
     sessions_ended: int = 0
     links: int = 0  # access links mailed
+    password: bool = False
+    created_at: datetime = datetime(2026, 1, 1, tzinfo=UTC)
 
 
 class InMemoryDirectory:
@@ -33,6 +39,8 @@ class InMemoryDirectory:
         self.users: dict[UUID, User] = {}
         self.fail: list[str] = []
         self.pauses: dict[str, tuple[asyncio.Event, asyncio.Event]] = {}
+        self.domains: dict[str, frozenset[str]] = {}  # by organization
+        self.federations: dict[str, Federation] = {}  # tenants' own providers, by alias
 
     def user(self, email: str, *tenants: UUID, **values: object) -> User:
         user = User(uuid.uuid4(), email, organizations={f"kc-{each}" for each in tenants}, **values)  # type: ignore[arg-type]
@@ -86,6 +94,7 @@ class InMemoryDirectory:
         self._user(user_id).roles -= roles
 
     async def end_sessions(self, user_id: UUID) -> None:
+        self._call("end_sessions")
         self._user(user_id).sessions_ended += 1
 
     async def disable_user(self, user_id: UUID) -> None:
@@ -119,6 +128,12 @@ class InMemoryDirectory:
     async def set_locale(self, user_id: UUID, locale: str) -> None:
         self._user(user_id).locale = locale
 
+    async def providers_of(self, user_id: UUID) -> frozenset[str]:
+        return frozenset(self._user(user_id).providers)
+
+    async def delete_account(self, user_id: UUID) -> None:
+        self.users.pop(user_id, None)
+
     async def is_federated(self, user_id: UUID) -> bool:
         return self._user(user_id).federated
 
@@ -143,3 +158,46 @@ class InMemoryDirectory:
         ]
         await self._pause("members_of")
         return found
+
+    # ---- tenants' own providers (issue #37) ---------------------------------------------------------------- #
+
+    entity_id = "https://sso.example.test/realms/horizon"
+
+    async def set_domains(self, organization_id: str, names: frozenset[str]) -> None:
+        self._call("set_domains")
+        if any(names & held for owner, held in self.domains.items() if owner != organization_id):
+            raise SsoDomainTaken("another organization has the domain")
+        self.domains[organization_id] = names
+
+    async def federation_source(self, alias: str) -> tuple[str, ...] | None:
+        found = self.federations.get(alias)
+        return None if found is None else found.source
+
+    async def has_role_rules(self, alias: str) -> bool:
+        return alias in self.federations and any(
+            each.name.startswith(ROLE_MAPPER) for each in self.federations[alias].mappers
+        )
+
+    async def switch_off(self, alias: str) -> None:
+        if alias in self.federations:
+            self.federations[alias] = replace(self.federations[alias], enabled=False)
+
+    async def put_federation(self, organization_id: str, wanted: Federation) -> None:
+        self._call("put_federation")
+        self.federations[wanted.alias] = wanted
+
+    async def has_credentials(self, user_id: UUID) -> bool:
+        return self._user(user_id).password
+
+    async def limit_to(self, alias: str, names: frozenset[str]) -> None:
+        await self._pause("limit_to")
+        if alias in self.federations and not names:
+            self.federations[alias] = replace(self.federations[alias], enabled=False)
+
+    async def came_through(self, alias: str, *, at_most: int | None = None) -> list[FederatedAccount]:
+        found = [
+            FederatedAccount(each.id, each.email, each.created_at)
+            for each in self.users.values()
+            if alias in each.providers
+        ]
+        return found[:at_most]

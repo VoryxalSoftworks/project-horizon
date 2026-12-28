@@ -222,6 +222,21 @@ def test_a_token_that_is_not_acceptable_is_refused(case: str) -> None:
     assert outcome.challenge == 'Bearer error="invalid_token"'
 
 
+def test_a_token_of_another_organizations_provider_is_refused() -> None:
+    """A tenant's connection to its own identity provider has its organization's alias (ADR-0032)."""
+    provider = Provider()
+
+    own, other, odd = verify_with(
+        provider,
+        bearer(provider.token(idp="acme")),
+        bearer(provider.token(idp="globex")),
+        bearer(provider.token(idp=["acme"])),
+    )
+
+    assert isinstance(own, Caller) and own.tenant.tenant_id == TENANT
+    assert isinstance(other, Unauthenticated) and isinstance(odd, Unauthenticated)
+
+
 def test_roles_of_other_clients_and_malformed_roles_are_ignored() -> None:
     provider = Provider()
     token = provider.token(resource_access={AUDIENCE: {"roles": ["viewer", 7, None]}, "account": {"roles": ["admin"]}})

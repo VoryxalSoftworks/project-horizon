@@ -1148,9 +1148,52 @@ outcome = "Customers sign in with their own identity provider, mapped to Horizon
 acceptance = [
   "SAML and OIDC federation per tenant",
   "Group-to-role mapping",
-  "Tested with Entra ID and Google Workspace",
 ]
 prereqs = ["p0-keycloak", "p0-rbac"]
+
+[[issue]]
+key = "p1-sso-real-providers"
+milestone = "m1-customer-platform"
+area = "security"
+title = "security: try customer SSO with a real Entra ID and Google Workspace"
+outcome = "Customer SSO is known to work with the two providers that most customers have, and not only with a stand-in. #37 tests it with a second Keycloak realm that answers in their shape. What the real services send needs a directory of each, which a person owns."
+acceptance = [
+  "A person of a mapped group signs in through a real Entra ID directory, over OIDC and over SAML, and holds the role of the group; it goes when the group does",
+  "The same through a real Google Workspace over SAML; over OIDC a person signs in and a tenant admin gives the role",
+  "An address outside the proven domains, and a consumer Google account, are refused",
+  "The names of the claims that came are recorded, and docs/04-operations/customer-sso.md says what differed",
+]
+prereqs = ["p1-platform"]
+evidence = "acceptance"
+evidence_details = "A maintainer reviews the recorded results of each provider and comments /accept."
+
+[[issue]]
+key = "p1-sso-settings-screen"
+milestone = "m1-customer-platform"
+area = "frontend"
+title = "web: settings screen of customer SSO, and a reminder before a secret ends"
+outcome = "A tenant admin connects the company's identity provider without the API, and is told before its certificate or client secret ends. #37 has the routes and marks what ends within 30 days, but nobody is told."
+acceptance = [
+  "A tenant admin adds and proves a domain, connects each kind of provider, maps groups to roles and switches the connection on or off, in Portuguese, English and Spanish",
+  "The screen shows what to register at the provider, the address to sign in at, and why a change failed",
+  "Tenant admins get a notice, in the app and by mail, 30 and 7 days before a certificate or a client secret ends",
+  "The members page says who came through the provider and that its groups decide their roles",
+]
+prereqs = ["p1-platform"]
+
+[[issue]]
+key = "p1-sso-move-members"
+milestone = "m1-customer-platform"
+area = "security"
+title = "security: move a member with a Horizon password to the company's provider"
+outcome = "A tenant that already has members can go over to its own identity provider without new accounts, so that each person keeps their history. #37 refuses an address that has an account, since linking by address would skip that account's second factor."
+acceptance = [
+  "A member signed in with password and second factor links their account to the tenant's own provider, and then signs in through it",
+  "Nobody links an account to another tenant's provider, or to one whose address is not the account's",
+  "The last tenant admin with a Horizon account cannot give it up",
+  "Linking is recorded in the tenant's audit log",
+]
+prereqs = ["p1-platform"]
 
 [[issue]]
 key = "p1-metering"

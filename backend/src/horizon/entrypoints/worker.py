@@ -97,11 +97,12 @@ class Resources:
     audit_lock_days: int | None = None  # how long an audit digest is locked; None: as long as the log keeps its day
     object_retention: bool = True  # whether the store locks and versions single objects (not on OCI)
     # The identity provider's admin API, on the identity worker only (ADR-0023).
-    members: tenancy.MembersDirectory | None = None
+    members: tenancy.SsoDirectory | None = None
     # The mail server and the web app its mail links to, on the notifications worker only.
     mailer: notifications.Mailer | None = None
     web_url: str | None = None
-    # The tenants' keys, which open the signing secrets, and what sends, on the webhooks worker only.
+    # The tenants' keys, on the webhooks worker, for the signing secrets, and on the identity worker, for the client
+    # secrets of tenants' identity providers; and what sends, on the webhooks worker only.
     tenant_keys: TenantKeys | None = None
     webhook_sender: webhooks.Sender | None = None
 
@@ -167,10 +168,17 @@ def _audit_activities(resources: Resources) -> Sequence[Callable[..., Any]]:
 
 
 def _identity_activities(resources: Resources) -> Sequence[Callable[..., Any]]:
-    if resources.members is None:
-        raise RuntimeError("the identity worker needs the realm's members client (Registration.manages_members)")
+    if resources.members is None or resources.tenant_keys is None:
+        raise RuntimeError(
+            "the identity worker needs the realm's members client and the tenants' keys (Registration.manages_members)"
+        )
     work, members = resources.unit_of_work, resources.members
-    return [*tenancy.member_activities(work, members), *tenancy.members_sync_activities(work, members)]
+    sso = tenancy.SsoWorker(work, members, tenancy.txt_records, resources.tenant_keys)
+    return [
+        *tenancy.member_activities(work, members),
+        *tenancy.members_sync_activities(work, members),
+        *tenancy.sso_activities(sso),
+    ]
 
 
 def _mail_activities(resources: Resources) -> Sequence[Callable[..., Any]]:
@@ -460,10 +468,10 @@ async def run_worker(settings: Settings, task_queue: str) -> None:
             settings.model_cache_dir,
             settings.audit_lock_days,
             settings.object_retention,
-            None if http is None else tenancy.KeycloakOrganizations.for_members(settings, http),
+            None if http is None else tenancy.KeycloakSso.for_members(settings, http),
             notifications.SmtpMailer.from_settings(settings) if registration.sends_mail else None,
             settings.web_url if registration.sends_mail else None,
-            tenant_keys(settings) if registration.sends_webhooks else None,
+            tenant_keys(settings) if registration.sends_webhooks or registration.manages_members else None,
             webhooks.HttpsSender() if registration.sends_webhooks else None,
         )
         for factory in registration.activity_factories:

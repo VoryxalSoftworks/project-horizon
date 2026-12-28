@@ -4,7 +4,8 @@
  * - Tokens live in this object only, never in localStorage, sessionStorage, a cookie or a URL. A reload loses them
  *   and goes through Keycloak again, whose session cookie answers without a password.
  * - sessionStorage holds the sign-in in progress (state, nonce, PKCE verifier and the page to return to), deleted
- *   when its callback arrives, and the alias of the organization last used, which is not a credential.
+ *   when its callback arrives, and the aliases of the organization last used and of the identity provider the user
+ *   came through, which are not credentials.
  * - A refresh token works once, so every caller shares one refresh. It runs when a call needs it, never on a timer:
  *   an idle user's Keycloak session goes idle too.
  * - A page load asks Keycloak for all of the user's organizations. One: that token is the session's. Several: the
@@ -20,9 +21,15 @@ export { SignInError, type SignInFailure } from "./errors";
 const CLIENT: oauth.Client = { client_id: "horizon-web" };
 export const CALLBACK_PATH = "/callback";
 export const SIGNED_OUT_PATH = "/signed-out";
+/**
+ * Where the people of an organization with its own identity provider sign in: `/sso/<alias>` (ADR-0032). `/sso` alone
+ * is the way to the password form for somebody whose provider does not work.
+ */
+const PROVIDER_PATH = /^\/sso(?:\/([a-z][a-z0-9-]{2,39}))?\/?$/;
 
 const PENDING_KEY = "horizon.signIn";
 const ORGANIZATION_KEY = "horizon.organization";
+const PROVIDER_KEY = "horizon.identityProvider";
 const CHANNEL = "horizon.session";
 
 /** A token this close to its end is refreshed before it is used. */
@@ -63,6 +70,12 @@ export interface SessionOptions {
   post?: (url: string, fields: Record<string, string>) => void;
 }
 
+/** How this path of the app signs in: through an organization's provider, or with a password. Undefined for a page. */
+export function signInAt(pathname: string): { provider: string | null } | undefined {
+  const found = PROVIDER_PATH.exec(pathname);
+  return found === null ? undefined : { provider: found[1] ?? null };
+}
+
 /** `replace`, so Back does not lead to a page that only redirects. */
 function openPage(url: string): void {
   window.location.replace(url);
@@ -94,17 +107,24 @@ function http(insecure: boolean) {
   return { [oauth.allowInsecureRequests]: insecure };
 }
 
-/** The organizations an access token names. Only a hint for the next sign-in: the API verifies the token. */
-function organizationsOf(accessToken: string): string[] {
+interface Named {
+  organizations: string[];
+  /** The alias of the identity provider the user came through; undefined for a Horizon password. */
+  provider: string | undefined;
+}
+
+/** What an access token names. Only a hint for the next sign-in: the API verifies the token. */
+function namedIn(accessToken: string): Named {
   try {
     const payload = (accessToken.split(".")[1] ?? "").replaceAll("-", "+").replaceAll("_", "/");
     const bytes = Uint8Array.from(atob(payload), (char) => char.charCodeAt(0));
     const claims = JSON.parse(new TextDecoder().decode(bytes)) as {
       tenant_organizations?: Record<string, unknown>;
+      idp?: string;
     };
-    return Object.keys(claims.tenant_organizations ?? {});
+    return { organizations: Object.keys(claims.tenant_organizations ?? {}), provider: claims.idp };
   } catch {
-    return [];
+    return { organizations: [], provider: undefined };
   }
 }
 
@@ -175,9 +195,20 @@ export class Session {
     this.#channel.close();
   }
 
-  /** Leaves for Keycloak's sign-in; the user comes back to `returnTo`, a path of this app. */
-  async signIn({ returnTo }: { returnTo: string }): Promise<void> {
-    await this.#leave(returnTo, "every");
+  /**
+   * Leaves for Keycloak's sign-in; the user comes back to `returnTo`, a path of this app. `provider` is the alias of
+   * the organization whose identity provider signs them in, or null for the password form. Without it, the one that
+   * they last came through in this tab: they have no password.
+   */
+  async signIn({
+    returnTo,
+    provider,
+  }: {
+    returnTo: string;
+    provider?: string | null;
+  }): Promise<void> {
+    if (provider === null) sessionStorage.removeItem(PROVIDER_KEY);
+    await this.#leave(returnTo, "every", false, provider ?? sessionStorage.getItem(PROVIDER_KEY));
   }
 
   /**
@@ -189,7 +220,12 @@ export class Session {
     await this.#leave(returnTo, "choose");
   }
 
-  async #leave(returnTo: string, ask: Ask, again = false): Promise<void> {
+  async #leave(
+    returnTo: string,
+    ask: Ask,
+    again = false,
+    provider: string | null = null,
+  ): Promise<void> {
     try {
       const { server } = await this.#discover();
       const pending: Pending = {
@@ -213,6 +249,8 @@ export class Session {
         nonce: pending.nonce,
         code_challenge: await oauth.calculatePKCECodeChallenge(pending.verifier),
         code_challenge_method: "S256",
+        // Keycloak goes straight to that provider. One it does not have leads to its password form.
+        ...(provider !== null ? { kc_idp_hint: provider } : {}),
       }).toString();
       sessionStorage.setItem(PENDING_KEY, JSON.stringify(pending));
       this.#open(url.href);
@@ -246,7 +284,7 @@ export class Session {
         expectedNonce: pending.nonce,
         requireIdToken: true,
       });
-      const organizations = organizationsOf(answer.access_token);
+      const { organizations } = namedIn(answer.access_token);
       if (pending.ask === "every" && organizations.length > 1) {
         const lastUsed = sessionStorage.getItem(ORGANIZATION_KEY);
         const known = lastUsed !== null && organizations.includes(lastUsed);
@@ -265,7 +303,10 @@ export class Session {
     } catch (error) {
       const failed = failure(error);
       // The organization of the last sign-in may be the reason: it can be renamed, or not be this user's.
-      if (failed.reason === "refused") sessionStorage.removeItem(ORGANIZATION_KEY);
+      if (failed.reason === "refused") {
+        sessionStorage.removeItem(ORGANIZATION_KEY);
+        sessionStorage.removeItem(PROVIDER_KEY); // so that trying again shows the password form
+      }
       throw new SignInError(failed.reason, { cause: error }, pending.returnTo);
     }
     return { returnTo: pending.returnTo, leaving: false };
@@ -378,14 +419,20 @@ export class Session {
       id: answer.id_token ?? this.#tokens?.id,
     };
     this.#tokens = tokens;
-    const [organization, ...others] = organizationsOf(tokens.access);
+    const { organizations, provider } = namedIn(tokens.access);
+    if (provider === undefined) sessionStorage.removeItem(PROVIDER_KEY);
+    else sessionStorage.setItem(PROVIDER_KEY, provider);
+    const [organization, ...others] = organizations;
     if (organization !== undefined && others.length === 0)
       sessionStorage.setItem(ORGANIZATION_KEY, organization);
     return tokens;
   }
 
   #end(end: SessionEnd): void {
-    if (end === "signed-out") sessionStorage.removeItem(ORGANIZATION_KEY);
+    if (end === "signed-out") {
+      sessionStorage.removeItem(ORGANIZATION_KEY);
+      sessionStorage.removeItem(PROVIDER_KEY);
+    }
     if (this.#tokens === undefined) return;
     this.#tokens = undefined;
     for (const listener of this.#listeners) listener(end);
