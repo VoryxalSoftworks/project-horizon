@@ -60,7 +60,7 @@ export function PresenceMark({ people }: { people: PersonHere[] }) {
         data-people={isEditing ? "editing" : "here"}
         title={people.map(words).join("\n")}
         className={cx(
-          "absolute right-0 top-0 rounded-bl-control px-1 text-xs leading-4",
+          "absolute right-0 top-0 rounded-bl-control px-1 text-[0.625rem] leading-3",
           isEditing ? "bg-accent text-on-accent" : "border-b border-l border-accent text-accent",
         )}
       >
