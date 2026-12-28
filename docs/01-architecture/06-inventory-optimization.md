@@ -116,13 +116,13 @@ Measured on 2026-12-28 (UTC) on a shared PC, on 52 weeks of one series per item-
 
 | Step | 200,000 item-locations | 2,000,000 item-locations |
 |---|---|---|
-| A calculation | 11 to 16 s, 0.9 GB | 64 to 79 s, 1.1 GB |
-| One that also deletes the oldest proposals | 13 s, for 100,000 | 89 s, for 1,000,000 |
-| A page of the list | 0.03 s | 0.13 s |
-| Accepting 500 | 1.3 s | 0.7 s |
-| Releasing 50,000 | 5.0 s | 1.7 s |
+| A calculation | 7 to 8 s, 1.0 GB | 59 to 72 s, 1.2 GB |
+| One that also deletes the oldest proposals | 9 s, for 100,000 | 99 s, for 1,000,000 |
+| A page of the list | 0.03 s | 0.09 s |
+| Accepting 500 | 1.7 s | 0.5 s |
+| Releasing 50,000 | 1.8 s | 1.5 s |
 
-The PC was busier during the smaller run. A calculation reads the plan in blocks of about 5,000,000 numbers and adds its proposals 10,000 at a time. An attempt has 30 minutes. Three calculations of 1,000,000 proposals leave 1.4 GB in PostgreSQL.
+A calculation reads the plan in blocks of about 5,000,000 numbers and adds its proposals 10,000 at a time. An attempt has 30 minutes. Three calculations of 1,000,000 proposals leave 1.6 GB in PostgreSQL.
 
 ## 7. Policy simulation
 
