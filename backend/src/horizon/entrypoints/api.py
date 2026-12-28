@@ -28,8 +28,11 @@ from horizon.core.http.api_keys import ApiKeyVerifier, KeyRecord
 from horizon.core.http.body_limit import BodyLimitMiddleware
 from horizon.core.http.contract import install_contract
 from horizon.core.http.dev_identity import dev_identity
+from horizon.core.http.live import Sockets
+from horizon.core.http.live import router as live_router
 from horizon.core.http.problems import install_problem_handlers
 from horizon.core.http.rate_limits import RateLimiter, RateLimitHeadersMiddleware
+from horizon.core.live import LiveHub
 from horizon.core.logging import RequestContextMiddleware, configure_logging
 from horizon.core.platform.object_storage import ObjectStorage
 from horizon.core.readiness import (
@@ -124,6 +127,27 @@ async def _tenant_cache(settings: Settings) -> AsyncIterator[TenantCache]:
         yield tenant_cache
     finally:
         await cache.aclose()
+
+
+@asynccontextmanager
+async def _live(settings: Settings, unit_of_work: UnitOfWork | None) -> AsyncIterator[LiveHub]:
+    """What people have open, live, over a client of its own: the hints of the other processes hold one connection.
+    Without a cache, changes made elsewhere arrive later and nobody's presence is shown."""
+    cache = None
+    if settings.cache_url is not None:
+        cache = Redis.from_url(
+            settings.cache_url.get_secret_value(),
+            socket_connect_timeout=0.2,
+            socket_timeout=0.2,
+            max_connections=8,
+            health_check_interval=15,  # the hints' connection only listens: a lost one would look like silence
+        )
+    try:
+        async with LiveHub(unit_of_work, cache, [planning.PlanTopic()]).running() as hub:
+            yield hub
+    finally:
+        if cache is not None:
+            await cache.aclose()
 
 
 @asynccontextmanager
@@ -257,7 +281,9 @@ def create_app(
                 _tenant_cache(settings) as tenant_cache,
                 _object_storage(settings) as object_storage,
                 _serving(settings) as serving,
+                _live(settings, unit_of_work) as live,
             ):
+                app.state.live = live
                 app.state.serving = serving
                 tenant_workflows = await _tenant_workflows(settings, start_records)
                 app.state.tenant_cache = tenant_cache
@@ -293,6 +319,8 @@ def create_app(
     app.state.tenant_workflows = None  # set by the lifespan when Temporal and the grant key are configured
     app.state.tenant_keys = None  # set by the lifespan when a key service is configured
     app.state.plan_signer = None  # set by the lifespan when a key service and the plan key are configured
+    app.state.live = None  # set by the lifespan; a socket is told to come back until then
+    app.state.live_sockets = Sockets()
     app.state.serving = None  # set by the lifespan when ClickHouse and its key are configured
     install_problem_handlers(app)  # every error is application/problem+json (09-api-design §3.3)
     install_contract(app)  # the contract declares those errors, the token and Idempotency-Key
@@ -323,6 +351,7 @@ def create_app(
     app.include_router(identity.router)
     app.include_router(notifications.router)
     app.include_router(webhooks.router)
+    app.include_router(live_router)
 
     @app.get("/healthz")
     async def healthz() -> dict[str, str]:

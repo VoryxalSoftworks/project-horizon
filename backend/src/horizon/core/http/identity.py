@@ -14,7 +14,7 @@ from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from typing import Annotated
 
-from fastapi import Depends, Request
+from fastapi import Depends, Request, WebSocket
 
 from horizon.core.http.access_tokens import AccessTokenVerifier
 from horizon.core.http.api_keys import ApiKeyVerifier, KeyCaller, bearer_key
@@ -75,6 +75,23 @@ async def _verified(request: Request) -> RequestIdentity:
         raise Unauthenticated("a valid access token is required")
     caller = await verifier.verify(authorization)
     return RequestIdentity(caller.tenant, caller.user_id, caller.roles, caller.display_name)
+
+
+async def socket_identity(socket: WebSocket, token: str | None) -> tuple[RequestIdentity, float | None]:
+    """The caller of a socket whose first message brings `token`, and until when (epoch) it is accepted; None: with no
+    end, which only a caller without a token has. As for a request: the same verifier, and the development identity
+    only without a token. API keys are refused, since a socket shows people to each other. Unlike a request's, the
+    tenant is not bound here: whoever acts for the caller passes it on. Raises Unauthenticated, IdentityUnavailable."""
+    if token is None:
+        for found in (getattr(socket.state, "identity", None), getattr(socket.app.state, "dev_identity", None)):
+            if isinstance(found, RequestIdentity):  # tests, or local only (horizon.core.http.dev_identity)
+                return found, None
+    authorization = f"Bearer {token}"
+    verifier = getattr(socket.app.state, "token_verifier", None)
+    if token is None or bearer_key(authorization) is not None or not isinstance(verifier, AccessTokenVerifier):
+        raise Unauthenticated("a valid access token is required")
+    caller = await verifier.verify(authorization)
+    return RequestIdentity(caller.tenant, caller.user_id, caller.roles, caller.display_name), caller.accepted_until
 
 
 Identity = Annotated[RequestIdentity, Depends(request_identity)]

@@ -9,6 +9,14 @@ globalThis.ResizeObserver = class {
   disconnect() {}
 };
 
+// jsdom's own would look for a server. A test of what is live brings one that answers (test/socket.ts).
+globalThis.WebSocket = class extends EventTarget {
+  static readonly OPEN = 1;
+  readyState = 0;
+  send() {}
+  close() {}
+} as unknown as typeof WebSocket;
+
 // jsdom brings an ArrayBuffer of its own, but WebCrypto is Node's: `digest() instanceof ArrayBuffer` must hold, as in
 // a browser (oauth4webapi checks it).
 const nodeBuffer = (await crypto.subtle.digest("SHA-256", new Uint8Array())).constructor;

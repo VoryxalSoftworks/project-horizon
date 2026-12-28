@@ -22,12 +22,13 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, FastAPI
 from fastapi.dependencies.models import Dependant
-from fastapi.routing import APIRoute, iter_route_contexts
+from fastapi.routing import APIRoute, APIWebSocketRoute, iter_route_contexts
 from pydantic import BaseModel
 
 from horizon.core.auditing import audited_actions
 from horizon.core.http.idempotency import idempotency
 from horizon.core.http.identity import request_identity
+from horizon.core.http.live import EVENTS, live_events
 from horizon.core.http.pagination import CursorPage
 from horizon.core.http.permissions import declared_permission, is_open
 from horizon.core.http.rate_limits import rate_limit
@@ -66,7 +67,8 @@ def _is_list(annotation: object) -> bool:
 
 def convention_violations(app: FastAPI) -> list[str]:
     """`METHOD path: what is missing`, for every route that misses a convention. Every route but the operational
-    ones (`OPERATIONAL`) is an API route under `/v1`; no sub-app or websocket hides under it unchecked."""
+    ones (`OPERATIONAL`) is an API route under `/v1`; no sub-app or websocket hides under it unchecked. The one socket
+    is `horizon.core.http.live`, which checks the caller, the permission and the limits itself."""
     problems: list[str] = []
     # Route contexts, not `app.routes`: an included router is one entry there, and its routes carry the
     # router's prefix and dependencies only in their effective context.
@@ -74,6 +76,8 @@ def convention_violations(app: FastAPI) -> list[str]:
         path = route.path or ""
         original = route.original_route
         if path in OPERATIONAL or path in _FRAMEWORK:
+            continue
+        if isinstance(original, APIWebSocketRoute) and path == EVENTS and original.endpoint is live_events:
             continue
         if not isinstance(original, APIRoute):
             problems.append(f"{type(original).__name__} {path}: only API routes, built with api_router")

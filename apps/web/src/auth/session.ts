@@ -334,6 +334,12 @@ export class Session {
     return globalThis.fetch(withToken(request, await this.#accessToken()));
   }
 
+  /** The token itself, for what is no `fetch`, such as a socket; undefined with nobody signed in. It is refreshed as for
+   * a call, so asking for it keeps the session open: only for a person who is there. */
+  async token(): Promise<string | undefined> {
+    return this.#tokens === undefined ? undefined : this.#accessToken();
+  }
+
   /** Gets a newer token now, for roles given since this one was issued. Nobody signed in has none to renew. */
   async renew(): Promise<void> {
     if (this.#tokens !== undefined) await this.#refresh(this.#tokens.access);

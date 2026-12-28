@@ -77,6 +77,8 @@ class Caller:
     user_id: str
     roles: frozenset[str]
     display_name: str | None = field(default=None, repr=False)  # personal data: kept out of logs and traces
+    # Until when the token is accepted (epoch, with the leeway): for what outlives a request, such as a socket.
+    accepted_until: float = field(default=0.0, compare=False)
 
 
 class _Rejected(Exception):
@@ -163,8 +165,15 @@ class AccessTokenVerifier:
             raise _Rejected("invalid") from None
         if claims.get("typ") != "Bearer":
             raise _Rejected("not_an_access_token")
-        caller = Caller(_tenant(claims), _subject(claims), self._roles(claims), _display_name(claims))
-        self._remember(digest, caller, float(claims["exp"]))
+        expires = float(claims["exp"])
+        caller = Caller(
+            _tenant(claims),
+            _subject(claims),
+            self._roles(claims),
+            _display_name(claims),
+            accepted_until=expires + LEEWAY,
+        )
+        self._remember(digest, caller, expires)
         return caller
 
     def _remember(self, digest: bytes, caller: Caller, expires: float) -> None:
