@@ -82,6 +82,17 @@ One API serves our own web app, customer integrations and partners. **The web ap
 
 Custom methods use the `:verb` suffix (Google AIP-136 style) for actions that are not CRUD.
 
+### The internal admin console
+
+A service of its own, for the Horizon team only ([ADR-0031](../02-adr/0031-platform-admins-and-the-admin-console.md)). It is not part of the API or of its contract, and follows the same conventions for errors, pages and `If-Match`.
+
+```
+/console/v1
+├── /tenants                        (GET list by slug; ?slug= for the start of one)
+└── /tenants/{id}                   (GET: plan, limits, this month's usage; its ETag is the plan's version)
+    └── /plan                       (PUT, If-Match: plan and limits; a limit of null is the plan's)
+```
+
 ## 3. Conventions
 
 ### 3.1 Pagination

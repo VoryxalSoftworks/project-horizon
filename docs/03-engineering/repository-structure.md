@@ -42,6 +42,7 @@ Horizon is a **monorepo**. Everything that ships together lives together: backen
 │   │   ├── connectors/           # connector framework + per-ERP connectors
 │   │   └── entrypoints/          # api.py, worker.py, ml.py, copilot.py
 │   ├── src/horizon_gateway/      # ingestion gateway for Bridge Agents: separate image; imports only horizon.core + ingestion contracts
+│   ├── src/horizon_console/      # internal admin console (ADR-0031): imports only horizon.core + tenancy, billing and audit contracts
 │   ├── migrations/               # Alembic
 │   ├── templates/module/         # the §2 module layout that `make module` copies
 │   └── tests/

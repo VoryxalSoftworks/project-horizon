@@ -26,7 +26,7 @@ Use [`template.md`](template.md). Number ADRs sequentially. Open them as pull re
 | [0018](0018-reject-stale-plan-edits.md) | Reject stale absolute plan edits | Accepted, amended by 0025 | 2026-12-10 |
 | [0019](0019-merge-when-ready-workflow.md) | Squash-merge green pull requests by workflow | Accepted | 2026-12-12 |
 | [0020](0020-scheduled-tenant-starts.md) | Start scheduled tenant workflows from a scheduler under the API's identity | Accepted, amended by 0026 | 2026-12-13 |
-| [0021](0021-operator-tenant-context.md) | Let operator commands make the tenant context they act for | Accepted, amended by 0026 and 0027 | 2026-12-17 |
+| [0021](0021-operator-tenant-context.md) | Let operator commands make the tenant context they act for | Accepted, amended by 0026, 0027 and 0031 | 2026-12-17 |
 | [0022](0022-agent-enrolment-and-agent-ca.md) | Enrol Bridge Agents with one-time codes and sign their certificates at the gateway | Accepted | 2026-12-20 |
 | [0023](0023-identity-worker.md) | Change tenants' members through a worker that alone holds a Keycloak credential | Accepted | 2026-12-23 |
 | [0024](0024-api-keys-as-a-second-credential.md) | Accept API keys as a second credential of the API | Accepted | 2026-12-23 |
@@ -35,3 +35,4 @@ Use [`template.md`](template.md). Number ADRs sequentially. Open them as pull re
 | [0027](0027-answer-data-subjects-with-operator-commands.md) | Answer data subject requests with operator commands and one declaration of personal data | Accepted | 2026-12-25 |
 | [0028](0028-erase-a-closed-tenant.md) | Erase a closed tenant store by store, and certify it a week later | Accepted, amended by 0029 | 2026-12-26 |
 | [0029](0029-clear-addresses-in-a-sealed-log.md) | Clear addresses in a sealed audit log, and keep a proof of them | Accepted | 2026-12-27 |
+| [0031](0031-platform-admins-and-the-admin-console.md) | Give platform admins a realm and a console process of their own | Accepted | 2026-12-28 |
