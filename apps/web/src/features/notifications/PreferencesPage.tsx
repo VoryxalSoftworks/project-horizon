@@ -14,8 +14,13 @@ const CHANNELS = [
   ["mail", "notifications.preferences.mail"],
 ] as const;
 
+export interface PreferencesPageProps {
+  /** Whether the user is told of the company's sign-in: only who manages it is. */
+  managesSso: boolean;
+}
+
 /** Where the user wants each kind of notification: in the app, by mail, both or neither. */
-export function PreferencesPage() {
+export function PreferencesPage({ managesSso }: PreferencesPageProps) {
   const intl = useIntl();
   const [attempt, setAttempt] = useState(0);
   const loaded = useLoad(readPreferences, String(attempt));
@@ -37,7 +42,11 @@ export function PreferencesPage() {
           }}
         />
       )}
-      {loaded.kind === "ready" && <PreferencesForm initial={loaded.value} />}
+      {loaded.kind === "ready" && (
+        <PreferencesForm
+          initial={loaded.value.filter(({ kind }) => managesSso || kind !== "sso_ending")}
+        />
+      )}
       <Link to="/notifications" className="self-start text-accent underline">
         {intl.formatMessage({ id: "notifications.title" })}
       </Link>
