@@ -13,6 +13,9 @@ Exit code 0 when every check that could run passed. A check whose tool is not in
 those files can affect, as `ci` does (tools/ci_scope.py), and of the backend's unit tests only the files that changed,
 import a changed module or test helper, or name a changed file. A test reached only through other modules is left to `ci`, and so is
 one marked `slow` unless the branch changes its file: `ci` runs them all on the pull request (issues #380 and #411).
+Tests marked `whole` compare the whole project with a list, such as the tables that retention knows. A new table, queue
+or column fails them from afar, so any backend change runs them (issue #558). Those of the database need part of the
+local stack, and are skipped while it is not up.
 
 The checks run at the same time, `AT_ONCE` of them, and the last lines say which took longest.
 
@@ -26,6 +29,7 @@ from __future__ import annotations
 import ast
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import time
@@ -51,6 +55,10 @@ NO_TESTS = 5  # pytest's exit code when it ran none: the chosen files hold only 
 UNIT = ["uv", "run", "pytest", "-q", "-x", "--no-header"]
 QUICK = ["-m", "not integration and not slow"]
 CHANGED, TOUCHED = "changed tests", "touched tests"
+WHOLE, WHOLE_STACK = "whole-project tests", "whole-project tests of the stack"
+WHOLE_MARK = "pytest.mark.whole"
+# What the marked integration tests reach, by the port that infra/docker/compose.yaml gives it here.
+STACK = {"postgres": 5432, "clickhouse": 8123, "minio": 9900, "temporal": 7233}
 # Where the project's own version is written: moving it changes no dependency, so no test for it.
 OWN_VERSION = {
     "backend/pyproject.toml": re.compile(r'(\A\[project\]\nname = "horizon"\nversion = )"[^"]*"'),
@@ -68,7 +76,20 @@ def always(root: Path = ROOT) -> bool:
     return True
 
 
+def answers(port: int) -> bool:
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=1):
+            return True
+    except OSError:
+        return False
+
+
+def stack_is_up(root: Path = ROOT) -> bool:
+    return all(answers(port) for port in STACK.values())
+
+
 Guard = Callable[[Path], bool]
+START_STACK = f"`docker compose -f infra/docker/compose.yaml up -d --wait {' '.join(STACK)}` first (CI runs it)"
 
 CHECKS: dict[str, list[tuple[str, list[str], Path, Guard]]] = {
     "backend": [
@@ -105,7 +126,8 @@ CHECKS: dict[str, list[tuple[str, list[str], Path, Guard]]] = {
 def run(name: str, cmd: list[str], cwd: Path, guard: Guard) -> str:
     """Return 'ok', 'skipped' or 'failed'; print output only on failure."""
     if not guard(ROOT):
-        print(f"skip {name}: nothing to check yet ({guard.__name__} is false)")
+        why = START_STACK if guard is stack_is_up else f"nothing to check yet ({guard.__name__} is false)"
+        print(f"skip {name}: {why}")
         return "skipped"
     if shutil.which(cmd[0]) is None:
         print(f"skip {name}: `{cmd[0]}` not installed (CI runs it)")
@@ -193,6 +215,17 @@ def touched_tests(changed: Iterable[str], root: Path = ROOT) -> list[str] | None
     return chosen
 
 
+def whole_tests(root: Path = ROOT) -> tuple[list[str], list[str]]:
+    """The files that hold tests marked `whole`, relative to backend/: those with unit tests, then those with
+    integration tests."""
+    unit, stack = [], []
+    for test in unit_test_files(root):
+        source = (root / "backend" / test).read_text(encoding="utf-8")
+        if WHOLE_MARK in source:
+            (stack if "mark.integration" in source or "/migrations/" in test else unit).append(test)
+    return unit, stack
+
+
 def slow_tests(files: Iterable[str], root: Path = ROOT) -> int:
     """How many tests of these files, relative to backend/, are marked `slow`: a parametrized one counts once."""
     count = 0
@@ -223,7 +256,12 @@ def only_changed(areas: list[str]) -> tuple[list[str], dict[str, list[tuple[str,
                         for name, marks, files, named in (
                             (CHANGED, [], own, own), (TOUCHED, QUICK, others, [] if tests is None else others)) if files]
         static = [check for check in CHECKS["backend"] if check[0] != "pytest"]
-        checks["backend"] = [*static, *((name, command, BACKEND, always) for name, command in chosen_tests)]
+        unit, stack = whole_tests()
+        # Without -x: each failure is another list to complete.
+        listed = ["uv", "run", "pytest", "-q", "--no-header", "-m"]
+        whole = [(WHOLE, [*listed, "whole and not integration", *unit], BACKEND, always),
+                 (WHOLE_STACK, [*listed, "whole", *stack], BACKEND, stack_is_up)]
+        checks["backend"] = [*static, *((name, command, BACKEND, always) for name, command in chosen_tests), *whole]
     return chosen, checks
 
 

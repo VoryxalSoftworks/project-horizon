@@ -31,6 +31,7 @@ WHERE c.relkind IN ('r', 'p', 'm', 'f') AND NOT c.relispartition AND a.attnum > 
 
 
 @pytest.mark.integration
+@pytest.mark.whole
 def test_every_column_that_can_hold_text_is_declared(migrated: str, connect: Connect) -> None:
     async def read() -> set[tuple[str, str]]:
         owner = await connect(OWNER, migrated)
@@ -50,6 +51,7 @@ def test_every_column_that_can_hold_text_is_declared(migrated: str, connect: Con
 
 
 @pytest.mark.integration
+@pytest.mark.whole
 def test_every_clickhouse_column_that_can_hold_text_is_declared(clickhouse_database: str) -> None:
     settings = load_settings(local_database_role=ADMIN)
 
