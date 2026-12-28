@@ -221,7 +221,9 @@ export function ReleaseDialog({ count, onRelease, ...frame }: ReleaseDialogProps
         { id: count === undefined ? "purchases.release.aboutAll" : "purchases.release.about" },
         { count },
       )}
-      action={intl.formatMessage({ id: "purchases.release" })}
+      action={intl.formatMessage({
+        id: count === undefined ? "purchases.releaseAll" : "purchases.release",
+      })}
       danger
       explain={(code) => (maybeMade(code) ? "purchases.release.lost" : undefined)}
       onSend={() => onRelease(key)}

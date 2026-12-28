@@ -24,6 +24,7 @@ const press = (name: string | RegExp) => {
 const box = (item: string) =>
   screen.findByRole("checkbox", { name: `Escolher: item ${item}, local L1` });
 const confirm = "Confirmar: Liberar as escolhidas";
+const confirmAll = "Confirmar: Liberar todas as aceitas";
 const accepted = (item_code: string) => suggestion({ item_code, state: "accepted", revision: 2 });
 
 beforeEach(() => {
@@ -79,7 +80,7 @@ describe("a release of purchases", () => {
     const dialog = await screen.findByRole("dialog");
     expect(dialog).toHaveAccessibleDescription(ptBR["purchases.release.aboutAll"]);
     shop.rows = [...shop.rows, accepted("P4")]; // accepted by somebody else meanwhile, as the dialog says
-    press("Confirmar: Liberar as escolhidas");
+    press(confirmAll);
     await screen.findByText("Liberação feita com 4 linhas. Nenhuma aceita ficou de fora.");
     expect(shop.sent.at(-1)?.body).toEqual({});
   });
@@ -107,7 +108,7 @@ describe("a release of purchases", () => {
     press(ptBR["purchases.releaseAll"]);
     await screen.findByRole("dialog");
     shop.next = refusal(409, "nothing_to_release");
-    press(confirm);
+    press(confirmAll);
     expect(await screen.findByText(ptBR["purchases.error.nothing_to_release"])).toBeInTheDocument();
   });
 
