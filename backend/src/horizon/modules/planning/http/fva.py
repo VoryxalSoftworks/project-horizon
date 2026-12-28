@@ -22,7 +22,7 @@ from horizon.core.permissions import Permission
 from horizon.modules.planning.application import fva as service
 from horizon.modules.planning.domain.demand_types import DemandType
 from horizon.modules.planning.domain.errors import DemandTypeRequired, InvalidGridQuery, PlanVersionNotFound
-from horizon.modules.planning.domain.fva import LevelResult, Share
+from horizon.modules.planning.domain.fva import Awaits, LevelResult, Share
 from horizon.modules.planning.domain.grid import Hierarchy, Level
 from horizon.modules.planning.http.comments import PersonOut
 
@@ -69,6 +69,17 @@ class FvaOut(_Model):
     measured_at: datetime | None = Field(
         description="Null while the plan was not compared with what was sold: only a frozen one is, once a period of "
         "it has ended and its demand has arrived"
+    )
+    awaits: Awaits | None = Field(
+        default=None,
+        description="Without a result, why: `freeze`, the plan is not frozen; `period`, the first period that counts "
+        "is not over; `demand`, what was sold in it did not arrive, or the day's comparison did not run; "
+        "`published_late`, no period that could count began after the publication; `demand_late`, nothing arrived "
+        "while the plan took it; `level`, the plan has a result, and not at this level. Null with a result, and when "
+        "it is not known",
+    )
+    expected_from: date | None = Field(
+        default=None, description="With `period`: the day after the last of that period, when it is over"
     )
     snapshot_version: int | None = Field(description="Of the demand history that it was compared with")
     final: bool = Field(description="Whether later corrections of the demand change nothing any more")
@@ -140,6 +151,8 @@ def _answer(found: service.Fva, at: Level | None, *, is_key: bool) -> FvaOut:
         level=None if at is None else at.level,
         demand_type=found.demand_type,
         measured_at=None if measured is None else measured.measured_at,
+        awaits=found.awaits,
+        expected_from=found.expected_from,
         snapshot_version=None if measured is None else measured.snapshot_version,
         final=found.final,
         periods=list(found.starts),
