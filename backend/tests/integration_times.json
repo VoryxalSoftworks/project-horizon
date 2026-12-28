@@ -24,6 +24,7 @@
   "test_cross_tenant_access.py": 64,
   "test_workflow.py": 58,
   "test_members_api.py": 56,
+  "test_policy_simulations.py": 60,
   "test_recommendations.py": 54,
   "test_run_inventory_policies.py": 54,
   "test_run_ranges.py": 52,

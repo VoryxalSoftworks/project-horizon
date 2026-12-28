@@ -453,7 +453,10 @@ async def read_unit_costs(connection: AsyncConnection, tenant_id: UUID, before: 
     batches = []
     async for part in result.partitions(BATCH_ROWS):
         codes, costs = zip(*part, strict=True)
-        arrays = [pa.array(codes, pa.string()), pa.array([float(cost) for cost in costs], pa.float64())]
+        arrays: list[pa.Array[Any]] = [
+            pa.array(codes, pa.string()),
+            pa.array([float(cost) for cost in costs], pa.float64()),
+        ]
         batches.append(pa.RecordBatch.from_arrays(arrays, schema=schema))
     return pa.Table.from_batches(batches, schema=schema)
 

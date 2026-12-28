@@ -33,7 +33,7 @@ from horizon.ml.challengers import tsb
 from horizon.ml.classification import INTERMITTENT, LUMPY, classify
 from horizon.ml.metrics import Matrix
 from horizon.ml.panel import MISSING, OBSERVED, SEASON_LENGTH, Panel, periods_after
-from horizon.ml.safety_stock import Correlation, Demand, Terms, levels
+from horizon.ml.safety_stock import Correlation, Demand, Terms, levels, steady_levels
 
 METHOD = "policy-replay-1"  # changes with any change to the numbers this module gives
 MEASURED: dict[Bucket, int] = {"day": 364, "week": 52, "month": 12}  # periods
@@ -261,40 +261,65 @@ def _first_cuts(panel: Panel, run_in: Vector) -> npt.NDArray[np.int64]:
 
 def _levels(panel: Panel, cuts: Sequence[int], policies: Sequence[Terms]) -> npt.NDArray[np.float64]:
     """The order-up-to level of each policy at each cut, (policies, item-locations, cuts), from the periods before it.
-    An item-location not known at a cut has the level 0 there: it starts later."""
+    An item-location not known at a cut has the level 0 there: it starts later.
+
+    TSB says the same for every period ahead, so one period of its forecast is enough, and the item-locations whose
+    demand is simulated take the quicker `steady_levels`."""
     count = len(panel.quantity)
     found = np.zeros((len(policies), count, len(cuts)))
+    ahead = np.zeros((4, count, len(cuts)))  # the point, p10, p50 and p90
+    simulated = np.zeros((count, len(cuts)), dtype=bool)
     for place, cut in enumerate(cuts):
-        if cut == 0:
-            continue
         then = panel.until(cut)
         observed = (then.state == OBSERVED) & np.isfinite(then.quantity)
         rows = np.flatnonzero(observed.any(axis=1))
         if not len(rows):
             continue
         history = np.where(observed, np.maximum(np.nan_to_num(then.quantity), 0.0), np.nan)[rows]
-        # TSB says the same for every period ahead, so one is enough.
-        season = SEASON_LENGTH[panel.bucket]
-        ahead = tsb(history, horizon=1, season_length=season, quantiles=_QUANTILES)
-        lengths = _lengths(panel, cut)
-        shape = (len(rows), len(lengths))
-        low, middle, high = (np.broadcast_to(ahead.quantiles[:, :, number], shape) for number in range(3))
-        forecast = Demand(
-            point=np.broadcast_to(ahead.point, shape),
-            low=low,
-            middle=middle,
-            high=high,
-            group=np.arange(len(rows)),
-            simulated=np.isin(classify(then).code[rows], (INTERMITTENT, LUMPY)),
-            days=lengths,
-        )
-        nothing = np.zeros(len(rows))
-        nobody = np.full(len(rows), None, dtype=object)
-        alone = Correlation(nothing, nothing, nobody, nobody)
-        for number, terms in enumerate(policies):
-            here = Terms(*(getattr(terms, name)[rows] for name in Terms.__slots__))
-            found[number, rows, place] = np.maximum(levels(forecast, alone, here).order_up_to, 0.0)
-    return found
+        made = tsb(history, horizon=1, season_length=SEASON_LENGTH[panel.bucket], quantiles=_QUANTILES)
+        ahead[0, rows, place] = made.point[:, 0]
+        ahead[1:, rows, place] = made.quantiles[:, 0].T
+        simulated[rows, place] = np.isin(classify(then).code[rows], (INTERMITTENT, LUMPY))
+        steady = rows[~simulated[rows, place]]
+        if len(steady):
+            demand = _steady(ahead[:, steady, place], _lengths(panel, cut))
+            for number, terms in enumerate(policies):
+                found[number, steady, place] = levels(demand, _independent(len(steady)), _of(terms, steady)).order_up_to
+    rows = np.flatnonzero(simulated.any(axis=1))
+    if len(rows):
+        every = Terms(*(np.concatenate([getattr(one, name)[rows] for one in policies]) for name in Terms.__slots__))
+        for places in _same_lengths(panel, cuts):
+            forecasts = np.tile(ahead[:, rows][:, :, places], (1, len(policies), 1))
+            quicker = steady_levels(forecasts, _lengths(panel, cuts[places[0]]), every)
+            there = simulated[np.ix_(rows, places)]
+            for number, part in enumerate(np.split(quicker, len(policies))):
+                block = np.ix_([number], rows, places)
+                found[block] = np.where(there, part, found[block][0])
+    return np.maximum(found, 0.0)
+
+
+def _steady(ahead: Matrix, lengths: Vector) -> Demand:
+    """A forecast (4, series) that is the same in every period, of one series per item-location."""
+    count = ahead.shape[1]
+    point, low, middle, high = (np.broadcast_to(part[:, None], (count, len(lengths))) for part in ahead)
+    nobody = np.zeros(count, dtype=bool)
+    return Demand(point, low, middle, high, group=np.arange(count), simulated=nobody, days=lengths)
+
+
+def _independent(count: int) -> Correlation:
+    nothing, nobody = np.zeros(count), np.full(count, None, dtype=object)
+    return Correlation(nothing, nothing, nobody, nobody)
+
+
+def _of(terms: Terms, rows: npt.NDArray[np.int64]) -> Terms:
+    return Terms(*(getattr(terms, name)[rows] for name in Terms.__slots__))
+
+
+def _same_lengths(panel: Panel, cuts: Sequence[int]) -> list[list[int]]:
+    """The places of `cuts`, those with periods of the same lengths ahead together: months differ."""
+    if panel.bucket != "month":
+        return [list(range(len(cuts)))]
+    return [[place] for place in range(len(cuts))]
 
 
 def _lengths(panel: Panel, cut: int) -> Vector:

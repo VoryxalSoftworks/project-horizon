@@ -7,8 +7,9 @@ from __future__ import annotations
 
 import json
 from collections.abc import Awaitable, Callable
+from dataclasses import asdict
 from datetime import datetime
-from typing import Annotated, Literal
+from typing import Annotated, Literal, cast
 from uuid import UUID
 
 from fastapi import APIRouter, Depends
@@ -124,7 +125,7 @@ class SimulationGroup(_Model):
     def of(cls, group: GroupResult) -> SimulationGroup:
         current = group.policies[0]
         return cls(
-            segment=group.segment,  # type: ignore[arg-type] - one of the nine
+            segment=cast("Segment | None", group.segment),
             item_locations=group.item_locations,
             unpriced=group.unpriced,
             policies=[_result(one, None if one is current else current) for one in group.policies],
@@ -161,21 +162,8 @@ class SimulationOut(_Model):
         return cls(
             id=one.id,
             run_id=one.run_id,
-            scope=SimulationScope(
-                segments=list(one.scope.segments),  # type: ignore[arg-type] - checked when it was asked for
-                location_code=one.scope.location_code,
-                item_code=one.scope.item_code,
-            ),
-            policies=[
-                SimulatedPolicy(
-                    name=change.name,
-                    service_levels=dict(change.service_levels),  # type: ignore[arg-type] - as above
-                    lead_time_days=change.lead_time_days,
-                    lead_time_deviation_days=change.lead_time_deviation_days,
-                    review_days=change.review_days,
-                )
-                for change in one.changes
-            ],
+            scope=SimulationScope.model_validate({**asdict(one.scope), "segments": list(one.scope.segments)}),
+            policies=[SimulatedPolicy.model_validate(asdict(change)) for change in one.changes],
             status=one.status,
             error_code=one.error_code,
             created_at=one.created_at,
@@ -215,7 +203,7 @@ def _less(value: float | None, other: float | None) -> float | None:
 def _change(policy: SimulatedPolicy) -> PolicyChange:
     return PolicyChange(
         policy.name,
-        dict(policy.service_levels),
+        {str(segment): level for segment, level in policy.service_levels.items()},
         policy.lead_time_days,
         policy.lead_time_deviation_days,
         policy.review_days,

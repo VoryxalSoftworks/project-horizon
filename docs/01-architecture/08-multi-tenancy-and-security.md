@@ -254,6 +254,7 @@ Horizon processes mostly **business data**. Personal data is limited to: users o
 | planning.adjustments: Plan edits the user made | As long as the record | The customer's business record. Without the account and the member row, the id leads to nobody |
 | planning.comments: Comments on plans the user wrote | As long as the record | The customer's business record. Without the account and the member row, the id leads to nobody |
 | inventory.replenishment_calculations: Purchase calculations the user asked for | As long as the record | The customer's business record. Without the account and the member row, the id leads to nobody |
+| inventory.policy_simulations: Policy simulations the user asked for | As long as the record | The customer's business record. Without the account and the member row, the id leads to nobody |
 | inventory.recommendations: Purchase suggestions the user decided on | As long as the record | The customer's business record. Without the account and the member row, the id leads to nobody |
 | inventory.purchase_releases: Purchase releases the user made | As long as the record | The customer's business record. Without the account and the member row, the id leads to nobody |
 | planning.demand_reviews: Demand reviews the user set | As long as the record | The customer's business record. Without the account and the member row, the id leads to nobody |
