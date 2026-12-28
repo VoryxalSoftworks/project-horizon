@@ -86,7 +86,7 @@ from horizon.modules.tenancy.application.second_factor_reset import (
     SecondFactorReset,
     reset_second_factor,
 )
-from horizon.modules.tenancy.application.tenants import create_tenant, get_tenant, refuse_erased
+from horizon.modules.tenancy.application.tenants import create_tenant, get_tenant, refuse_erased, refuse_erased_in
 from horizon.modules.tenancy.domain.closing import Closing
 from horizon.modules.tenancy.domain.data_subjects import Correction, correction_of
 from horizon.modules.tenancy.domain.erasure import Erased, Erasure, ErasurePreview
@@ -232,6 +232,7 @@ __all__: list[str] = [
     "preview_erasure",
     "read_colleagues",
     "refuse_erased",
+    "refuse_erased_in",
     "release_retention",
     "remove_member",
     "reopen_tenant",

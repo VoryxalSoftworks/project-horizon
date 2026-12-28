@@ -7,10 +7,12 @@ The daily job (`billing.workflows.daily_usage`) counts each meter for the day th
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Literal
+
+from sqlalchemy.ext.asyncio import AsyncConnection
 
 from horizon.core.schedules import put_due
 from horizon.core.tenancy import TenantContext
@@ -119,17 +121,20 @@ async def change_plan(
     *,
     active_series_limit: int | None,
     planner_seats_limit: int | None,
+    may_write: Callable[[AsyncConnection], Awaitable[None]],
     check_version: Callable[[Subscription | None], None],
     actor: audit.Actor,
 ) -> Subscription:
     """A platform admin's change of plan and limits (issue #114). Unlike `set_plan` it enrols nothing, since creating
     the tenant did, and it never changes how long the contract keeps frozen plans, which decides what is deleted.
 
+    `may_write` raises, in the transaction of the change, when the tenant takes no more writes.
     `check_version` gets the subscription as it is, under its lock, and raises when the caller saw another. The event
     holds what the change replaced, so it can be put back. The same plan and limits change and record nothing."""
     check_plan(plan, active_series_limit, None, planner_seats_limit)
     async with unit_of_work.transaction(context) as connection:
         await usage_tables.lock_subscription(connection, context.tenant_id)
+        await may_write(connection)
         before = await usage_tables.get_subscription(connection)
         check_version(before)
         wanted = (plan, active_series_limit, planner_seats_limit)

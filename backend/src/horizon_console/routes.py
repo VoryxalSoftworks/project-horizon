@@ -17,7 +17,6 @@ from horizon.core.auditing import audited
 from horizon.core.http.contract import raises
 from horizon.core.http.pagination import CursorPage, PageParams, page_params
 from horizon.core.http.preconditions import IfMatch, quoted
-from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
 from horizon.modules.billing import api as billing
 from horizon.modules.tenancy import api as tenancy
@@ -129,20 +128,16 @@ async def change_plan(
 ) -> PlanOut:
     """Put the tenant on a plan, with limits of its own or the plan's. The tenant's log records it, with what it
     replaced."""
-    await _refuse_missing_or_erased(database, context)
+    await tenancy.get_tenant(database, context)  # 404 for a tenant that does not exist
     subscription = await billing.change_plan(
         database,
         context,
         body.plan,
         active_series_limit=body.active_series_limit,
         planner_seats_limit=body.planner_seats_limit,
+        may_write=lambda connection: tenancy.refuse_erased_in(connection, context),
         check_version=lambda current: version.check(billing.version_of(current)),
         actor=actor,
     )
     response.headers["ETag"] = quoted(billing.version_of(subscription))
     return PlanOut.of(subscription)
-
-
-async def _refuse_missing_or_erased(database: UnitOfWork, context: TenantContext) -> None:
-    await tenancy.get_tenant(database, context)
-    await tenancy.refuse_erased(database, context)

@@ -7,6 +7,7 @@ from collections.abc import Awaitable, Callable
 from uuid import UUID
 
 from pydantic import TypeAdapter
+from sqlalchemy.ext.asyncio import AsyncConnection
 
 from horizon.core.cache import CachedResource, TenantCache
 from horizon.core.provisioning import provisioning_transaction
@@ -107,6 +108,12 @@ async def refuse_erased(unit_of_work: UnitOfWork, context: TenantContext) -> Non
     """Raise TenantErased when the tenant's data is being erased, or was. For an operator's command that writes for a
     tenant: its other writers lost their access when it was closed (ADR-0026)."""
     async with unit_of_work.transaction(context) as connection:
-        tenant = await select_tenant(connection, context.tenant_id)
+        await refuse_erased_in(connection, context)
+
+
+async def refuse_erased_in(connection: AsyncConnection, context: TenantContext) -> None:
+    """`refuse_erased` within the transaction that writes. An erasure that begins between this and the commit is not
+    seen; what is written then is found by the erasure's next pass, and no certificate is issued before that."""
+    tenant = await select_tenant(connection, context.tenant_id)
     if tenant is not None and tenant.status in ("erasing", "erased"):
         raise TenantErased(f"the data of tenant {tenant.id} is being erased, or was: nothing is written for it")

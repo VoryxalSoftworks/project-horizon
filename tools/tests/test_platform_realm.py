@@ -65,3 +65,11 @@ def test_tokens_live_as_short_as_the_customers() -> None:
         "revokeRefreshToken",
     ):
         assert REALM[name] == customers[name]
+
+
+def test_a_session_cannot_be_made_to_outlive_its_limits() -> None:
+    """Without a list of its own, a client gets Keycloak's scopes, `offline_access` among them: a refresh token that
+    no session limit ends."""
+    (web,) = [c for c in REALM["clients"] if c["clientId"] == "horizon-console-web"]
+    assert web["defaultClientScopes"] == ["basic", "acr", "roles", "web-origins"]
+    assert web["optionalClientScopes"] == []

@@ -101,7 +101,14 @@
             "introspection.token.claim": "true"
           }
         }
-      ]
+      ],
+      "defaultClientScopes": [
+        "basic",
+        "acr",
+        "roles",
+        "web-origins"
+      ],
+      "optionalClientScopes": []
     }
   ],
   "scopeMappings": [],

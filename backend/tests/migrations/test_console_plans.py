@@ -118,6 +118,22 @@ def test_a_failed_change_leaves_no_event(migrated: str) -> None:
     assert events == []
 
 
+def test_a_change_whose_event_cannot_be_written_is_not_made(migrated: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    async def fails(*_: object, **__: object) -> None:
+        raise RuntimeError("the log took no event")
+
+    async def scenario() -> tuple[int, object, int]:
+        acme = await make_tenant("acme")
+        async with console() as http:
+            with monkeypatch.context() as patched:
+                patched.setattr(audit, "record", fails)
+                answer = await put(http, acme, ESSENCIAL, '"none"')
+            plan = (await http.get(f"/tenants/{acme.tenant_id}")).json()["plan"]
+        return answer.status_code, plan, len(await changes_of(acme))
+
+    assert asyncio.run(scenario()) == (500, None, 0)
+
+
 def test_the_contracts_years_of_frozen_plans_are_kept(migrated: str) -> None:
     """They decide what retention deletes, so only the operator's command changes them."""
 

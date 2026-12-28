@@ -79,6 +79,22 @@ def test_the_password_is_not_enough_to_sign_in(admin: httpx.Client, person: dict
         assert "execution=webauthn-register" in answer.headers["location"]
 
 
+def test_an_offline_session_is_refused(admin: httpx.Client) -> None:
+    answer = httpx.get(
+        f"{REALM}/protocol/openid-connect/auth",
+        params={
+            "client_id": "horizon-console-web",
+            "response_type": "code",
+            "scope": "openid offline_access",
+            "redirect_uri": "http://localhost:5174/callback",
+            "code_challenge": "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
+            "code_challenge_method": "S256",
+        },
+    )
+
+    assert answer.status_code == 302 and "error=invalid_scope" in answer.headers["location"]
+
+
 @pytest.mark.parametrize("client", ["admin-cli", "horizon-console-web"])
 def test_no_client_signs_in_with_a_password_alone(person: dict[str, str], client: str) -> None:
     answer = httpx.post(

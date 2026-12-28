@@ -56,3 +56,12 @@ def test_the_platform_realm_is_never_the_customers(monkeypatch: pytest.MonkeyPat
 
     with pytest.raises(SettingsError, match="a realm of its own"):
         load_settings()
+
+
+@pytest.mark.parametrize("name", ["PLATFORM_OIDC_ISSUER", "PLATFORM_OIDC_JWKS_URL"])
+def test_a_deployed_console_takes_signing_keys_over_tls_only(monkeypatch: pytest.MonkeyPatch, name: str) -> None:
+    monkeypatch.setenv("HORIZON_ENVIRONMENT", "production")
+    monkeypatch.setenv(f"HORIZON_{name}", "http://id.example.test/realms/horizon-platform")
+
+    with pytest.raises(SettingsError, match=f"HORIZON_{name} must be https"):
+        load_settings()

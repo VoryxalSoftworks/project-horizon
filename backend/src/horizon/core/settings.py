@@ -341,7 +341,7 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def _oidc_over_tls(self) -> Settings:
-        for name in ("oidc_issuer", "oidc_jwks_url", "web_url"):
+        for name in ("oidc_issuer", "oidc_jwks_url", "platform_oidc_issuer", "platform_oidc_jwks_url", "web_url"):
             value = getattr(self, name)
             if value is not None and not self.is_local and not value.startswith("https://"):
                 raise ValueError(f"{ENV_PREFIX}{name.upper()} must be https:// outside the local environments")
