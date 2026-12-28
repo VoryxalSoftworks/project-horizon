@@ -44,7 +44,7 @@ def _make(draft: Draft, operation: object) -> None:
         raise ScimInvalid(f"`{op}` needs a value")
     value = operation["value"]
     if path:
-        draft.put(parse_path(path), value)
+        draft.put(parse_path(path), value, adding=op == "add")
     elif isinstance(value, Mapping):
         draft.put_all(value)
     else:

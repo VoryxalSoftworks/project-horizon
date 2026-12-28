@@ -7,6 +7,7 @@ Run `make up` first, then `pytest -m integration`."""
 from __future__ import annotations
 
 import asyncio
+from contextlib import suppress
 from datetime import UTC, datetime
 from uuid import UUID
 
@@ -62,7 +63,7 @@ def test_somebody_goes_and_comes_back(migrated: str, tenants: list[TenantContext
 def test_somebody_deleted_is_out_forgotten_and_can_be_added_again(migrated: str, tenants: list[TenantContext]) -> None:
     async def scenario(acme: Company, _: Company) -> None:
         user = acme.member("ana")
-        ana = await acme.add("ana", displayName="Ana")
+        ana = await acme.add("ana", displayName="Ana", externalId="a-1")
         await acme.call("DELETE", f"/Users/{ana['id']}")
         await acme.work()
         assert not user.enabled
@@ -70,7 +71,7 @@ def test_somebody_deleted_is_out_forgotten_and_can_be_added_again(migrated: str,
         assert (row["account_id"], row["shut_out"], row["due"]) == (str(user.id), True, False)
         assert not any(row[name] for name in ("user_name", "address", "email", "display_name", "external_id"))
 
-        await acme.add("ana")
+        await acme.add("ana", externalId="a-1")
         await acme.work()
         [row] = await acme.rows()
         assert user.enabled and (row["account_id"], row["shut_out"]) == (str(user.id), False)
@@ -86,9 +87,9 @@ def test_somebody_deleted_is_out_forgotten_and_can_be_added_again(migrated: str,
 def test_deleted_and_added_again_before_the_worker_ran(migrated: str, tenants: list[TenantContext]) -> None:
     async def scenario(acme: Company, _: Company) -> None:
         user = acme.member("ana")
-        ana = await acme.add("ana")
+        ana = await acme.add("ana", externalId="a-1")
         await acme.call("DELETE", f"/Users/{ana['id']}")
-        again = await acme.add("ana")
+        again = await acme.add("ana", externalId="a-1")
         await acme.work()
         assert user.enabled
         await acme.set_active(again, False)
@@ -101,7 +102,7 @@ def test_deleted_and_added_again_before_the_worker_ran(migrated: str, tenants: l
 def test_scim_never_lets_in_whom_somebody_else_shut_out(migrated: str, tenants: list[TenantContext]) -> None:
     async def scenario(acme: Company, _: Company) -> None:
         before, after = acme.member("before"), acme.member("after")
-        people = [await acme.add("before"), await acme.add("after")]
+        people = [await acme.add(name, externalId=name) for name in ("before", "after")]
         await deactivate(acme, before.id)
         for person in people:
             await acme.set_active(person, False)
@@ -115,35 +116,138 @@ def test_scim_never_lets_in_whom_somebody_else_shut_out(migrated: str, tenants: 
 
         await acme.call("DELETE", f"/Users/{people[0]['id']}")
         await acme.work()
-        await acme.add("before")
+        await acme.add("before", externalId="before")
         await acme.work()
         assert not before.enabled  # nor by the way of a new user
 
     with_companies(tenants, scenario)
 
 
-def test_a_deactivation_wins_over_a_return_at_the_same_moment(migrated: str, tenants: list[TenantContext]) -> None:
+@pytest.mark.parametrize("step", ["get_account", "roles_of", "enable_user"])
+def test_a_deactivation_wins_over_a_return_at_the_same_moment(
+    migrated: str, tenants: list[TenantContext], step: str
+) -> None:
     async def scenario(acme: Company, _: Company) -> None:
         user = acme.member("ana")
         ana = await acme.add("ana")
         await acme.set_active(ana, False)
         await acme.work()
         await acme.set_active(ana, True)
-        inside, go_on = asyncio.Event(), asyncio.Event()
-        enable = acme.keycloak.enable_user
-
-        async def slow(user_id: UUID) -> None:
-            inside.set()
-            await go_on.wait()
-            await enable(user_id)
-
-        acme.keycloak.enable_user = slow  # type: ignore[method-assign]
-        back = asyncio.create_task(acme.work())
-        await inside.wait()
+        back, go_on = await held_after(acme, step)
         out = asyncio.create_task(deactivate(acme, user.id))
-        await asyncio.sleep(0.3)  # it waits for the row
+        await asyncio.sleep(0.5)  # it goes as far as it can
         go_on.set()
         await asyncio.gather(back, out)
+        assert not user.enabled
+        await acme.set_active(ana, False)
+        await acme.set_active(ana, True)
+        await acme.work()
+        assert not user.enabled  # nor later
+
+    with_companies(tenants, scenario)
+
+
+async def held_after(company: Company, step: str) -> tuple[asyncio.Task[None], asyncio.Event]:
+    """The worker at work, held right after its first call of this name answered, and what lets it go on."""
+    inside, go_on = asyncio.Event(), asyncio.Event()
+    call = getattr(company.keycloak, step)
+
+    async def slow(*args: object) -> object:
+        if inside.is_set():
+            return await call(*args)
+        answer = None if step == "enable_user" else await call(*args)
+        inside.set()
+        await go_on.wait()
+        return await call(*args) if step == "enable_user" else answer
+
+    setattr(company.keycloak, step, slow)
+    working = asyncio.create_task(company.work())
+    await inside.wait()
+    return working, go_on
+
+
+def test_a_deactivation_while_scim_shuts_out_is_not_undone_later(migrated: str, tenants: list[TenantContext]) -> None:
+    """SCIM found the account enabled, and marks it after the operator disabled it."""
+
+    async def scenario(acme: Company, _: Company) -> None:
+        user = acme.member("ana")
+        ana = await acme.add("ana")
+        await acme.set_active(ana, False)
+        working, go_on = await held_after(acme, "get_account")
+        out = asyncio.create_task(deactivate(acme, user.id))
+        await asyncio.sleep(0.5)
+        go_on.set()
+        await asyncio.gather(working, out)
+        await acme.set_active(ana, True)
+        await acme.work()
+        assert not user.enabled and await acme.events("member.reactivated") == []
+
+    with_companies(tenants, scenario)
+
+
+def test_what_a_slow_run_read_is_not_made_once_it_changed(migrated: str, tenants: list[TenantContext]) -> None:
+    """The daily look and the workflow meet: one read that somebody is out, and the other let them back in."""
+
+    async def scenario(acme: Company, _: Company) -> None:
+        user = acme.member("ana")
+        ana = await acme.add("ana", externalId="a-1")
+        await acme.set_active(ana, False)
+        slow, go_on = await held_after(acme, "find_account")
+        await acme.set_active(ana, True)
+        await acme.work()
+        assert user.enabled
+        go_on.set()
+        await slow
+        [row] = await acme.rows()
+        assert user.enabled and (row["active"], row["due"], row["shut_out"]) == (True, False, False)
+
+        await acme.set_active(ana, False)
+        await acme.work()
+        await acme.work()  # another run finds nothing to make
+        assert [each.action for each in await acme.events("member.", user=user.id)] == ["member.deactivated"]
+
+    with_companies(tenants, scenario)
+
+
+def test_somebody_who_leaves_the_tenant_meanwhile_keeps_their_account(
+    migrated: str, tenants: list[TenantContext]
+) -> None:
+    async def scenario(acme: Company, globex: Company) -> None:
+        user = acme.member("ana", federated=False)
+        await acme.set_active(await acme.add("ana"), False)
+        check, calls = acme.keycloak.organizations_of, 0
+
+        async def organizations_of(user_id: UUID) -> list[tenancy.Organization]:
+            nonlocal calls
+            calls += 1
+            if calls == 2:  # between the two transactions of the change
+                user.organizations = {f"kc-{globex.context.tenant_id}"}
+            return await check(user_id)
+
+        acme.keycloak.organizations_of = organizations_of  # type: ignore[method-assign]
+        await acme.work()
+        assert user.enabled and await acme.events("member.") == []
+
+    with_companies(tenants, scenario)
+
+
+def test_a_new_employee_never_gets_the_account_of_an_earlier_one(migrated: str, tenants: list[TenantContext]) -> None:
+    async def scenario(acme: Company, _: Company) -> None:
+        user = acme.member("ana", federated=False)
+        ana = await acme.add("ana", externalId="a-1")
+        await acme.call("DELETE", f"/Users/{ana['id']}")
+        await acme.work()
+        new = await acme.add("ana", externalId="a-2")
+        await acme.work()
+        assert not user.enabled
+        await acme.set_active(new, False)
+        await acme.set_active(new, True)
+        await acme.work()
+        assert not user.enabled
+        await acme.call("DELETE", f"/Users/{new['id']}")
+        await acme.work()
+        await acme.add("ana")  # without the directory's id nobody can tell
+        await acme.work()
         assert not user.enabled
 
     with_companies(tenants, scenario)
@@ -184,6 +288,25 @@ def test_a_member_of_two_tenants_stays_in_the_other(migrated: str, tenants: list
         await acme.work()
         assert both.organizations == {f"kc-{globex.context.tenant_id}"}  # back is an invitation
         assert await globex.events("member.") == []
+
+    with_companies(tenants, scenario)
+
+
+def test_a_member_of_two_tenants_who_came_through_the_provider_is_signed_out(
+    migrated: str, tenants: list[TenantContext]
+) -> None:
+    """Keycloak would delete the account with the membership, and the other tenant has it too."""
+
+    async def scenario(acme: Company, globex: Company) -> None:
+        user = acme.member("both")
+        user.organizations.add(f"kc-{globex.context.tenant_id}")
+        person = await acme.add("both")
+        await acme.set_active(person, False)
+        await acme.work()
+        assert user.enabled and user.sessions_ended == 1 and len(user.organizations) == 2
+        [refused] = await acme.events("member.")
+        assert (refused.action, refused.details["code"]) == ("member.deactivation_refused", "managed_member")
+        assert await acme.reads_active(person)
 
     with_companies(tenants, scenario)
 
@@ -237,6 +360,43 @@ def test_an_address_that_goes_to_somebody_else_shuts_out_the_right_one(
         await acme.set_active(ana, False)
         await acme.work()
         assert not ana_account.enabled
+
+    with_companies(tenants, scenario)
+
+
+def test_two_who_gave_up_one_address_do_not_wait_for_each_other(migrated: str, tenants: list[TenantContext]) -> None:
+    async def scenario(acme: Company, _: Company) -> None:
+        account = acme.member("silva")
+        people = []
+        for new in ("ana", "bia"):  # both had the address, one after the other, before the worker ran
+            person = await acme.add("silva")
+            await acme.patch(person, {"op": "replace", "path": "userName", "value": acme.address(new)})
+            people.append(person)
+        await acme.set_active(people[1], False)
+        with suppress(IdentityProviderUnavailable):  # the second one may come first
+            await acme.work()
+        await acme.work()
+        assert account.enabled
+        await acme.set_active(people[0], False)
+        await acme.work()
+        assert not account.enabled and not any(row["due"] for row in await acme.rows())
+
+    with_companies(tenants, scenario)
+
+
+def test_a_user_name_that_was_anothers_address_waits_too(migrated: str, tenants: list[TenantContext]) -> None:
+    async def scenario(acme: Company, _: Company) -> None:
+        account = acme.member("silva")
+        ana = await acme.add("silva")
+        await acme.patch(ana, {"op": "replace", "path": "userName", "value": acme.address("ana")})
+        other = [{"value": acme.address("dora"), "type": "work"}]
+        await acme.add("silva", emails=other, active=False)
+        acme.keycloak.fail.append("find_account")
+        with pytest.raises(IdentityProviderUnavailable):
+            await acme.work()
+        assert account.enabled
+        await acme.work()
+        assert account.enabled
 
     with_companies(tenants, scenario)
 

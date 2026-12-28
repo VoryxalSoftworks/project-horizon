@@ -13,7 +13,10 @@ from uuid import uuid4
 import pytest
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 from scim_support import CORE, PATCH, Company, with_companies
+from sqlalchemy import text
+from test_ingestion import runtime
 
+from horizon.core.db_roles import IDENTITY
 from horizon.core.http.scim import ERROR_SCHEMA, PREFIX, SCIM_JSON
 from horizon.core.telemetry import _redacted
 from horizon.core.tenancy import TenantContext
@@ -162,6 +165,8 @@ def test_what_is_not_supported_says_so(migrated: str, tenants: list[TenantContex
         await acme.add("ana")
         both = {"attributes": "id", "excludedAttributes": "name"}
         refused(await acme.call("GET", "/Users", **both), 400, "invalidValue")
+        refused(await acme.call("POST", "/Users", {"userName": acme.address("bia")}, **both), 400, "invalidValue")
+        assert (await acme.call("GET", "/Users")).json()["totalResults"] == 1  # refused before it was made
 
         config = (await acme.call("GET", "/ServiceProviderConfig")).json()
         supported = {name for name, each in config.items() if isinstance(each, dict) and each.get("supported")}
@@ -176,9 +181,10 @@ def test_what_is_not_supported_says_so(migrated: str, tenants: list[TenantContex
 
 def test_a_body_that_is_too_large_is_refused_in_scims_shape(migrated: str, tenants: list[TenantContext]) -> None:
     async def scenario(acme: Company, _: Company) -> None:
-        refused(await acme.call("POST", "/Users", {"userName": "a" * 1024 * 1024}), 413)
+        for size in (64, 1024):  # the route's own limit, and the API's
+            refused(await acme.call("POST", "/Users", {"userName": "a" * 1024 * size}), 413)
         nested = await acme.http.post(
-            f"{PREFIX}/Users", content="[" * 200_000, headers={"Authorization": f"Bearer {acme.key}"}
+            f"{PREFIX}/Users", content="[" * 60_000, headers={"Authorization": f"Bearer {acme.key}"}
         )
         refused(nested, 400, "invalidSyntax")
 
@@ -202,6 +208,8 @@ def test_an_address_outside_the_proven_domains_is_refused(migrated: str, tenants
         ana = await acme.add("ana")
         moved = await acme.patch(ana, {"op": "replace", "path": "userName", "value": globex.address("known")})
         assert refused(moved, 400, "invalidValue")["detail"] in said
+        leaves = {"userName": globex.address("known"), "active": False}
+        assert (await acme.call("PUT", f"/Users/{ana['id']}", leaves)).json()["active"] is False  # nobody stays for it
         assert await globex.events() == []
 
     with_companies(tenants, scenario)
@@ -254,5 +262,22 @@ def test_a_patch_is_made_whole_or_not_at_all(migrated: str, tenants: list[Tenant
         assert await acme.reads_active(ana) and not await acme.is_due()
         without_schema = await acme.call("PATCH", f"/Users/{ana['id']}", {"schemas": [CORE], "Operations": [out]})
         assert PATCH in refused(without_schema, 400, "invalidSyntax")["detail"]
+
+    with_companies(tenants, scenario)
+
+
+def test_a_person_whose_change_is_being_made_is_asked_for_later(
+    migrated: str, tenants: list[TenantContext], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(scim_requests, "LOCK_WAIT", "100ms")
+
+    async def scenario(acme: Company, _: Company) -> None:
+        ana = await acme.add("ana")
+        async with runtime(IDENTITY) as (work, _work), work.transaction(acme.context) as connection:
+            await connection.execute(text("SELECT id FROM tenancy.scim_users FOR UPDATE"))
+            busy = await acme.patch(ana, {"op": "replace", "path": "active", "value": False})
+        refused(busy, 503)
+        assert int(busy.headers["retry-after"]) > 0
+        assert not (await acme.set_active(ana, False))["active"]
 
     with_companies(tenants, scenario)

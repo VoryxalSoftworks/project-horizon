@@ -11,9 +11,11 @@ import unicodedata
 from collections.abc import AsyncIterator, Callable, Sequence
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
+from typing import NoReturn
 from uuid import UUID
 
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from horizon.core.ids import uuid7
@@ -22,7 +24,7 @@ from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
 from horizon.modules.audit.api import Actor, record
 from horizon.modules.tenancy.application.sso_outsiders import proven_domains
-from horizon.modules.tenancy.domain.errors import ScimInvalid, ScimUserExists, ScimUserNotFound
+from horizon.modules.tenancy.domain.errors import ScimBusy, ScimInvalid, ScimUserExists, ScimUserNotFound
 from horizon.modules.tenancy.domain.scim import (
     MAX_PEOPLE,
     SCIM_ITEM,
@@ -35,11 +37,12 @@ from horizon.modules.tenancy.domain.scim_filter import Condition
 from horizon.modules.tenancy.infrastructure import scim_table
 
 Change = Callable[[Person], Person]  # what somebody is after a request, from what they were
+LOCK_WAIT = "3s"
 TARGET = "scim_user"  # the audit target's type
 _TEXTS = frozenset({"id", "username", "externalid", "emails", "emails.value"})
 
 
-async def create_user(unit_of_work: UnitOfWork, context: TenantContext, person: Person, *, actor: Actor) -> ScimUser:
+async def create_person(unit_of_work: UnitOfWork, context: TenantContext, person: Person, *, actor: Actor) -> ScimUser:
     """Add a person. Raises `ScimInvalid`, or `ScimUserExists` for a user name or an address that somebody has."""
     user_id, address = uuid7(), person.address
     async with _writing(unit_of_work, context) as connection:
@@ -55,7 +58,7 @@ async def create_user(unit_of_work: UnitOfWork, context: TenantContext, person: 
         return await _existing(connection, user_id)
 
 
-async def change_user(
+async def change_person(
     unit_of_work: UnitOfWork, context: TenantContext, user_id: UUID, change: Change, *, actor: Actor
 ) -> ScimUser:
     """Make the person what `change` returns for what they are. One that changes nothing writes nothing. Raises
@@ -68,7 +71,7 @@ async def change_user(
             return user
         moved = person.address != user.person.address
         returns = person.active and not user.person.active
-        if moved or returns:
+        if person.active and (moved or returns):  # nobody stays in for having moved
             await _check_domain(connection, person.address)
         due = moved or "active" in changed
         await scim_table.write_person(connection, user_id, person, moved=moved, due=due)
@@ -81,21 +84,21 @@ async def change_user(
         return await _existing(connection, user_id)
 
 
-async def delete_user(unit_of_work: UnitOfWork, context: TenantContext, user_id: UUID, *, actor: Actor) -> None:
+async def delete_person(unit_of_work: UnitOfWork, context: TenantContext, user_id: UUID, *, actor: Actor) -> None:
     """Forget a person and end their access. Raises `ScimUserNotFound`, also for one deleted before."""
     async with _writing(unit_of_work, context) as connection:
-        await _existing(connection, user_id, lock=True)
-        await scim_table.delete_person(connection, user_id)
+        user = await _existing(connection, user_id, lock=True)
+        await scim_table.delete_person(connection, user)
         await _recorded(connection, context, actor, "scim.user_deleted", user_id)
         await _wake(connection, context)
 
 
-async def read_user(unit_of_work: UnitOfWork, context: TenantContext, user_id: UUID) -> ScimUser:
+async def read_person(unit_of_work: UnitOfWork, context: TenantContext, user_id: UUID) -> ScimUser:
     async with unit_of_work.transaction(context) as connection:
         return await _existing(connection, user_id)
 
 
-async def find_users(
+async def find_people(
     unit_of_work: UnitOfWork, context: TenantContext, conditions: Sequence[Condition], *, skip: int, limit: int
 ) -> tuple[list[ScimUser], int]:
     """A page of the people for whom every condition holds, and how many they are. Raises `ScimInvalid`."""
@@ -148,11 +151,22 @@ async def _wake(connection: AsyncConnection, context: TenantContext) -> None:
 
 @asynccontextmanager
 async def _writing(unit_of_work: UnitOfWork, context: TenantContext) -> AsyncIterator[AsyncConnection]:
+    """A transaction that waits a moment only for a person whose change is being made: the worker keeps the row locked
+    while Keycloak answers, and a directory that asks again and again must not take the API's connections."""
     try:
         async with unit_of_work.transaction(context) as connection:
+            await connection.execute(text("SELECT set_config('lock_timeout', :wait, true)"), {"wait": LOCK_WAIT})
             yield connection
-    except IntegrityError as error:
-        if getattr(error.orig, "sqlstate", None) != "23505":
+    except DBAPIError as error:
+        if getattr(error.orig, "sqlstate", None) == "55P03":
+            raise ScimBusy("a change of this user is being made; try again") from None
+        if not isinstance(error, IntegrityError):
             raise
-        # `from None`: the database's error names the address.
-        raise ScimUserExists("another user has this `userName` or this e-mail address") from None
+        _refuse(error)
+
+
+def _refuse(error: IntegrityError) -> NoReturn:
+    if getattr(error.orig, "sqlstate", None) != "23505":
+        raise error
+    # `from None`: the database's error names the address.
+    raise ScimUserExists("another user has this `userName` or this e-mail address") from None

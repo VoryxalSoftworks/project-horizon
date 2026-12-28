@@ -14,7 +14,7 @@ A tenant admin does it through the API, until there is a screen.
 
 | Provider | Setting |
 |---|---|
-| Entra ID | An enterprise application of its own, not from the gallery. "Tenant URL" is the address, "Secret Token" the key. Turn off "Provision Microsoft Entra ID Groups". Keep `userName` as the matching attribute, or `externalId`. Under Properties, "Assignment required?" is Yes. The flag `aadOptscim062020` is not needed: its requests and the default ones are both read |
+| Entra ID | An enterprise application of its own, not from the gallery. Map `externalId` to `objectId`, and not to `mailNickname`, which a new employee can get again. "Tenant URL" is the address, "Secret Token" the key. Turn off "Provision Microsoft Entra ID Groups". Keep `userName` as the matching attribute, or `externalId`. Under Properties, "Assignment required?" is Yes. The flag `aadOptscim062020` is not needed: its requests and the default ones are both read |
 | Okta | An application with SCIM 2.0 and "HTTP Header" authentication. The unique field is `userName`. Turn on "Create Users", "Update User Attributes" and "Deactivate Users". Leave "Push Groups" and "Import Groups" off |
 
 **The address must be the one of the sign-in.** Horizon finds the account by the work address that SCIM sends, then by the `userName`. One of the two must equal the `email` that the provider sends at a sign-in.
@@ -41,6 +41,9 @@ API keys that the person made go on: they are the tenant's. A tenant admin sees 
 | `401` | The key ended or was revoked | Make another |
 | Inactive at the provider, and still in | The audit log has no `member.deactivated`: the address differs from the sign-in's, or the account is not the tenant's | Compare the address with the members page. `deactivate-user` meanwhile |
 | Reads as `active: true` after being shut out | `member.deactivation_refused` in the audit log: the tenant's last admin with a Horizon account | Make somebody else one. The daily run does the rest, at most a day later |
+| `member.deactivation_refused` with `managed_member` | The person belongs to another tenant too and came through the provider | They are signed out, and the provider no longer admits them. An operator removes the membership that is wrong |
+| A new employee cannot sign in, and their address was somebody's | The earlier account still has the address. SCIM never gives it to another person | `user-delete` of the earlier account, once the customer confirms it |
+| `503` now and then | The person's last change is being made | Nothing: the directory asks again |
 | Active again at the provider, and still out | An operator deactivated the account, or its domain was removed | A realm admin enables it, once it is known why |
 | Nobody is shut out | The worker or the scheduler | `SELECT * FROM core.due_work WHERE kind = 'scim-apply'`, then the log of `horizon-worker-identity` and [the scheduler](scheduler.md) |
 | A person deleted with `user-delete` is back on the directory's list | The directory still has them assigned, and sends them again | The customer removes them at the directory first |

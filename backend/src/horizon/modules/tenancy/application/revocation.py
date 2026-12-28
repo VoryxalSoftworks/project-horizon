@@ -93,15 +93,19 @@ async def deactivate_user(
     organizations = {each.tenant_id: each for each in await directory.organizations_of(user_id) if each.tenant_id}
     tenants = sorted(organizations)
     # Before the account is disabled: the tenant's directory may be letting them back in at this moment, and this waits.
-    marked = [each for each in tenants if not await _not_by_scim(unit_of_work, contexts(each), user_id)]
+    unsure = [each for each in tenants if not await _not_by_scim(unit_of_work, contexts(each), user_id)]
     await directory.disable_user(user_id)
     await directory.end_sessions(user_id)
     for tenant_id in tenants:
         async with unit_of_work.transaction(contexts(tenant_id)) as connection:
             await disable_member(connection, str(user_id))
             await record(connection, tenant_id, actor, "user.deactivated", target=("user", user_id))
-    for tenant_id in marked:
-        await _not_by_scim(unit_of_work, contexts(tenant_id), user_id)
+    # And after: it may have been shutting them out at this moment, and have marked it since.
+    for tenant_id in tenants:
+        await _not_by_scim(unit_of_work, contexts(tenant_id), user_id, wait=True)
+    if unsure:
+        await directory.disable_user(user_id)
+        await directory.end_sessions(user_id)
     done = Deactivation(tenants, without_admin=[], unchecked=[])
     for tenant_id in tenants:  # last: the user is out and it is recorded, whatever happens here
         try:
@@ -119,11 +123,13 @@ async def deactivate_user(
     return done
 
 
-async def _not_by_scim(unit_of_work: UnitOfWork, context: TenantContext, user_id: UUID) -> bool:
-    """Keep the tenant's directory from letting the user back in over SCIM (`scim_access`). `False` when that failed: it
-    never stands in the way of a deactivation."""
+async def _not_by_scim(unit_of_work: UnitOfWork, context: TenantContext, user_id: UUID, *, wait: bool = False) -> bool:
+    """Keep the tenant's directory from letting the user back in over SCIM (`scim_access`); `wait` for a change of the
+    user that is being made. `False` when that failed: it never stands in the way of a deactivation."""
     try:
         async with unit_of_work.transaction(context) as connection:
+            if wait:
+                await lock_user(connection, user_id, idle_seconds=IDLE_SECONDS)
             await clear_marks(connection, [str(user_id)])
     except Exception:
         logger.exception(

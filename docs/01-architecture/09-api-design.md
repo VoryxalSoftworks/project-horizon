@@ -202,6 +202,7 @@ The contract declares them (`horizon.core.http.contract`). Each `/v1` operation 
 | `webhooks_error` | 400 | Webhooks request rejected | `modules.webhooks.domain.errors` |
 | `webhooks_unavailable` | 503 | Webhooks unavailable | `modules.webhooks.domain.errors` |
 | `roles_shared` | 409 | Roles shared with another tenant | `modules.tenancy.domain.errors` |
+| `scim_busy` | 503 | A change of this user is being made | `modules.tenancy.domain.errors` |
 | `scim_invalid` | 400 | SCIM request not valid | `modules.tenancy.domain.errors` |
 | `scim_user_exists` | 409 | User exists | `modules.tenancy.domain.errors` |
 | `scim_user_not_found` | 404 | No such user | `modules.tenancy.domain.errors` |
@@ -503,7 +504,7 @@ A company's directory provisions its people at `/v1/scim/v2` with an API key tha
 | `PATCH` | `add`, `replace`, `remove`, with a path or an object of values, at most 100 operations, all or none |
 | `attributes`, `excludedAttributes` | On every answer with a user |
 
-Refused: `/Groups`, `/Bulk`, `/Me` and `/.search` with `501`, any other filter with `400 invalidFilter`. There is no sorting, no `ETag` and no change of password. What a `PUT` leaves out is cleared, but for `active`, which stays as it is. `active: false` means that the end of the access was asked for; when it cannot be done, the user reads as `active: true`.
+A body has at most 64 KB. Refused: `/Groups`, `/Bulk`, `/Me` and `/.search` with `501`, any other filter with `400 invalidFilter`. There is no sorting, no `ETag` and no change of password. What a `PUT` leaves out is cleared, but for `active`, which stays as it is. `active: false` means that the end of the access was asked for; when it cannot be done, the user reads as `active: true`.
 
 ## 5. Events: WebSocket and webhooks
 

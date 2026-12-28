@@ -97,8 +97,8 @@ class Draft:
             if path is not None and path.attribute not in _READ_ONLY:
                 self.put(path, value)
 
-    def put(self, path: Path, value: object) -> None:
-        """Set what `path` names; null clears it."""
+    def put(self, path: Path, value: object, *, adding: bool = False) -> None:
+        """Set what `path` names; null clears it. `adding` to several values leaves the others."""
         attribute = _checked(path)
         if attribute == "username":
             self._person = replace(self._person, user_name=_text(value, "userName") or "")
@@ -110,7 +110,7 @@ class Draft:
         elif attribute == "name":
             self._put_name(path, value)
         elif attribute == "emails":
-            self._put_email(path, value)
+            self._put_email(path, value, adding=adding)
 
     def remove(self, path: Path) -> None:
         attribute = _checked(path)
@@ -136,14 +136,16 @@ class Draft:
         for part, each in value.items():
             self._put_name(Path("name", part=part.lower()), each)
 
-    def _put_email(self, path: Path, value: object) -> None:
-        if path.filtered and not is_ours(path.inside):
+    def _put_email(self, path: Path, value: object, *, adding: bool) -> None:
+        if path.filtered and not is_ours(path.inside) and not self._has_email(path.inside):
+            if any(each.path == "value" for each in path.inside):
+                raise ScimInvalid("no such address", "noTarget")
             return  # a home address, say: Horizon keeps the one of work
         if path.part is not None:
             if path.part == "value":
                 self._set("email", _text(value, "emails"))
             return
-        self._set("email", _work_address(value))
+        self._set("email", _work_address(value, instead_of=self._person.email if adding else None))
 
     def _has_email(self, conditions: Collection[Condition]) -> bool:
         email = self._person.email
@@ -216,10 +218,10 @@ def _same(value: object, text: str | None) -> bool:
     return isinstance(value, str) and text is not None and value.lower() == text.lower()
 
 
-def _work_address(value: object) -> str | None:
-    """The address of work, else the primary one, else the first."""
+def _work_address(value: object, *, instead_of: str | None = None) -> str | None:
+    """The address of work, else the primary one, else the first, unless there is one to replace."""
     if value is None:
-        return None
+        return instead_of
     entries = value if isinstance(value, list) else [value]
     found: list[dict[str, Any]] = []
     for entry in entries:
@@ -228,8 +230,10 @@ def _work_address(value: object) -> str | None:
         parts = {str(name).lower(): each for name, each in entry.items()}
         if parts.get("value"):
             found.append(parts)
+    if instead_of is not None:
+        found = [each for each in found if _same(each.get("type"), "work") or each.get("primary") is True]
     if not found:
-        return None
+        return instead_of
     best = min(found, key=lambda each: (not _same(each.get("type"), "work"), each.get("primary") is not True))
     return _text(best["value"], "emails")
 

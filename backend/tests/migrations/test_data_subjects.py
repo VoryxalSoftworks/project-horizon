@@ -428,18 +428,25 @@ def test_a_correction_reaches_every_tenant_and_names_no_value(migrated: str, con
     on_stage(migrated, connect, scenario)
 
 
-def test_a_corrected_member_is_still_found_by_the_companys_directory(migrated: str, connect: Connect) -> None:
+@pytest.mark.parametrize("known_by", ["ana@example.test", "ana.silva@example.test"])
+def test_a_corrected_member_is_still_found_by_the_companys_directory(
+    migrated: str, connect: Connect, known_by: str
+) -> None:
     """SCIM may know them by the old address only: without the account, nobody could shut them out there."""
 
     async def scenario(stage: Stage) -> None:
         await stage.root.execute("UPDATE tenancy.scim_users SET account_id = NULL")
+        if known_by != "ana@example.test":  # their user name is the address they sign in with
+            await stage.root.execute(
+                "UPDATE tenancy.scim_users SET address = $1 WHERE address = 'ana@example.test'", known_by
+            )
         await stage.correct(email="ana.new@example.test")
         for tenant in (stage.acme, stage.beta):
             rows = await stage.root.fetch(
                 "SELECT address, account_id FROM tenancy.scim_users WHERE tenant_id = $1", tenant.tenant_id
             )
             assert {(row["address"], row["account_id"]) for row in rows} == {
-                ("ana@example.test", str(stage.ana.id)),
+                (known_by, str(stage.ana.id)),
                 ("bruno@example.test", None),
             }
 

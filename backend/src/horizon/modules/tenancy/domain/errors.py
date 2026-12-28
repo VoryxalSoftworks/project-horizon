@@ -372,3 +372,12 @@ class ScimUserExists(TenancyError):
     status = 409
     title = "User exists"
     scim_type = "uniqueness"
+
+
+class ScimBusy(TenancyError):
+    """The identity worker is making a change of this user, and holds their row meanwhile."""
+
+    code = "scim_busy"
+    status = 503
+    title = "A change of this user is being made"
+    retry_in = 10

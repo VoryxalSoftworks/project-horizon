@@ -138,6 +138,17 @@ def test_attributes_are_changed_with_a_path_or_by_name() -> None:
     assert by_path == by_name == Person("ana@example.test", "a-1", "bia@example.test", "Bia", "Silva", "Ana Silva")
 
 
+def test_adding_an_address_leaves_the_one_of_work() -> None:
+    home, work = {"value": "home@example.test", "type": "home"}, {"value": "new@example.test", "type": "work"}
+    assert change({"op": "add", "path": "emails", "value": [home]}) == ANA
+    assert change({"op": "add", "path": "emails", "value": [home, work]}).email == "new@example.test"
+    assert change({"op": "replace", "path": "emails", "value": [home]}).email == "home@example.test"
+    by_value = {"op": "replace", "path": 'emails[value eq "ANA@example.test"].value', "value": "new@example.test"}
+    assert change(by_value).email == "new@example.test"
+    other = {"op": "replace", "path": 'emails[value eq "other@example.test"].value', "value": "x@example.test"}
+    assert refusal(change, other) == "noTarget"
+
+
 def test_what_is_removed_is_gone_and_removing_nothing_is_no_error() -> None:
     assert change({"op": "Remove", "path": "displayName"}).display_name is None
     assert change({"op": "remove", "path": "name"}).family_name is None

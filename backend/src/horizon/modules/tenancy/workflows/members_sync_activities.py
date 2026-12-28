@@ -18,7 +18,7 @@ from enum import StrEnum
 from typing import Any, Protocol
 
 from opentelemetry import metrics
-from sqlalchemy.exc import DBAPIError
+from sqlalchemy.exc import DBAPIError, SQLAlchemyError
 from temporalio import activity
 from temporalio.exceptions import ApplicationError, ApplicationErrorCategory
 
@@ -29,7 +29,7 @@ from horizon.core.workflows.conventions import TenantScoped
 from horizon.modules.audit.api import Actor
 from horizon.modules.tenancy.application.members_sync import sync_members
 from horizon.modules.tenancy.application.organizations import IdentityProviderRefused
-from horizon.modules.tenancy.application.scim_access import DEACTIVATED, REACTIVATED, REFUSED, ScimDirectory, look_again
+from horizon.modules.tenancy.application.scim_access import ScimDirectory, look_again
 from horizon.modules.tenancy.application.sso_outsiders import OutsiderDirectory, delete_outsiders, settle_domains
 from horizon.modules.tenancy.domain.errors import MembersSyncRefused, TenancyError
 from horizon.modules.tenancy.workflows.members_sync import COMPARE, FAIL
@@ -77,7 +77,14 @@ class MembersSyncActivities:
         self._admins_lost.add(0)
 
     @activity.defn(name=COMPARE)
-    @audited("member.list_corrected", "sso.account_deleted", DEACTIVATED, REACTIVATED, REFUSED, "member.removed")
+    @audited(
+        "member.list_corrected",
+        "sso.account_deleted",
+        "member.deactivated",
+        "member.reactivated",
+        "member.deactivation_refused",
+        "member.removed",
+    )
     async def compare(self, _arg: TenantScoped) -> str:
         """Compare the tenant's list and correct it. Without room, give the slot back and come again."""
         if self._running >= COMPARED_AT_ONCE:
@@ -131,7 +138,7 @@ class MembersSyncActivities:
         names = {"tenant_id": str(context.tenant_id)}
         try:
             found = await look_again(self._unit_of_work, context, actor=actor, directory=self._directory)
-        except (TenancyError, IdentityProviderRefused, DBAPIError) as error:
+        except (TenancyError, IdentityProviderRefused, SQLAlchemyError) as error:  # the pool's timeout too
             logger.error("inactive people not all shut out", extra={**names, "error": type(error).__name__})
             return
         if found:

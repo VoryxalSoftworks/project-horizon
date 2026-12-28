@@ -21648,7 +21648,7 @@ paths:
           description: Tenant context missing
           content: *id003
         '503':
-          description: Identity provider unavailable
+          description: A change of this user is being made; Identity provider unavailable
           content: *id003
       requestBody:
         required: true
@@ -21757,7 +21757,7 @@ paths:
           description: Tenant context missing
           content: *id005
         '503':
-          description: Identity provider unavailable
+          description: A change of this user is being made; Identity provider unavailable
           content: *id005
       requestBody:
         required: true
@@ -21819,7 +21819,7 @@ paths:
           description: Tenant context missing
           content: *id006
         '503':
-          description: Identity provider unavailable
+          description: A change of this user is being made; Identity provider unavailable
           content: *id006
       requestBody:
         required: true
@@ -21868,7 +21868,7 @@ paths:
           description: Tenant context missing
           content: *id007
         '503':
-          description: Identity provider unavailable
+          description: A change of this user is being made; Identity provider unavailable
           content: *id007
       security:
       - bearerAuth: []

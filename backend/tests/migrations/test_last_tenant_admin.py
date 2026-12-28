@@ -380,7 +380,7 @@ async def scim_out(tenant: Tenant, *users: User) -> list[ScimUser]:
     """The company's directory provisions these people as inactive."""
     await prove(tenant.api, tenant.context, "example.test")
     return [
-        await scim_requests.create_user(tenant.api, tenant.context, Person(user.email, active=False), actor=SYSTEM)
+        await scim_requests.create_person(tenant.api, tenant.context, Person(user.email, active=False), actor=SYSTEM)
         for user in users
     ]
 
@@ -392,7 +392,7 @@ async def scim_work(tenant: Tenant) -> None:
 
 async def scim_reads(tenant: Tenant, user: ScimUser) -> bool:
     """What `active` answers."""
-    return (await scim_requests.read_user(tenant.api, tenant.context, user.id)).has_access
+    return (await scim_requests.read_person(tenant.api, tenant.context, user.id)).has_access
 
 
 def test_scim_never_shuts_out_the_last_admin(migrated: str, tenants: list[TenantContext]) -> None:

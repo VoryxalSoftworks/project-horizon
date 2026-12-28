@@ -2,11 +2,12 @@
 sees only the rows of the tenant it is bound to. The API writes what the tenant's directory sends; the identity worker
 (`identity_rt`) writes which account it is, whether SCIM shut it out, and that a change is made.
 
-`changed_at` names a state of a row: the worker clears `due` only if it is still the one it read, so a change that
-comes meanwhile is made by the next run."""
+`changed_at` names a state of a row. The worker locks the row and goes on only if that is still the state it read and
+nobody has made it meanwhile (`lock_entry`), so a change that comes while one is made is the next run's."""
 
 from __future__ import annotations
 
+import hashlib
 from collections.abc import Collection, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -55,8 +56,10 @@ scim_users = Table(
     Column("user_name", Text),
     Column("address", Text),
     Column("former_address", Text),
+    Column("former_since", DateTime(timezone=True)),
     Column("email", Text),
     Column("external_id", Text),
+    Column("external_digest", Text),
     Column("given_name", Text),
     Column("family_name", Text),
     Column("display_name", Text),
@@ -82,6 +85,7 @@ class Entry:
     user_name: str | None = field(repr=False)
     address: str | None = field(repr=False)
     former_address: str | None = field(repr=False)
+    external_digest: str | None = field(repr=False)  # of the directory's id for the person, also once they are deleted
     active: bool
     account_id: str | None
     shut_out: bool
@@ -106,6 +110,7 @@ def _entry(row: Row[Any]) -> Entry:
         row.user_name,
         row.address,
         row.former_address,
+        row.external_digest or digest_of(row.external_id),
         row.active,
         row.account_id,
         row.shut_out,
@@ -113,6 +118,10 @@ def _entry(row: Row[Any]) -> Entry:
         row.changed_at,
         row.deleted_at is not None,
     )
+
+
+def digest_of(external_id: str | None) -> str | None:
+    return None if external_id is None else hashlib.sha256(external_id.encode()).hexdigest()
 
 
 def _values(person: Person) -> dict[str, object]:
@@ -192,6 +201,8 @@ async def write_person(connection: AsyncConnection, user_id: UUID, person: Perso
     if moved:
         first = func.coalesce(_c.former_address, _c.address)
         values["former_address"] = case((_c.account_id.is_(None), first), else_=null())
+        since = func.coalesce(_c.former_since, func.clock_timestamp())
+        values["former_since"] = case((_c.account_id.is_(None), since), else_=null())
     if due:
         values |= {"due": True, "changed_at": func.clock_timestamp()}
     if person.active:
@@ -199,13 +210,15 @@ async def write_person(connection: AsyncConnection, user_id: UUID, person: Perso
     await connection.execute(update(scim_users).where(_c.id == user_id).values(**values))
 
 
-async def delete_person(connection: AsyncConnection, user_id: UUID) -> None:
-    """Forget the person, but for what the worker needs to shut them out: the account, or else the address."""
+async def delete_person(connection: AsyncConnection, user: ScimUser) -> None:
+    """Forget the person, but for what the worker needs to shut them out: the account, or else the address. The digest
+    says whether somebody added later is the same person."""
     gone = ("user_name", "email", "external_id", "given_name", "family_name", "display_name")
     values: dict[str, object] = dict.fromkeys(gone, null())
     values |= {"active": False, "due": True, "deleted_at": func.now(), "updated_at": func.now()}
+    values["external_digest"] = digest_of(user.person.external_id)
     await connection.execute(
-        update(scim_users).where(_c.id == user_id).values(**values, changed_at=func.clock_timestamp())
+        update(scim_users).where(_c.id == user.id).values(**values, changed_at=func.clock_timestamp())
     )
 
 
@@ -223,13 +236,18 @@ async def due_entries(connection: AsyncConnection, limit: int) -> list[Entry]:
     return [_entry(row) for row in await connection.execute(query)]
 
 
-async def get_entry(connection: AsyncConnection, entry_id: UUID) -> Entry | None:
-    row = (await connection.execute(select(scim_users).where(_c.id == entry_id))).one_or_none()
+async def lock_entry(connection: AsyncConnection, entry: Entry) -> Entry | None:
+    """The row, locked until the transaction ends. None when it changed since `entry` was read, or another run made it.
+    Whoever clears its mark waits meanwhile."""
+    same = (_c.id == entry.id, _c.changed_at == entry.changed_at, _c.due)
+    row = (await connection.execute(select(scim_users).where(*same).with_for_update())).one_or_none()
     return None if row is None else _entry(row)
 
 
-async def entry_of_account(connection: AsyncConnection, account_id: str) -> Entry | None:
-    row = (await connection.execute(select(scim_users).where(_c.account_id == account_id))).one_or_none()
+async def lock_entry_of_account(connection: AsyncConnection, account_id: str) -> Entry | None:
+    """As `lock_entry`, for whoever of the directory has the account."""
+    query = select(scim_users).where(_c.account_id == account_id).with_for_update()
+    row = (await connection.execute(query)).one_or_none()
     return None if row is None else _entry(row)
 
 
@@ -239,9 +257,13 @@ async def address_is_anothers(connection: AsyncConnection, address: str, entry_i
     return bool((await connection.execute(query)).scalar_one())
 
 
-async def address_was_anothers(connection: AsyncConnection, address: str, entry_id: UUID) -> bool:
-    """Whether somebody gave the address up, and it is yet to be found out if their account has it."""
-    query = select(exists().where(_c.former_address == address, _c.id != entry_id))
+async def address_was_anothers(connection: AsyncConnection, address: str, entry: Entry) -> bool:
+    """Whether somebody gave the address up before this person had it, and it is yet to be found out if their account
+    has it. Of two who gave it up, the first one goes first, so they never wait for each other."""
+    query = select(exists().where(_c.former_address == address, _c.id != entry.id))
+    if entry.former_address == address:
+        mine = select(_c.former_since).where(_c.id == entry.id).scalar_subquery()
+        query = select(exists().where(_c.former_address == address, _c.id != entry.id, _c.former_since < mine))
     return bool((await connection.execute(query)).scalar_one())
 
 
@@ -249,22 +271,10 @@ async def anybody_inactive(connection: AsyncConnection) -> bool:
     return bool((await connection.execute(select(exists().where(~_c.active)))).scalar_one())
 
 
-async def settle(connection: AsyncConnection, entry: Entry, **values: object) -> bool:
-    """Write these values, and that nothing is left to do unless the row changed since `entry` was read. Whether the
-    row was still as it was read."""
-    same = _c.changed_at == entry.changed_at
-    done = await connection.execute(
-        update(scim_users)
-        .where(_c.id == entry.id)
-        .values(**values, due=case((same, False), else_=_c.due))
-        .returning(_c.changed_at)
-    )
-    row = done.one_or_none()
-    return row is not None and row.changed_at == entry.changed_at
-
-
-async def write_entry(connection: AsyncConnection, entry: Entry, **values: object) -> None:
-    """Write these values and leave the row to be made."""
+async def write_entry(connection: AsyncConnection, entry: Entry, *, done: bool, **values: object) -> None:
+    """Write these values to a row the caller has locked, and whether that was all there was to make."""
+    if done:
+        values["due"] = False
     await connection.execute(update(scim_users).where(_c.id == entry.id).values(**values))
 
 
@@ -272,15 +282,19 @@ async def drop_entry(connection: AsyncConnection, entry_id: UUID) -> None:
     await connection.execute(delete(scim_users).where(_c.id == entry_id))
 
 
-async def make_due_again(connection: AsyncConnection, *, accounts: Collection[str], addresses: Collection[str]) -> int:
-    """Everybody inactive whose account is one of these, or has one of these addresses; how many."""
+async def make_due_again(
+    connection: AsyncConnection, *, accounts: Collection[str], addresses: Collection[str], limit: int
+) -> list[Entry]:
+    """Everybody inactive whose account is one of these, or has one of these addresses, at most `limit`: they are due
+    from now on."""
     held = any_(cast(list(addresses), ARRAY(Text)))
     known = _c.account_id == any_(cast(list(accounts), ARRAY(Text)))
     unknown = and_(_c.account_id.is_(None), or_(_c.address == held, func.lower(_c.user_name) == held))
+    some = select(_c.id).where(~_c.active, or_(known, unknown)).order_by(_c.changed_at).limit(limit)
     done = await connection.execute(
-        update(scim_users).where(~_c.active, or_(known, unknown)).values(due=True).returning(_c.id)
+        update(scim_users).where(_c.id.in_(some.scalar_subquery())).values(due=True).returning(*scim_users.c)
     )
-    return len(done.all())
+    return [_entry(row) for row in done]
 
 
 async def clear_marks(connection: AsyncConnection, accounts: Collection[str]) -> None:

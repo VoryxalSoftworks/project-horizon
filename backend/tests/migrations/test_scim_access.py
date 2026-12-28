@@ -43,7 +43,7 @@ def customer(migrated: str, admin: Any) -> Iterator[Customer]:  # noqa: ANN401, 
 
 def provision(customer: Customer, email: str) -> ScimUser:
     async def go(api: UnitOfWork, _: SsoWorker) -> ScimUser:
-        return await scim_requests.create_user(api, customer.context, Person(email), actor=KEY)
+        return await scim_requests.create_person(api, customer.context, Person(email), actor=KEY)
 
     return customer.run(go)
 
@@ -55,7 +55,7 @@ def set_active(customer: Customer, user: ScimUser, active: bool) -> None:  # noq
         def change(person: Person) -> Person:
             return Person(person.user_name, active=active)
 
-        await scim_requests.change_user(api, customer.context, user.id, change, actor=KEY)
+        await scim_requests.change_person(api, customer.context, user.id, change, actor=KEY)
         while await apply_changes(worker.unit_of_work, customer.context, actor=SYSTEM, directory=worker.directory):
             pass
 
@@ -181,7 +181,7 @@ def test_two_at_once_are_both_made(customer: Customer) -> None:
 
     async def all_out(api: UnitOfWork, worker: SsoWorker) -> None:
         for each in users:
-            await scim_requests.delete_user(api, customer.context, each.id, actor=KEY)
+            await scim_requests.delete_person(api, customer.context, each.id, actor=KEY)
         runs = (
             apply_changes(worker.unit_of_work, customer.context, actor=SYSTEM, directory=worker.directory)
             for _ in range(2)

@@ -20,6 +20,7 @@ from fastapi import Depends, Query, Request, Response
 from horizon.core.auditing import audited
 from horizon.core.http.contract import raises
 from horizon.core.http.conventions import api_router
+from horizon.core.http.errors import RequestTooLarge
 from horizon.core.http.idempotency import not_idempotent
 from horizon.core.http.identity import Identity
 from horizon.core.http.permissions import require_permission
@@ -28,7 +29,7 @@ from horizon.core.http.scim import PREFIX, SCIM_JSON, ScimResponse
 from horizon.core.permissions import Permission
 from horizon.modules.audit.api import Caller
 from horizon.modules.tenancy.application import scim_requests as service
-from horizon.modules.tenancy.domain.errors import ScimInvalid, ScimUserExists, ScimUserNotFound
+from horizon.modules.tenancy.domain.errors import ScimBusy, ScimInvalid, ScimUserExists, ScimUserNotFound
 from horizon.modules.tenancy.domain.scim import LIST, MAX_PAGE, Draft, Person, ScimUser, names_of, shown
 from horizon.modules.tenancy.domain.scim_filter import CORE, parse_filter
 from horizon.modules.tenancy.domain.scim_patch import patched
@@ -42,6 +43,7 @@ _ROUTES = PREFIX.removeprefix("/v1")
 _BODY: dict[str, Any] = {
     "requestBody": {"required": True, "content": {SCIM_JSON: {"schema": {"type": "object"}}}},
 }
+MAX_BODY = 64 * 1024  # bytes: one person, with whatever a directory adds. Reading more would hold up the process
 _NUMBER = re.compile(r"[+-]?[0-9]{1,9}")
 
 
@@ -60,16 +62,26 @@ def _answer(request: Request, user: ScimUser, status: int = 200) -> ScimResponse
 
 
 def _shown(request: Request, user: ScimUser) -> dict[str, Any]:
+    only, without = _selection(request)
+    return shown(user, _base(request), only=only, without=without)
+
+
+def _selection(request: Request) -> tuple[frozenset[str], frozenset[str]]:
+    """The attributes that the client asks for, and those it leaves out."""
     only = names_of(request.query_params.get("attributes"))
     without = names_of(request.query_params.get("excludedAttributes"))
     if only and without:
         raise ScimInvalid("`attributes` and `excludedAttributes` do not go together")
-    return shown(user, _base(request), only=only, without=without)
+    return only, without
 
 
 async def _body(request: Request) -> Mapping[str, Any]:
+    _selection(request)  # refused before anything is written
+    sent = await request.body()
+    if len(sent) > MAX_BODY:
+        raise RequestTooLarge(f"a request body is at most {MAX_BODY} bytes")
     try:
-        body = json.loads(await request.body())
+        body = json.loads(sent)
     except (ValueError, RecursionError):
         body = None
     if not isinstance(body, dict):
@@ -113,7 +125,7 @@ async def find_provisioned_users(
     conditions = () if wanted is None else parse_filter(wanted)
     first = max(1, _number(start, "startIndex", 1))
     limit = min(MAX_PAGE, max(0, _number(count, "count", MAX_PAGE)))
-    found, total = await service.find_users(database, identity.tenant, conditions, skip=first - 1, limit=limit)
+    found, total = await service.find_people(database, identity.tenant, conditions, skip=first - 1, limit=limit)
     return _list([_shown(request, user) for user in found], total, first)
 
 
@@ -125,25 +137,25 @@ async def find_provisioned_users(
     dependencies=[Depends(not_idempotent("a repeat is refused as a `userName` that exists, as SCIM has it"))],
 )
 @audited("scim.user_created")
-@raises(ScimInvalid, ScimUserExists)
+@raises(ScimInvalid, ScimUserExists, ScimBusy)
 async def provision_user(request: Request, identity: Identity, actor: Caller, database: Database) -> ScimResponse:
     """Add a person, whose address must be in a domain that the company proved. Their account is made when they first
     sign in through the company's provider. A `password` is dropped."""
     draft = Draft()
     draft.put_all(await _body(request))
-    user = await service.create_user(database, identity.tenant, draft.done(), actor=actor)
+    user = await service.create_person(database, identity.tenant, draft.done(), actor=actor)
     return _answer(request, user, 201)
 
 
 @router.get(f"{_ROUTES}/Users/{{user_id}}", response_model=None)
 @raises(ScimUserNotFound, ScimInvalid)
 async def read_provisioned_user(user_id: str, request: Request, identity: Identity, database: Database) -> ScimResponse:
-    return _answer(request, await service.read_user(database, identity.tenant, _id(user_id)))
+    return _answer(request, await service.read_person(database, identity.tenant, _id(user_id)))
 
 
 @router.put(f"{_ROUTES}/Users/{{user_id}}", response_model=None, openapi_extra=_BODY)
 @audited("scim.user_changed")
-@raises(ScimUserNotFound, ScimInvalid, ScimUserExists)
+@raises(ScimUserNotFound, ScimInvalid, ScimUserExists, ScimBusy)
 async def replace_provisioned_user(
     user_id: str, request: Request, identity: Identity, actor: Caller, database: Database
 ) -> ScimResponse:
@@ -156,13 +168,13 @@ async def replace_provisioned_user(
         draft.put_all(body)
         return draft.done()
 
-    user = await service.change_user(database, identity.tenant, _id(user_id), replaced, actor=actor)
+    user = await service.change_person(database, identity.tenant, _id(user_id), replaced, actor=actor)
     return _answer(request, user)
 
 
 @router.patch(f"{_ROUTES}/Users/{{user_id}}", response_model=None, openapi_extra=_BODY)
 @audited("scim.user_changed")
-@raises(ScimUserNotFound, ScimInvalid, ScimUserExists)
+@raises(ScimUserNotFound, ScimInvalid, ScimUserExists, ScimBusy)
 async def change_provisioned_user(
     user_id: str, request: Request, identity: Identity, actor: Caller, database: Database
 ) -> ScimResponse:
@@ -170,7 +182,7 @@ async def change_provisioned_user(
     within a minute or so; an access token already issued lasts at most 5 minutes more. `active: true` lets back in
     only somebody whom SCIM shut out."""
     body = await _body(request)
-    user = await service.change_user(
+    user = await service.change_person(
         database, identity.tenant, _id(user_id), lambda person: patched(person, body), actor=actor
     )
     return _answer(request, user)
@@ -178,10 +190,10 @@ async def change_provisioned_user(
 
 @router.delete(f"{_ROUTES}/Users/{{user_id}}", status_code=204, response_class=Response)
 @audited("scim.user_deleted")
-@raises(ScimUserNotFound)
+@raises(ScimUserNotFound, ScimBusy)
 async def delete_provisioned_user(user_id: str, identity: Identity, actor: Caller, database: Database) -> Response:
     """Forget a person and end their access, as `active: false` does. What they did in Horizon keeps their id."""
-    await service.delete_user(database, identity.tenant, _id(user_id), actor=actor)
+    await service.delete_person(database, identity.tenant, _id(user_id), actor=actor)
     return Response(status_code=204)
 
 

@@ -94,7 +94,7 @@ USER_DATA: tuple[UserData, ...] = (
         + ("display_name", "account_id", "refused"),
         "What the company's directory sent about the user (SCIM)",
         # By the address too, for somebody whose account the row does not name yet.
-        "account_id = :user OR (account_id IS NULL AND :email IN (address, former_address))",
+        "account_id = :user OR (account_id IS NULL AND :email IN (address, former_address, lower(user_name)))",
         ("created_at", "updated_at", "user_name", "email", "external_id", "given_name", "family_name")
         + ("display_name", "active"),
         OnDeletion.DELETE,

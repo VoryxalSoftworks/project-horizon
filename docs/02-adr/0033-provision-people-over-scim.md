@@ -23,6 +23,7 @@ Keycloak refuses a first sign-in through a provider when the address already has
 6. **It ends a Horizon password's access too**, but never that of the tenant's last admin. That is recorded, the person reads as `active: true`, and it is tried again daily.
 7. **SCIM lets back in only whom SCIM shut out.** A mark on the row says so. It is written before the account is disabled, and an operator's deactivation or the removal of a domain clears it.
 8. **`DELETE` disables and forgets.** The account stays, so that what the person did keeps its author. Erasing a person is `user-delete`.
+9. **An address is not a person.** Somebody deleted and added again gets their account back only with the same `externalId`, of which a deleted row keeps the SHA-256. A new employee with an old address never gets the old account.
 
 ## Alternatives considered
 
@@ -41,5 +42,7 @@ Keycloak refuses a first sign-in through a provider when the address already has
 - **Negative:** somebody inactive who never signed in, and whom the provider still admits, is caught by the daily run, not at once.
 - **Negative:** somebody deleted who never signed in leaves nothing to compare. If the provider admits them, they come in as somebody not provisioned.
 - **Negative:** whoever holds the key can lock out everybody but the last admin with a Horizon account.
+- **Negative:** a new employee with the address of an earlier one cannot come in until an operator frees it (`user-delete`): the address still has an account.
+- **Negative:** a member who came through the provider and belongs to another tenant too is signed out and not removed, since Keycloak would delete the account. Only an operator can make such a member.
 - **Negative:** a person is found by address. If the directory sends another address than the one the provider signs them in with, SCIM reaches nobody.
 - **Follow-ups:** groups (`p2-scim-groups`), the screen and a reminder before the key ends (`p2-scim-settings-screen`), a trial with real directories (`p2-scim-real-providers`).

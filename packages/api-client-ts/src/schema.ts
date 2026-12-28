@@ -26782,7 +26782,7 @@ export interface operations {
                     "application/scim+json": components["schemas"]["ScimError"];
                 };
             };
-            /** @description Identity provider unavailable */
+            /** @description A change of this user is being made; Identity provider unavailable */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -26983,7 +26983,7 @@ export interface operations {
                     "application/scim+json": components["schemas"]["ScimError"];
                 };
             };
-            /** @description Identity provider unavailable */
+            /** @description A change of this user is being made; Identity provider unavailable */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -27066,7 +27066,7 @@ export interface operations {
                     "application/scim+json": components["schemas"]["ScimError"];
                 };
             };
-            /** @description Identity provider unavailable */
+            /** @description A change of this user is being made; Identity provider unavailable */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -27173,7 +27173,7 @@ export interface operations {
                     "application/scim+json": components["schemas"]["ScimError"];
                 };
             };
-            /** @description Identity provider unavailable */
+            /** @description A change of this user is being made; Identity provider unavailable */
             503: {
                 headers: {
                     [name: string]: unknown;
