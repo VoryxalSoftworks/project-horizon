@@ -169,6 +169,14 @@ def test_lots_and_minimums() -> None:
     assert (found["S"]["quantity"], found["L"]["quantity"]) == (80, 80)
 
 
+def test_a_lot_that_is_no_round_number_is_never_given_too_often() -> None:
+    """Lots are counted: rounded quantities that are added up fall behind, and one lot more would seem to fit."""
+    for lot in (1 / 3, 1 / 12, 1 / 7):
+        small, whole = Place(1, lot=lot, on_hand=-3.6), Place(20, lot=1000)
+        found = planned({"S": small, "W": whole, "C": Place(on_hand=100)}, {"S": "C", "W": "C"})["S"]
+        assert found["requested"] == found["quantity"] == pytest.approx(np.ceil(12.6 / lot - 1e-9) * lot, abs=1e-6)
+
+
 def test_missing_data() -> None:
     none = Place(10, on_hand=NAN)
     found = planned({"A": A, "N": none, "C": replace(CENTRE, on_hand=NAN)}, {"A": "C", "N": "C"})

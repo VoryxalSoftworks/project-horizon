@@ -63,6 +63,7 @@ class Terms:
     balance_day: date
     minimums: pa.Table  # item_code, location_code, minimum_order_quantity, lot_multiple
     ended: pa.Array[Any]  # the items no longer sold
+    promised: pa.Table | None = None  # item_code, location_code, promised: what left and its balance does not show
     network: networks.Network | None = None
 
 
@@ -121,10 +122,9 @@ async def calculate(
     terms = await _terms(unit_of_work, context, known, starts, balances.day, today)
     async with unit_of_work.transaction(context) as connection:
         ordered = await table.ordered(connection, balances.day)
-        version, network = await networks.read_network(
-            connection, known, balance_day=balances.day, today=today, since=since
-        )
-    terms = replace(terms, network=network)
+        promised = await table.promised(connection, balances.day)
+        version, network = await networks.read_network(connection, known, today=today, since=since)
+    terms = replace(terms, promised=promised, network=network)
     del known
 
     proposed, skipped, waiting = Counter[str](), Counter[str](), list[pa.Table]()
@@ -323,8 +323,10 @@ def proposals(
     held = number(rows, "held") == 1
     accepted = rows.column("last_accepted").to_numpy().astype("datetime64[D]")
     since_order = (np.datetime64(terms.today) - accepted).astype("timedelta64[D]").astype(float)
+    promised = np.zeros(rows.num_rows) if terms.promised is None else number(rows, "promised", 0)
+    left = 0 if placed is not None else promised  # of a network that was taken away since: `supply` takes it off itself
     stock = Stock(
-        on_hand=np.where(held, number(rows, "on_hand"), np.nan),
+        on_hand=np.where(held, number(rows, "on_hand") - left, np.nan),
         allocated=number(rows, "allocated"),
         blocked=number(rows, "blocked"),
         in_transit=number(rows, "in_transit"),
@@ -365,7 +367,7 @@ def proposals(
         for row in np.flatnonzero(ships).tolist():
             reasons[row] = None if timed[row] else networks.NO_LEAD_TIME
         rows = _with_reasons(rows, reasons)
-    centres = Centres(number(rows, "promised", 0), sells)
+    centres = Centres(promised, sells)
     supplied = supply(PlanDemand(demand, terms.days), stock, policy, tree, centres, **days)
     return _in_network(rows, supplied, tree, policy, sold, held, terms, days["today"])
 
@@ -382,8 +384,8 @@ def _joined(plan: pa.Table, levels: pa.Table, ordered: pa.Table, terms: Terms) -
     first, last = pc.min(levels.column("item_code")).as_py(), pc.max(levels.column("item_code")).as_py()
     rows = levels.join(keys, [*KEYS, "demand_type"])
     others = [ordered, as_text(terms.minimums, KEYS)]
-    if terms.network is not None:
-        others.append(terms.network.promised)
+    if terms.promised is not None:
+        others.append(terms.promised)
     for other in others:
         rows = rows.join(other.filter(between(other.column("item_code"), first, last)), KEYS)
     if rows.num_rows != levels.num_rows:
@@ -523,4 +525,5 @@ def _values(rows: pa.Table) -> dict[str, list[Any]]:
 
 
 def _kinds(rows: pa.Table) -> Counter[str]:
-    return Counter(str(kind) for kind in rows.column("kind").to_pylist())
+    transfers = pc.sum(pc.equal(rows.column("kind"), pa.scalar(Kind.TRANSFER.value))).as_py() or 0
+    return Counter({Kind.PURCHASE.value: rows.num_rows - transfers, Kind.TRANSFER.value: transfers})

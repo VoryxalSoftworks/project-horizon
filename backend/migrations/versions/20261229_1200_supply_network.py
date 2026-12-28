@@ -3,14 +3,16 @@
 - `inventory.supply_networks` and `inventory.supply_network_locations`: every version of which location supplies which,
   with its limits. Rows are only inserted.
 - `inventory.recommendations` gets the kind of a suggestion. A transfer has the location it comes from, what was asked
-  for, and what cut it. The two indexes of its lists start with the kind.
+  for, and what cut it. The indexes of its lists have the kind.
 - `inventory.purchase_releases` gets the kind of its lines: a release has transfers or purchases, and the foreign key
   of its lines says so.
 - `inventory.replenishment_calculations` gets the version of the network it used and how many transfers it proposes.
 - `catalog.item_locations` gets the optional source of an item at a location.
 
-What exists is of the kind `purchase`, which is the default, so the code before this revision goes on. A downgrade
-deletes the transfers, whose release would otherwise be read as one of purchases, and with them their files' records.
+What exists is of the kind `purchase`, which is the default, so the code before this revision goes on. Suggestions are
+many: their indexes are built, and their constraints checked, without stopping reads or writes. Each of those steps can
+run again after one that failed. A downgrade stops while there is a transfer or a release of transfers: without their
+kind they would be read as purchases.
 
 Revision ID: 5f1c8e3a9d27
 Revises: 4e9a7c2d5b81
@@ -61,21 +63,73 @@ CREATE TABLE inventory.supply_network_locations (
     CHECK (supply_quantity IS NULL OR source_location_code IS NOT NULL)
 )
 """
-LISTS = {  # an index of `inventory.recommendations`: its columns after the tenant, and its condition
-    "recommendations_proposed": ("calculation_id, {}urgency, item_code, location_code, id", "state = 'proposed'"),
-    "recommendations_decided": ("state, {}urgency, item_code, location_code, id", "state <> 'proposed'"),
+LISTS = {  # an index of `inventory.recommendations`: the one it replaces, its columns after the tenant, its condition
+    "recommendations_proposed_by_kind": (
+        "recommendations_proposed",
+        "calculation_id, {}urgency, item_code, location_code, id",
+        "state = 'proposed'",
+    ),
+    "recommendations_decided_by_kind": (
+        "recommendations_decided",
+        "state, {}urgency, item_code, location_code, id",
+        "state <> 'proposed'",
+    ),
+}
+CONSTRAINTS = {
+    "recommendations_kind_check": "CHECK (kind IN ('purchase', 'transfer'))",
+    "recommendations_limited_by_check": ("CHECK (limited_by IN ('source_stock', 'source_capacity', 'route_capacity'))"),
+    "recommendations_transfer_check": (
+        "CHECK ((kind = 'transfer') = (source_location_code IS NOT NULL) "
+        "AND (kind = 'transfer') = (requested_quantity IS NOT NULL) AND (kind = 'transfer' OR limited_by IS NULL))"
+    ),
+    # What is above it was given to another location, or is over a limit.
+    "recommendations_transfer_quantity_check": (
+        "CHECK (kind = 'purchase' OR (quantity <= suggested_quantity AND suggested_quantity <= requested_quantity))"
+    ),
+    "recommendations_release_fkey": (
+        "FOREIGN KEY (tenant_id, release_id, kind) REFERENCES inventory.purchase_releases (tenant_id, id, kind)"
+    ),
 }
 
 
-def _lists(kind: str) -> None:
-    for name, (columns, condition) in LISTS.items():
-        op.execute(f"DROP INDEX inventory.{name}")
-        op.execute(
-            f"CREATE INDEX {name} ON inventory.recommendations (tenant_id, {columns.format(kind)}) WHERE {condition}"
-        )
+def _index(name: str, columns: str, condition: str) -> None:
+    op.execute(f"DROP INDEX CONCURRENTLY IF EXISTS inventory.{name}")  # one whose build failed is there, and invalid
+    op.execute(
+        f"CREATE INDEX CONCURRENTLY {name} ON inventory.recommendations (tenant_id, {columns}) WHERE {condition}"
+    )
+
+
+def _suggestions() -> None:
+    """Outside the revision's transaction, since the table has rows. Each step can run again after one that failed."""
+    table = "inventory.recommendations"
+    op.execute("SET lock_timeout = '5s'")
+    op.execute(
+        "ALTER TABLE inventory.purchase_releases ADD COLUMN IF NOT EXISTS kind text NOT NULL DEFAULT 'purchase' "
+        "CHECK (kind IN ('purchase', 'transfer'))"
+    )
+    op.execute(
+        "CREATE UNIQUE INDEX IF NOT EXISTS purchase_releases_kind_key ON inventory.purchase_releases "
+        "(tenant_id, id, kind)"
+    )
+    op.execute(
+        f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS kind text NOT NULL DEFAULT 'purchase', "
+        'ADD COLUMN IF NOT EXISTS source_location_code text COLLATE "C", '
+        "ADD COLUMN IF NOT EXISTS requested_quantity double precision, ADD COLUMN IF NOT EXISTS limited_by text"
+    )
+    for name, rule in CONSTRAINTS.items():
+        op.execute(f"ALTER TABLE {table} DROP CONSTRAINT IF EXISTS {name}")
+        op.execute(f"ALTER TABLE {table} ADD CONSTRAINT {name} {rule} NOT VALID")  # of new rows from now on
+        op.execute(f"ALTER TABLE {table} VALIDATE CONSTRAINT {name}")  # and of the others, without a long lock
+    op.execute(f"ALTER TABLE {table} DROP CONSTRAINT IF EXISTS recommendations_tenant_id_release_id_fkey")
+    for name, (old, columns, condition) in LISTS.items():
+        _index(name, columns.format("kind, "), condition)
+        op.execute(f"DROP INDEX CONCURRENTLY IF EXISTS inventory.{old}")
+    op.execute("RESET lock_timeout")
 
 
 def upgrade() -> None:
+    with op.get_context().autocommit_block():
+        _suggestions()
     op.execute("SET LOCAL lock_timeout = '5s'")
     op.execute("ALTER TABLE catalog.item_locations ADD COLUMN source_location_code text")
     op.execute(NETWORKS)
@@ -95,55 +149,31 @@ def upgrade() -> None:
         "ADD COLUMN transfers integer NOT NULL DEFAULT 0 CHECK (transfers >= 0)"
     )
     op.execute("GRANT UPDATE (network_version, transfers) ON inventory.replenishment_calculations TO worker_rt")
-    op.execute(
-        "ALTER TABLE inventory.purchase_releases "
-        "ADD COLUMN kind text NOT NULL DEFAULT 'purchase' CHECK (kind IN ('purchase', 'transfer')), "
-        "ADD CONSTRAINT purchase_releases_kind_key UNIQUE (tenant_id, id, kind)"
-    )
     op.execute("GRANT INSERT (kind) ON inventory.purchase_releases TO api_rt")
-    op.execute(
-        """
-        ALTER TABLE inventory.recommendations
-            ADD COLUMN kind text NOT NULL DEFAULT 'purchase' CHECK (kind IN ('purchase', 'transfer')),
-            ADD COLUMN source_location_code text COLLATE "C",
-            ADD COLUMN requested_quantity double precision,
-            ADD COLUMN limited_by text CHECK (limited_by IN ('source_stock', 'source_capacity', 'route_capacity')),
-            ADD CONSTRAINT recommendations_transfer_check CHECK (
-                (kind = 'transfer') = (source_location_code IS NOT NULL)
-                AND (kind = 'transfer') = (requested_quantity IS NOT NULL)
-                AND (kind = 'transfer' OR limited_by IS NULL)
-            ),
-            -- What is above it was given to another location, or is over a limit.
-            ADD CONSTRAINT recommendations_transfer_quantity_check CHECK (
-                kind = 'purchase' OR (quantity <= suggested_quantity AND suggested_quantity <= requested_quantity)
-            ),
-            DROP CONSTRAINT recommendations_tenant_id_release_id_fkey,
-            ADD CONSTRAINT recommendations_release_fkey FOREIGN KEY (tenant_id, release_id, kind)
-                REFERENCES inventory.purchase_releases (tenant_id, id, kind)
-        """
-    )
-    _lists("kind, ")
 
 
 def downgrade() -> None:
+    """The network and the item exceptions go. It stops while there is a transfer."""
     op.execute("SET LOCAL lock_timeout = '5s'")
+    for table in ("recommendations", "purchase_releases"):  # a constraint sees the rows of every tenant
+        op.execute(f"ALTER TABLE inventory.{table} ADD CONSTRAINT {table}_downgrade_check CHECK (kind = 'purchase')")
     op.execute(
-        "DELETE FROM forecasting.exports e USING inventory.purchase_releases r "
-        "WHERE r.tenant_id = e.tenant_id AND r.id = e.release_id AND r.kind = 'transfer'"
+        "ALTER TABLE inventory.recommendations ADD CONSTRAINT recommendations_tenant_id_release_id_fkey "
+        "FOREIGN KEY (tenant_id, release_id) REFERENCES inventory.purchase_releases (tenant_id, id)"
     )
-    op.execute("DELETE FROM inventory.recommendations WHERE kind = 'transfer'")
-    op.execute("DELETE FROM inventory.purchase_releases WHERE kind = 'transfer'")
-    _lists("")
+    for name, (old, columns, condition) in LISTS.items():
+        op.execute(f"DROP INDEX inventory.{name}")
+        op.execute(
+            f"CREATE INDEX {old} ON inventory.recommendations (tenant_id, {columns.format('')}) WHERE {condition}"
+        )
     op.execute(
-        """
-        ALTER TABLE inventory.recommendations
-            DROP CONSTRAINT recommendations_release_fkey,
-            ADD CONSTRAINT recommendations_tenant_id_release_id_fkey FOREIGN KEY (tenant_id, release_id)
-                REFERENCES inventory.purchase_releases (tenant_id, id),
-            DROP COLUMN limited_by, DROP COLUMN requested_quantity, DROP COLUMN source_location_code, DROP COLUMN kind
-        """
+        "ALTER TABLE inventory.recommendations "
+        + ", ".join(f"DROP CONSTRAINT {name}" for name in ("recommendations_downgrade_check", *CONSTRAINTS))
+        + ", DROP COLUMN limited_by, DROP COLUMN requested_quantity, DROP COLUMN source_location_code, DROP COLUMN kind"
     )
-    op.execute("ALTER TABLE inventory.purchase_releases DROP COLUMN kind")
+    op.execute(
+        "ALTER TABLE inventory.purchase_releases DROP CONSTRAINT purchase_releases_downgrade_check, DROP COLUMN kind"
+    )
     op.execute("ALTER TABLE inventory.replenishment_calculations DROP COLUMN transfers, DROP COLUMN network_version")
     op.execute("DROP TABLE inventory.supply_network_locations")
     op.execute("DROP TABLE inventory.supply_networks")

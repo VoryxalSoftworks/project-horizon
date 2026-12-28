@@ -13,11 +13,16 @@ from typing import Any
 import asyncpg
 import pyarrow.csv as pacsv
 import pytest
+from alembic import command
+from local_database import connect_as
+from sqlalchemy.exc import DBAPIError
 from test_forecast_exports import downloaded
 from test_master_data_commit import committed as committed_master
+from test_migrations import alembic_config
 from test_recommendations import BALANCE, TODAY, Run, Shop, built, shop, working  # noqa: F401 - the fixtures
 from test_upload_routes import until
 
+from horizon.core.db_roles import ADMIN
 from horizon.core.permissions import APPROVER, DEMAND_PLANNER, TENANT_ADMIN, VIEWER
 from horizon.modules.ingestion import api as ingestion
 from horizon.modules.inventory.infrastructure import recommendations_table
@@ -292,6 +297,24 @@ async def position_of_hub(s: Shop) -> float:
     return found
 
 
+def test_what_was_promised_counts_after_the_network_is_gone(linked: Run) -> None:
+    async def scenario(s: Shop) -> None:
+        await save(s, {"location_code": "L0"}, {"location_code": "L1", "source_location_code": "L0"})
+        # The centre has half of what its own customers need until its next order, so it buys with and without L1.
+        held = ceil(s.demand("I1", "L0", BALANCE, 2) + s.demand("I1", "L0", TODAY, LEAD + REVIEW) / 2)
+        await s.stock({("I1", "L1"): "0,,,,0", ("I1", "L0"): f"{held},,,,0"})
+        await s.calculated()
+        (row,) = (await transfers(s)).values()
+        (centre,) = await s.listed(location_code="L0")
+        assert (await s.decide("accept", row)).status_code == 200
+        await save(s, base=1)
+        await s.calculated()
+        (after,) = await s.listed(location_code="L0")
+        assert after["position"] == pytest.approx(centre["position"] - row["quantity"])
+
+    linked(scenario)
+
+
 def test_a_transfer_accepted_meanwhile_is_not_promised_twice(linked: Run, monkeypatch: pytest.MonkeyPatch) -> None:
     """One store's transfer is accepted from the calculation before, while the next one shares the same stock."""
 
@@ -433,3 +456,30 @@ def test_the_database_keeps_kinds_apart(linked: Run) -> None:
                 await s.grid.admin.execute(update.format(change), uuid.UUID(row["id"]))
 
     linked(scenario)
+
+
+def test_a_downgrade_stops_while_there_is_a_transfer(migrated: str) -> None:
+    """The version before would read it as a purchase. One that is only a purchase does not stop it."""
+
+    async def suggested(kind: str, source: str | None, asked: float | None) -> None:
+        admin = await connect_as(ADMIN, migrated)
+        try:
+            await admin.execute("SET session_replication_role = replica")  # no calculation, for a row that is alone
+            await admin.execute(
+                "INSERT INTO inventory.recommendations (tenant_id, id, calculation_id, kind, urgency, item_code, "
+                "location_code, source_location_code, order_date, lead_time_days, review_days, expected_receipt, "
+                "quantity, suggested_quantity, requested_quantity, need, position, reorder_point, order_up_to, "
+                "below_reorder_point) VALUES (gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), $1, 0, 'A', "
+                "'L1', $2, now(), 1, 7, now(), 5, 5, $3, 5, 0, 5, 5, true)",
+                *(kind, source, asked),
+            )
+        finally:
+            await admin.close()
+
+    before = "4e9a7c2d5b81"
+    asyncio.run(suggested("purchase", None, None))
+    command.downgrade(alembic_config(), before)
+    command.upgrade(alembic_config(), "head")
+    asyncio.run(suggested("transfer", "L2", 5.0))
+    with pytest.raises(DBAPIError, match="recommendations_downgrade_check"):
+        command.downgrade(alembic_config(), before)

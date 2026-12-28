@@ -297,8 +297,11 @@ def _to_one_share(group: Ints, has: Floats, level: Floats, free: Floats) -> Floa
 
 def _hand_out(rows: Ints, parent: Ints, given: Floats, left: Floats, level: Floats, of: Asking) -> None:
     """Give what rounding left of each source, one lot at a time to the one with the lowest share, while a lot fits."""
-    step = np.where(given[rows] > 0, of.lot[rows], of.first[rows])
-    more = (given[rows] < of.wanted[rows] - _EXACT) & (step <= left[parent[rows]] + _EXACT)
+    # Counted in lots: a sum of rounded quantities would be off by more with each one, and ask for a lot too many.
+    lot = of.lot[rows]
+    has, wants, least = (np.rint(amount[rows] / lot).astype(np.int64) for amount in (given, of.wanted, of.first))
+    step = np.where(has > 0, 1, least) * lot
+    more = (has < wants) & (step <= left[parent[rows]] + _EXACT)
     order = np.flatnonzero(more)
     order = order[np.argsort(parent[rows[order]], kind="stable")]
     ends = np.flatnonzero(np.diff(parent[rows[order]])) + 1
@@ -306,29 +309,29 @@ def _hand_out(rows: Ints, parent: Ints, given: Floats, left: Floats, level: Floa
         if not len(members):
             continue
         there = float(left[parent[rows[members[0]]]])
-        waiting = [((of.position[rows[m]] + given[rows[m]]) / level[m], int(m)) for m in members.tolist()]
+        waiting = [((of.position[rows[one]] + given[rows[one]]) / level[one], one) for one in members.tolist()]
         heapq.heapify(waiting)
         steps = _STEPS * len(members)
         while waiting:
             _, one = heapq.heappop(waiting)
-            row = rows[one]
-            lot = float(of.lot[row])
-            gives = lot if given[row] > 0 else float(of.first[row])
-            if gives > there + _EXACT:
+            size, lots = float(lot[one]), 1 if has[one] else int(least[one])
+            if lots * size > there + _EXACT:
                 continue  # and never will: what is left only gets less
             steps -= 1
             if steps < 0:
-                room = min(there, float(of.wanted[row] - given[row])) - gives
-                gives += max(0.0, np.floor(room / lot + _EXACT)) * lot
-            given[row] = round(float(given[row]) + gives, DECIMALS)
-            there -= gives
-            if given[row] < of.wanted[row] - _EXACT:
+                lots = max(lots, min(int(there / size + _EXACT), int(wants[one] - has[one])))
+            has[one] += lots
+            there -= lots * size
+            row = rows[one]
+            given[row] = min(round(int(has[one]) * size, DECIMALS), float(of.wanted[row]))
+            if has[one] < wants[one]:
                 heapq.heappush(waiting, ((of.position[row] + given[row]) / level[one], one))
 
 
 # ---- limits ------------------------------------------------------------------------------------------------ #
 
-BY_STOCK, BY_CENTRE, BY_ROUTE = 1, 2, 3  # what cut a transfer
+BY_CENTRE, BY_ROUTE = 1, 2  # what cut a transfer
+_AT_ONCE = 100_000  # transfers held as Python numbers
 
 
 def within_limits(
@@ -338,19 +341,21 @@ def within_limits(
     limits of each, -1 without one, and `room` says what is left of each."""
     gets, cut = quantity.copy(), np.zeros(len(quantity), dtype=np.int8)
     left = {number: max(0.0, amount) for number, amount in room.items()}
-    rows = zip(quantity.tolist(), lot.tolist(), first.tolist(), centre.tolist(), route.tolist(), strict=True)
-    for place, (wanted, size, least, from_centre, by_route) in enumerate(rows):
-        at_centre = left[from_centre] if from_centre >= 0 else np.inf
-        on_route = left[by_route] if by_route >= 0 else np.inf
-        most = min(at_centre, on_route)
-        given = wanted
-        if wanted > most + _EXACT:
-            given = round(float(np.floor(most / size + _EXACT)) * size, DECIMALS)
-            if given + _EXACT < least:
-                given = 0.0
-            gets[place], cut[place] = given, BY_ROUTE if on_route < at_centre else BY_CENTRE
-        if from_centre >= 0:
-            left[from_centre] = max(0.0, at_centre - given)
-        if by_route >= 0:
-            left[by_route] = max(0.0, on_route - given)
+    for start in range(0, len(quantity), _AT_ONCE):
+        some = slice(start, start + _AT_ONCE)
+        rows = zip(*(values[some].tolist() for values in (quantity, lot, first, centre, route)), strict=True)
+        for place, (wanted, size, least, from_centre, by_route) in enumerate(rows, start):
+            at_centre = left[from_centre] if from_centre >= 0 else np.inf
+            on_route = left[by_route] if by_route >= 0 else np.inf
+            most = min(at_centre, on_route)
+            given = wanted
+            if wanted > most + _EXACT:
+                given = min(wanted, round(int(most / size + _EXACT) * size, DECIMALS))
+                if given + _EXACT < least:
+                    given = 0.0
+                gets[place], cut[place] = given, BY_ROUTE if on_route < at_centre else BY_CENTRE
+            if from_centre >= 0:
+                left[from_centre] = max(0.0, at_centre - given)
+            if by_route >= 0:
+                left[by_route] = max(0.0, on_route - given)
     return gets, cut

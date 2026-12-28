@@ -60,12 +60,11 @@ class Network:
     own_times: pa.Table  # item_code, location_code and `_TIMES` of the centres: what the tenant set
     loaded_times: pa.Table  # and what master data has
     defaults: PolicyValues
-    promised: pa.Table  # item_code, location_code, promised
     rooms: tuple[Room, ...]
 
 
 async def read_network(
-    connection: AsyncConnection, known: pa.Table, *, balance_day: date, today: date, since: datetime
+    connection: AsyncConnection, known: pa.Table, *, today: date, since: datetime
 ) -> tuple[int | None, Network | None]:
     """The version of the tenant's network, and what a calculation needs of it; None without locations. `known` is
     the item-locations of master data. `since`: what is accepted later is looked at when the calculation ends."""
@@ -96,7 +95,6 @@ async def read_network(
         ),
         loaded_times=loaded.select([*KEYS, *_TIMES]),
         defaults=await policies_table.read_defaults(connection),
-        promised=await table.promised(connection, balance_day),
         rooms=rooms(saved, sent, today),
     )
 
@@ -222,13 +220,13 @@ def under_limits(network: Network, transfers: pa.Table) -> tuple[pa.Table, int]:
     lot = number(transfers, "lot_multiple", 1.0)
     first = np.maximum(lot, rounded_up(np.zeros(len(lot)), number(transfers, "minimum_order_quantity"), lot))
     gets, cut = within_limits(number(transfers, "quantity"), lot, first, centre, route, left)
-    why = np.array(transfers.column("limited_by").to_pylist(), dtype=object)
-    why[cut == BY_CENTRE] = LimitedBy.SOURCE_CAPACITY.value
-    why[cut == BY_ROUTE] = LimitedBy.ROUTE_CAPACITY.value
+    why = transfers.column("limited_by").combine_chunks()
+    for number_, limit in ((BY_CENTRE, LimitedBy.SOURCE_CAPACITY), (BY_ROUTE, LimitedBy.ROUTE_CAPACITY)):
+        why = pc.if_else(pa.array(cut == number_), pa.scalar(limit.value, pa.string()), why)
     for name, values in (
         ("quantity", pa.array(gets)),
         ("suggested_quantity", pa.array(gets)),
-        ("limited_by", pa.array(why.tolist(), pa.string())),
+        ("limited_by", why),
     ):
         transfers = transfers.set_column(transfers.column_names.index(name), name, values)
     some = gets > 0
@@ -252,10 +250,7 @@ def _limits_of(limits: Sequence[Room], transfers: pa.Table) -> tuple[Ints, Ints,
         [number for number, _ in routes], [one.location or "" for _, one in routes], transfers.column("location_code")
     )
     if routes:
-        codes = [one.source for one in limits]
-        same = [
-            number >= 0 and codes[number] == source
-            for number, source in zip(route.tolist(), sources.to_pylist(), strict=True)
-        ]
-        route = np.where(np.array(same, dtype=bool), route, -1)
+        its_source: Any = pa.array([one.source for one in limits], pa.string())
+        same: Any = pc.equal(its_source.take(pa.array(np.maximum(route, 0))), sources.combine_chunks())
+        route = np.where(same.to_numpy(zero_copy_only=False), route, -1)
     return centre, route, left
