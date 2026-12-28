@@ -18,6 +18,7 @@ import { ApiKeysPage } from "../features/admin/ApiKeysPage";
 import { AuditPage } from "../features/admin/AuditPage";
 import { filterOf } from "../features/admin/audit";
 import { MembersPage } from "../features/admin/MembersPage";
+import { SsoPage } from "../features/admin/sso/SsoPage";
 import { DataBrowserPage } from "../features/data/DataBrowserPage";
 import { NewUploadPage } from "../features/data/NewUploadPage";
 import { UploadPage } from "../features/data/UploadPage";
@@ -62,6 +63,7 @@ export const navigation: readonly { to: string; labelId: MessageId }[] = [
   { to: "/plans", labelId: "planning.title" },
   { to: "/inventory", labelId: "inventory.nav" },
   { to: "/admin/members", labelId: "admin.nav" },
+  { to: "/admin/sso", labelId: "admin.sso.nav" },
   { to: "/admin/api-keys", labelId: "admin.apiKeys.nav" },
   { to: "/admin/audit", labelId: "admin.audit.nav" },
 ];
@@ -300,6 +302,13 @@ const membersRoute = createRoute({
   component: MembersPage,
 });
 
+const ssoRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/admin/sso",
+  staticData: { openTo: "sso.manage" },
+  component: SsoPage,
+});
+
 const apiKeysRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/admin/api-keys",
@@ -341,7 +350,9 @@ const notificationPreferencesRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/notifications/preferences",
   staticData: { openTo: "everyone" },
-  component: PreferencesPage,
+  component: function PreferencesRoute() {
+    return <PreferencesPage managesSso={useCan()("sso.manage")} />;
+  },
 });
 
 const routeTree = rootRoute.addChildren([
@@ -357,6 +368,7 @@ const routeTree = rootRoute.addChildren([
   planGridRoute,
   inventoryRoute,
   membersRoute,
+  ssoRoute,
   apiKeysRoute,
   auditRoute,
   notificationsRoute,

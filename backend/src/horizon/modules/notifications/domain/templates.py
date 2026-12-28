@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import date
 from typing import Literal
 
 from horizon.modules.notifications.domain.notices import NoticeKind
@@ -14,7 +15,7 @@ DEFAULT_LANGUAGE: MailLanguage = "pt-BR"
 @dataclass(frozen=True, slots=True)
 class Template:
     subject: str
-    body: str  # with {link} and, for a run, {scope}
+    body: str  # with {link} and, but for a comment, {scope} (`shown`)
 
 
 TEMPLATES: dict[NoticeKind, dict[MailLanguage, Template]] = {
@@ -84,7 +85,36 @@ TEMPLATES: dict[NoticeKind, dict[MailLanguage, Template]] = {
             "You choose which notices you get by e-mail in Horizon's preferences.\n",
         ),
     },
+    # Its scope is the last day. No provider, domain or application is named.
+    NoticeKind.SSO_ENDING: {
+        "pt-BR": Template(
+            "O acesso da sua empresa ao Horizon precisa de atenção",
+            "Olá,\n\n"
+            "O certificado ou o segredo do cliente que liga o Horizon ao provedor de identidade da sua empresa vale "
+            "até {scope}. Depois disso, as pessoas da empresa podem não conseguir entrar. Cadastre o novo antes "
+            "desse dia:\n\n"
+            "{link}\n\n"
+            "Você recebeu este e-mail porque administra a sua empresa no Horizon.\n",
+        ),
+        "en": Template(
+            "Your company's sign-in to Horizon needs attention",
+            "Hello,\n\n"
+            "The certificate or the client secret that connects Horizon to your company's identity provider is valid "
+            "until {scope}. After that, the company's people may not be able to sign in. Enter the new one before that "
+            "day:\n\n"
+            "{link}\n\n"
+            "You received this e-mail because you are an administrator of your company in Horizon.\n",
+        ),
+    },
 }
+
+
+def shown(kind: NoticeKind, scope: str, language: MailLanguage) -> str:
+    """A notice's scope as the mail says it: the day, when it is one."""
+    if kind is not NoticeKind.SSO_ENDING:
+        return scope
+    day = date.fromisoformat(scope)
+    return f"{day:%d/%m/%Y}" if language == "pt-BR" else f"{day:%B} {day.day}, {day.year}"
 
 
 def mail_language(chosen: str | None, invited: str | None) -> MailLanguage:

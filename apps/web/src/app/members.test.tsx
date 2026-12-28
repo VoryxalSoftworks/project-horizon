@@ -23,6 +23,8 @@ function member(change: Partial<Member>): Member {
     roles: ["viewer"],
     state: "active",
     expires_at: null,
+    through_provider: false,
+    roles_from_provider: false,
     ...change,
   };
 }
@@ -136,6 +138,38 @@ describe("the members screen", () => {
     expect(await rowOf("caio@")).toHaveTextContent("Pode ser aceito até");
     expect(await rowOf("davi@")).toHaveTextContent(ptBR["admin.state.expired"]);
     expect(await rowOf("user-5")).toHaveTextContent(ptBR["admin.state.disabled"]);
+    expect(await axeViolations()).toEqual([]);
+  });
+
+  it("says who came through the provider, and that its groups decide their roles", async () => {
+    members = [
+      own,
+      member({ through_provider: true, roles_from_provider: true }),
+      member({
+        id: "m-caio",
+        user_id: "user-3",
+        email: "caio@example.test",
+        through_provider: true,
+      }),
+    ];
+    open();
+    const [through, decided] = [
+      ptBR["admin.members.throughProvider"],
+      ptBR["admin.members.rolesFromProvider"],
+    ];
+    const bia = within(await rowOf("bia@example.test"));
+    expect(bia.getByText(through)).toBeInTheDocument();
+    expect(bia.getByText(decided)).toBeInTheDocument();
+    expect(
+      bia.queryByRole("button", { name: on(ptBR["admin.members.changeRoles"]) }),
+    ).not.toBeInTheDocument();
+    const caio = within(await rowOf("caio@example.test")); // no pairs: administrators give the roles
+    expect(caio.getByText(through)).toBeInTheDocument();
+    expect(caio.queryByText(decided)).not.toBeInTheDocument();
+    expect(
+      caio.getByRole("button", { name: new RegExp(ptBR["admin.members.changeRoles"]) }),
+    ).toBeInTheDocument();
+    expect(within(await rowOf("ana@example.test")).queryByText(through)).not.toBeInTheDocument();
     expect(await axeViolations()).toEqual([]);
   });
 

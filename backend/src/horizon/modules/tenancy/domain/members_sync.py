@@ -36,6 +36,7 @@ class Standing:
     email: str | None
     enabled: bool
     roles: frozenset[str]
+    federated: bool = False  # came through the tenant's own identity provider
 
 
 @dataclass(frozen=True, slots=True)
@@ -78,7 +79,7 @@ def _should_be(listed: Member | None, there: Standing | None, new_id: UUID) -> M
         return None
     email = _storable(there.email)
     if listed is not None and listed.state is MemberState.INVITED and there.enabled and not there.roles:
-        return replace(listed, email=email)  # not accepted yet: accepting grants the roles
+        return replace(listed, email=email, federated=there.federated)  # not accepted yet: accepting grants the roles
     return Member(
         id=new_id if listed is None else listed.id,
         user_id=there.user_id,
@@ -87,6 +88,7 @@ def _should_be(listed: Member | None, there: Standing | None, new_id: UUID) -> M
         roles=there.roles,
         state=MemberState.ACTIVE if there.enabled else MemberState.DISABLED,
         expires_at=None,
+        federated=there.federated,
     )
 
 
