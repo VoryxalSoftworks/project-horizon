@@ -10,8 +10,10 @@ SEED ?= 42
 DATASET ?= synthetic-default
 
 COMPOSE := docker compose -f infra/docker/compose.yaml
+# `make up SERVICES="postgres clickhouse"` starts only those, and sets up only what they hold.
+SET_UP := $(or $(SERVICES),postgres minio keycloak)
 
-.PHONY: help setup up down reset migrate seed bench module test lint fmt check check-changed openapi api worker scheduler web
+.PHONY: help setup worktrees up down reset migrate seed bench module test lint fmt check check-changed openapi api worker scheduler web
 
 help: ## List the targets
 	@uv run --no-project tools/make_help.py Makefile
@@ -23,11 +25,14 @@ ifneq ($(WEB_PACKAGES),)
 endif
 	@uv run --no-project tools/runner/enrol.py
 
-up: ## Start the local stack in Docker Compose, wait until every service is healthy, create the database roles, the lake and the local Keycloak secret
-	$(COMPOSE) up -d --wait
-	$(UV) python -m horizon.entrypoints.db_roles
-	$(UV) tools/lake_local.py
-	$(UV) tools/keycloak_local.py
+up: ## Start the local stack in Docker Compose, wait until every service is healthy, create the database roles, the lake and the local Keycloak secret (SERVICES="postgres ..." for a part of it)
+	$(COMPOSE) up -d --wait $(SERVICES)
+	$(if $(filter postgres,$(SET_UP)),$(UV) python -m horizon.entrypoints.db_roles)
+	$(if $(filter minio,$(SET_UP)),$(UV) tools/lake_local.py)
+	$(if $(filter keycloak,$(SET_UP)),$(UV) tools/keycloak_local.py)
+
+worktrees: ## List the worktrees whose pull request was merged (`uv run --no-project tools/worktrees.py --remove` removes them)
+	@uv run --no-project tools/worktrees.py
 
 down: ## Stop the local stack and keep its data
 	$(COMPOSE) down

@@ -248,6 +248,7 @@ def on_stage(database: str, connect: Connect, scenario: Callable[[Stage], Awaita
     asyncio.run(main())
 
 
+@pytest.mark.whole
 def test_an_export_has_everything_of_the_user_and_nothing_of_anybody_else(migrated: str, connect: Connect) -> None:
     async def scenario(stage: Stage) -> None:
         made = await stage.export()

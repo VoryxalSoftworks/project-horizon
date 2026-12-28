@@ -36,10 +36,12 @@ async def _rows(connect: Connect, role: str, database: str, query: str, *args: o
         await connection.close()
 
 
+@pytest.mark.whole
 def test_every_tenant_table_has_forced_rls(migrated: str, connect: Connect) -> None:
     assert asyncio.run(_rows(connect, OWNER, migrated, UNISOLATED_TENANT_TABLES)) == []
 
 
+@pytest.mark.whole
 def test_every_tenant_table_has_an_index_led_by_tenant_id(migrated: str, connect: Connect) -> None:
     assert asyncio.run(_rows(connect, OWNER, migrated, TENANT_TABLES_WITHOUT_TENANT_INDEX)) == []
 
@@ -76,6 +78,7 @@ async def _grants(connect: Connect, database: str) -> dict[str, dict[str, set[st
     return grants
 
 
+@pytest.mark.whole
 def test_runtime_grants_match_the_declared_matrix(migrated: str, connect: Connect) -> None:
     declared = tomllib.loads((BACKEND / "migrations" / "privileges.toml").read_text(encoding="utf-8"))
 

@@ -10,6 +10,7 @@ from sqlalchemy import Column, DateTime, MetaData, Row, Table, Text, Uuid, inser
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncConnection
 
+from horizon.core.http.pagination import PageParams, paginate, query_digest
 from horizon.modules.tenancy.domain.errors import TenantSlugTaken
 from horizon.modules.tenancy.domain.tenant import Tenant, TenantStatus
 
@@ -53,3 +54,15 @@ async def select_tenant(connection: AsyncConnection, tenant_id: UUID) -> Tenant 
     """The bound tenant's row. The id filter repeats the policy, so the query is right on its own as well."""
     row = (await connection.execute(select(tenants).where(tenants.c.id == tenant_id))).one_or_none()
     return None if row is None else _tenant(row)
+
+
+async def select_directory(
+    connection: AsyncConnection, prefix: str, page: PageParams
+) -> tuple[list[Tenant], str | None]:
+    """One page of all tenants whose slug starts with `prefix`, by slug. Only `console_rt` sees more than the bound
+    tenant (the policy `console_directory`); any other role gets that tenant's row, or none."""
+    query = select(tenants)
+    if prefix:
+        query = query.where(tenants.c.slug.startswith(prefix, autoescape=True))
+    rows, cursor = await paginate(connection, query, [tenants.c.slug], page, query_id=query_digest("tenants", prefix))
+    return [_tenant(row) for row in rows], cursor

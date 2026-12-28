@@ -13,7 +13,7 @@ It only adds, and the code before this revision writes none of it. A downgrade f
 recorded.
 
 Revision ID: 4e9a7c2d5b81
-Revises: 6f2b9d4e8a13
+Revises: a7e2c4d81f39
 Create Date: 2026-12-28 22:00:00
 """
 
@@ -26,7 +26,7 @@ from alembic import op
 from horizon.core.tenant_tables import tenant_isolation_statements
 
 revision: str = "4e9a7c2d5b81"
-down_revision: str | Sequence[str] | None = "6f2b9d4e8a13"
+down_revision: str | Sequence[str] | None = "a7e2c4d81f39"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

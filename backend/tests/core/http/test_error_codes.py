@@ -11,15 +11,16 @@ from pathlib import Path
 import pytest
 
 import horizon
+import horizon_console
 import horizon_gateway
 from horizon.core.errors import HorizonError
 
-APPS = {"horizon_gateway.app"}  # modules that build an app when imported, like the entrypoints
+APPS = {"horizon_gateway.app", "horizon_console.app"}  # modules that build an app when imported, like the entrypoints
 DOC = Path(__file__).resolve().parents[4] / "docs" / "01-architecture" / "09-api-design.md"
 
 
 def every_error() -> list[type[HorizonError]]:
-    for package in (horizon, horizon_gateway):
+    for package in (horizon, horizon_gateway, horizon_console):
         for module in pkgutil.walk_packages(package.__path__, f"{package.__name__}."):
             if module.name not in APPS and not module.name.startswith("horizon.entrypoints"):
                 importlib.import_module(module.name)
@@ -45,11 +46,13 @@ def test_codes_are_unique_and_snake_case() -> None:
     assert all(re.fullmatch(r"[a-z][a-z0-9_]*[a-z0-9]", code) for code in codes)
 
 
+@pytest.mark.whole
 def test_every_code_is_in_the_api_design_table_with_its_status() -> None:
     codes = {error.code: error.status for error in every_error() if "code" in vars(error)}
     assert documented() == codes
 
 
+@pytest.mark.whole
 def test_every_error_has_an_http_status_and_title() -> None:
     for error in every_error():
         assert 400 <= error.status <= 599 and error.title, error.__name__

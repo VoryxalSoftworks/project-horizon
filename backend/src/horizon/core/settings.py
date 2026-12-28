@@ -69,6 +69,7 @@ _LOCAL_DEFAULTS: dict[str, str] = {
     "temporal_address": "127.0.0.1:7233",  # the Compose dev server
     "temporal_namespace": "default",
     "oidc_issuer": "http://127.0.0.1:8080/realms/horizon",  # the Compose Keycloak, realm infra/keycloak
+    "platform_oidc_issuer": "http://127.0.0.1:8080/realms/horizon-platform",  # the platform admins' realm (ADR-0031)
     # The provisioner's client secret in the Compose Keycloak; `make up` sets it (tools/keycloak_local.py).
     "keycloak_provisioner_secret": "horizon-provisioner-local-not-a-secret",
     "keycloak_members_secret": "horizon-members-local-not-a-secret",  # the identity worker's client, set the same way
@@ -171,6 +172,12 @@ class Settings(BaseSettings):
     oidc_issuer: str | None = None
     oidc_audience: str = "horizon-api"
     oidc_jwks_url: str | None = None  # None: from the issuer's discovery document
+    # Tokens of platform admins, for the internal admin console only (horizon_console, ADR-0031): a realm of its own,
+    # never the customers'. None: the console accepts no token.
+    platform_oidc_issuer: str | None = None
+    platform_oidc_audience: str = "horizon-console"
+    platform_oidc_client_id: str = "horizon-console-web"  # the one client whose tokens the console accepts
+    platform_oidc_jwks_url: str | None = None  # None: from the issuer's discovery document
     # Tenant provisioning's client of the realm (08 §2): its service account creates organizations only. Read by
     # the operator job (horizon.entrypoints.admin), never by api or worker pods. None: no tenant can be created.
     keycloak_provisioner_client_id: str = "horizon-provisioner"
@@ -325,7 +332,7 @@ class Settings(BaseSettings):
             raise ValueError("must be an http:// or https:// URL")
         return value
 
-    @field_validator("oidc_issuer", "oidc_jwks_url", "web_url")
+    @field_validator("oidc_issuer", "oidc_jwks_url", "platform_oidc_issuer", "platform_oidc_jwks_url", "web_url")
     @classmethod
     def _oidc_urls(cls, value: str | None) -> str | None:
         if value is not None and not value.startswith(("http://", "https://")):
@@ -334,7 +341,7 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def _oidc_over_tls(self) -> Settings:
-        for name in ("oidc_issuer", "oidc_jwks_url", "web_url"):
+        for name in ("oidc_issuer", "oidc_jwks_url", "platform_oidc_issuer", "platform_oidc_jwks_url", "web_url"):
             value = getattr(self, name)
             if value is not None and not self.is_local and not value.startswith("https://"):
                 raise ValueError(f"{ENV_PREFIX}{name.upper()} must be https:// outside the local environments")
@@ -436,6 +443,12 @@ class Settings(BaseSettings):
     @property
     def dev_role_set(self) -> frozenset[str]:
         return frozenset(role.strip() for role in self.dev_roles.split(",") if role.strip())
+
+    @model_validator(mode="after")
+    def _platform_admins_have_their_own_realm(self) -> Settings:
+        if self.platform_oidc_issuer is not None and self.platform_oidc_issuer == self.oidc_issuer:
+            raise ValueError(f"{ENV_PREFIX}PLATFORM_OIDC_ISSUER is the customers' issuer; it needs a realm of its own")
+        return self
 
     @model_validator(mode="after")
     def _database_all_or_nothing(self) -> Settings:

@@ -8,6 +8,7 @@ dependencies = [
     "asyncpg>=0.30",
     "boto3>=1.35",
     "cryptography>=44",
+    "dnspython>=2.8.0",
     "fastapi>=0.115",
     "httpcore>=1.0.9",
     "httpx>=0.29.0",
@@ -72,7 +73,7 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/horizon", "src/horizon_gateway"]
+packages = ["src/horizon", "src/horizon_gateway", "src/horizon_console"]
 exclude = ["src/horizon/modules/*/tests"]
 
 # Database migrations (backend/migrations/README.md). Run `alembic` from backend/, or `make migrate`.
@@ -111,6 +112,7 @@ addopts = "-m 'not integration' -p no:fugue_test -p no:fugue_test_fixtures"
 markers = [
     "integration: needs the local stack from infra/docker/compose.yaml (make up)",
     "slow: takes about 5 seconds or more; `tools/check.py --changed` leaves it to `ci`, which runs every test",
+    "whole: compares the whole project with a list; `tools/check.py --changed` runs it for any backend change",
 ]
 
 # `pytest --cov`. The CI `coverage` job combines the data of several jobs, so paths are relative to backend/.
@@ -121,7 +123,7 @@ omit = ["*/horizon/modules/*/tests/*"]
 
 # Module boundaries from docs/03-engineering/repository-structure.md §2, checked by `lint-imports`.
 [tool.importlinter]
-root_packages = ["horizon", "horizon_gateway"]
+root_packages = ["horizon", "horizon_gateway", "horizon_console"]
 include_external_packages = true
 
 [[tool.importlinter.contracts]]
@@ -176,10 +178,31 @@ allow_indirect_imports = true  # what ingestion's api.py itself imports is inges
 unmatched_ignore_imports_alerting = "none"
 
 [[tool.importlinter.contracts]]
+id = "console-imports-core-and-three-modules"
+name = "The console imports only core and three modules' api.py (ADR-0031)"
+type = "forbidden"
+source_modules = ["horizon_console", "horizon_console.**"]
+forbidden_modules = [
+    "horizon.modules",
+    "horizon.entrypoints",
+    "horizon.connectors",
+    "horizon.ml",
+    "horizon.benchmarks",
+    "horizon.synthetic",
+]
+ignore_imports = [
+    "horizon_console.** -> horizon.modules.tenancy.api",
+    "horizon_console.** -> horizon.modules.billing.api",
+    "horizon_console.** -> horizon.modules.audit.api",
+]
+allow_indirect_imports = true  # what those files themselves import is their modules' own boundary
+unmatched_ignore_imports_alerting = "none"
+
+[[tool.importlinter.contracts]]
 id = "tenant-binding-guarded"
 name = "Tenants are bound only by the unit of work, provisioning, admin"
 type = "forbidden"
-source_modules = ["horizon.**", "horizon_gateway.**"]  # every module and package, so a package import is caught too
+source_modules = ["horizon.**", "horizon_gateway.**", "horizon_console.**"]  # every module and package, so a package import is caught too
 forbidden_modules = ["horizon.core.tenant_binding", "horizon.core.provisioning"]
 ignore_imports = [
     "horizon.core.unit_of_work -> horizon.core.tenant_binding",
@@ -192,11 +215,14 @@ unmatched_ignore_imports_alerting = "none"
 
 [[tool.importlinter.contracts]]
 id = "operator-context-guarded"
-name = "Only operator commands make an operator's tenant context (ADR-0021)"
+name = "Only commands and the console make an operator's tenant context"
 type = "forbidden"
-source_modules = ["horizon.**"]  # every module and package, so a package import is caught too
+source_modules = ["horizon.**", "horizon_gateway.**", "horizon_console.**"]  # every module and package, so a package import is caught too
 forbidden_modules = ["horizon.core.operator"]
-ignore_imports = ["horizon.entrypoints.admin -> horizon.core.operator"]
+ignore_imports = [
+    "horizon.entrypoints.admin -> horizon.core.operator",
+    "horizon_console.identity -> horizon.core.operator",
+]
 allow_indirect_imports = true
 unmatched_ignore_imports_alerting = "none"
 
@@ -204,7 +230,7 @@ unmatched_ignore_imports_alerting = "none"
 id = "provider-sdks-in-platform"
 name = "Provider SDKs only in horizon.core.platform (ADR-0017)"
 type = "forbidden"
-source_modules = ["horizon.**", "horizon_gateway.**"]  # every module and package, so a package import is caught too
+source_modules = ["horizon.**", "horizon_gateway.**", "horizon_console.**"]  # every module and package, so a package import is caught too
 forbidden_modules = ["boto3", "botocore", "oci"]
 ignore_imports = [
     "horizon.core.platform -> boto3",

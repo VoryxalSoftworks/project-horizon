@@ -2246,6 +2246,111 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/sso": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read Sso
+         * @description The organization's domains, its connection and what to register at its provider. The `ETag` is the connection's
+         *     version, also while there is none.
+         */
+        get: operations["read_sso_v1_sso_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sso/domains": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Add Sso Domain
+         * @description Add a domain. Publish the DNS TXT record in the answer, then ask for it to be verified.
+         */
+        post: operations["add_sso_domain_v1_sso_domains_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sso/domains/{domain_id}:verify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Verify Sso Domain
+         * @description Look the DNS record up. Poll `GET /v1/sso` until the domain is no longer `checking`.
+         */
+        post: operations["verify_sso_domain_v1_sso_domains__domain_id__verify_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sso/domains/{domain_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove Sso Domain
+         * @description Remove a domain. The accounts of its addresses that came through the provider are signed out and disabled. Ask
+         *     again when it stays `removing` with an `error_code`.
+         */
+        delete: operations["remove_sso_domain_v1_sso_domains__domain_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sso/connection": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Put Sso Connection
+         * @description Make the connection exactly this, on or off. `If-Match` names the version of `GET /v1/sso`. A change of the
+         *     groups, or switching it off, signs out everybody who came through it. Without the last group, they also lose the
+         *     roles that groups gave: give them roles in Horizon. It can fail with `sso_needs_local_admin`,
+         *     `sso_provider_fixed` or `sso_domain_required`: poll `GET /v1/sso`.
+         */
+        put: operations["put_sso_connection_v1_sso_connection_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/me": {
         parameters: {
             query?: never;
@@ -2896,10 +3001,10 @@ export interface components {
              * Actor Type
              * @enum {string}
              */
-            actor_type: "user" | "system" | "operator" | "agent" | "api_key";
+            actor_type: "user" | "system" | "operator" | "agent" | "api_key" | "platform_admin";
             /**
              * Actor Id
-             * @description The id of the user (at the identity provider), workflow, agent or API key, or the command
+             * @description The id of the user (at the identity provider), workflow, agent, API key or person of the Horizon team (`platform_admin`), or the command
              */
             actor_id: string;
             /**
@@ -4211,6 +4316,32 @@ export interface components {
          * @enum {string}
          */
         EditStatus: "pending" | "applied" | "failed";
+        /** EntraIn */
+        EntraIn: {
+            /** Client Id */
+            client_id: string;
+            /**
+             * Client Secret
+             * @description Leave out to keep the one there is. It cannot be read again
+             */
+            client_secret?: string | null;
+            /**
+             * Client Secret Ends On
+             * @description The last day it works, when it has one
+             */
+            client_secret_ends_on?: string | null;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            provider: "entra";
+            /**
+             * Directory Id
+             * Format: uuid
+             * @description The directory (tenant) id in Microsoft Entra ID
+             */
+            directory_id: string;
+        };
         /** ErrorOut */
         ErrorOut: {
             /** Units */
@@ -4526,6 +4657,26 @@ export interface components {
              * @description Null for an API key
              */
             adjusters: components["schemas"]["AdjusterOut"][] | null;
+        };
+        /** GoogleIn */
+        GoogleIn: {
+            /** Client Id */
+            client_id: string;
+            /**
+             * Client Secret
+             * @description Leave out to keep the one there is. It cannot be read again
+             */
+            client_secret?: string | null;
+            /**
+             * Client Secret Ends On
+             * @description The last day it works, when it has one
+             */
+            client_secret_ends_on?: string | null;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            provider: "google";
         };
         /**
          * GrainIn
@@ -6001,6 +6152,31 @@ export interface components {
              */
             read_at: string | null;
         };
+        /** OktaIn */
+        OktaIn: {
+            /** Client Id */
+            client_id: string;
+            /**
+             * Client Secret
+             * @description Leave out to keep the one there is. It cannot be read again
+             */
+            client_secret?: string | null;
+            /**
+             * Client Secret Ends On
+             * @description The last day it works, when it has one
+             */
+            client_secret_ends_on?: string | null;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            provider: "okta";
+            /**
+             * Host
+             * @description Such as `example.okta.com`
+             */
+            host: string;
+        };
         /**
          * Operation
          * @enum {string}
@@ -7034,6 +7210,46 @@ export interface components {
          * @enum {string}
          */
         RunStatus: "running" | "completed" | "failed" | "cancelled";
+        /** SamlIn */
+        SamlIn: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            provider: "saml";
+            /** Entity Id */
+            entity_id: string;
+            /**
+             * Sign In Url
+             * @description Where the browser is sent to sign in, over HTTPS
+             */
+            sign_in_url: string;
+            /**
+             * Certificates
+             * @description The provider's signing certificates in PEM: two while one replaces the other
+             */
+            certificates: string[];
+            /**
+             * Email Attribute
+             * @default email
+             */
+            email_attribute: string;
+            /**
+             * Groups Attribute
+             * @default groups
+             */
+            groups_attribute: string;
+            /**
+             * First Name Attribute
+             * @default firstName
+             */
+            first_name_attribute: string;
+            /**
+             * Last Name Attribute
+             * @default lastName
+             */
+            last_name_attribute: string;
+        };
         /** ScheduleIn */
         ScheduleIn: {
             /** @description `daily`, or `weekly` on `weekday` */
@@ -7355,6 +7571,165 @@ export interface components {
              */
             approved_at: string | null;
             mapping: components["schemas"]["SourceMappingModel"];
+        };
+        /** SsoCertificateOut */
+        SsoCertificateOut: {
+            /**
+             * Certificate
+             * @description Base64 of its DER
+             */
+            certificate: string;
+            /**
+             * Ends At
+             * Format: date-time
+             */
+            ends_at: string;
+            /**
+             * Ends Soon
+             * @description Within 30 days, or ended
+             */
+            ends_soon: boolean;
+        };
+        /** SsoConnectionIn */
+        SsoConnectionIn: {
+            /** Provider */
+            provider: components["schemas"]["EntraIn"] | components["schemas"]["GoogleIn"] | components["schemas"]["OktaIn"] | components["schemas"]["SamlIn"];
+            /**
+             * Groups
+             * @description With any, the provider's groups decide every role at each sign-in. Without, tenant admins give roles in Horizon
+             */
+            groups?: components["schemas"]["SsoGroupRole"][];
+            /** Enabled */
+            enabled: boolean;
+        };
+        /** SsoConnectionOut */
+        SsoConnectionOut: {
+            /**
+             * Provider
+             * @description entra, google, okta or saml
+             */
+            provider: string;
+            /** Client Id */
+            client_id: string | null;
+            /** Directory Id */
+            directory_id: string | null;
+            /** Host */
+            host: string | null;
+            /** Entity Id */
+            entity_id: string | null;
+            /** Sign In Url */
+            sign_in_url: string | null;
+            /** Certificates */
+            certificates: components["schemas"]["SsoCertificateOut"][];
+            /** Email Attribute */
+            email_attribute: string | null;
+            /** Groups Attribute */
+            groups_attribute: string | null;
+            /** First Name Attribute */
+            first_name_attribute: string | null;
+            /** Last Name Attribute */
+            last_name_attribute: string | null;
+            /** Client Secret Ends On */
+            client_secret_ends_on: string | null;
+            /**
+             * Client Secret Ends Soon
+             * @description Within 30 days, or ended
+             */
+            client_secret_ends_soon: boolean;
+            /** Groups */
+            groups: components["schemas"]["SsoGroupRole"][];
+            /**
+             * Enabled
+             * @description What was asked for. It holds once `status` is done
+             */
+            enabled: boolean;
+            /**
+             * Status
+             * @description How the last change is going: running, done or failed
+             */
+            status: string;
+            /**
+             * Error Code
+             * @description Why it failed
+             */
+            error_code: string | null;
+        };
+        /** SsoDomainIn */
+        SsoDomainIn: {
+            /**
+             * Name
+             * @description A domain of the organization's e-mail addresses, such as `example.com`. Subdomains are their own
+             */
+            name: string;
+        };
+        /** SsoDomainOut */
+        SsoDomainOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Name */
+            name: string;
+            /**
+             * State
+             * @description pending, checking, proven or removing
+             */
+            state: string;
+            /**
+             * Error Code
+             * @description Why the last check did not prove it, or why it could not be removed
+             */
+            error_code: string | null;
+            /**
+             * Record Name
+             * @description The name of the DNS TXT record that proves the domain
+             */
+            record_name: string;
+            /**
+             * Record Value
+             * @description Its value
+             */
+            record_value: string;
+            /** Proven At */
+            proven_at: string | null;
+        };
+        /** SsoGroupRole */
+        SsoGroupRole: {
+            /**
+             * Group
+             * @description The group as the provider sends it: Entra ID, its id
+             */
+            group: string;
+            /**
+             * Role
+             * @enum {string}
+             */
+            role: "tenant-admin" | "planning-admin" | "demand-planner" | "supply-planner" | "contributor" | "approver" | "viewer";
+        };
+        /** SsoOut */
+        SsoOut: {
+            /**
+             * Sign In Path
+             * @description The page of the web app where the organization's people sign in
+             */
+            sign_in_path: string;
+            /**
+             * Redirect Uri
+             * @description What to register at the provider: the redirect URI of OIDC, or the reply (ACS) URL of SAML
+             */
+            redirect_uri: string | null;
+            /**
+             * Entity Id
+             * @description What a SAML provider calls Horizon (the audience)
+             */
+            entity_id: string | null;
+            /**
+             * Domains
+             * @description At most 10
+             */
+            domains: components["schemas"]["SsoDomainOut"][];
+            connection: components["schemas"]["SsoConnectionOut"] | null;
         };
         /**
          * State
@@ -25470,6 +25845,611 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
                         code?: "identity_unavailable";
+                    };
+                };
+            };
+        };
+    };
+    read_sso_v1_sso_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    /** @description The version, for If-Match (09-api-design §3.5) */
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SsoOut"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "unauthenticated";
+                    };
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "forbidden";
+                    };
+                };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "request_too_large";
+                    };
+                };
+            };
+            /** @description Too many requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "rate_limited";
+                    };
+                };
+            };
+            /** @description Tenant context missing */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "tenant_context_missing";
+                    };
+                };
+            };
+            /** @description Identity provider unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "identity_unavailable";
+                    };
+                };
+            };
+        };
+    };
+    add_sso_domain_v1_sso_domains_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SsoDomainIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SsoDomainOut"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "unauthenticated";
+                    };
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "forbidden";
+                    };
+                };
+            };
+            /** @description No further domain */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "sso_domain_limit";
+                    };
+                };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "request_too_large";
+                    };
+                };
+            };
+            /** @description Request validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "validation_failed";
+                    };
+                };
+            };
+            /** @description Too many requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "rate_limited";
+                    };
+                };
+            };
+            /** @description Tenant context missing */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "tenant_context_missing";
+                    };
+                };
+            };
+            /** @description Identity provider unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "identity_unavailable";
+                    };
+                };
+            };
+        };
+    };
+    verify_sso_domain_v1_sso_domains__domain_id__verify_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                domain_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SsoDomainOut"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "unauthenticated";
+                    };
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "forbidden";
+                    };
+                };
+            };
+            /** @description Domain not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "sso_domain_not_found";
+                    };
+                };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "request_too_large";
+                    };
+                };
+            };
+            /** @description Request validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "validation_failed";
+                    };
+                };
+            };
+            /** @description Too many requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "rate_limited";
+                    };
+                };
+            };
+            /** @description Tenant context missing */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "tenant_context_missing";
+                    };
+                };
+            };
+            /** @description Identity provider unavailable; Background work unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "identity_unavailable" | "workflows_unavailable";
+                    };
+                };
+            };
+        };
+    };
+    remove_sso_domain_v1_sso_domains__domain_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                domain_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "unauthenticated";
+                    };
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "forbidden";
+                    };
+                };
+            };
+            /** @description Domain not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "sso_domain_not_found";
+                    };
+                };
+            };
+            /** @description Domain in use */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "sso_domain_in_use";
+                    };
+                };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "request_too_large";
+                    };
+                };
+            };
+            /** @description Request validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "validation_failed";
+                    };
+                };
+            };
+            /** @description Too many requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "rate_limited";
+                    };
+                };
+            };
+            /** @description Tenant context missing */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "tenant_context_missing";
+                    };
+                };
+            };
+            /** @description Identity provider unavailable; Background work unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "identity_unavailable" | "workflows_unavailable";
+                    };
+                };
+            };
+        };
+    };
+    put_sso_connection_v1_sso_connection_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The ETag of the version the change was made from (09-api-design §3.5) */
+                "If-Match"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SsoConnectionIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "unauthenticated";
+                    };
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "forbidden";
+                    };
+                };
+            };
+            /** @description No proven domain */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "sso_domain_required";
+                    };
+                };
+            };
+            /** @description Resource changed meanwhile */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "precondition_failed";
+                    };
+                };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "request_too_large";
+                    };
+                };
+            };
+            /** @description Invalid single sign-on settings; Client secret required; Request validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "invalid_sso_settings" | "sso_secret_required" | "validation_failed";
+                    };
+                };
+            };
+            /** @description If-Match required */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "precondition_required";
+                    };
+                };
+            };
+            /** @description Too many requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "rate_limited";
+                    };
+                };
+            };
+            /** @description Tenant context missing */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "tenant_context_missing";
+                    };
+                };
+            };
+            /** @description Identity provider unavailable; Single sign-on cannot be set up now; Background work unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "identity_unavailable" | "sso_unavailable" | "workflows_unavailable";
                     };
                 };
             };

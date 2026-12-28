@@ -93,6 +93,7 @@ describe("the audit log screen", () => {
         event({ id: "e2", actor_id: "user-gone", action: "invitation.requested" }),
         event({ id: "e3", actor_type: "system", actor_id: "wf-9", action: "batch.failed" }),
         event({ id: "e4", action: "thing.invented" }),
+        event({ id: "e5", actor_type: "platform_admin", action: "subscription.changed" }),
       ]);
     open();
     const first = await rowWith(ptBR["admin.action.member.roles_changed"]);
@@ -102,6 +103,9 @@ describe("the audit log screen", () => {
     expect(await rowWith(ptBR["admin.action.invitation.requested"])).toHaveTextContent("user-gone");
     expect(await rowWith(ptBR["admin.action.batch.failed"])).toHaveTextContent(
       ptBR["admin.actor.system"],
+    );
+    expect(await rowWith(ptBR["admin.action.subscription.changed"])).toHaveTextContent(
+      ptBR["admin.actor.platform_admin"],
     );
     expect(await rowWith("thing.invented")).toBeInTheDocument(); // one this version does not know
     expect(await axeViolations()).toEqual([]);

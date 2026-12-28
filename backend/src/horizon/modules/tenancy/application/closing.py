@@ -35,6 +35,7 @@ from horizon.modules.tenancy.domain.errors import (
 )
 from horizon.modules.tenancy.domain.tenant import Tenant, TenantStatus
 from horizon.modules.tenancy.infrastructure.closings_table import insert_closing, last_closing, lock_closing, reopen
+from horizon.modules.tenancy.infrastructure.member_lock import lock_sso
 from horizon.modules.tenancy.infrastructure.tenants_table import select_tenant
 
 
@@ -89,7 +90,7 @@ async def close_tenant(
             await record(connection, tenant_id, actor, "tenant.closed", target=("tenant", tenant_id), details=details)
         elif tenant.status != "closing" or closing is None:
             raise TenantNotActive(f"the tenant is {tenant.status}")
-    await directory.enable_organization(organization.id, enabled=False)
+    await _enable(unit_of_work, context, directory, organization, enabled=False)
     members = await directory.members_of(organization.id)
     for member in members:
         with contextlib.suppress(UserNotFound):  # deleted meanwhile: no session is left
@@ -119,9 +120,23 @@ async def reopen_tenant(
             await reopen(connection, tenant_id, closing.id)
             details = {"closing_id": str(closing.id)}
             await record(connection, tenant_id, actor, "tenant.reopened", target=("tenant", tenant_id), details=details)
-    await directory.enable_organization(organization.id, enabled=True)
+    await _enable(unit_of_work, context, directory, organization, enabled=True)
     await _still(unit_of_work, context, "active")
     return reopened
+
+
+async def _enable(
+    unit_of_work: UnitOfWork,
+    context: TenantContext,
+    directory: ClosingDirectory,
+    organization: Organization,
+    *,
+    enabled: bool,
+) -> None:
+    """Keycloak replaces an organization as a whole, so its domains (#37) and this never change at the same time."""
+    async with unit_of_work.transaction(context) as connection:
+        await lock_sso(connection, context.tenant_id, idle_seconds=60)
+        await directory.enable_organization(organization.id, enabled=enabled)
 
 
 async def _organization(directory: ClosingDirectory, tenant_id: UUID) -> Organization:

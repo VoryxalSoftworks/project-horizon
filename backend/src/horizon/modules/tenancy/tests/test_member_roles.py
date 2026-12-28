@@ -54,6 +54,9 @@ class Directory:
     async def organizations_of(self, user_id: UUID) -> list[Organization]:
         return self.organizations
 
+    async def is_federated(self, user_id: UUID) -> bool:
+        return False
+
     async def roles_of(self, user_id: UUID) -> frozenset[str]:
         return frozenset(self.roles)
 

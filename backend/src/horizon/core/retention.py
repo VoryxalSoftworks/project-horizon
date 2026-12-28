@@ -191,6 +191,8 @@ POSTGRESQL: Mapping[str, Retention] = {
     "tenancy.member_changes": _until_erased(RecordClass.PERSONAL),
     "tenancy.members": _MEMBER,
     "tenancy.retention_holds": _CONFIGURATION,
+    "tenancy.sso_connections": _CONFIGURATION,
+    "tenancy.sso_domains": _CONFIGURATION,
     "tenancy.tenants": Retention(_CONFIGURATION.record_class, _ERASED.kept, _ERASED.by, _ERASED.name),
     "webhooks.deliveries": Retention(RecordClass.TECHNICAL, "90 days", EnforcedBy.WORKFLOW, "webhook-delivery"),
     "webhooks.endpoints": _CONFIGURATION,

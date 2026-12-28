@@ -40,6 +40,7 @@ import pytest
 from agent_certs import TestCA, forwarded
 from fastapi import FastAPI
 from fastapi.routing import APIRoute, iter_route_contexts
+from live_support import tab
 from members_support import InMemoryDirectory
 from redis.asyncio import Redis
 from temporalio.api.common.v1 import Payload
@@ -63,6 +64,7 @@ from horizon.core.clickhouse import provision_tenant
 from horizon.core.db_roles import ADMIN, INGEST, WORKER, local_password
 from horizon.core.grants import TenantGrant, TenantGrants
 from horizon.core.http.conventions import calls
+from horizon.core.http.live import EVENTS
 from horizon.core.http.permissions import declared_permission, is_open
 from horizon.core.lake import InvalidLakePath, TenantLake
 from horizon.core.outbox import write_event
@@ -200,6 +202,18 @@ BODIES: dict[str, dict[str, Any]] = {
     "POST /v1/webhooks": {"url": "https://hooks.example.com/in", "events": ["plan_version.published"]},
     "POST /v1/webhooks/{webhook_id}:rotate-secret": {},
     "POST /v1/webhooks/{webhook_id}:enable": {},
+    "POST /v1/sso/domains": {"name": "example.com"},
+    "POST /v1/sso/domains/{domain_id}:verify": {},
+    "PUT /v1/sso/connection": {
+        "provider": {
+            "provider": "entra",
+            "directory_id": "00000000-0000-4000-8000-000000000001",
+            "client_id": "synthetic",
+            "client_secret": "synthetic",
+        },
+        "groups": [{"group": "planners", "role": "viewer"}],
+        "enabled": False,
+    },
     "PUT /v1/dq-settings": {"referential_integrity": "warning"},
     "PUT /v1/feature-flags/{key}": {"enabled": False},
     "POST /v1/replenishment-calculations": {"plan_version_id": "{published_plan_version_id}"},
@@ -311,11 +325,15 @@ class Surface:
             api_route = isinstance(context.original_route, APIRoute)  # not the framework's own, such as the contract
             needs = list(calls(context.dependant)) if api_route else []
             by_key = any(is_open(call) or declared_permission(call) in GRANTABLE for call in needs)
-            for method in context.methods or ("WEBSOCKET",):
+            for method in context.methods or ():  # what has none is in `sockets`
                 if method not in ("HEAD", "OPTIONS"):
                     route = f"{method} {context.path}"
                     found[route] = by_key and route not in REFUSE_KEYS
         return found
+
+    def sockets(self) -> list[str]:
+        """The paths of what is no route with a method: sockets, and anything mounted."""
+        return sorted(str(one.path) for one in iter_route_contexts(self.app.routes) if not one.methods)
 
     def references(self, route: str) -> set[str]:
         """The ids a request may name outside its path, optional ones included: body fields and query parameters."""
@@ -759,6 +777,7 @@ async def fill(world: World) -> None:
     world.ids |= ready
     # A webhook, and the delivery of an event to it that is due.
     world.ids["webhook_id"] = (await ask("POST /v1/webhooks", 201))["id"]
+    world.ids["domain_id"] = (await ask("POST /v1/sso/domains", 201, {"name": "before.example.com"}))["id"]
     async with world.work.transaction(acme) as connection:
         payload = {"plan_version_id": world.ids["plan_version_id"], "version": 1, "run_id": world.ids["run_id"]}
         topic = "planning.version_published"
@@ -1058,6 +1077,30 @@ def test_no_job_reads_or_changes_what_another_tenants_ids_name(world: Shared) ->
             if own == tried[name] and await w.state() == untouched:
                 same.append(f"{name}: {own!r} for both tenants")
         assert same == [], "make acme's row in fill() one that the activity acts on"
+
+    runner.run(scenario())
+
+
+# ---- sockets ---------------------------------------------------------------------------------------------- #
+
+
+def test_no_socket_shows_another_tenants_rows(world: Shared) -> None:
+    """Every topic of the live socket, asked with acme's id: one that does not exist for globex, and a state for acme.
+    What reaches a socket later, changes and people, is in `test_live_plans.py`."""
+    w, runner = world
+
+    async def scenario() -> None:
+        assert {path for surface in w.surfaces for path in surface.sockets()} == {EVENTS}
+        app = next(surface for surface in w.surfaces if surface.name == "api").app
+        for kind in app.state.live.topics:
+            assert f"{kind}_id" in w.ids, uncovered(f"topic {kind}", f"put its {kind}_id in world.ids in fill()")
+            topic = f"{kind}:{w.ids[f'{kind}_id']}"
+            for tenant, answered in ((w.globex, "error"), (w.acme, "state")):
+                async with tab(app, tenant, "user-1", *sorted(ROLES)) as socket:
+                    await socket.say(type="subscribe", topic=topic)
+                    answer = await socket.hear(lambda one: one["type"] != "ready")
+                    assert (answer["type"], answer["topic"]) == (answered, topic)
+                    assert answered == "state" or answer["code"] == "not_found"
 
     runner.run(scenario())
 

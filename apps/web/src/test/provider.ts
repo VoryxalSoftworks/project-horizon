@@ -45,6 +45,8 @@ export interface FakeProvider {
   asksPassword: boolean;
   /** An organization no token names on its own, though the user belongs to it. */
   unnamed: string | undefined;
+  /** The alias of the identity provider that the user comes through; undefined for a Horizon password. */
+  identityProvider: string | undefined;
   /** The nonce of the sign-in in progress; `follow` sets it. */
   nonce: string | undefined;
   /** Forms sent to the token endpoint. */
@@ -84,6 +86,7 @@ export function fakeProvider(): FakeProvider {
     choice: undefined,
     asksPassword: false,
     unnamed: undefined,
+    identityProvider: undefined,
     nonce: undefined,
     tokenRequests: [],
     apiRequests: [],
@@ -106,6 +109,7 @@ export function fakeProvider(): FakeProvider {
     const now = Math.floor(Date.now() / 1000);
     const access = jwt({
       n: serial,
+      idp: provider.identityProvider,
       tenant_organizations: Object.fromEntries(named.map((alias) => [alias, { tenant_id: ["t"] }])),
     });
     const refresh = `refresh-${String(serial)}`;

@@ -379,6 +379,7 @@ def test_the_longest_life_of_a_run_is_the_one_the_database_counts_from() -> None
     assert timedelta(minutes=760) == RUN_LIFETIME  # migration c5a8e1f4d729
 
 
+@pytest.mark.whole
 def test_a_new_reference_to_a_run_or_a_plan_must_be_known_to_retention(migrated: str, connect: Connect) -> None:
     """The functions of migration c5a8e1f4d729 delete, or keep a run or plan for, every table that names one. A table
     or column that starts to must be added to them, then here."""
@@ -455,6 +456,7 @@ def test_a_new_reference_to_a_run_or_a_plan_must_be_known_to_retention(migrated:
     asyncio.run(scenario())
 
 
+@pytest.mark.whole
 def test_a_new_clickhouse_table_of_a_run_or_a_plan_must_be_emptied_too(clickhouse_database: str) -> None:
     async def scenario(s: Any) -> None:  # noqa: ANN401
         rows = await s.clickhouse.query(

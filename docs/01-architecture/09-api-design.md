@@ -84,6 +84,17 @@ One API serves our own web app, customer integrations and partners. **The web ap
 
 Custom methods use the `:verb` suffix (Google AIP-136 style) for actions that are not CRUD.
 
+### The internal admin console
+
+A service of its own, for the Horizon team only ([ADR-0031](../02-adr/0031-platform-admins-and-the-admin-console.md)). It is not part of the API or of its contract, and follows the same conventions for errors, pages and `If-Match`.
+
+```
+/console/v1
+├── /tenants                        (GET list by slug; ?slug= for the start of one)
+└── /tenants/{id}                   (GET: plan, limits, this month's usage; its ETag is the plan's version)
+    └── /plan                       (PUT, If-Match: plan and limits; a limit of null is the plan's)
+```
+
 ## 3. Conventions
 
 ### 3.1 Pagination
@@ -190,6 +201,17 @@ The contract declares them (`horizon.core.http.contract`). Each `/v1` operation 
 | `webhooks_error` | 400 | Webhooks request rejected | `modules.webhooks.domain.errors` |
 | `webhooks_unavailable` | 503 | Webhooks unavailable | `modules.webhooks.domain.errors` |
 | `roles_shared` | 409 | Roles shared with another tenant | `modules.tenancy.domain.errors` |
+| `invalid_sso_settings` | 422 | Invalid single sign-on settings | `modules.tenancy.domain.errors` |
+| `roles_from_provider` | 409 | Roles come from the identity provider | `modules.tenancy.domain.errors` |
+| `sso_domain_in_use` | 409 | Domain in use | `modules.tenancy.domain.errors` |
+| `sso_domain_limit` | 409 | No further domain | `modules.tenancy.domain.errors` |
+| `sso_domain_not_found` | 404 | Domain not found | `modules.tenancy.domain.errors` |
+| `sso_domain_required` | 409 | No proven domain | `modules.tenancy.domain.errors` |
+| `sso_domain_taken` | 409 | Domain taken | `modules.tenancy.domain.errors` |
+| `sso_needs_local_admin` | 409 | No tenant admin with a Horizon account | `modules.tenancy.domain.errors` |
+| `sso_provider_fixed` | 409 | The provider cannot change | `modules.tenancy.domain.errors` |
+| `sso_secret_required` | 422 | Client secret required | `modules.tenancy.domain.errors` |
+| `sso_unavailable` | 503 | Single sign-on cannot be set up now | `modules.tenancy.domain.errors` |
 | `schedule_limit_reached` | 409 | Forecast schedule limit reached | `modules.forecasting.domain.schedules` |
 | `invalid_schedule` | 422 | Forecast schedule is not valid | `modules.forecasting.domain.schedules` |
 | `export_too_large` | 422 | Export too large for XLSX | `modules.forecasting.domain.exports` |
@@ -379,6 +401,8 @@ Members are managed by tenant admins (`users.manage`), and every change is made 
 
 Each answers `202` with a change and its `Location`. `GET /v1/member-changes/{id}` says `running`, `done` or `failed`, with an `error_code`: one of the table in §3.3, `change_not_made` when the identity provider could not be reached or refused the worker, or `change_lost` when the job was lost. A failed change can be asked for again.
 
+A tenant's sign-in through its own identity provider is set up with `sso.manage` ([security §2.1](08-multi-tenancy-and-security.md#21-sign-in-through-a-tenants-own-provider)), and made by the same worker. `GET /v1/sso` answers the domains, the connection, what to register at the provider and, as `ETag`, the connection's version. `POST /v1/sso/domains` adds a domain and answers the DNS record that proves it; `POST /v1/sso/domains/{id}:verify` looks it up; `DELETE /v1/sso/domains/{id}` removes it. `PUT /v1/sso/connection` with `If-Match` makes the connection exactly what it says, on or off. The last three answer `202`: `GET /v1/sso` says how each ended. A client secret goes in and never comes out.
+
 A forecast run that `failed` has an `error_code` too: `history_too_short`, `run_inputs_changed`, `run_outputs_invalid` or `model_weights_unavailable` of the table in §3.3, `run_timed_out`, `run_lost` when it stopped and nobody marked its end, or `run_failed` for anything else ([forecasting engine §12.1](04-forecasting-engine.md)). It is null for a run that failed before reasons were kept.
 
 Exports leave the same way, without passing through the API ([data platform §7](02-data-platform.md#7-data-exports-and-sharing)). Forecast run exports work like this:
@@ -467,12 +491,12 @@ Later: imports for agents and connectors with load modes (`full` / `incremental`
 |---|---|
 | `forecast_run.completed` / `.failed` | run_id, config, accuracy summary |
 | `batch.committed` / `.quarantined` | batch_id, entity, DQ summary |
-| `plan_version.updated` | plan_version_id, seq, affected scope summary |
+| `plan_version.updated` | live only: the state of the version (§5.2) |
 | `plan_version.published` | plan_version_id, cycle |
 | `recommendation.created` | count, total value, link |
 | `sop_stage.overdue` | cycle, stage, owners |
 
-- **WebSocket** (`wss://…/v1/events`): authenticated with the access token; clients subscribe to topics they can read (permissions checked at subscription time and per message).
+- **WebSocket** (`wss://…/v1/events`, §5.2): what people have open, live. Its first topic is the plan version (#109).
 - **Webhooks** ([#133](https://github.com/VoryxalSoftworks/project-horizon/issues/133)): HTTPS endpoints registered per tenant, for `forecast_run.completed`, `forecast_run.failed` and `plan_version.published`. The other events of the table come with the features that write them.
 
 ### 5.1 Webhooks
@@ -497,6 +521,31 @@ A receiver must:
 4. **Answer 2xx within 10 seconds,** and do slow work afterwards. Anything else is a failure, redirects included.
 
 Delivery is at least once, and events may come out of order. After a failure the next attempts come 1, 5 and 15 minutes, then 1, 3, 6 and 12 hours later: eight in about 22 hours. `GET /v1/webhook-deliveries` (`?webhook_id=`) is the log of the last 90 days: the attempts, the last status and error code, and when the next one is due. How requests are kept from internal addresses, and when an endpoint is switched off: [security §9.2](08-multi-tenancy-and-security.md#92-webhooks). Sending a delivery again by hand is not there yet.
+
+### 5.2 The live socket
+
+**Implemented** (#109, `horizon.core.http.live`, `horizon.core.live`) for `plan_version:{id}`. OpenAPI has no place for a socket, so this section is its contract. Messages are JSON objects with a `type`.
+
+| From | `type` | Fields |
+|---|---|---|
+| Client | `authenticate` | `token`: the access token. The first message, within 5 s, and again with a newer token before the old one ends |
+| Client | `subscribe`, `unsubscribe` | `topic` |
+| Client | `presence` | `topic`; `at`: the cell the person is on (`path`: `hierarchy`, `level` and `code` of each level of the row; `start`: the period, or null for the row), or null; `editing` |
+| Server | `ready` | `ends_in`: seconds until the token ends |
+| Server | `state` | `topic`, `pace` and the topic's own. A plan version: `seq` (its newest edit), `settled` (every edit up to it has ended), `status`, `reviewed_at` |
+| Server | `presence` | `topic`, `people` (`user_id`, `email`, `editing`, `at`; 50 at most, never the reader; null: not known now), `count` |
+| Server | `gone` | `topic`: the row was deleted |
+| Server | `error` | `topic`, `code`: `not_found`, `forbidden`, `too_many_topics` |
+
+- **States, not changes.** A message says how the row is, so one that is lost, late or repeated does no harm, and there is nothing to replay. `subscribe` is answered with the state now. `pace` is the seconds over which a client spreads its next read of the numbers.
+- **Who.** Users only: an API key is refused. The token is verified as for a route, and is the only source of the tenant. It is never in the URL. `subscribe` needs the topic's permission (`data.read`), and a row of another tenant is `not_found`.
+- **The socket ends with its token**, 5 minutes after it was issued at most, unless a newer one of the same user and tenant came. The time is checked before each message, and the permissions with each token. So whoever was removed or lost a role stops hearing as fast as they stop calling.
+- **Closing codes:** 4400 a message the protocol does not have; 4401 no valid token, or not any more; 4403 a token of somebody else, or that allows less; 4429 too many sockets or messages; 1013 come back later; 1009 a message that is too large.
+- **Bounds**, per process: 2,000 sockets, 1,000 a tenant, 10 a user, 5 topics a socket; messages of 16 KiB at most, 5 a second after a burst of 20. Opening a socket and each `subscribe` cost one request of the rate limits. A client that takes no message for 10 s is let go. No queue waits for a slow one: of each kind of message only the newest does.
+- **Between processes.** Once a change is committed, the API publishes the row's id on the tenant's channel in Valkey, `t:{<tenant>}:live`. Each process with viewers reads the row from PostgreSQL under the tenant's row-level security, once for all of them. The message is only a hint: a wrong one causes a read inside the tenant.
+- **Without the hint.** Workers have no credentials of the cache, so while a version has edits to apply it is read each second, and every 5 s after 30 s. Every open row is also read each 15 s, one query per tenant and process. So without Valkey changes arrive within 15 s, and presence is `null`.
+- **Presence** is a hash per row in Valkey (`t:{<tenant>}:live:<topic>`), with one entry per socket: the user's id and the cell. An entry goes with its socket, or 45 s after the last sign of one that was lost. Addresses are read from the tenant's members and never written there.
+- **The gateway in front of the API** must pass the WebSocket upgrade of `/api/v1/events`. The server pings every 20 s, so an idle timeout of a minute is enough.
 
 ## 6. Versioning and deprecation
 

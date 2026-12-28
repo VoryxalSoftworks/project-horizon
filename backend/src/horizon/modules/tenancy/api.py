@@ -28,6 +28,10 @@ command `retention-hold` (issue #463).
 `count_active_members` says how many members hold a role, for the planner seats that `billing` meters (issue #319).
 `read_colleagues` and `find_colleagues` are the members as other members see them, and `can` says what one may do
 (issue #108).
+`list_tenants` is the directory of all tenants, for the internal admin console (ADR-0031): only its database role sees
+more than the bound tenant.
+A tenant's sign-in through its own identity provider (issue #37, ADR-0032) is asked for through `sso_router` and made by
+the same worker: `sso_activities` of an `SsoWorker`, with a `KeycloakSso`.
 Feature flags (issue #80) are defined in `tenancy.domain.flags`; routes and worker activities ask
 `flag_enabled(unit_of_work, context, key, environment, cache)`.
 """
@@ -56,6 +60,7 @@ from horizon.modules.tenancy.application.data_subjects import (
     export_user,
     kept_after_deletion,
 )
+from horizon.modules.tenancy.application.directory import list_tenants
 from horizon.modules.tenancy.application.erasure import (
     ErasedStore,
     ErasureDirectory,
@@ -83,7 +88,8 @@ from horizon.modules.tenancy.application.second_factor_reset import (
     SecondFactorReset,
     reset_second_factor,
 )
-from horizon.modules.tenancy.application.tenants import create_tenant, get_tenant, refuse_erased
+from horizon.modules.tenancy.application.sso_changes import SsoDirectory, SsoWorker
+from horizon.modules.tenancy.application.tenants import create_tenant, get_tenant, refuse_erased, refuse_erased_in
 from horizon.modules.tenancy.domain.closing import Closing
 from horizon.modules.tenancy.domain.data_subjects import Correction, correction_of
 from horizon.modules.tenancy.domain.erasure import Erased, Erasure, ErasurePreview
@@ -121,16 +127,21 @@ from horizon.modules.tenancy.domain.members_sync import SYNC_KIND
 from horizon.modules.tenancy.domain.tenant import Tenant, TenantStatus
 from horizon.modules.tenancy.http.members import router as members_router
 from horizon.modules.tenancy.http.router import router
+from horizon.modules.tenancy.http.sso import router as sso_router
 from horizon.modules.tenancy.infrastructure.certificates import LOCKED_FOR, Certificates
+from horizon.modules.tenancy.infrastructure.dns_records import txt_records
 from horizon.modules.tenancy.infrastructure.erased_stores import ClickHouseStore, LakeStore, TemporalWorkflows
 from horizon.modules.tenancy.infrastructure.keycloak_organizations import KeycloakOrganizations
+from horizon.modules.tenancy.infrastructure.keycloak_sso import KeycloakSso
 from horizon.modules.tenancy.workflows.member_activities import member_activities
 from horizon.modules.tenancy.workflows.member_change import IDENTITY_TASK_QUEUE, MemberChangeWorkflow
 from horizon.modules.tenancy.workflows.members_sync import MembersSyncWorkflow
 from horizon.modules.tenancy.workflows.members_sync_activities import members_sync_activities
 from horizon.modules.tenancy.workflows.members_sync_starter import enroll_members_sync, start_due_members_sync
+from horizon.modules.tenancy.workflows.sso_activities import sso_activities
+from horizon.modules.tenancy.workflows.sso_change import SsoChangeWorkflow
 
-WORKFLOWS: list[type] = [MemberChangeWorkflow, MembersSyncWorkflow]
+WORKFLOWS: list[type] = [MemberChangeWorkflow, MembersSyncWorkflow, SsoChangeWorkflow]
 
 __all__: list[str] = [
     "Certificate",
@@ -171,6 +182,7 @@ __all__: list[str] = [
     "InvalidSlug",
     "InvalidTenantName",
     "KeycloakOrganizations",
+    "KeycloakSso",
     "LakeStore",
     "LastTenantAdmin",
     "MIN_SEARCH",
@@ -190,6 +202,8 @@ __all__: list[str] = [
     "SYNC_KIND",
     "SecondFactorDirectory",
     "SecondFactorReset",
+    "SsoDirectory",
+    "SsoWorker",
     "SubjectDirectory",
     "Synced",
     "TemporalWorkflows",
@@ -216,6 +230,7 @@ __all__: list[str] = [
     "erase_tenant",
     "export_user",
     "feature_flags",
+    "list_tenants",
     "find_colleagues",
     "flag_enabled",
     "get_tenant",
@@ -228,6 +243,7 @@ __all__: list[str] = [
     "preview_erasure",
     "read_colleagues",
     "refuse_erased",
+    "refuse_erased_in",
     "release_retention",
     "remove_member",
     "reopen_tenant",
@@ -235,7 +251,10 @@ __all__: list[str] = [
     "router",
     "set_flag",
     "set_member_roles",
+    "sso_activities",
+    "sso_router",
     "start_due_members_sync",
     "sync_members",
+    "txt_records",
     "who_can",
 ]

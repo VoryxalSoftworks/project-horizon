@@ -46,6 +46,7 @@ from horizon.modules.planning.domain.errors import (
     RunOfAnotherScope,
 )
 from horizon.modules.planning.domain.versions import Move, PlanStatus, PlanVersion
+from horizon.modules.planning.http.live import TELL
 from horizon.modules.planning.workflows.grid_load_starter import start_edits, start_grid_load, try_start_edits
 
 logger = logging.getLogger(__name__)
@@ -253,7 +254,9 @@ async def read_plan_version(
     return _answer(await service.get_version(database, identity.tenant, plan_version_id), response)
 
 
-@router.post("/plan-versions/{plan_version_id}:submit", responses={200: {"headers": ETAG}}, dependencies=[EDIT, ONCE])
+@router.post(
+    "/plan-versions/{plan_version_id}:submit", responses={200: {"headers": ETAG}}, dependencies=[EDIT, ONCE, TELL]
+)
 @audited("plan_version.submitted")
 @raises(PlanVersionNotFound, PlanVersionWrongState, AdjustmentsPending, DemandReviewOpen, WorkflowsUnavailable)
 async def submit_plan_version(
@@ -279,7 +282,7 @@ async def submit_plan_version(
 
 
 @router.post(
-    "/plan-versions/{plan_version_id}:reopen", responses={200: {"headers": ETAG}}, dependencies=[PUBLISH, ONCE]
+    "/plan-versions/{plan_version_id}:reopen", responses={200: {"headers": ETAG}}, dependencies=[PUBLISH, ONCE, TELL]
 )
 @audited("plan_version.reopened")
 @raises(PlanVersionNotFound, PlanVersionWrongState)
@@ -294,7 +297,7 @@ async def reopen_plan_version(
 
 
 @router.post(
-    "/plan-versions/{plan_version_id}:publish", responses={200: {"headers": ETAG}}, dependencies=[PUBLISH, ONCE]
+    "/plan-versions/{plan_version_id}:publish", responses={200: {"headers": ETAG}}, dependencies=[PUBLISH, ONCE, TELL]
 )
 @audited("plan_version.published", "plan_version.superseded")
 @raises(PlanVersionNotFound, PlanVersionWrongState)
@@ -310,7 +313,7 @@ async def publish_plan_version(
 
 
 @router.post(
-    "/plan-versions/{plan_version_id}:freeze", responses={200: {"headers": ETAG}}, dependencies=[PUBLISH, ONCE]
+    "/plan-versions/{plan_version_id}:freeze", responses={200: {"headers": ETAG}}, dependencies=[PUBLISH, ONCE, TELL]
 )
 @audited("plan_version.frozen")
 @raises(PlanVersionNotFound, PlanVersionWrongState)

@@ -151,6 +151,34 @@ def test_an_address_that_cannot_be_invited_is_refused_without_saying_why(
     with_tenants(tenants, scenario)
 
 
+def test_an_invitation_frees_an_address_that_the_tenants_own_provider_holds(
+    migrated: str, tenants: list[TenantContext]
+) -> None:
+    """An account made for an address outside the tenant's domains is in no organization (issue #37). Another tenant's
+    is not touched."""
+
+    async def scenario(acme: Tenant, globex: Tenant) -> None:
+        directory = acme.directory
+        own, others = (directory.organizations[each.context.tenant_id].alias for each in (acme, globex))
+        squatter = directory.user(EMAIL, federated=True, providers={own})
+        directory.user("theirs@example.test", federated=True, providers={others})
+
+        # Linked to the provider by hand, and removed later: it has a password, so it is somebody's.
+        directory.user("linked@example.test", federated=True, providers={own}, password=True)
+
+        invited = await acme.ask_invite("viewer")
+        kept = await acme.ask_invite("viewer", email="linked@example.test")
+        refused = await acme.ask_invite("viewer", email="theirs@example.test")
+
+        assert await acme.make(invited) is ChangeStatus.DONE
+        assert directory.of(EMAIL).id != squatter.id and squatter.id not in directory.users
+        assert await acme.make(kept) is ChangeStatus.FAILED and directory.of("linked@example.test")
+        assert await acme.make(refused) is ChangeStatus.FAILED
+        assert await acme.outcome(refused) == ("failed", "invitation_not_possible")
+
+    with_tenants(tenants, scenario)
+
+
 def test_a_member_the_list_does_not_have_is_not_invited(migrated: str, tenants: list[TenantContext]) -> None:
     async def scenario(acme: Tenant, _: Tenant) -> None:
         user = acme.directory.user(EMAIL, acme.context.tenant_id, roles={"tenant-admin"})

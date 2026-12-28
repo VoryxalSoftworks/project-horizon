@@ -127,6 +127,7 @@ def test_an_unknown_task_queue_is_refused(capsys: pytest.CaptureFixture[str]) ->
         main(["--task-queue", "nope"])
 
 
+@pytest.mark.whole
 def test_every_registered_input_is_tenant_scoped() -> None:
     import inspect
     import typing
@@ -146,6 +147,7 @@ def test_every_registered_input_is_tenant_scoped() -> None:
             assert issubclass(first_parameter(activity), TenantScoped), (queue, activity)
 
 
+@pytest.mark.whole
 def test_every_activity_says_what_it_leaves_in_the_audit_log() -> None:
     unmarked = [
         (queue, activity)
@@ -348,6 +350,7 @@ def test_the_worker_configures_telemetry_as_the_worker_role(monkeypatch: pytest.
 
 
 @pytest.mark.slow
+@pytest.mark.whole
 def test_the_forecast_queues_load_only_when_served() -> None:
     import subprocess
     import sys
@@ -388,6 +391,7 @@ def test_the_forecast_queues_load_only_when_served() -> None:
     assert loaded.stdout.strip() == "[]"
 
 
+@pytest.mark.whole
 def test_every_forecast_activity_is_tenant_scoped_and_audited() -> None:
     import inspect
     import typing

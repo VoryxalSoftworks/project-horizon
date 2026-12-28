@@ -3,8 +3,10 @@
 - The realm `horizon` of infra/keycloak/horizon-realm.json, imported when it is missing. Compose imports it on
   start; CI's service container starts before the checkout, so this imports it there, with its `${NAME:default}`
   placeholders (the SMTP settings) resolved from the environment as Keycloak's own import does.
-  An existing realm is not brought up to date, except for `registrationEmailAsUsername` (#465): one imported before the fine-grained admin permissions (#307) is
+  An existing realm is not brought up to date, except for `registrationEmailAsUsername` (#465) and what customer
+  SSO needs (#37): one imported before the fine-grained admin permissions (#307) is
   refused, since `horizon-provisioner` reaches too much there and the admin API cannot set all of them.
+- The realm `horizon-platform` of infra/keycloak/horizon-platform-realm.json, imported when it is missing.
 - The local secrets of the realm's confidential clients, `horizon-provisioner` and `horizon-members`.
 
 The realm file (infra/keycloak/horizon-realm.json) declares the clients without a secret, as every environment sets
@@ -30,15 +32,17 @@ import httpx
 
 from horizon.core.settings import Settings, load_settings
 
-REALM_FILE = Path(__file__).resolve().parents[1] / "infra/keycloak/horizon-realm.json"
+REALMS = Path(__file__).resolve().parents[1] / "infra/keycloak"
+REALM_FILE = REALMS / "horizon-realm.json"
+PLATFORM_REALM = "horizon-platform"  # the platform admins' (ADR-0031): no secrets, so nothing but the import
 _LOOPBACK = frozenset({"127.0.0.1", "::1", "localhost"})
 _PLACEHOLDER = re.compile(r"\$\{([A-Z0-9_]+)(?::([^}]*))?\}")
 
 
-def realm_file() -> dict[str, Any]:
+def realm_file(path: Path = REALM_FILE) -> dict[str, Any]:
     """The realm file as Keycloak's `--import-realm` reads it: each `${NAME:default}` is the environment's NAME, else
     the default. The admin API imports what it is sent, so a realm made through it needs them resolved here."""
-    text = REALM_FILE.read_text(encoding="utf-8")
+    text = path.read_text(encoding="utf-8")
     return dict(
         json.loads(
             _PLACEHOLDER.sub(
@@ -88,6 +92,14 @@ def bootstrap(settings: Settings, *, timeout: float = 30) -> None:
             http.put(
                 admin, json={"registrationEmailAsUsername": True}
             ).raise_for_status()
+        if found.status_code != 404:
+            _allow_sso(http, admin, settings.keycloak_members_client_id)
+        platform = http.get(f"/admin/realms/{PLATFORM_REALM}")
+        if platform.status_code == 404:
+            body = realm_file(REALMS / "horizon-platform-realm.json")
+            http.post("/admin/realms", json=body).raise_for_status()
+        else:
+            platform.raise_for_status()
         for client_id, secret in secrets.items():
             assert secret is not None
             client = _client(http, admin, client_id)
@@ -98,6 +110,40 @@ def bootstrap(settings: Settings, *, timeout: float = 30) -> None:
                 http.put(
                     f"{admin}/clients/{client['id']}", json=client
                 ).raise_for_status()
+
+
+def _allow_sso(http: httpx.Client, admin: str, client_id: str) -> None:
+    """Give a realm imported before customer SSO (#37) what the file has now, keeping its data: the role that lets the
+    identity worker connect tenants' providers, and a first sign-in that lets nobody name their own address."""
+    members, management = (
+        _client(http, admin, each) for each in (client_id, "realm-management")
+    )
+    if members is None or management is None:
+        return  # refused below
+    role = f"{admin}/clients/{management['id']}/roles/manage-identity-providers"
+    roles = [http.get(role).raise_for_status().json()]
+    account = http.get(f"{admin}/clients/{members['id']}/service-account-user")
+    user = account.raise_for_status().json()["id"]
+    for owner in (
+        f"users/{user}/role-mappings",
+        f"clients/{members['id']}/scope-mappings",
+    ):
+        path = f"{admin}/{owner}/clients/{management['id']}"
+        http.post(path, json=roles).raise_for_status()
+    # Nobody edits their own address: an admin, or an operator's `user-correct`, does.
+    profile = http.get(f"{admin}/users/profile").raise_for_status().json()
+    for attribute in profile["attributes"]:
+        if attribute["name"] in ("username", "email"):
+            attribute["permissions"]["edit"] = ["admin"]
+    http.put(f"{admin}/users/profile", json=profile).raise_for_status()
+    flow = f"{admin}/authentication/flows/horizon%20first%20broker%20login/executions"
+    for step in http.get(flow).raise_for_status().json():
+        if step.get("providerId") != "idp-review-profile":
+            continue
+        path = f"{admin}/authentication/config/{step['authenticationConfig']}"
+        config = http.get(path).raise_for_status().json()
+        config["config"]["update.profile.on.first.login"] = "off"
+        http.put(path, json=config).raise_for_status()
 
 
 def _client(http: httpx.Client, admin: str, client_id: str) -> dict[str, Any] | None:

@@ -67,8 +67,18 @@ async def get_subscription(connection: AsyncConnection) -> Subscription | None:
     if row is None:
         return None
     return Subscription(
-        row["plan"], row["active_series_limit"], row["since"], row["frozen_plan_years"], row["planner_seats_limit"]
+        row["plan"],
+        row["active_series_limit"],
+        row["since"],
+        row["frozen_plan_years"],
+        row["planner_seats_limit"],
+        row["updated_at"],
     )
+
+
+async def lock_subscription(connection: AsyncConnection, tenant_id: UUID) -> None:
+    """Hold the tenant's subscription until the transaction ends, before its first plan too: changes come one by one."""
+    await connection.execute(select(func.pg_advisory_xact_lock(func.hashtextextended(f"billing.plan:{tenant_id}", 0))))
 
 
 async def put_subscription(
@@ -93,7 +103,7 @@ async def put_subscription(
             "since": case(
                 (subscriptions.c.plan == plan, subscriptions.c.since), else_=func.now()
             ),  # on this plan since
-            "updated_at": func.now(),
+            "updated_at": func.clock_timestamp(),  # not the transaction's start: it is the version
         },
     )
     await connection.execute(statement)

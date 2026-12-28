@@ -3,6 +3,8 @@
 This is the only file other modules may import (repository-structure §2, enforced by import-linter).
 
 - `set_plan` puts a tenant on a plan (an operator command) and `enroll` makes its daily usage job due.
+- `change_plan` is a platform admin's change in the internal admin console (issue #114), which reads the plan with
+  `get_subscription` and the usage with `usage_report`.
 - The scheduler starts the daily job with `start_due_usage` for each `DAILY_KIND` row of `core.due_work`; the
   worker runs `WORKFLOWS` on `BILLING_TASK_QUEUE` with `worker_activities`, given the active series count and the
   stores whose bytes are counted.
@@ -22,7 +24,9 @@ from horizon.modules.billing.application.usage import (
     DailyUsage,
     MeterUsage,
     UsageReport,
+    change_plan,
     enroll,
+    get_subscription,
     record_daily_usage,
     set_plan,
     usage_report,
@@ -39,6 +43,7 @@ from horizon.modules.billing.domain.usage import (
     Subscription,
     UsageWarning,
     check_limit,
+    version_of,
 )
 from horizon.modules.billing.http.router import router
 from horizon.modules.billing.workflows.activities import CountActiveSeries, UsageActivities
@@ -78,13 +83,16 @@ __all__ = [
     "Subscription",
     "UsageReport",
     "UsageWarning",
+    "change_plan",
     "check_limit",
     "enroll",
+    "get_subscription",
     "record_daily_usage",
     "router",
     "set_plan",
     "start_daily_usage",
     "start_due_usage",
     "usage_report",
+    "version_of",
     "worker_activities",
 ]

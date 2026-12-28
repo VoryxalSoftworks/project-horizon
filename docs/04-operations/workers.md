@@ -21,7 +21,7 @@ Each worker process (`python -m horizon.entrypoints.worker --task-queue <queue>`
 | `horizon-worker-audit` | `horizon-audit` | Seals and checks the audit log, daily |
 | `horizon-worker-notifications` | `horizon-notifications` | Mail |
 | `horizon-worker-webhooks` | `horizon-webhooks` | Requests to customers' addresses |
-| `horizon-worker-identity` | `horizon-identity` | Member changes and invitations, and the [daily comparison of members](members-sync.md) |
+| `horizon-worker-identity` | `horizon-identity` | Member changes and invitations, the [daily comparison of members](members-sync.md), and tenants' [own identity providers](customer-sso.md) |
 
 Two queues never share a process: a process has one database role, one set of credentials and one network policy.
 

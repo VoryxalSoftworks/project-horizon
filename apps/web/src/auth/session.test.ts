@@ -8,7 +8,7 @@ import {
   organizationsIn,
   type FakeProvider,
 } from "../test/provider";
-import { Session, SignInError, type SessionEnd } from "./session";
+import { Session, SignInError, signInAt, type SessionEnd } from "./session";
 
 const PAGE = "/forecast-runs?status=published#top";
 
@@ -152,6 +152,63 @@ describe("sign-in", () => {
       reason: "unreachable",
     });
     expect(opened).toEqual([]);
+  });
+
+  it("goes through the organization's identity provider, until the user signs out", async () => {
+    const hint = () => new URL(opened.at(-1) ?? "").searchParams.get("kc_idp_hint");
+    await newSession().signIn({ returnTo: "/", provider: "acme" });
+    expect(hint()).toBe("acme");
+    provider.identityProvider = "acme";
+    await newSession().complete(provider.follow(opened.at(-1) ?? ""));
+
+    await newSession().signIn({ returnTo: PAGE }); // the session ended: they have no password to type
+    expect(hint()).toBe("acme");
+    const session = newSession();
+    await session.complete(provider.follow(opened.at(-1) ?? ""));
+    await session.signOut();
+    await newSession().signIn({ returnTo: PAGE });
+    expect(hint()).toBeNull();
+  });
+
+  it("shows the password form after the identity provider refused, or once a password was used", async () => {
+    const hint = () => new URL(opened.at(-1) ?? "").searchParams.get("kc_idp_hint");
+    await newSession().signIn({ returnTo: "/", provider: "acme" });
+    const callback = provider.follow(opened.at(-1) ?? "");
+    callback.searchParams.delete("code");
+    callback.searchParams.set("error", "access_denied");
+    await expect(newSession().complete(callback)).rejects.toMatchObject({ reason: "refused" });
+    await newSession().signIn({ returnTo: PAGE });
+    expect(hint()).toBeNull();
+
+    await newSession().signIn({ returnTo: "/", provider: "acme" });
+    await newSession().complete(provider.follow(opened.at(-1) ?? "")); // Keycloak's form, a password
+    await newSession().signIn({ returnTo: PAGE });
+    expect(hint()).toBeNull();
+  });
+
+  it("remembers a provider only once somebody came through it, and has a way out of it", async () => {
+    const hint = () => new URL(opened.at(-1) ?? "").searchParams.get("kc_idp_hint");
+    await newSession().signIn({ returnTo: "/", provider: "somebody-else" }); // whose page never answers
+    await newSession().signIn({ returnTo: PAGE });
+    expect(hint()).toBeNull();
+
+    provider.identityProvider = "acme";
+    await newSession().signIn({ returnTo: "/", provider: "acme" });
+    await newSession().complete(provider.follow(opened.at(-1) ?? ""));
+    await newSession().signIn({ returnTo: "/", provider: null });
+    expect(hint()).toBeNull();
+    await newSession().signIn({ returnTo: PAGE });
+    expect(hint()).toBeNull();
+  });
+
+  it("knows the addresses that sign in", () => {
+    expect(["/sso/acme", "/sso/acme-foods/", "/sso"].map(signInAt)).toEqual([
+      { provider: "acme" },
+      { provider: "acme-foods" },
+      { provider: null },
+    ]);
+    for (const path of ["/", "/sso/Acme", "/sso/acme/x", "/sso/a%2Fb", "/x/sso/acme", "/ssoacme"])
+      expect(signInAt(path)).toBeUndefined();
   });
 
   it("does not talk to a plain-http issuer that is not this machine", async () => {
