@@ -1,13 +1,20 @@
 name: agent-release
 
-# Signed Bridge Agent releases (issue #34, ADR-0012, ADR-0022). A person pushes a tag `agent-vMAJOR.MINOR.PATCH`;
-# this builds static binaries for every released platform, writes the release manifest (version, URL and SHA-256
-# of each binary), signs the manifest and each binary with the release key (cosign `sign-blob`), and publishes a
-# GitHub release. Agents read `agent-manifest.json` and `.sig` from the latest release and check the signature
-# against the public key built into them, which comes from the same release key.
+# Signed Bridge Agent releases (issues #34 and #327, ADR-0012, ADR-0022, ADR-0030). A person pushes a tag
+# `agent-vMAJOR.MINOR.PATCH`; this builds static binaries for every released platform, the MSI and the .deb and .rpm
+# packages, writes the release manifest (version, URL and SHA-256 of each binary), signs every file with the release key
+# (cosign `sign-blob`), and publishes a GitHub release. Agents read `agent-manifest.json` and `.sig` from the latest release
+# and check the signature against the public key built into them, which comes from the same release key.
+# The scripts are in apps/bridge-agent/packaging; `ci` runs them with throwaway keys and installs what they make.
 #
-# Secrets, created by a person (AGENTS.md rule 6): AGENT_RELEASE_KEY (cosign.key, `cosign generate-key-pair`) and
-# AGENT_RELEASE_KEY_PASSWORD. Without them the run stops before building anything.
+# Created by a person (AGENTS.md rule 6):
+# - secrets AGENT_RELEASE_KEY (cosign.key, `cosign generate-key-pair`) and AGENT_RELEASE_KEY_PASSWORD. Without them the run
+#   stops before building anything.
+# - secrets AGENT_PACKAGE_KEY (an OpenPGP secret key, ASCII-armoured) and AGENT_PACKAGE_KEY_PASSWORD. Without them the .deb
+#   and .rpm have the cosign signature only, and the run warns.
+# - variable AGENT_WINDOWS_CERTIFICATE: the thumbprint of a code-signing certificate in the Windows runner's store. How it
+#   gets there depends on the authority that sells it: that step comes with the certificate. Without the variable the MSI has
+#   the cosign signature only, Windows shows "Unknown publisher", and the run warns.
 on:
   push:
     tags: ["agent-v*"]
@@ -20,23 +27,86 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  binaries:
+    runs-on: ${{ github.event.repository.private && vars.HORIZON_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: apps/bridge-agent
+    outputs:
+      version: ${{ steps.key.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: sigstore/cosign-installer@v3
+        with:
+          cosign-release: v2.6.1
+      - name: The release key and a semantic version
+        id: key
+        env:
+          COSIGN_KEY: ${{ secrets.AGENT_RELEASE_KEY }}
+          COSIGN_PASSWORD: ${{ secrets.AGENT_RELEASE_KEY_PASSWORD }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          test -n "$COSIGN_KEY" || { echo "::error::secret AGENT_RELEASE_KEY is not set"; exit 1; }
+          [[ "$TAG" =~ ^agent-v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::tag $TAG is not agent-vMAJOR.MINOR.PATCH"; exit 1; }
+          echo "version=${TAG#agent-v}" >> "$GITHUB_OUTPUT"
+          cosign public-key --key env://COSIGN_KEY > "$RUNNER_TEMP/release.pub"
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: apps/bridge-agent/go.mod
+          cache-dependency-path: apps/bridge-agent/go.sum
+      - run: go test ./...
+      - name: Build
+        env:
+          VERSION: ${{ steps.key.outputs.version }}
+        run: RELEASE_PUBLIC_KEY="$RUNNER_TEMP/release.pub" packaging/build.sh "$VERSION" dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: binaries
+          path: apps/bridge-agent/dist
+          if-no-files-found: error
+
+  windows:
+    # The MSI, and the Windows signature of the binary in it, which the manifest's SHA-256 covers.
+    needs: binaries
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: binaries
+          path: dist
+      - name: Package
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.binaries.outputs.version }}
+          CERTIFICATE: ${{ vars.AGENT_WINDOWS_CERTIFICATE }}
+        run: |
+          if (-not $env:CERTIFICATE) { echo '::warning::variable AGENT_WINDOWS_CERTIFICATE is not set: the MSI has no Windows signature' }
+          dotnet tool install wix --version 5.0.2 --tool-path "$env:RUNNER_TEMP/wix"
+          if ($LASTEXITCODE) { exit 1 }
+          $env:PATH = "$env:RUNNER_TEMP/wix;$env:PATH"
+          ./apps/bridge-agent/packaging/windows/package.ps1 -Version $env:VERSION -Folder dist `
+            -Certificate $env:CERTIFICATE -TimestampUrl http://timestamp.digicert.com
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: |
+            dist/*.exe
+            dist/*.msi
+          if-no-files-found: error
+
   release:
+    needs: [binaries, windows]
     runs-on: ${{ github.event.repository.private && vars.HORIZON_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 20
     permissions:
       contents: write  # the GitHub release
-    defaults:
-      run:
-        working-directory: apps/bridge-agent
     env:
-      COSIGN_KEY: ${{ secrets.AGENT_RELEASE_KEY }}
-      COSIGN_PASSWORD: ${{ secrets.AGENT_RELEASE_KEY_PASSWORD }}
+      VERSION: ${{ needs.binaries.outputs.version }}
       TAG: ${{ github.ref_name }}
     steps:
-      - name: The release key and a semantic version
-        run: |
-          test -n "$COSIGN_KEY" || { echo "::error::secret AGENT_RELEASE_KEY is not set"; exit 1; }
-          [[ "$TAG" =~ ^agent-v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::tag $TAG is not agent-vMAJOR.MINOR.PATCH"; exit 1; }
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
@@ -45,50 +115,36 @@ jobs:
       - uses: sigstore/cosign-installer@v3
         with:
           cosign-release: v2.6.1
-      - run: go test ./...
-      - name: Build
+      - uses: actions/download-artifact@v4
+        with:
+          name: binaries
+          path: dist
+      - uses: actions/download-artifact@v4  # over the unsigned Windows binary
+        with:
+          name: windows
+          path: dist
+      - name: Linux packages
         env:
-          CGO_ENABLED: "0"
+          PACKAGE_KEY: ${{ secrets.AGENT_PACKAGE_KEY }}
+          NFPM_PASSPHRASE: ${{ secrets.AGENT_PACKAGE_KEY_PASSWORD }}
         run: |
-          version="${TAG#agent-v}"
-          release_key=$(cosign public-key --key env://COSIGN_KEY | base64 -w0)
-          module=github.com/VoryxalSoftworks/project-horizon/apps/bridge-agent
-          flags="-s -w -X main.version=$version -X $module/internal/update.ReleaseKey=$release_key"
-          mkdir -p dist
-          for target in linux/amd64 linux/arm64 windows/amd64; do
-            os=${target%/*} arch=${target#*/} ext=""
-            [ "$os" = windows ] && ext=".exe"
-            GOOS=$os GOARCH=$arch go build -trimpath -ldflags "$flags" -o "dist/horizon-agent-$os-$arch$ext" ./cmd/horizon-agent
-          done
-          go run ./tools/notices > dist/THIRD_PARTY_NOTICES.txt
-      - name: Manifest
-        run: |
-          version="${TAG#agent-v}"
-          base="https://github.com/${GITHUB_REPOSITORY}/releases/download/$TAG"
-          cd dist
-          {
-            printf '{"version":"%s","files":{' "$version"
-            first=1
-            for file in horizon-agent-*; do
-              platform=${file#horizon-agent-}; platform=${platform%.exe}
-              [ $first = 1 ] || printf ','
-              first=0
-              printf '"%s":{"url":"%s/%s","sha256":"%s"}' "$platform" "$base" "$file" "$(sha256sum "$file" | cut -d' ' -f1)"
-            done
-            printf '}}\n'
-          } > agent-manifest.json
-          python3 -m json.tool agent-manifest.json > /dev/null
-      - name: Sign
-        run: |
-          cd dist
-          for file in agent-manifest.json horizon-agent-*; do
-            cosign sign-blob --yes --tlog-upload=false --key env://COSIGN_KEY --output-signature "$file.sig" "$file"
-          done
-          cosign public-key --key env://COSIGN_KEY > cosign.pub
-          cosign verify-blob --insecure-ignore-tlog --key cosign.pub --signature agent-manifest.json.sig agent-manifest.json
+          key=
+          if [ -n "$PACKAGE_KEY" ]; then
+            key=$RUNNER_TEMP/package.key
+            trap 'rm -f "$key"' EXIT
+            (umask 077; printf '%s\n' "$PACKAGE_KEY" > "$key")
+          else
+            echo "::warning::secret AGENT_PACKAGE_KEY is not set: the .deb and .rpm have no OpenPGP signature"
+          fi
+          PACKAGE_KEY_FILE=$key apps/bridge-agent/packaging/linux/package.sh "$VERSION" "$PWD/dist"
+      - name: Manifest and signatures
+        env:
+          COSIGN_KEY: ${{ secrets.AGENT_RELEASE_KEY }}
+          COSIGN_PASSWORD: ${{ secrets.AGENT_RELEASE_KEY_PASSWORD }}
+        run: apps/bridge-agent/packaging/sign.sh "$VERSION" dist "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG"
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$TAG" dist/* --title "Bridge Agent ${TAG#agent-v}" \
+          gh release create "$TAG" dist/* --title "Bridge Agent $VERSION" \
             --notes "Signed with the release key (cosign.pub). Agents update from agent-manifest.json."

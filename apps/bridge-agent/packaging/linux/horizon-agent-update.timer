@@ -1,0 +1,10 @@
+[Unit]
+Description=Look for an update of the Horizon Bridge Agent
+
+[Timer]
+# As often as the shortest update window that makes sense. The delay spreads the agents over the release channel.
+OnCalendar=*:0/15
+RandomizedDelaySec=10min
+
+[Install]
+WantedBy=timers.target

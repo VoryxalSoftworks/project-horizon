@@ -1,0 +1,29 @@
+[Unit]
+Description=Update of the Horizon Bridge Agent
+Documentation=https://github.com/VoryxalSoftworks/project-horizon/blob/main/apps/bridge-agent/README.md#updates
+Wants=network-online.target
+After=network-online.target
+
+# Root, because the agent's own account must not be able to write the binary that administrators run.
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/horizon-agent/horizon-agent update --service
+EnvironmentFile=-/etc/horizon-agent/environment
+TimeoutStartSec=45min
+# To read the settings in the agent's folder.
+CapabilityBoundingSet=CAP_DAC_READ_SEARCH
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/usr/libexec/horizon-agent
+ProtectHome=read-only
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+RestrictNamespaces=yes
+RestrictRealtime=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native

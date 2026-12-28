@@ -19,7 +19,7 @@ func Become(dir string) error {
 	if os.Geteuid() != 0 {
 		return nil
 	}
-	info, err := os.Stat(dir)
+	info, err := os.Stat(dir) //nolint:gosec // G703: an administrator names the folder
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}

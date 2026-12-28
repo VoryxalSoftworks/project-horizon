@@ -1,0 +1,50 @@
+# The .deb and .rpm of the Bridge Agent (package.sh). VERSION, ARCH, BINARY, NOTICES and PACKAGE_KEY_FILE come from there.
+name: horizon-agent
+platform: linux
+arch: ${ARCH}
+version: ${VERSION}
+section: net
+maintainer: Voryxal Softworks
+vendor: Voryxal Softworks
+homepage: https://github.com/VoryxalSoftworks/project-horizon
+description: |
+  Horizon Bridge Agent
+  Reads the databases that the customer's IT lists and sends the data to Horizon, over outbound HTTPS only.
+contents:
+  # Not in /usr/bin itself: the updater may write in the binary's folder and nowhere else.
+  - src: ${BINARY}
+    dst: /usr/libexec/horizon-agent/horizon-agent
+    expand: true
+    file_info: { mode: 0755 }
+  - src: /usr/libexec/horizon-agent/horizon-agent
+    dst: /usr/bin/horizon-agent
+    type: symlink
+  - src: packaging/linux/horizon-agent.service
+    dst: /usr/lib/systemd/system/horizon-agent.service
+    file_info: { mode: 0644 }
+  - src: packaging/linux/horizon-agent-update.service
+    dst: /usr/lib/systemd/system/horizon-agent-update.service
+    file_info: { mode: 0644 }
+  - src: packaging/linux/horizon-agent-update.timer
+    dst: /usr/lib/systemd/system/horizon-agent-update.timer
+    file_info: { mode: 0644 }
+  - src: ${NOTICES}
+    dst: /usr/share/doc/horizon-agent/THIRD_PARTY_NOTICES.txt
+    expand: true
+    file_info: { mode: 0644 }
+scripts:
+  preinstall: packaging/linux/preinstall.sh
+  postinstall: packaging/linux/postinstall.sh
+  preremove: packaging/linux/preremove.sh
+  postremove: packaging/linux/postremove.sh
+overrides:
+  deb:
+    depends: [systemd, passwd]
+  rpm:
+    depends: [systemd, shadow-utils]
+deb:
+  signature:
+    key_file: ${PACKAGE_KEY_FILE}
+rpm:
+  signature:
+    key_file: ${PACKAGE_KEY_FILE}
