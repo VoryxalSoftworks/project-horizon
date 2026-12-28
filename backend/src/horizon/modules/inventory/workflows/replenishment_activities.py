@@ -19,6 +19,8 @@ from horizon.modules.audit.api import Actor
 from horizon.modules.inventory.application.calculate import calculate, fail
 from horizon.modules.inventory.workflows.replenishment import CALCULATE, FAIL, ReplenishmentFailed, ReplenishmentInput
 
+_BUSY = RETRYABLE | {241}  # and a server that is short of memory for now
+
 
 def _tenant() -> TenantContext:
     context = current_tenant()  # bound by the worker's interceptor from the verified grant
@@ -51,7 +53,7 @@ class ReplenishmentActivities:
                     beat=activity.heartbeat,
                 )
         except ClickHouseError as error:
-            raise ApplicationError(str(error), type="clickhouse", non_retryable=error.code not in RETRYABLE) from None
+            raise ApplicationError(str(error), type="clickhouse", non_retryable=error.code not in _BUSY) from None
         except ServingBusy as error:
             raise ApplicationError(str(error), type=error.code) from None
         except HorizonError as error:  # asking again cannot change it

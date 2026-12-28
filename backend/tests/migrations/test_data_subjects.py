@@ -186,7 +186,14 @@ async def seed(root: asyncpg.Connection, tenant: UUID, user: User, other: User, 
     await put(
         "inventory.recommendations",
         **{"id": uuid4(), "calculation_id": calculation, "state": "accepted", "urgency": 0, "item_code": "secret"},
-        **{"location_code": "L1", "order_date": day, "lead_time_days": 1.0, "expected_receipt": day, "need": 1.0},
+        **{
+            "location_code": "L1",
+            "order_date": day,
+            "lead_time_days": 1.0,
+            "review_days": 7.0,
+            "expected_receipt": day,
+            "need": 1.0,
+        },
         **{"quantity": 1.0, "suggested_quantity": 1.0, "position": 0.0, "reorder_point": 1.0, "order_up_to": 1.0},
         **{"below_reorder_point": True, "decided_at": datetime.now(UTC), "decided_by": me},
     )

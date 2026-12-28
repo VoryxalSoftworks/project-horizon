@@ -139,9 +139,8 @@ async def reopen(
     unit_of_work: UnitOfWork, context: TenantContext, seen: Sequence[Seen], *, actor: audit.Actor
 ) -> list[Recommendation]:
     """Take back an acceptance or a rejection. One of an older calculation is then expired. As `accept`."""
-    async with _deciding(unit_of_work, context, seen, {State.ACCEPTED, State.REJECTED}) as (connection, _, _):
-        nothing = {"reason": None, "decided_at": None, "decided_by": None}
-        await table.change(connection, _ids(seen), state=State.PROPOSED.value, **nothing)
+    async with _deciding(unit_of_work, context, seen, {State.ACCEPTED, State.REJECTED}) as (connection, now, _):
+        await table.reopen(connection, _ids(seen), now)
         return await _decided(connection, context, seen, "recommendation.reopened", actor)
 
 

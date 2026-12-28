@@ -26,6 +26,7 @@ from horizon.modules.planning.infrastructure.edit_reads import Numbers, cut_run
 from horizon.modules.planning.infrastructure.export_reads import read_item_locations
 
 BLOCK_CELLS = 5_000_000  # series times periods of one block, as an edit's
+BLOCK_SERIES = 200_000  # and series: a block has under three times as many, and the reader answers 1,000,000 rows
 
 
 @dataclass(frozen=True, slots=True)
@@ -70,7 +71,7 @@ async def read_plan_demand(
 
     async def blocks() -> AsyncGenerator[PlanItems]:
         read = 0
-        most = max(1, BLOCK_CELLS // run.periods)
+        most = max(1, min(BLOCK_CELLS // run.periods, BLOCK_SERIES))
         slices = await cut_run(ask, numbers.run_id, numbers.forecast_table, most, "", {})
         for first, last in dict.fromkeys((one.first, one.last) for one in slices):  # an item is never cut here
             rows = await read_item_locations(serving, context, numbers, first, last)

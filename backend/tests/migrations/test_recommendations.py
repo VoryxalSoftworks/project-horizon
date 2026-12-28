@@ -35,6 +35,7 @@ from test_upload_routes import until
 
 from horizon.core.canonical.contracts import Grain
 from horizon.core.clickhouse import Serving
+from horizon.core.http.errors import ServingBusy, WorkflowsUnavailable
 from horizon.core.permissions import APPROVER, DEMAND_PLANNER, PLANNING_ADMIN, SUPPLY_PLANNER, TENANT_ADMIN, VIEWER
 from horizon.core.workflows.interceptor import TenantGrantInterceptor
 from horizon.core.workflows.projection_queue import PROJECTION_TASK_QUEUE
@@ -44,7 +45,9 @@ from horizon.modules.forecasting.workflows import export_activities
 from horizon.modules.ingestion import api as ingestion
 from horizon.modules.inventory import api as inventory
 from horizon.modules.inventory.application import calculate as calculation
+from horizon.modules.inventory.http import replenishment
 from horizon.modules.inventory.infrastructure import recommendations_table
+from horizon.modules.inventory.workflows import replenishment_starter
 
 pytestmark = [pytest.mark.integration, pytest.mark.slow]
 
@@ -186,6 +189,7 @@ def shop(built: Run, file_stack: Any, monkeypatch: pytest.MonkeyPatch) -> Run:  
     assert ENVIRONMENT["HORIZON_PG_DATABASE"] == file_stack.database != "horizon"
     for name, value in ENVIRONMENT.items():
         monkeypatch.setenv(name, value)
+    monkeypatch.setattr(replenishment_starter, "START_SECONDS", 30)  # a busy machine is not what is tested
 
     async def empty(s: Shop) -> None:
         tables = "inventory.recommendations, inventory.purchase_releases, inventory.replenishment_calculations"
@@ -218,11 +222,12 @@ def test_the_proposals_are_those_worked_out_by_hand(shop: Run) -> None:
         for (item, place), row in found.items():
             held = {"I1": 30, "I2": 0, "I3": 200}[item]
             position = held - s.demand(item, place, BALANCE, 2)
-            scale = s.demand(item, place, TODAY, LEAD + REVIEW) / 42  # what `levels` expects over both
+            over_both = s.demand(item, place, TODAY, LEAD + REVIEW)
+            safety = 18 * min(over_both / 42, 3)  # `levels` expects 42 over both, and has 18 for safety
             assert row["position"] == pytest.approx(position, abs=1e-4)
-            assert row["order_up_to"] == pytest.approx(60 * scale, abs=1e-4)
-            assert row["reorder_point"] == pytest.approx(s.demand(item, place, TODAY, LEAD) + 18 * scale, abs=1e-4)
-            assert row["need"] == pytest.approx(60 * scale - position, abs=1e-3)
+            assert row["order_up_to"] == pytest.approx(over_both + safety, abs=1e-4)
+            assert row["reorder_point"] == pytest.approx(s.demand(item, place, TODAY, LEAD) + safety, abs=1e-4)
+            assert row["need"] == pytest.approx(over_both + safety - position, abs=1e-3)
             least, lot = {"I1": (5000, 24), "I2": (0, 1000), "I3": (0, 1)}[item]
             assert row["quantity"] == row["suggested_quantity"] == ceil(max(row["need"], least) / lot) * lot
             assert row["below_reorder_point"]
@@ -382,7 +387,10 @@ def test_a_release_counts_until_the_balances_show_it(shop: Run, told: str) -> No
         assert (await s.release()).status_code == 201
         admin = s.grid.admin
         await admin.execute("SET session_replication_role = replica")  # a released one never changes
-        await admin.execute("UPDATE inventory.recommendations SET released_on = $1", TODAY)
+        await admin.execute(
+            "UPDATE inventory.recommendations SET released_on = $1, counts_until = $2",
+            *(TODAY, TODAY + timedelta(days=LEAD)),
+        )
         await admin.execute("SET session_replication_role = origin")
         assert (await s.calculated())["proposed"] == 0
 
@@ -445,6 +453,32 @@ def test_a_calculation_that_cannot_be_made_says_why(shop: Run) -> None:
     shop(scenario)
 
 
+def test_a_calculation_whose_start_was_lost_is_started_by_the_next_request(
+    shop: Run, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def scenario(s: Shop) -> None:
+        async def unreachable(*_: Any, **__: Any) -> None:  # noqa: ANN401
+            raise WorkflowsUnavailable("not now")
+
+        asked = {"json": {"plan_version_id": s.plan.id}}
+        with monkeypatch.context() as patched:
+            patched.setattr(replenishment, "start_replenishment", unreachable)
+            assert (await s.ask("POST", "/replenishment-calculations", **asked)).status_code == 503
+        (left,) = (await s.ask("GET", "/replenishment-calculations")).json()["items"]
+        assert left["status"] == "running"
+        async with working(s):
+            assert (await s.ask("POST", "/replenishment-calculations", **asked)).status_code == 409
+
+            async def read() -> dict[str, Any]:
+                found: dict[str, Any] = (await s.ask("GET", f"/replenishment-calculations/{left['id']}")).json()
+                return found
+
+            ended = await until(read, lambda body: body["status"] != "running")
+        assert ended["error_code"] == "inventory_balances_missing"  # it ran: this test sent none
+
+    shop(scenario)
+
+
 def test_one_calculation_runs_at_a_time_and_only_on_a_published_plan(shop: Run) -> None:
     async def scenario(s: Shop) -> None:
         id_ = await s.requested()
@@ -478,6 +512,60 @@ def test_a_calculation_that_stopped_half_way_starts_again(shop: Run, monkeypatch
         assert len(await s.listed()) == 2
         await s.work(id_)  # it has ended
         assert len(await s.listed()) == 2
+
+    shop(scenario)
+
+
+def test_an_attempt_that_was_given_up_writes_no_more(shop: Run, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Its worker lost touch with Temporal, and not with the database."""
+
+    async def scenario(s: Shop) -> None:
+        await s.stock({("I1", "L0"): "0,,,,0", ("I2", "L0"): "0,,,,0"})
+        id_ = await s.requested()
+        read, waits, goes_on = recommendations_table.ordered, asyncio.Event(), asyncio.Event()
+
+        async def slow(*args: Any) -> Any:  # noqa: ANN401
+            found = await read(*args)
+            if not waits.is_set():
+                waits.set()
+                await goes_on.wait()
+            return found
+
+        monkeypatch.setattr(recommendations_table, "ordered", slow)
+        first = asyncio.create_task(s.work(id_))
+        await waits.wait()
+        await s.work(id_)
+        rows = await s.listed()
+        assert len(rows) == 2
+        goes_on.set()
+        await first
+        assert await s.listed() == rows
+        assert [action for action, _ in await s.events(id_)].count("replenishment_calculation.completed") == 1
+
+    shop(scenario)
+
+
+def test_a_purchase_taken_back_during_a_calculation_is_calculated_again(
+    shop: Run, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def scenario(s: Shop) -> None:
+        await s.stock({("I1", "L0"): "0,,,,0"})
+        await s.calculated()
+        (row,) = await s.listed()
+        (row,) = (await s.decide("accept", row)).json()["recommendations"]
+        id_, read = await s.requested(), recommendations_table.ordered
+
+        async def then_reopened(*args: Any) -> Any:  # noqa: ANN401
+            found = await read(*args)
+            assert (await s.decide("reopen", row)).status_code == 200
+            return found
+
+        with monkeypatch.context() as patched:
+            patched.setattr(recommendations_table, "ordered", then_reopened)
+            with pytest.raises(ServingBusy):  # Temporal asks again
+                await s.work(id_)
+        await s.work(id_)
+        assert [one["item_code"] for one in await s.listed()] == ["I1"]
 
     shop(scenario)
 

@@ -3,7 +3,6 @@ asking for one again starts nothing while it runs. Light: the API imports it to 
 
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass
 from datetime import timedelta
 
@@ -24,7 +23,14 @@ CALCULATE, FAIL = "inventory.replenishment.calculate", "inventory.replenishment.
 FAIL_WINDOW = timedelta(minutes=10)
 REPLENISHMENT_BUDGET = LOAD_WINDOW + FAIL_WINDOW + timedelta(minutes=5)
 FAILED = "calculation_failed"  # the code of a failure that is not one of the platform's errors
-_CODE = re.compile(r"[a-z][a-z0-9_]{0,63}")
+CODES = frozenset(  # what a calculation says of its own failure; anything else is `FAILED`
+    {
+        "inventory_balances_missing",
+        "inventory_balances_old",
+        "plan_without_locations",
+        "run_without_inventory_policies",
+    }
+)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -40,7 +46,7 @@ class ReplenishmentFailed(TenantScoped):
 
 def failure_code(error: ActivityError) -> str:
     cause = error.cause
-    if isinstance(cause, ApplicationError) and cause.non_retryable and cause.type and _CODE.fullmatch(cause.type):
+    if isinstance(cause, ApplicationError) and cause.type in CODES:
         return cause.type
     return FAILED
 

@@ -24,6 +24,7 @@ from sqlalchemy import (
     Table,
     Text,
     Uuid,
+    case,
     func,
     insert,
     literal_column,
@@ -58,6 +59,7 @@ calculations = Table(
     Column("error_code", Text),
     Column("created_at", DateTime(timezone=True), nullable=False),
     Column("created_by", Text, nullable=False),
+    Column("attempt", Uuid),
     Column("finished_at", DateTime(timezone=True)),
     Column("order_date", Date),
     Column("balance_snapshot_id", Uuid),
@@ -78,6 +80,7 @@ recommendations = Table(
     Column("location_code", Text, nullable=False),
     Column("order_date", Date, nullable=False),
     Column("lead_time_days", Float, nullable=False),
+    Column("review_days", Float, nullable=False),
     Column("expected_receipt", Date, nullable=False),
     Column("quantity", Float, nullable=False),
     Column("suggested_quantity", Float, nullable=False),
@@ -94,6 +97,8 @@ recommendations = Table(
     Column("decided_by", Text),
     Column("release_id", Uuid),
     Column("released_on", Date),
+    Column("counts_until", Date),
+    Column("reopened_at", DateTime(timezone=True)),
 )
 releases = Table(
     "purchase_releases",
@@ -104,7 +109,11 @@ releases = Table(
     Column("created_by", Text, nullable=False),
     Column("lines", Integer, nullable=False),
 )
+READ_ROWS = 50_000
 KEPT_CALCULATIONS = 2  # whose proposals stay: the newest, and the one that a planner may still have on screen
+
+
+_RUNNING = calculations.c.status == literal_column("'running'")
 
 
 async def lock_recommendations(connection: AsyncConnection, tenant_id: UUID) -> datetime:
@@ -162,6 +171,19 @@ async def newest_calculation(connection: AsyncConnection) -> UUID | None:
     return found
 
 
+async def claim_calculation(connection: AsyncConnection, id_: UUID, attempt: UUID) -> bool:
+    """Whether it was running: from now on only `attempt` writes it. Waits for a write of the attempt before."""
+    statement = update(calculations).where(calculations.c.id == id_, _RUNNING).values(attempt=attempt)
+    return (await connection.execute(statement)).rowcount == 1
+
+
+async def still_ours(connection: AsyncConnection, id_: UUID, attempt: UUID) -> bool:
+    """Whether `attempt` may still write the calculation. Until this transaction ends, no other takes it over or ends
+    it."""
+    query = select(calculations.c.id).where(calculations.c.id == id_, _RUNNING, calculations.c.attempt == attempt)
+    return (await connection.execute(query.with_for_update(read=True))).first() is not None
+
+
 async def end_calculation(connection: AsyncConnection, id_: UUID, status: CalculationStatus, **facts: object) -> bool:
     """Whether it was running: a repeated end changes nothing."""
     statement = (
@@ -186,6 +208,7 @@ _ARRAYS = {
     "location_code": "text",
     "order_date": "date",
     "lead_time_days": "double precision",
+    "review_days": "double precision",
     "expected_receipt": "date",
     "quantity": "double precision",
     "suggested_quantity": "double precision",
@@ -212,17 +235,16 @@ async def insert_proposals(
     await connection.execute(_INSERT, {"tenant_id": tenant_id, "calculation_id": calculation_id, **columns})
 
 
-async def ordered(connection: AsyncConnection, first: str, last: str, balance_day: date) -> pa.Table:
-    """What was accepted of the items from `first` to `last` and is not in the balances of `balance_day`, by
-    item-location: `shown` where they say what is on order, `unshown` where they do not; and the day of the last one
-    accepted."""
-    rows = await connection.execute(_ORDERED, {"first": first, "last": last, "day": balance_day})
-    found = rows.all()
-    columns = list(zip(*found, strict=True)) if found else [()] * len(_ORDERED_SCHEMA)
-    return pa.table(
-        [pa.array(list(values), field.type) for values, field in zip(columns, _ORDERED_SCHEMA, strict=True)],
-        schema=_ORDERED_SCHEMA,
-    )
+async def ordered(connection: AsyncConnection, balance_day: date) -> pa.Table:
+    """What was accepted and is not in the balances of `balance_day`, by item-location: `shown` where they say what is
+    on order, `unshown` where they do not; and the day of the last one accepted. All of the tenant's at once: old
+    releases are left out by an index, so it does not grow with the history."""
+    batches = []
+    async for part in (await connection.stream(_ORDERED, {"day": balance_day})).partitions(READ_ROWS):
+        columns = zip(*part, strict=True)
+        arrays = [pa.array(list(values), field.type) for values, field in zip(columns, _ORDERED_SCHEMA, strict=True)]
+        batches.append(pa.RecordBatch.from_arrays(arrays, schema=_ORDERED_SCHEMA))
+    return pa.Table.from_batches(batches, schema=_ORDERED_SCHEMA)
 
 
 # A balance is of the start of its day, so what was released on that day or later is not in it.
@@ -234,7 +256,7 @@ _ORDERED = text(
             WHERE state = 'accepted' OR released_on + CAST(ceil(lead_time_days) AS integer) > :day), 0) AS unshown,
         max((decided_at AT TIME ZONE 'UTC')::date) AS last_accepted
     FROM inventory.recommendations
-    WHERE state IN ('accepted', 'exported') AND item_code BETWEEN :first AND :last
+    WHERE state = 'accepted' OR (state = 'exported' AND counts_until >= :day)
     GROUP BY item_code, location_code
     """
 )
@@ -295,6 +317,12 @@ async def _delete(connection: AsyncConnection, of: Sequence[UUID], limit: int) -
     return (await connection.execute(statement, {"ids": ids})).rowcount
 
 
+async def reopened_since(connection: AsyncConnection, since: datetime) -> bool:
+    """Whether an acceptance was taken back since `since`: the calculation counted it as ordered."""
+    query = select(recommendations.c.id).where(recommendations.c.reopened_at >= since).limit(1)
+    return (await connection.execute(query)).first() is not None
+
+
 # ---- decisions, by the API --------------------------------------------------------------------------------- #
 
 
@@ -310,6 +338,14 @@ async def change(connection: AsyncConnection, ids: Sequence[UUID], **values: obj
     revision = recommendations.c.revision + 1
     statement = update(recommendations).where(recommendations.c.id.in_(ids)).values(revision=revision, **values)
     await connection.execute(statement)
+
+
+async def reopen(connection: AsyncConnection, ids: Sequence[UUID], now: datetime) -> None:
+    """As `change`, for accepted and rejected ones."""
+    accepted = recommendations.c.state == State.ACCEPTED.value
+    since = case((accepted, now), else_=recommendations.c.reopened_at)
+    nothing = {"reason": None, "decided_at": None, "decided_by": None}
+    await change(connection, ids, state=State.PROPOSED.value, reopened_at=since, **nothing)
 
 
 async def list_recommendations(
@@ -373,7 +409,9 @@ async def release(connection: AsyncConnection, release_id: UUID, ids: Sequence[U
     await _plan_with_the_ids(connection)
     statement = text(
         "UPDATE inventory.recommendations SET state = 'exported', revision = revision + 1, release_id = :release, "
-        "released_on = :day WHERE id = ANY(CAST(:ids AS uuid[])) AND state = 'accepted'"
+        "released_on = :day, counts_until = CAST(:day AS date) "
+        "+ CAST(ceil(greatest(lead_time_days, review_days)) AS integer) "
+        "WHERE id = ANY(CAST(:ids AS uuid[])) AND state = 'accepted'"
     )
     return (await connection.execute(statement, {"release": release_id, "day": day, "ids": list(ids)})).rowcount
 

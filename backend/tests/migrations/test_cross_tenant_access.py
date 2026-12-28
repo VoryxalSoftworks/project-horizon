@@ -834,11 +834,11 @@ async def buy(world: World, published: str) -> None:
         world.ids[f"{use}recommendation_id"] = str(one)
         await world.admin.execute(
             "INSERT INTO inventory.recommendations (tenant_id, id, calculation_id, state, urgency, item_code, "
-            "location_code, order_date, lead_time_days, expected_receipt, quantity, suggested_quantity, need, "
-            "position, reorder_point, order_up_to, below_reorder_point, decided_at, decided_by, release_id, "
-            "released_on) "
-            "VALUES ($1, $2, $3, $4, 0, 'A', $5, current_date, 1, current_date, 5, 5, 5, 0, 5, 5, true, now(), "
-            "'user-1', $6, $7)",
+            "location_code, order_date, lead_time_days, review_days, expected_receipt, quantity, suggested_quantity, "
+            "need, position, reorder_point, order_up_to, below_reorder_point, decided_at, decided_by, release_id, "
+            "released_on, counts_until) "
+            "VALUES ($1, $2, $3, $4, 0, 'A', $5, current_date, 1, 7, current_date, 5, 5, 5, 0, 5, 5, true, now(), "
+            "'user-1', $6, $7, $7)",
             *(acme, one, done, state, use or "L1"),
             *((release, date(2026, 12, 1)) if state == "exported" else (None, None)),
         )

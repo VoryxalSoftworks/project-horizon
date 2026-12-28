@@ -10,7 +10,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from typing import Any
@@ -20,6 +20,7 @@ import numpy as np
 import numpy.typing as npt
 import pyarrow as pa
 import pyarrow.compute as pc
+from sqlalchemy.ext.asyncio import AsyncConnection
 
 from horizon.core.clickhouse import Serving
 from horizon.core.clickhouse_loads import ProjectionMismatch
@@ -68,15 +69,26 @@ async def calculate(
     actor: audit.Actor,
     beat: Callable[[], None] = lambda: None,
 ) -> None:
-    """Work the calculation out and complete it; nothing when it has ended. Raises `NoInventoryBalances`,
-    `BalancesOld`, `PlanWithoutLocations` or `RunWithoutPolicies`, which asking again does not change, and
-    `ServingBusy`."""
+    """Work the calculation out and complete it; nothing when it has ended, or once another attempt took it over: a
+    worker that lost touch with Temporal may still write, and its rows would double those of the next.
+
+    Raises `NoInventoryBalances`, `BalancesOld`, `PlanWithoutLocations` or `RunWithoutPolicies`, which asking again
+    does not change, and `ServingBusy`."""
+    attempt = uuid7()
     async with unit_of_work.transaction(context) as connection:
         since = await table.lock_recommendations(connection, context.tenant_id)  # what is accepted by now is counted
+        if not await table.claim_calculation(connection, calculation_id, attempt):
+            return
         calculation = await table.get_calculation(connection, calculation_id)
-    if calculation is None or calculation.status is not CalculationStatus.RUNNING:
-        return
-    await _delete(unit_of_work, context, lambda c: table.delete_proposals_of(c, calculation_id, DELETE_ROWS), beat)
+    if calculation is None:
+        raise RuntimeError("a calculation that was claimed is gone")
+
+    async def clean(connection: AsyncConnection) -> int:
+        if not await table.still_ours(connection, calculation_id, attempt):
+            return 0
+        return await table.delete_proposals_of(connection, calculation_id, DELETE_ROWS)
+
+    await _delete(unit_of_work, context, clean, beat)
 
     balances = await forecasting.newest_balances(serving, context)
     if balances.old(today):
@@ -88,18 +100,20 @@ async def calculate(
     )
     starts, blocks = demand
     terms = await _terms(unit_of_work, context, starts, balances.day, today)
+    async with unit_of_work.transaction(context) as connection:
+        ordered = await table.ordered(connection, balances.day)
     proposed, skipped = 0, Counter[str]()
     async for block in blocks:
         levels = await forecasting.levels_and_stock(
             serving, context, calculation.run_id, balances.snapshot_id, block.first, block.last
         )
-        async with unit_of_work.transaction(context) as connection:
-            ordered = await table.ordered(connection, block.first, block.last, balances.day)
         columns, reasons = await asyncio.to_thread(proposals, block.rows, levels, ordered, terms)
         skipped += reasons
         for start in range(0, len(columns["id"]), INSERT_ROWS):
             part = {name: values[start : start + INSERT_ROWS] for name, values in columns.items()}
             async with unit_of_work.transaction(context) as connection:
+                if not await table.still_ours(connection, calculation_id, attempt):
+                    return
                 await table.insert_proposals(connection, context.tenant_id, calculation_id, part)
             beat()
         proposed += len(columns["id"])
@@ -107,7 +121,15 @@ async def calculate(
     if not await forecasting.balances_are_there(serving, context, balances):
         raise ServingBusy("newer balances replaced these meanwhile; try again")
     done = await _complete(
-        unit_of_work, context, calculation_id, balances, proposed, skipped, since=since, today=today, actor=actor
+        unit_of_work,
+        context,
+        (calculation_id, attempt),
+        balances,
+        proposed,
+        skipped,
+        since=since,
+        today=today,
+        actor=actor,
     )
     if done:
         await _delete(unit_of_work, context, lambda c: table.delete_old_proposals(c, DELETE_ROWS), beat)
@@ -132,7 +154,7 @@ async def fail(
 async def _complete(
     unit_of_work: UnitOfWork,
     context: TenantContext,
-    calculation_id: UUID,
+    claimed: tuple[UUID, UUID],  # the calculation, and the attempt
     balances: forecasting.Balances,
     proposed: int,
     skipped: Counter[str],
@@ -142,7 +164,12 @@ async def _complete(
     actor: audit.Actor,
 ) -> bool:
     async with unit_of_work.transaction(context) as connection:
+        calculation_id, attempt = claimed
         await table.lock_recommendations(connection, context.tenant_id)
+        if not await table.still_ours(connection, calculation_id, attempt):
+            return False
+        if await table.reopened_since(connection, since):
+            raise ServingBusy("an accepted purchase was taken back meanwhile; calculate again")
         dropped = await table.drop_accepted_meanwhile(connection, calculation_id, since)
         if dropped:
             skipped[RECENTLY] += dropped
@@ -177,7 +204,10 @@ async def _complete(
 
 
 async def _delete(
-    unit_of_work: UnitOfWork, context: TenantContext, some: Callable[[Any], Any], beat: Callable[[], None]
+    unit_of_work: UnitOfWork,
+    context: TenantContext,
+    some: Callable[[AsyncConnection], Awaitable[int]],
+    beat: Callable[[], None],
 ) -> None:
     while True:
         async with unit_of_work.transaction(context) as connection:
@@ -214,7 +244,7 @@ def proposals(
     here = terms.minimums.filter(_between(terms.minimums.column("item_code"), first, last))
     rows = (
         levels.join(keys, [*_KEYS, "demand_type"])
-        .join(_text(ordered, _KEYS), _KEYS)
+        .join(ordered.filter(_between(ordered.column("item_code"), first, last)), _KEYS)
         .join(_text(here, _KEYS), _KEYS)
         .sort_by("place")
         .combine_chunks()
@@ -248,8 +278,7 @@ def proposals(
             lead_time=number("lead_time_days", 0),
             review=number("review_days", 0),
             expected=number("expected_demand"),
-            safety_stock=number("safety_stock"),
-            order_up_to=number("order_up_to"),
+            safety_stock=number("safety_stock"),  # NaN: the run has no levels
             minimum=number("minimum_order_quantity"),
             lot=number("lot_multiple"),
             since_order=np.where(
@@ -262,7 +291,7 @@ def proposals(
         today=offset,
     )
     sold = ~np.asarray(pc.is_in(rows.column("item_code"), value_set=terms.ended).to_numpy(), dtype=bool)
-    computed = ~np.isnan(number("order_up_to"))
+    computed = ~np.isnan(number("safety_stock"))
     chosen = np.flatnonzero(sold & computed & held & found.proposed)
     reasons = _reasons(rows, found, sold, computed, held)
     return _columns(rows, found, chosen, terms, offset), reasons
@@ -302,6 +331,7 @@ def _columns(
         "location_code": picked.column("location_code").to_pylist(),
         "order_date": [terms.today] * len(chosen),
         "lead_time_days": lead.tolist(),
+        "review_days": picked.column("review_days").to_pylist(),
         "expected_receipt": [terms.today + timedelta(days=int(days)) for days in np.ceil(lead)],
         "quantity": quantity,
         "suggested_quantity": quantity,

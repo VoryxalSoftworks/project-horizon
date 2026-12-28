@@ -29,7 +29,7 @@ def one(value: float) -> Any:  # noqa: ANN401 - an array
 
 PLAN = PlanDemand(np.full((1, 12), 70.0), np.full(12, 7.0))
 STOCK = Stock(one(120), one(15), one(5), one(40), one(20), one(0), one(0))
-POLICY = Policy(one(10), one(7), one(153), one(34), one(187), one(NAN), one(NAN), one(np.inf))
+POLICY = Policy(one(10), one(7), one(153), one(34), one(NAN), one(NAN), one(np.inf))
 
 
 def bought(plan: PlanDemand = PLAN, stock: Stock = STOCK, policy: Policy = POLICY, balance_day: float = 4) -> Orders:
@@ -78,7 +78,7 @@ def test_a_quantity_that_the_supplier_would_not_take(quantity: float) -> None:
 
 def test_a_more_variable_lead_time_buys_more() -> None:
     """The run puts it in the safety stock, and so in the level (`horizon.ml.safety_stock`)."""
-    varying = replace(POLICY, safety_stock=one(60), order_up_to=one(213))
+    varying = replace(POLICY, safety_stock=one(60))
     assert bought(policy=varying).need[0] > bought().need[0]
 
 
@@ -109,7 +109,7 @@ def test_an_order_waits_for_the_next_review_unless_stock_is_low() -> None:
 
 def test_stock_cases() -> None:
     assert not bought(stock=replace(STOCK, on_hand=one(NAN))).proposed[0]  # no balance is not zero
-    assert not bought(policy=replace(POLICY, order_up_to=one(NAN), lead_time=one(NAN))).proposed[0]
+    assert not bought(policy=replace(POLICY, safety_stock=one(NAN))).proposed[0]
     absent = bought(stock=replace(STOCK, allocated=one(NAN), blocked=one(NAN), in_transit=one(NAN)))
     assert absent.position[0] == 120 + 20 - 30
     short = bought(stock=replace(STOCK, on_hand=one(0), allocated=one(80)))
@@ -129,6 +129,11 @@ def test_demand_outside_the_plans_periods() -> None:
 
 def test_demand_that_the_run_did_not_expect() -> None:
     """The plan adds demand to an item that the run forecast at zero: its level is that demand and the safety stock."""
-    found = bought(policy=replace(POLICY, expected=one(0), safety_stock=one(3), order_up_to=one(3)))
+    found = bought(policy=replace(POLICY, expected=one(0), safety_stock=one(3)))
     assert found.order_up_to[0] == 173
     assert found.reorder_point[0] == 103
+
+
+def test_a_forecast_close_to_zero_does_not_multiply_the_safety_stock_without_end() -> None:
+    found = bought(policy=replace(POLICY, expected=one(0.01), safety_stock=one(3)))
+    assert found.order_up_to[0] == 170 + 3 * 3  # and not 170 / 0.01 times the level

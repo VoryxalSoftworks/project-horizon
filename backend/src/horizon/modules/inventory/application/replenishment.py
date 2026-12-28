@@ -20,6 +20,9 @@ from horizon.modules.inventory.domain.recommendations import DECIMALS
 type Floats = npt.NDArray[np.float64]
 type Flags = npt.NDArray[np.bool_]
 _EXACT = 1e-9
+# The most that a plan above its forecast makes of the safety stock. Of an item forecast close to zero and planned at
+# 100, the ratio of the two would be thousands.
+MAX_SCALE = 3.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -72,7 +75,6 @@ class Policy:
     review: Floats
     expected: Floats  # the run's demand over both
     safety_stock: Floats
-    order_up_to: Floats  # NaN: the run has no levels
     minimum: Floats  # NaN: none
     lot: Floats
     since_order: Floats  # days since the last accepted purchase; infinite without one
@@ -104,10 +106,9 @@ def orders(plan: PlanDemand, stock: Stock, policy: Policy, *, balance_day: float
     held = stock.on_hand - np.nan_to_num(stock.allocated) - np.nan_to_num(stock.blocked)
     position = held + np.nan_to_num(stock.in_transit) + coming - since_balance
 
-    some = policy.expected > 0
-    scale = np.divide(over_both, policy.expected, out=np.ones(count), where=some)
-    safety = policy.safety_stock * scale
-    order_up_to = np.where(some, policy.order_up_to * scale, policy.order_up_to + over_both)
+    scale = np.divide(over_both, policy.expected, out=np.ones(count), where=policy.expected > 0)
+    safety = policy.safety_stock * np.minimum(scale, MAX_SCALE)
+    order_up_to = over_both + safety  # the run's own level is its expected demand and its safety stock
     reorder_point = over_lead_time + safety
 
     need = np.round(order_up_to - position, DECIMALS)

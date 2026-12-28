@@ -41,6 +41,7 @@ CREATE TABLE inventory.replenishment_calculations (
     error_code text,
     created_at timestamptz NOT NULL DEFAULT now(),
     created_by text NOT NULL,
+    attempt uuid,                       -- the worker's attempt that may write: a new one takes over from a lost one
     finished_at timestamptz,
     order_date date,
     balance_snapshot_id uuid,
@@ -75,6 +76,7 @@ CREATE TABLE inventory.recommendations (
     location_code text COLLATE "C" NOT NULL,
     order_date date NOT NULL,
     lead_time_days double precision NOT NULL CHECK (lead_time_days >= 0),
+    review_days double precision NOT NULL CHECK (review_days >= 0),
     expected_receipt date NOT NULL,
     quantity double precision NOT NULL CHECK (quantity > 0),
     suggested_quantity double precision NOT NULL CHECK (suggested_quantity > 0),
@@ -91,11 +93,14 @@ CREATE TABLE inventory.recommendations (
     decided_by text,
     release_id uuid,
     released_on date,
+    counts_until date,                  -- of an exported one: no calculation asks for it after this day
+    reopened_at timestamptz,            -- when an acceptance was last taken back
     PRIMARY KEY (tenant_id, id),
     FOREIGN KEY (tenant_id, calculation_id) REFERENCES inventory.replenishment_calculations (tenant_id, id),
     FOREIGN KEY (tenant_id, release_id) REFERENCES inventory.purchase_releases (tenant_id, id),
     CHECK ((state = 'rejected') = (reason IS NOT NULL)),
-    CHECK ((state = 'exported') = (release_id IS NOT NULL) AND (state = 'exported') = (released_on IS NOT NULL)),
+    CHECK ((state = 'exported') = (release_id IS NOT NULL) AND (state = 'exported') = (released_on IS NOT NULL)
+        AND (state = 'exported') = (counts_until IS NOT NULL)),
     CHECK (state = 'proposed' OR (decided_at IS NOT NULL AND decided_by IS NOT NULL))
 )
 """
@@ -109,9 +114,16 @@ INDEXES = (
     "(tenant_id, calculation_id, urgency, item_code, location_code, id) WHERE state = 'proposed'",
     "CREATE INDEX recommendations_decided ON inventory.recommendations "
     "(tenant_id, state, urgency, item_code, location_code, id) WHERE state <> 'proposed'",
-    # What is ordered of an item-location, and the lines of a release.
-    "CREATE INDEX recommendations_ordered ON inventory.recommendations (tenant_id, item_code, location_code) "
+    # One proposal of an item-location in a calculation, whatever its workers do.
+    "CREATE UNIQUE INDEX recommendations_once ON inventory.recommendations "
+    "(tenant_id, calculation_id, item_code, location_code)",
+    # What is ordered and may not be in the balances yet, what was decided meanwhile, and the lines of a release.
+    "CREATE INDEX recommendations_ordered ON inventory.recommendations (tenant_id, counts_until) "
+    "WHERE state = 'exported'",
+    "CREATE INDEX recommendations_accepted_at ON inventory.recommendations (tenant_id, decided_at) "
     "WHERE state IN ('accepted', 'exported')",
+    "CREATE INDEX recommendations_reopened_at ON inventory.recommendations (tenant_id, reopened_at) "
+    "WHERE reopened_at IS NOT NULL",
     "CREATE INDEX recommendations_released ON inventory.recommendations "
     "(tenant_id, release_id, item_code, location_code, id) WHERE release_id IS NOT NULL",
 )
@@ -137,7 +149,9 @@ SUBJECTS = {
     "recommendations": "tenant_id, id, decided_by, decided_at",
     "purchase_releases": "tenant_id, id, created_by, created_at",
 }
-DECISION = "state, revision, quantity, reason, decided_at, decided_by, release_id, released_on"
+DECISION = (
+    "state, revision, quantity, reason, decided_at, decided_by, release_id, released_on, counts_until, reopened_at"
+)
 
 
 def upgrade() -> None:
@@ -166,8 +180,8 @@ def upgrade() -> None:
         "ON inventory.replenishment_calculations TO api_rt"
     )
     op.execute(
-        "GRANT UPDATE (status, error_code, finished_at, order_date, balance_snapshot_id, balance_day, proposed, "
-        "skipped) ON inventory.replenishment_calculations TO worker_rt"
+        "GRANT UPDATE (status, attempt, error_code, finished_at, order_date, balance_snapshot_id, balance_day, "
+        "proposed, skipped) ON inventory.replenishment_calculations TO worker_rt"
     )
     op.execute("GRANT SELECT, INSERT, DELETE ON inventory.recommendations TO worker_rt")
     op.execute(
