@@ -196,7 +196,9 @@ def test_a_simulation_replays_the_demand_of_the_run(migrated: str, tenants: list
     with_run(tenants, scenario)
 
 
-def test_the_estimated_demand_of_a_stockout_is_replayed(migrated: str, tenants: list[TenantContext]) -> None:
+def test_the_estimated_demand_of_a_stockout_is_replayed(
+    migrated: str, tenants: list[TenantContext], monkeypatch: pytest.MonkeyPatch
+) -> None:
     async def scenario(t: Tenant) -> None:
         read = await forecasting.run_demand(
             t.work, t.storage, t.acme, t.run_id, lambda series: series.column("item_code").to_numpy() == "A"
@@ -206,6 +208,17 @@ def test_the_estimated_demand_of_a_stockout_is_replayed(migrated: str, tenants: 
         others = [number for number in range(WINDOW) if number != 90]
         assert recorded[others].tolist() == estimated[others].tolist()
         assert (read.panel.state == 0).all()  # what the run found out is no news to the replay's forecasts
+
+        asked: list[Any] = []
+        replay = simulation.replay
+
+        def noted(panel: Any, demand: Any, *more: Any) -> Any:  # noqa: ANN401
+            asked.append((panel.quantity[0, 90], demand[0, 90]))
+            return replay(panel, demand, *more)
+
+        monkeypatch.setattr(simulation, "replay", noted)
+        await t.simulated(scope={"item_code": "A"})
+        assert asked == [(7, pytest.approx(estimated[90]))]
 
     with_run(tenants, scenario, low=90)
 

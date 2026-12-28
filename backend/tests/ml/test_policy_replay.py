@@ -94,6 +94,28 @@ def test_waiting_demand_is_served_first() -> None:
     assert (found.cycles[0], found.served_cycles[0]) == (1, 0)
 
 
+def test_a_review_on_any_day_is_one_a_day() -> None:
+    """The replay orders once a day, so a level for the lead time alone would leave every day short."""
+    quantity = np.full((1, WINDOW), 70.0)
+    for lead in (0.0, 3.0):
+        any_day, daily = replay(panel(quantity), quantity, [terms(lead, 0), terms(lead, 1)], supply(), rounded_up)
+        assert all(np.array_equal(getattr(any_day, name), getattr(daily, name)) for name in Outcome.__slots__)
+        assert any_day.late[0] < 0.01 * any_day.demand[0]
+
+
+def test_the_levels_learn_from_what_was_recorded_and_the_days_have_the_estimate() -> None:
+    quantity = sales(2)
+    estimated = quantity.copy()
+    estimated[:, 60:70] += 700
+    of = terms(10, 7, count=2)
+    [plain] = replay(panel(quantity), quantity, [of], supply(2), rounded_up)
+    [more] = replay(panel(quantity), estimated, [of], supply(2), rounded_up)
+    assert more.demand - plain.demand == pytest.approx(np.full(2, 7000.0))
+    assert (more.late > plain.late).all()  # the levels did not see it: ten times the demand is served late
+    [seen] = replay(panel(estimated), estimated, [of], supply(2), rounded_up)
+    assert (seen.stock > more.stock).all()
+
+
 def test_a_cycle_that_begins_with_demand_waiting_is_not_served() -> None:
     found = by_day([10, 0, 0, 0, 0, 0], 0, terms(lead=1, review=1), supply())
     assert (found.cycles[0], found.served_cycles[0], found.waiting_days[0]) == (1, 0, 2)
@@ -126,7 +148,8 @@ def test_days_without_a_record_are_not_counted() -> None:
 def test_every_policy_meets_the_same_delays() -> None:
     key = np.arange(2000, dtype=np.uint64)
     drawn = lead_days(np.full(2000, 20.0), np.full(2000, 5.0), key, 20_000)
-    assert drawn.mean() == pytest.approx(20.5, abs=0.5) and drawn.std() == pytest.approx(5, abs=0.5)  # whole days
+    assert drawn.mean() == pytest.approx(20, abs=0.3) and drawn.std() == pytest.approx(5, abs=0.3)
+    assert set(lead_days(np.full(2000, 3.0), np.full(2000, 0.01), key, 20_000)) == {3}
     assert np.array_equal(drawn[7:9], lead_days(np.full(2, 20.0), np.full(2, 5.0), key[7:9], 20_000))
     assert not np.array_equal(drawn, lead_days(np.full(2000, 20.0), np.full(2000, 5.0), key, 20_001))
     assert set(lead_days(np.full(9, 2.5), np.zeros(9), key[:9], 1)) == {3}  # without a deviation: whole days, up

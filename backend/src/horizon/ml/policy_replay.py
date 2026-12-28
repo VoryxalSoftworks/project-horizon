@@ -22,7 +22,7 @@ meets the same delays, and an item-location has the same numbers whatever else i
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 import numpy.typing as npt
@@ -92,6 +92,7 @@ def first_measured(panel: Panel) -> int:
 def excluded(panel: Panel, demand: Matrix, policies: Sequence[Terms]) -> Names:
     """Why each item-location of `panel` cannot be replayed, or None. All the policies are replayed on the same ones, so
     one that a single policy cannot plan is out for all."""
+    policies = _by_day(policies)
     interval = _longest(policies)
     start = first_measured(panel)
     observed = (panel.state == OBSERVED) & np.isfinite(panel.quantity)
@@ -111,6 +112,7 @@ def replay(panel: Panel, demand: Matrix, policies: Sequence[Terms], supply: Supp
 
     `panel` is the demand as recorded, which the levels learn from. `demand` is what customers wanted, (item-locations,
     periods): the recorded quantity, and in a stockout the estimated one. Only the replayed days read it."""
+    policies = _by_day(policies)
     start = first_measured(panel)
     before = np.ceil(_longest(policies))  # each item-location runs in for its own interval, the same in every policy
     cuts = _cuts(panel, float(before.max(initial=0.0)))
@@ -146,7 +148,8 @@ def run(
     """One policy, day by day. `demand`, `counted` and `order_up_to` are by period, (item-locations, periods); `starts`
     is the day each item-location starts on, with its level in stock and nothing on order."""
     count, total = len(demand), len(days.period)
-    review = np.maximum(terms.review, 1.0)  # with 0 it is reviewed every day
+    [terms] = _by_day([terms])
+    review = terms.review
     hand, waiting, on_order = np.zeros(count), np.zeros(count), np.zeros(count)
     due = np.zeros((total + 1, count))  # by the day it arrives; the last row is after the replay
     short = np.zeros(count, dtype=bool)
@@ -214,13 +217,14 @@ def run(
 
 
 def lead_days(mean: Vector, deviation: Vector, key: Keys, day: int) -> npt.NDArray[np.int64]:
-    """The whole days that an order of `day` takes: the lead time, or one drawn from a gamma with its deviation."""
-    found = mean.copy()
+    """The whole days that an order of `day` takes: the lead time, a part of a day as one more; or the nearest to one
+    drawn from a gamma with its deviation, so that the drawn ones are the lead time on average."""
+    found = np.ceil(np.round(mean, DECIMALS))
     varies = (mean > 0) & (deviation > 0)
     if varies.any():
         shape = (mean[varies] / deviation[varies]) ** 2
-        found[varies] = gammaincinv(shape, _uniform(key[varies], day)) * mean[varies] / shape
-    return np.asarray(np.ceil(np.round(found, DECIMALS)), dtype=np.int64)
+        found[varies] = np.floor(gammaincinv(shape, _uniform(key[varies], day)) * mean[varies] / shape + 0.5)
+    return found.astype(np.int64)
 
 
 def _uniform(key: Keys, day: int) -> Vector:
@@ -231,6 +235,11 @@ def _uniform(key: Keys, day: int) -> Vector:
         mixed = (mixed ^ (mixed >> np.uint64(27))) * np.uint64(0x94D049BB133111EB)
         mixed ^= mixed >> np.uint64(31)
     return np.asarray(((mixed >> np.uint64(12)).astype(np.float64) + 0.5) / 2.0**52, dtype=np.float64)
+
+
+def _by_day(policies: Sequence[Terms]) -> list[Terms]:
+    """The policies as the replay runs them: a review on any day is one a day, and its level lasts until the next."""
+    return [replace(terms, review=np.maximum(terms.review, 1.0)) for terms in policies]
 
 
 def _longest(policies: Sequence[Terms]) -> Vector:
