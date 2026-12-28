@@ -2,9 +2,17 @@ import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { useIntl } from "react-intl";
 
 import { Button, Card, TextField } from "../../design-system";
+import { ExportButton } from "../../lib/ExportButton";
 import { useFormat } from "../../lib/format";
-import { getChart, getRun, listSeries, runsOf, type RunReview, type Series } from "./api";
-import { ExportButton } from "./ExportButton";
+import {
+  getChart,
+  getRun,
+  listSeries,
+  requestExport,
+  runsOf,
+  type RunReview,
+  type Series,
+} from "./api";
 import { errorMessage, reasonMessage, stateMessage } from "./messages";
 import { stateOf, type RunState } from "./state";
 import { useFollowedRuns } from "./useFollowedRuns";
@@ -87,7 +95,11 @@ function Review({ run, state }: ReviewProps) {
       </div>
       {run.status === "completed" && (
         <Card title={intl.formatMessage({ id: "review.export.title" })}>
-          <ExportButton runId={run.id} />
+          <ExportButton
+            request={(format) => requestExport(run.id, format)}
+            action={intl.formatMessage({ id: "review.export.action" })}
+            message={errorMessage}
+          />
         </Card>
       )}
       {run.projected ? (

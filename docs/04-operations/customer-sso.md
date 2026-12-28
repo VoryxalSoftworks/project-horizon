@@ -8,7 +8,7 @@ A realm imported before [#37](https://github.com/VoryxalSoftworks/project-horizo
 
 ## Connect a provider
 
-A tenant admin does it through the API (`sso.manage`), until there is a screen. Each change answers `202`: read `GET /v1/sso` until nothing is `checking` or `running`.
+A tenant admin does it at `/admin/sso` of the web app, in the order of the page: domains, what to register, the connection. It needs `sso.manage`. Through the API the steps are these. Each change answers `202`: read `GET /v1/sso` until nothing is `checking` or `running`.
 
 1. `POST /v1/sso/domains` with the domain of the e-mail addresses. Publish the TXT record of the answer (`record_name`, `record_value`), then `POST /v1/sso/domains/{id}:verify`.
 2. Register Horizon at the provider with the `redirect_uri` (and, for SAML, the `entity_id`) of `GET /v1/sso`.
@@ -39,7 +39,7 @@ A tenant admin does it through the API (`sso.manage`), until there is a screen. 
 | The person has no role | No group of theirs is in the pairs | Correct the groups or the pairs, then sign in again |
 | An address that had a Horizon account is refused | Accounts are never linked by address | They go on signing in with their password |
 
-**The provider is down:** a tenant admin with a Horizon account signs in at `/sso` of the web app (without the slug), with password and second factor. That address always leads to the password form. **A certificate or a secret ends:** `GET /v1/sso` marks it 30 days before. Send the new certificate next to the old one, and leave the old one out once the provider signs with the new.
+**The provider is down:** a tenant admin with a Horizon account signs in at `/sso` of the web app (without the slug), with password and second factor. That address always leads to the password form. **A certificate or a secret ends:** `GET /v1/sso` marks it 30 days before, and the tenant's admins get a notice in the app and by mail 30 and 7 days before. Nobody is told while the connection is off, or of a client secret whose last day was not given. Send the new certificate next to the old one, and leave the old one out once the provider signs with the new.
 
 **Somebody must lose access now:** `deactivate-user`. Removing them at the provider only stops the next sign-in, and a session lasts up to 10 hours. With [provisioning over SCIM](customer-provisioning.md) the provider ends it too, at its next sync.
 

@@ -227,9 +227,19 @@ function Table({ members, open, busy, onOpen, onAsk, onClose }: TableProps) {
                 <tr className="border-t border-line-subtle align-top">
                   <th scope="row" className="py-2 pr-3 text-left font-normal wrap-anywhere">
                     {name} {own && intl.formatMessage({ id: "admin.members.you" })}
+                    {member.through_provider && (
+                      <p className="mt-1 text-fg-muted">
+                        {intl.formatMessage({ id: "admin.members.throughProvider" })}
+                      </p>
+                    )}
                   </th>
                   <td className="py-2 pr-3">
                     {intl.formatList(member.roles.map((role) => roleName(intl, role)))}
+                    {member.roles_from_provider && (
+                      <p className="mt-1 text-fg-muted">
+                        {intl.formatMessage({ id: "admin.members.rolesFromProvider" })}
+                      </p>
+                    )}
                   </td>
                   <td className="py-2 pr-3">
                     <Badge tone={stateTone(state)}>{stateName(intl, state)}</Badge>
@@ -247,7 +257,8 @@ function Table({ members, open, busy, onOpen, onAsk, onClose }: TableProps) {
                       <div className="flex flex-wrap gap-2">
                         {member.state === "invited" &&
                           action("inviteAgain", { form: "invite", member })}
-                        {action("changeRoles", { form: "roles", member })}
+                        {!member.roles_from_provider &&
+                          action("changeRoles", { form: "roles", member })}
                         {action(member.state === "invited" ? "cancelInvitation" : "remove", {
                           form: "remove",
                           member,

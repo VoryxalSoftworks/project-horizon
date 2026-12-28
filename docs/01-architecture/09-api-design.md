@@ -15,7 +15,7 @@ One API serves our own web app, customer integrations and partners. **The web ap
 | Aspect | Decision |
 |---|---|
 | Protocol | HTTPS, REST, JSON (UTF-8). WebSocket for server-to-client events. |
-| Contract | **OpenAPI 3.1**, generated from FastAPI / Pydantic models, committed to the repo ([`api/openapi.yaml`](../../api/openapi.yaml)) and diffed in CI. Each operation names the permission it needs (`x-permission`). Breaking changes fail the build unless the API version changes. Only then does a pull request move it: the minor number of `__version__` in `backend/src/horizon/__init__.py`, the one place it is written, and `api/openapi.yaml` is generated again. An API that only grows keeps its version, so that open pull requests do not conflict on it; `GET /version` also names the commit |
+| Contract | **OpenAPI 3.1**, generated from FastAPI / Pydantic models, committed to the repo ([`api/openapi.yaml`](../../api/openapi.yaml)) and diffed in CI. Each operation names the permission it needs (`x-permission`). Breaking changes fail the build unless the API version changes. Only then does a pull request move it: the minor number of `__version__` in `backend/src/horizon/__init__.py`, the one place it is written, and `api/openapi.yaml` is generated again. A new field in an answer counts as a breaking change, since the contract allows no field that it does not name. New routes and optional parameters do not, and keep the version, so that open pull requests do not conflict on it; `GET /version` also names the commit |
 | Base URL | `https://api.{region}.horizon.app/v1` (domain placeholder) |
 | Tenancy | Implicit from the token. **Tenant IDs never appear in public URLs.** |
 | Naming | Plural nouns, kebab-case paths, snake_case JSON fields |
@@ -70,6 +70,7 @@ One API serves our own web app, customer integrations and partners. **The web ap
 ├── /recommendations             (GET; :accept, :reject, :reopen), /recommendations/{id}/quantity
 ├── /purchase-releases, /purchase-releases/{id}, /{id}/lines, /{id}/exports
 ├── /accuracy:query
+├── /metrics:query                  (POST, read-only query of the semantic layer)
 ├── /exports, /imports
 ├── /webhooks, /webhooks/{id}          (POST, GET list; GET, DELETE; /{id}:rotate-secret, /{id}:enable)
 ├── /webhook-deliveries              (GET list)
@@ -79,7 +80,7 @@ One API serves our own web app, customer integrations and partners. **The web ap
 
 `GET /v1/me` answers who is signed in: the user id, their display name, the active tenant (id and name), their roles and the permissions those roles grant ([security §3](08-multi-tenancy-and-security.md#3-authorization)). It needs only a valid access token, whatever the roles. The name comes from the token, which carries it only when the web app signs in with the `profile` scope; without it, `display_name` is null. The answer describes only the token's user in the token's tenant, and is `404 tenant_not_found` when that tenant has no record. `locale` is the language the user chose in this tenant (`pt-BR`, `en` or `es-419`), null until they choose one. `PUT /v1/me/locale` with `{"locale": "en"}` saves it. It takes no user id: the user and the tenant are the token's. An API key has no language: its `locale` is null and the `PUT` answers `403 forbidden`.
 
-`GET /v1/notifications` lists the signed-in user's notifications in their active tenant, the newest first (`?unread=true` for the unread ones): the forecast runs they started or scheduled that finished (`run_completed`) or failed (`run_failed`), for 90 days ([security §9.1](08-multi-tenancy-and-security.md#91-notifications)). `GET /v1/notifications/unread-count` counts the unread ones. `POST /v1/notifications/{id}:read` and `POST /v1/notifications:read-all` mark them read and answer `204`, also when they were read. `GET` and `PUT /v1/me/notification-preferences` say where the user wants each kind, `in_app` and by `mail`. A `PUT` leaves a kind it does not name as it is, and changes nothing that happened before. All need only a valid access token, take no user id, and answer `403 forbidden` to an API key.
+`GET /v1/notifications` lists the signed-in user's notifications in their active tenant, the newest first (`?unread=true` for the unread ones): the forecast runs they started or scheduled that finished (`run_completed`) or failed (`run_failed`), the comments on plans that mention or answer them and, for tenant admins, a certificate or client secret of the organization's sign-in that ends (`sso_ending`), for 90 days ([security §9.1](08-multi-tenancy-and-security.md#91-notifications)). `GET /v1/notifications/unread-count` counts the unread ones. `POST /v1/notifications/{id}:read` and `POST /v1/notifications:read-all` mark them read and answer `204`, also when they were read. `GET` and `PUT /v1/me/notification-preferences` say where the user wants each kind, `in_app` and by `mail`. A `PUT` leaves a kind it does not name as it is, and changes nothing that happened before. All need only a valid access token, take no user id, and answer `403 forbidden` to an API key.
 
 `GET /v1/feature-flags` answers every feature flag and whether it is on for the caller's tenant, for any role; the web app reads it at boot. `PUT /v1/feature-flags/{key}` with `{"enabled": true|false}` is a tenant admin's choice, only for a flag defined as a tenant's choice (`409 flag_not_tenant_choice` for one set per environment, `404 flag_not_found` for an unknown key), and is audited as `feature_flag.changed` with the new state and the choice it replaces (`default` when the tenant had made none). How flags are defined: [development workflow §1](../03-engineering/development-workflow.md).
 
@@ -241,6 +242,9 @@ The contract declares them (`horizon.core.http.contract`). Each `/v1` operation 
 | `grid_not_ready` | 409 | The grid is being prepared | `modules.planning.domain.errors` |
 | `invalid_adjustment` | 422 | Invalid adjustment | `modules.planning.domain.errors` |
 | `invalid_grid_query` | 422 | Invalid grid query | `modules.planning.domain.errors` |
+| `copilot_error` | 400 | Copilot request rejected | `modules.copilot.domain.errors` |
+| `invalid_metric_query` | 422 | Invalid metric query | `modules.copilot.domain.errors` |
+| `metric_query_too_large` | 422 | Metric query reads too much | `modules.copilot.domain.errors` |
 | `locks_exceed_total` | 409 | The locked cells have more than this total | `modules.planning.domain.errors` |
 | `nothing_to_spread` | 422 | Nothing to spread the edit over | `modules.planning.domain.errors` |
 | `periods_gone` | 422 | The plan no longer has these periods | `modules.planning.domain.errors` |
@@ -402,7 +406,7 @@ Members are managed by tenant admins (`users.manage`), and every change is made 
 
 1. `POST /v1/invitations` with an e-mail, the roles and the mail's language (`pt-BR` or `en`). The same address again sends a new link. A member's address is `409 member_exists`.
 2. The invitee opens the link, sets a password, signs in and calls `POST /v1/invitations:accept`. It needs no permission and takes no id: the invitation is the token's own. The roles come with the next access token.
-3. `GET /v1/members` lists members and people invited; `GET /v1/members/{id}` reads one, with its `ETag`.
+3. `GET /v1/members` lists members and people invited; `GET /v1/members/{id}` reads one, with its `ETag`. `through_provider` says who signs in through the organization's own provider, and `roles_from_provider` that its groups decide their roles.
 4. `PUT /v1/members/{id}/roles` with `If-Match` replaces the roles and ends the member's sessions. `DELETE /v1/members/{id}` removes a member, or cancels an invitation. On oneself both are `409 own_membership`. A change that would leave the tenant without a tenant admin ends as `failed` with `last_tenant_admin`.
 
 Each answers `202` with a change and its `Location`. `GET /v1/member-changes/{id}` says `running`, `done` or `failed`, with an `error_code`: one of the table in §3.3, `change_not_made` when the identity provider could not be reached or refused the worker, or `change_lost` when the job was lost. A failed change can be asked for again.
@@ -425,7 +429,7 @@ Purchase suggestions (#46, [inventory §6](06-inventory-optimization.md#6-replen
 
 1. `POST /v1/replenishment-calculations` with a `plan_version_id` → `202` with the calculation and its `Location`. The plan is published or frozen (`409 plan_version_wrong_state`). One runs at a time per tenant (`409 calculation_running`). `GET …/{id}` says `running`, `completed`, with how many purchases it proposes and why the others need none, or `failed` with an `error_code`.
 2. `GET /v1/recommendations?state=proposed` lists the suggestions of the newest calculation, the most urgent first, narrowed by `item_code` and `location_code`. The other states are `accepted`, `rejected`, `exported` and `expired`.
-3. `PUT /v1/recommendations/{id}/quantity` changes a proposal; the new quantity keeps the MOQ and the lots (`422 invalid_order_quantity`). `POST /v1/recommendations:accept`, `:reject` (with a `reason`) and `:reopen` take up to 500 suggestions, each with the `revision` the caller saw: all change, or none (`409 recommendation_changed`).
+3. `PUT /v1/recommendations/{id}/quantity` changes a proposal; the new quantity keeps the MOQ and the lots (`422 invalid_order_quantity`). `POST /v1/recommendations:accept`, `:reject` (with a `reason`) and `:reopen` take up to 500 suggestions, each with the `revision` the caller saw: all change, or none (`409 recommendation_changed`, whose problem adds as `recommendations` those that changed since, as they are now; the quantity and a release that names suggestions answer the same way).
 4. `POST /v1/purchase-releases` hands the accepted suggestions over, or those it names, up to 50,000, and says how many are `left` (`409 nothing_to_release` when there are none). Send an `Idempotency-Key`. A suggestion is in one release only.
 5. An ERP reads `GET /v1/purchase-releases/{id}/lines`, by cursor, also with an API key that has `data.read`. Or `POST /v1/purchase-releases/{id}/exports` with a `format` makes a file, as the exports above; its `kind` is `release`, it has the `release_id`, and its `run_id` is null. Each line has `suggestion_id`, item, location, quantity, order date and expected receipt.
 
@@ -458,6 +462,16 @@ It answers `409 grid_not_ready`, with `Retry-After`, while the version is loaded
 - `measured_periods`: how many of `periods`, from the first, are as near as those the run's backtest tested. Later ones have a range of the same width, which is probably too narrow.
 - `unavailable`: `weeks_only` for months, quarters and days, and for any plan on a run that is not weekly; `run_without_errors` for a plan on a run made before #401 or with the choice rule before #28. Neither is an error: `rows` is empty, and the numbers of `grid:query` stand.
 
+Metric queries ([AI copilot §2.2](07-ai-copilot.md#22-semantic-layer-the-key-safety-and-quality-control), #135) answer the governed metrics by their dimensions, for dashboards and the copilot. `POST /v1/metrics:query` needs `data.read`, and the permission that each metric names (`403 forbidden`). It costs 5 rate-limit tokens:
+
+- `version`: of the semantic model, which says what the names mean. Retiring a version is a breaking change (§6).
+- `metrics` (1 to 5, of one source), `dimensions` (up to 4) and `filters` (`dimension` and `codes`; the numbers pass all of them).
+- `first`, `last` and `bucket`: the periods, as in the grid. Demand needs both days, at most five years apart. Stock has no periods.
+- `run_id`: the run whose forecast and demand are read; without it, the published run of the `default` scope. Stock is of the newest balances.
+- `order_by`, a metric, the largest first, and `limit` (100, at most 1,000). There is no cursor: `truncated` says that rows were left out.
+
+The answer names the `run_id`, the `snapshot_id` and the day of the balances that it was read from, and the unit of each metric. A name or a combination that the version or the data does not have is `422 invalid_metric_query`, and so are demand types that would add up. A query that would read too much is `422 metric_query_too_large`. The rest is as for the reads of a run: `404 run_not_found`, `409 run_not_projected`, `409 inventory_balances_missing`, `503 serving_busy`.
+
 The edits of a plan version ([planning engine §3](05-planning-engine.md#3-event-sourced-adjustments), #431, #31) need `consensus.edit` and a draft; any role lists them:
 
 1. `POST /v1/plan-versions/{plan_version_id}/adjustments:preview` says what an edit would do, and changes nothing: the scope's total `before` and `after`, what it is shared by (`basis`), how many series change, stay at zero, leave it (`series_from_zero`) and go to it (`series_to_zero`), the other edits of the same scope, and the `seq` that these numbers have.
@@ -479,7 +493,7 @@ The comments on a plan version ([planning engine §5.7](05-planning-engine.md#57
 4. `POST …/grid:comments` counts the comments on the cells of some rows of a `grid:query`, named by their `codes`.
 5. `GET …/people?q=` finds whom to mention by the start of their address, 10 at most. With `may_approve=true` it finds only those who may approve stages, the owners that a demand review can have (#525). It needs `comments.write`.
 
-`GET /v1/plan-versions/{id}/fva?hierarchy=product&level=2` answers the forecast value added of a frozen plan ([planning engine §6](05-planning-engine.md#6-forecast-value-added-fva), #32): the error of the forecast and of the plan, and what the edits of each adjuster took from it, in units and as a percentage of what was sold, in all and by period. Without `hierarchy`, each series counts on its own. A plan with several demand types needs `demand_type` (`422 demand_type_required`), and a level it does not have is `422 invalid_grid_query`. Until a plan is compared, `measured_at` is null and the lists are empty. Only a caller with `plans.publish` gets every adjuster by name; an API key gets `adjusters: null`.
+`GET /v1/plan-versions/{id}/fva?hierarchy=product&level=2` answers the forecast value added of a frozen plan ([planning engine §6](05-planning-engine.md#6-forecast-value-added-fva), #32): the error of the forecast and of the plan, and what the edits of each adjuster took from it, in units and as a percentage of what was sold, in all and by period. Without `hierarchy`, each series counts on its own. A plan with several demand types needs `demand_type` (`422 demand_type_required`), and a level it does not have is `422 invalid_grid_query`. Until a plan is compared, `measured_at` is null and the lists are empty; `awaits` says why, and `expected_from` from when on there can be a result (#543). Only a caller with `plans.publish` gets every adjuster by name; an API key gets `adjusters: null`.
 
 The demand review of a plan version ([planning engine §2.1](05-planning-engine.md#21-demand-review), #110):
 

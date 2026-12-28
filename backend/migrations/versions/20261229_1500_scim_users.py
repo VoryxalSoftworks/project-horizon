@@ -11,7 +11,7 @@
 A tenant table under forced RLS. It depends on nothing that another open branch adds.
 
 Revision ID: 5b8d1f6a3c97
-Revises: 4e9a7c2d5b81
+Revises: 5c1d8f3a9e60
 Create Date: 2026-12-29 15:00:00
 """
 
@@ -22,7 +22,7 @@ from alembic import op
 from horizon.core.tenant_tables import tenant_isolation_statements
 
 revision: str = "5b8d1f6a3c97"
-down_revision: str | Sequence[str] | None = "4e9a7c2d5b81"
+down_revision: str | Sequence[str] | None = "5c1d8f3a9e60"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

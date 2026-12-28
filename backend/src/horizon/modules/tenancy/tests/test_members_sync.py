@@ -37,6 +37,13 @@ def there(of: Member, *, enabled: bool = True, roles: frozenset[str] = PLANNER, 
     return Standing(of.user_id, email or of.email, enabled, roles)
 
 
+def test_who_came_through_the_provider_is_marked_and_loses_nothing() -> None:
+    listed = member()
+    found = correction(listed, replace(there(listed), federated=True), NEW)
+    assert found is not None and found.after == replace(listed, federated=True)
+    assert not found.loses and not found.moves
+
+
 def test_a_member_who_is_right_needs_nothing() -> None:
     listed = member()
     assert correction(listed, there(listed), NEW) is None

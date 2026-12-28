@@ -211,6 +211,7 @@
 "tenancy.sso_connections(status)" = ["INSERT", "SELECT", "UPDATE"]
 "tenancy.sso_connections(error_code)" = ["INSERT", "SELECT", "UPDATE"]
 "tenancy.sso_connections(changed_at)" = ["SELECT", "UPDATE"]
+"tenancy.sso_connections(reminded)" = ["SELECT", "UPDATE"]
 "tenancy.sso_connections(tenant_id)" = ["INSERT", "SELECT"]
 "tenancy.scim_users" = ["SELECT"]
 "tenancy.scim_users(tenant_id)" = ["INSERT"]

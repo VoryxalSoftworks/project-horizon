@@ -41,6 +41,17 @@ def readiness_parts() -> set[str]:
     return set(ast.literal_eval(found[1]))
 
 
+def test_the_web_app_has_words_for_why_sso_failed() -> None:
+    """What the settings of the company sign-in refuse, and how a change of them ends (issue #546)."""
+    tenancy = "modules/tenancy"
+    refused = re.findall(r'code = "(sso_\w+|invalid_sso_settings)"', source(f"{tenancy}/domain/errors.py"))
+    ended = re.findall(r'NOT_(?:PROVEN|MADE) = "(\w+)"', source(f"{tenancy}/application/sso_changes.py"))
+    assert {"sso_needs_local_admin", "sso_domain_taken"} <= set(refused) and ended, "the scan finds the codes"
+
+    words = json.loads(CATALOGUE.read_text(encoding="utf-8")).keys()
+    assert [c for c in {*refused, *ended} if not {f"admin.sso.error.{c}", f"admin.error.{c}"} & words] == []
+
+
 def test_the_web_app_has_words_for_what_ingestion_names() -> None:
     needed = {f"data.dataset.{name}" for name in CONTRACTS}
     for contract in CONTRACTS.values():

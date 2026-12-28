@@ -7,7 +7,7 @@ checks again with the identity provider, which has the last word.
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Collection
 from dataclasses import replace
 from datetime import UTC, datetime
 from uuid import UUID
@@ -28,7 +28,7 @@ from horizon.modules.tenancy.domain.errors import (
     OwnMembership,
 )
 from horizon.modules.tenancy.domain.members import ChangeKind, Member, MemberChange, MemberState
-from horizon.modules.tenancy.infrastructure import members_table
+from horizon.modules.tenancy.infrastructure import members_table, sso_table
 
 StartChange = Callable[[TenantContext, UUID], Awaitable[None]]  # starts the workflow of a recorded change
 
@@ -110,6 +110,14 @@ async def list_members(
 async def get_member(unit_of_work: UnitOfWork, context: TenantContext, member_id: UUID) -> Member:
     async with unit_of_work.transaction(context) as connection:
         return await _existing(connection, member_id)
+
+
+async def groups_decide(unit_of_work: UnitOfWork, context: TenantContext, members: Collection[Member]) -> bool:
+    """Whether the roles of those of these members who came through the tenant's provider are its groups'."""
+    if not any(each.federated for each in members):
+        return False
+    async with unit_of_work.transaction(context) as connection:
+        return await sso_table.groups_decide(connection)
 
 
 async def get_member_change(unit_of_work: UnitOfWork, context: TenantContext, change_id: UUID) -> MemberChange:

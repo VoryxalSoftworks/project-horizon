@@ -31,7 +31,9 @@ command `retention-hold` (issue #463).
 `list_tenants` is the directory of all tenants, for the internal admin console (ADR-0031): only its database role sees
 more than the bound tenant.
 A tenant's sign-in through its own identity provider (issue #37, ADR-0032) is asked for through `sso_router` and made by
-the same worker: `sso_activities` of an `SsoWorker`, with a `KeycloakSso`.
+the same worker: `sso_activities` of an `SsoWorker`, with a `KeycloakSso`. The scheduler tells of a certificate or a
+client secret that ends with `remind_of_sso`, for each `REMINDER_KIND` row: an `SSO_ENDING_TOPIC` event of the outbox,
+which goes to the `active_tenant_admins` (issue #546).
 A tenant's directory provisions its people over SCIM through `scim_router` (issue #134, ADR-0033). The same worker ends
 and gives back their access (`scim_activities`), started by the scheduler with `start_due_scim` for a `SCIM_KIND` row.
 Feature flags (issue #80) are defined in `tenancy.domain.flags`; routes and worker activities ask
@@ -48,6 +50,7 @@ from horizon.modules.tenancy.application.certificate import (
 from horizon.modules.tenancy.application.closing import Closed, ClosingDirectory, close_tenant, reopen_tenant
 from horizon.modules.tenancy.application.colleagues import (
     MIN_SEARCH,
+    active_tenant_admins,
     can,
     find_colleagues,
     read_colleagues,
@@ -91,6 +94,7 @@ from horizon.modules.tenancy.application.second_factor_reset import (
     reset_second_factor,
 )
 from horizon.modules.tenancy.application.sso_changes import SsoDirectory, SsoWorker
+from horizon.modules.tenancy.application.sso_reminders import remind_of_sso
 from horizon.modules.tenancy.application.tenants import create_tenant, get_tenant, refuse_erased, refuse_erased_in
 from horizon.modules.tenancy.domain.closing import Closing
 from horizon.modules.tenancy.domain.data_subjects import Correction, correction_of
@@ -127,6 +131,7 @@ from horizon.modules.tenancy.domain.flags import Flag
 from horizon.modules.tenancy.domain.members import MailContact, Member
 from horizon.modules.tenancy.domain.members_sync import SYNC_KIND
 from horizon.modules.tenancy.domain.scim import SCIM_KIND
+from horizon.modules.tenancy.domain.sso_reminders import REMINDER_KIND, SSO_ENDING_TOPIC
 from horizon.modules.tenancy.domain.tenant import Tenant, TenantStatus
 from horizon.modules.tenancy.http.members import router as members_router
 from horizon.modules.tenancy.http.router import router
@@ -204,9 +209,11 @@ __all__: list[str] = [
     "OrganizationConflict",
     "OrganizationDirectory",
     "OrganizationExists",
+    "REMINDER_KIND",
     "RoleDirectory",
     "RolesShared",
     "SCIM_KIND",
+    "SSO_ENDING_TOPIC",
     "SYNC_KIND",
     "SecondFactorDirectory",
     "SecondFactorReset",
@@ -226,6 +233,7 @@ __all__: list[str] = [
     "TenantStatus",
     "UserNotFound",
     "WORKFLOWS",
+    "active_tenant_admins",
     "can",
     "close_tenant",
     "correct_user",
@@ -253,6 +261,7 @@ __all__: list[str] = [
     "refuse_erased",
     "refuse_erased_in",
     "release_retention",
+    "remind_of_sso",
     "remove_member",
     "reopen_tenant",
     "reset_second_factor",

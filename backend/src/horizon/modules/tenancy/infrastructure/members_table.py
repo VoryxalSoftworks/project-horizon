@@ -9,6 +9,7 @@ from typing import Any
 from uuid import UUID
 
 from sqlalchemy import (
+    Boolean,
     Column,
     DateTime,
     MetaData,
@@ -52,6 +53,7 @@ members = Table(
     Column("state", Text, nullable=False),
     Column("expires_at", DateTime(timezone=True)),
     Column("updated_at", DateTime(timezone=True)),
+    Column("federated", Boolean, nullable=False),
 )
 member_changes = Table(
     "member_changes",
@@ -75,7 +77,14 @@ member_changes = Table(
 
 def _member(row: Row[Any]) -> Member:
     return Member(
-        row.id, row.user_id, row.email, row.locale, frozenset(row.roles), MemberState(row.state), row.expires_at
+        row.id,
+        row.user_id,
+        row.email,
+        row.locale,
+        frozenset(row.roles),
+        MemberState(row.state),
+        row.expires_at,
+        federated=row.federated,
     )
 
 
@@ -214,6 +223,14 @@ async def active_admins(connection: AsyncConnection) -> list[str]:
     return list((await connection.execute(found.order_by(members.c.id))).scalars())
 
 
+async def users_of_admins(connection: AsyncConnection) -> list[str]:
+    """The users of `active_admins`, for the worker, which may not read a member's id."""
+    found = select(members.c.user_id).where(
+        members.c.state == MemberState.ACTIVE.value, members.c.roles.contains([TENANT_ADMIN])
+    )
+    return list((await connection.execute(found.order_by(members.c.user_id))).scalars())
+
+
 async def count_active(connection: AsyncConnection, roles: frozenset[str]) -> int:
     """How many active members hold any of `roles`. It reads no column that the worker may not."""
     held = members.c.roles.overlap(sorted(roles))
@@ -243,7 +260,7 @@ async def put_members(connection: AsyncConnection, tenant_id: UUID, corrected: S
     if not corrected:
         return
     statement = insert(members)
-    kept = ("email", "locale", "roles", "state", "expires_at")
+    kept = ("email", "locale", "roles", "state", "expires_at", "federated")
     await connection.execute(
         statement.on_conflict_do_update(
             index_elements=["tenant_id", "user_id"],
@@ -259,6 +276,7 @@ async def put_members(connection: AsyncConnection, tenant_id: UUID, corrected: S
                 "roles": sorted(each.roles),
                 "state": each.state.value,
                 "expires_at": each.expires_at,
+                "federated": each.federated,
             }
             for each in corrected
         ],

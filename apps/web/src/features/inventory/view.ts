@@ -38,18 +38,20 @@ export interface Picked {
 
 const SEGMENT = /^[ABC][XYZ]$/;
 
+/** A code of the address, unless the API would refuse it. */
+export function codeIn(value: unknown, longest: number): string | undefined {
+  const given = typeof value === "number" ? String(value) : value; // the router reads "42" as a number
+  return typeof given === "string" &&
+    given !== "" &&
+    given.length <= longest &&
+    !given.includes("\0")
+    ? given
+    : undefined;
+}
+
 /** What the address says, without what the API would refuse. */
 export function viewOf(search: Record<string, unknown>): View {
-  const text = (name: string) => {
-    const value = search[name];
-    const given = typeof value === "number" ? String(value) : value; // the router reads "42" as a number
-    return typeof given === "string" &&
-      given !== "" &&
-      given.length <= LONGEST_CODE &&
-      !given.includes("\0")
-      ? given
-      : undefined;
-  };
+  const text = (name: string) => codeIn(search[name], LONGEST_CODE);
   const by = search.by === "location" ? "location" : undefined;
   const state = STATES.find((one) => one === search.state);
   const item = text("item");
