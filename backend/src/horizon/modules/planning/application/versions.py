@@ -18,10 +18,15 @@ from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
 from horizon.modules.audit.api import Actor, record
 from horizon.modules.catalog.api import read_latest_hierarchy_versions_in
-from horizon.modules.planning.domain.edits import to_carry
-from horizon.modules.planning.domain.errors import AdjustmentsPending, PlanVersionNotFound, RunOfAnotherScope
+from horizon.modules.planning.domain.edits import Progress, to_carry
+from horizon.modules.planning.domain.errors import (
+    AdjustmentsPending,
+    DemandReviewOpen,
+    PlanVersionNotFound,
+    RunOfAnotherScope,
+)
 from horizon.modules.planning.domain.versions import Move, PlanStatus, PlanVersion, after
-from horizon.modules.planning.infrastructure import adjustments_table, versions_table
+from horizon.modules.planning.infrastructure import adjustments_table, demand_reviews_table, versions_table
 
 PLAN_VERSION = "plan_version"  # the audit target type
 PUBLISHED_TOPIC = "planning.version_published"
@@ -70,8 +75,7 @@ async def copy_version_in(
     await versions_table.lock_scope(connection, context.tenant_id, earlier.scope)
     await versions_table.lock_version(connection, version_id)
     earlier = await _existing(connection, version_id)  # retention may have deleted it meanwhile
-    if (await adjustments_table.progress(connection, version_id)).pending:
-        raise AdjustmentsPending("edits of the version are still being applied", retry_after=3)
+    await applied_progress(connection, version_id)
     if run_id == earlier.run_id:
         hierarchies = await versions_table.made_with(connection, version_id)
     else:
@@ -133,36 +137,67 @@ async def move_version(
     actor: Actor,
 ) -> PlanVersion:
     """Move the version the caller saw. Publishing one supersedes the scope's published version and writes its
-    `planning.version_published` event. Raises PlanVersionNotFound, PlanVersionWrongState,
-    AdjustmentsPending or PreconditionFailed, and then changes nothing."""
+    `planning.version_published` event. One that goes back to draft has its demand review signed again. Raises
+    PlanVersionNotFound, PlanVersionWrongState, AdjustmentsPending, PreconditionFailed or, for the submission of one
+    with a demand review, DemandReviewOpen, and then changes nothing."""
     async with unit_of_work.transaction(context) as connection:
-        scope = (await _existing(connection, version_id)).scope
-        await versions_table.lock_scope(connection, context.tenant_id, scope)
-        version = await _existing(connection, version_id)
-        expected.check(version.tag)
-        to = after(move, version.status)
+        version = await version_to_move(connection, context, version_id, move, expected)
         if move is Move.SUBMIT:
-            await versions_table.lock_version(connection, version_id)
-            progress = await adjustments_table.progress(connection, version_id)
-            if progress.pending:
-                raise AdjustmentsPending("edits of the version are still being applied", retry_after=3)
-        if to is PlanStatus.PUBLISHED:
-            replaced = await versions_table.published_version(connection, scope)
-            if replaced is not None:
-                await versions_table.supersede_version(connection, replaced)
-                await _record(connection, context, actor, "plan_version.superseded", replaced, by=version_id)
-        await versions_table.move_version(connection, version, move, to, actor.id)
-        await _record(connection, context, actor, ACTIONS[move], version)
-        if to is PlanStatus.PUBLISHED:  # once in a version's life, so its id names the event
-            payload: dict[str, str | int] = {
-                "plan_version_id": str(version_id),
-                "version": version.version,
-                "run_id": str(version.run_id),
-                "scope": scope,
-            }
-            event_id = uuid.uuid5(_EVENTS, f"{PUBLISHED_TOPIC}:{version_id}")
-            await write_event(connection, context, event_id, PUBLISHED_TOPIC, payload)
-        return await _existing(connection, version_id)
+            progress = await applied_progress(connection, version_id)
+            if await demand_reviews_table.get_review(connection, version_id, progress.last) is not None:
+                raise DemandReviewOpen("the plan goes to review when every owner of its demand review signed it off")
+        if move is Move.REOPEN:
+            seq = (await adjustments_table.progress(connection, version_id)).last
+            review = await demand_reviews_table.get_review(connection, version_id, seq)
+            if review is not None:
+                await demand_reviews_table.start_round(connection, context.tenant_id, review)
+        return await make_move(connection, context, version, move, actor=actor)
+
+
+async def version_to_move(
+    connection: AsyncConnection, context: TenantContext, version_id: UUID, move: Move, expected: Precondition
+) -> PlanVersion:
+    """The version the caller saw, which nobody else edits or moves until the transaction ends. Raises
+    PlanVersionNotFound, PlanVersionWrongState or PreconditionFailed."""
+    scope = (await _existing(connection, version_id)).scope
+    await versions_table.lock_scope(connection, context.tenant_id, scope)
+    await versions_table.lock_version(connection, version_id)
+    version = await _existing(connection, version_id)
+    expected.check(version.tag)
+    after(move, version.status)
+    return version
+
+
+async def applied_progress(connection: AsyncConnection, version_id: UUID) -> Progress:
+    """How far the version's edits are applied: all of them. Raises AdjustmentsPending."""
+    progress = await adjustments_table.progress(connection, version_id)
+    if progress.pending:
+        raise AdjustmentsPending("edits of the version are still being applied", retry_after=3)
+    return progress
+
+
+async def make_move(
+    connection: AsyncConnection, context: TenantContext, version: PlanVersion, move: Move, *, actor: Actor
+) -> PlanVersion:
+    """Move a version that `version_to_move` answered, with its audit events and the event of a publication."""
+    to = after(move, version.status)
+    if to is PlanStatus.PUBLISHED:
+        replaced = await versions_table.published_version(connection, version.scope)
+        if replaced is not None:
+            await versions_table.supersede_version(connection, replaced)
+            await _record(connection, context, actor, "plan_version.superseded", replaced, by=version.id)
+    await versions_table.move_version(connection, version, move, to, actor.id)
+    await _record(connection, context, actor, ACTIONS[move], version)
+    if to is PlanStatus.PUBLISHED:  # once in a version's life, so its id names the event
+        payload: dict[str, str | int] = {
+            "plan_version_id": str(version.id),
+            "version": version.version,
+            "run_id": str(version.run_id),
+            "scope": version.scope,
+        }
+        event_id = uuid.uuid5(_EVENTS, f"{PUBLISHED_TOPIC}:{version.id}")
+        await write_event(connection, context, event_id, PUBLISHED_TOPIC, payload)
+    return await _existing(connection, version.id)
 
 
 async def get_version(unit_of_work: UnitOfWork, context: TenantContext, version_id: UUID) -> PlanVersion:

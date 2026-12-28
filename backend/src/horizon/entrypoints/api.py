@@ -312,6 +312,7 @@ def create_app(
     app.include_router(planning.edits_router)
     app.include_router(planning.locks_router)
     app.include_router(planning.comments_router)
+    app.include_router(planning.demand_review_router)
     app.include_router(planning.ranges_router(run_tested_periods))
     app.include_router(plan_exports_router(planning.exported_plan))
     app.include_router(tenancy.router)

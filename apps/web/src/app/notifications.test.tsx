@@ -132,18 +132,18 @@ afterEach(() => {
 });
 
 describe("the unread count in the shell", () => {
-  it("opens the plan of a comment", async () => {
+  it("a notice of a comment opens it, on its plan", async () => {
     list = [
       notification({
         kind: "comment_mention",
         run_id: null,
         plan_version_id: "plan-1",
-        comment_id: "comment-1",
+        comment_id: RUN,
       }),
     ];
     open("/notifications");
     const link = await screen.findByRole("link", { name: /Um comentário menciona você/ });
-    expect(link).toHaveAttribute("href", "/plans/plan-1");
+    expect(link).toHaveAttribute("href", `/plans/plan-1?comment=${RUN}`);
   });
 
   it("shows how many are unread in the shell", async () => {

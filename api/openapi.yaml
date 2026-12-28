@@ -2,7 +2,7 @@
 openapi: 3.1.0
 info:
   title: Horizon API
-  version: 0.28.0
+  version: 0.30.0
 paths:
   /v1/agents:
     post:
@@ -12993,7 +12993,9 @@ paths:
       tags:
       - planning
       summary: Submit Plan Version
-      description: 'Send a draft to review. Its edits are applied first: `409 adjustments_pending` until they are.'
+      description: 'Send a draft to review. Its edits are applied first: `409 adjustments_pending` until they are. One with a demand
+
+        review goes when its last owner signs it off: `409 demand_review_open`.'
       operationId: submit_plan_version_v1_plan_versions__plan_version_id__submit_post
       parameters:
       - name: plan_version_id
@@ -13065,7 +13067,7 @@ paths:
                       enum:
                       - plan_version_not_found
         '409':
-          description: Edits are still being applied; Plan version is in another state
+          description: Edits are still being applied; The demand review is not signed off; Plan version is in another state
           content:
             application/problem+json:
               schema:
@@ -13077,6 +13079,7 @@ paths:
                       type: string
                       enum:
                       - adjustments_pending
+                      - demand_review_open
                       - plan_version_wrong_state
         '412':
           description: Resource changed meanwhile
@@ -13178,7 +13181,7 @@ paths:
       tags:
       - planning
       summary: Reopen Plan Version
-      description: Send a version under review back to draft.
+      description: Send a version under review back to draft. The owners of its demand review, if it has one, sign again.
       operationId: reopen_plan_version_v1_plan_versions__plan_version_id__reopen_post
       parameters:
       - name: plan_version_id
@@ -15490,6 +15493,164 @@ paths:
       security:
       - bearerAuth: []
       x-permission: consensus.edit
+  /v1/plan-versions/{plan_version_id}/locks:query:
+    post:
+      tags:
+      - planning
+      summary: Query Plan Locks
+      description: 'The version''s locks in force that hold any of these cells, at whatever level they were made: those that have a
+
+        series of the scope in one of the periods. They are all in one answer, since a version has at most 200.'
+      operationId: query_plan_locks_v1_plan_versions__plan_version_id__locks_query_post
+      parameters:
+      - name: plan_version_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Plan Version Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LocksQueryIn'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LocksOut'
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '404':
+          description: Plan version not found
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - plan_version_not_found
+        '409':
+          description: The grid could not be prepared; The grid is being prepared
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - grid_load_failed
+                      - grid_not_ready
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Demand type required; Invalid adjustment; Invalid grid query; Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - demand_type_required
+                      - invalid_adjustment
+                      - invalid_grid_query
+                      - validation_failed
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable; Serving store busy; Serving store unavailable; Background work unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+                      - serving_busy
+                      - serving_unavailable
+                      - workflows_unavailable
+      x-rate-cost: 5
+      security:
+      - bearerAuth: []
+      x-permission: data.read
   /v1/plan-versions/{plan_version_id}/comments:
     post:
       tags:
@@ -15840,13 +16001,15 @@ paths:
       security:
       - bearerAuth: []
       x-permission: data.read
-  /v1/plan-versions/{plan_version_id}/comments/{comment_id}/replies:
+  /v1/plan-versions/{plan_version_id}/comments/{comment_id}:
     get:
       tags:
       - planning
-      summary: List Plan Comment Replies
-      description: The replies to a comment, the oldest first, without those that were deleted.
-      operationId: list_plan_comment_replies_v1_plan_versions__plan_version_id__comments__comment_id__replies_get
+      summary: Get Plan Comment
+      description: 'One comment or reply, such as the one that a notice is about: what it is on, or the comment that it replies to
+
+        (`reply_to`). `404 comment_not_found` once it was deleted, unless something replies to it.'
+      operationId: get_plan_comment_v1_plan_versions__plan_version_id__comments__comment_id__get
       parameters:
       - name: plan_version_id
         in: path
@@ -15862,45 +16025,13 @@ paths:
           type: string
           format: uuid
           title: Comment Id
-      - name: limit
-        in: query
-        required: false
-        schema:
-          type: integer
-          maximum: 1000
-          minimum: 1
-          default: 100
-          title: Limit
-      - name: cursor
-        in: query
-        required: false
-        schema:
-          anyOf:
-          - type: string
-            minLength: 1
-            maxLength: 1024
-          - type: 'null'
-          title: Cursor
       responses:
         '200':
           description: Successful Response
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/CursorPage_CommentOut_'
-        '400':
-          description: Invalid cursor
-          content:
-            application/problem+json:
-              schema:
-                allOf:
-                - $ref: '#/components/schemas/Problem'
-                - type: object
-                  properties:
-                    code:
-                      type: string
-                      enum:
-                      - invalid_cursor
+                $ref: '#/components/schemas/CommentOut'
         '401':
           description: Authentication required
           content:
@@ -16009,7 +16140,6 @@ paths:
       security:
       - bearerAuth: []
       x-permission: data.read
-  /v1/plan-versions/{plan_version_id}/comments/{comment_id}:
     delete:
       tags:
       - planning
@@ -16036,6 +16166,175 @@ paths:
       responses:
         '204':
           description: Successful Response
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '404':
+          description: Comment not found; Plan version not found
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - comment_not_found
+                      - plan_version_not_found
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - validation_failed
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+      security:
+      - bearerAuth: []
+      x-permission: data.read
+  /v1/plan-versions/{plan_version_id}/comments/{comment_id}/replies:
+    get:
+      tags:
+      - planning
+      summary: List Plan Comment Replies
+      description: The replies to a comment, the oldest first, without those that were deleted.
+      operationId: list_plan_comment_replies_v1_plan_versions__plan_version_id__comments__comment_id__replies_get
+      parameters:
+      - name: plan_version_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Plan Version Id
+      - name: comment_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Comment Id
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 1000
+          minimum: 1
+          default: 100
+          title: Limit
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            minLength: 1
+            maxLength: 1024
+          - type: 'null'
+          title: Cursor
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CursorPage_CommentOut_'
+        '400':
+          description: Invalid cursor
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - invalid_cursor
         '401':
           description: Authentication required
           content:
@@ -16438,6 +16737,495 @@ paths:
       security:
       - bearerAuth: []
       x-permission: comments.write
+  /v1/plan-versions/{plan_version_id}/demand-review:
+    put:
+      tags:
+      - planning
+      summary: Set Demand Review
+      description: 'Give a draft a demand review, or change its owners and deadline. The plan then goes to review when every owner
+
+        has signed it off, and no other way. Other owners start a new round: everybody signs again. Another deadline alone
+
+        keeps the sign-offs.'
+      operationId: set_demand_review_v1_plan_versions__plan_version_id__demand_review_put
+      parameters:
+      - name: plan_version_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Plan Version Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DemandReviewIn'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DemandReviewOut'
+          headers:
+            ETag:
+              description: The plan version's revision, for If-Match
+              schema:
+                type: string
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '404':
+          description: Plan version not found
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - plan_version_not_found
+        '409':
+          description: Plan version is in another state
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - plan_version_wrong_state
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Invalid demand review; Nobody to own the review; Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - invalid_demand_review
+                      - unknown_review_owner
+                      - validation_failed
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+      security:
+      - bearerAuth: []
+      x-permission: consensus.edit
+    get:
+      tags:
+      - planning
+      summary: Read Demand Review
+      operationId: read_demand_review_v1_plan_versions__plan_version_id__demand_review_get
+      parameters:
+      - name: plan_version_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Plan Version Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DemandReviewOut'
+          headers:
+            ETag:
+              description: The plan version's revision, for If-Match
+              schema:
+                type: string
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '404':
+          description: Demand review not found; Plan version not found
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - demand_review_not_found
+                      - plan_version_not_found
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - validation_failed
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+      security:
+      - bearerAuth: []
+      x-permission: data.read
+  /v1/plan-versions/{plan_version_id}/demand-review:sign-off:
+    post:
+      tags:
+      - planning
+      summary: Sign Off Demand Review
+      description: 'Sign off the plan as one of its owners, with the numbers it has after its edit `seq`. The last owner to sign
+
+        sends it to review. An edit after `seq` makes it `409 demand_review_stale`, and makes the sign-offs before it count
+
+        no more. `409 adjustments_pending` while edits are being applied.'
+      operationId: sign_off_demand_review_v1_plan_versions__plan_version_id__demand_review_sign_off_post
+      parameters:
+      - name: plan_version_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Plan Version Id
+      - name: If-Match
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          description: The ETag of the version the change was made from (09-api-design §3.5)
+          title: If-Match
+        description: The ETag of the version the change was made from (09-api-design §3.5)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SignOffIn'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DemandReviewOut'
+          headers:
+            ETag:
+              description: The plan version's revision, for If-Match
+              schema:
+                type: string
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '404':
+          description: Demand review not found; Plan version not found
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - demand_review_not_found
+                      - plan_version_not_found
+        '409':
+          description: Edits are still being applied; The plan changed since it was read; Plan version is in another state
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - adjustments_pending
+                      - demand_review_stale
+                      - plan_version_wrong_state
+        '412':
+          description: Resource changed meanwhile
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - precondition_failed
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - validation_failed
+        '428':
+          description: If-Match required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - precondition_required
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable; Background work unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+                      - workflows_unavailable
+      security:
+      - bearerAuth: []
+      x-permission: stages.approve
   /v1/plan-versions/{plan_version_id}/grid:ranges:
     post:
       tags:
@@ -22540,6 +23328,81 @@ components:
       - delivered
       - failed
       title: DeliveryStatus
+    DemandReviewIn:
+      properties:
+        owners:
+          items:
+            type: string
+            maxLength: 64
+            minLength: 1
+            pattern: ^[^\x00]*$
+          type: array
+          maxItems: 10
+          minItems: 1
+          title: Owners
+          description: 'The user ids of those who sign the plan off, all of them: active members who may approve stages'
+        due_at:
+          type: string
+          format: date-time
+          title: Due At
+          description: 'The deadline, with its time zone: in the future, within a year'
+      additionalProperties: false
+      type: object
+      required:
+      - owners
+      - due_at
+      title: DemandReviewIn
+    DemandReviewOut:
+      properties:
+        plan_version_id:
+          type: string
+          format: uuid
+          title: Plan Version Id
+        plan_status:
+          type: string
+          title: Plan Status
+          description: 'The plan version''s `status`: in_review once every owner has signed off'
+        due_at:
+          type: string
+          format: date-time
+          title: Due At
+        overdue:
+          type: boolean
+          title: Overdue
+          description: Whether the deadline has passed and the plan is still a draft
+        round:
+          type: integer
+          title: Round
+          description: 'Grows when the owners change or the plan goes back to draft: all sign again'
+        seq:
+          type: integer
+          title: Seq
+          description: 'The plan''s newest edit, 0 without any: what a sign-off names'
+        owners:
+          items:
+            $ref: '#/components/schemas/ReviewOwnerOut'
+          type: array
+          title: Owners
+        set_by:
+          $ref: '#/components/schemas/PersonOut'
+          description: Who set the owners or the deadline last
+        set_at:
+          type: string
+          format: date-time
+          title: Set At
+      additionalProperties: false
+      type: object
+      required:
+      - plan_version_id
+      - plan_status
+      - due_at
+      - overdue
+      - round
+      - seq
+      - owners
+      - set_by
+      - set_at
+      title: DemandReviewOut
     DemandRowOut:
       properties:
         keys:
@@ -24744,6 +25607,57 @@ components:
       - locked
       - partly
       title: LockRowOut
+    LocksOut:
+      properties:
+        demand_type:
+          anyOf:
+          - $ref: '#/components/schemas/DemandType'
+          - type: 'null'
+          description: As in the grid
+        items:
+          items:
+            $ref: '#/components/schemas/AdjustmentOut'
+          type: array
+          title: Items
+          description: The newest first
+      type: object
+      required:
+      - demand_type
+      - items
+      title: LocksOut
+    LocksQueryIn:
+      properties:
+        scope:
+          items:
+            $ref: '#/components/schemas/ScopeIn'
+          type: array
+          maxItems: 32
+          title: Scope
+          description: 'As of an edit: a series passes all of them. Empty: the whole plan'
+        first:
+          anyOf:
+          - type: string
+            format: date
+          - type: 'null'
+          title: First
+          description: Only the plan's periods that start on this day or later
+        last:
+          anyOf:
+          - type: string
+            format: date
+          - type: 'null'
+          title: Last
+          description: Only the plan's periods that start on this day or before
+        demand_type:
+          anyOf:
+          - $ref: '#/components/schemas/DemandType'
+          - type: 'null'
+          description: Needed when the plan's series are of several demand types
+      additionalProperties: false
+      type: object
+      required:
+      - scope
+      title: LocksQueryIn
     MappingIn:
       properties:
         columns:
@@ -26058,6 +26972,31 @@ components:
       - periods
       - full_every_days
       title: RereadModel
+    ReviewOwnerOut:
+      properties:
+        user_id:
+          type: string
+          title: User Id
+        email:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Email
+          description: null for one who is no member of the tenant any more, or whose address only their identity provider has
+        signed_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Signed At
+          description: When they signed off the plan as it is now; null until they do
+      additionalProperties: false
+      type: object
+      required:
+      - user_id
+      - email
+      - signed_at
+      title: ReviewOwnerOut
     RolesIn:
       properties:
         roles:
@@ -26865,6 +27804,19 @@ components:
       - CZ
       title: ServiceLevels
       description: 'The default service level of each segment, 0 to 1: `AX` is high value and steady demand.'
+    SignOffIn:
+      properties:
+        seq:
+          type: integer
+          maximum: 2147483647.0
+          minimum: 0.0
+          title: Seq
+          description: The `seq` of the numbers that the owner saw
+      additionalProperties: false
+      type: object
+      required:
+      - seq
+      title: SignOffIn
     SourceGrainModel:
       properties:
         keys:

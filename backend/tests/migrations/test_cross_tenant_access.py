@@ -31,7 +31,7 @@ import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Mapping, Sequence
 from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import MISSING, dataclass, field, fields, replace
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 import asyncpg
@@ -102,6 +102,7 @@ EVENT = {"kind": "promotion", "name": "Launch", "starts_on": "2026-08-03", "ends
 UPLOAD = {"filename": "sales.csv", "content_type": CSV, "size": 10}
 ITEM = {"description": "Anvil", "uom": "UN"}
 LOCATION = {"name": "Plant 1", "location_type": "plant"}
+SOON = (datetime.now(UTC) + timedelta(days=9)).isoformat()  # a deadline
 EDIT = {"operation": "scale", "value": 2, "scope": []}
 INVITATION = {"email": "ana@example.test", "roles": ["viewer"]}
 # Open to a key, but no key can succeed there: an invitation is a user's.
@@ -116,9 +117,11 @@ REFUSE_KEYS = {
     "POST /v1/notifications/{notification_id}:read",
     "POST /v1/notifications:read-all",
     "POST /v1/plan-versions/{plan_version_id}/comments:query",
+    "GET /v1/plan-versions/{plan_version_id}/comments/{comment_id}",
     "GET /v1/plan-versions/{plan_version_id}/comments/{comment_id}/replies",
     "DELETE /v1/plan-versions/{plan_version_id}/comments/{comment_id}",
     "POST /v1/plan-versions/{plan_version_id}/grid:comments",
+    "GET /v1/plan-versions/{plan_version_id}/demand-review",
 }
 STOCK_ITEMS = {
     "source": "erp",
@@ -168,7 +171,10 @@ BODIES: dict[str, dict[str, Any]] = {
     "POST /v1/plan-versions/{plan_version_id}/exports": {"format": "csv"},
     "POST /v1/plan-versions/{plan_version_id}/comments": {"text": "A test", "adjustment_id": "{adjustment_id}"},
     "POST /v1/plan-versions/{plan_version_id}/comments:query": {"adjustment_id": "{adjustment_id}"},
+    "PUT /v1/plan-versions/{plan_version_id}/demand-review": {"owners": ["user-8"], "due_at": SOON},
+    "POST /v1/plan-versions/{plan_version_id}/demand-review:sign-off": {"seq": 0},
     "POST /v1/plan-versions/{plan_version_id}/locks": {"scope": [], "base_seq": 0, "reason": "A test"},
+    "POST /v1/plan-versions/{plan_version_id}/locks:query": {"scope": []},
     "POST /v1/plan-versions/{plan_version_id}/locks/{lock_id}:unlock": {"reason": "A test"},
     "POST /v1/plan-versions/{plan_version_id}/adjustments": {**EDIT, "base_seq": 1, "reason": "A test"},
     "POST /v1/plan-versions/{plan_version_id}/adjustments:preview": EDIT,
@@ -216,6 +222,8 @@ BODIES: dict[str, dict[str, Any]] = {
     "PUT /v1/uploads/{upload_id}/mappings/{dataset}": mapping_body(SMALL),
     "POST /agent/v1/heartbeat": {},
     "POST /agent/v1/uploads": UPLOAD,
+    "POST /agent/v1/uploads/{upload_id}/parts/{number}": {},
+    "POST /agent/v1/uploads/{upload_id}:abort": {},
     "POST /agent/v1/uploads/{upload_id}:ingest": {"dataset": "demand_history", "mapping_id": "{mapping_id}"},
 }
 # Query parameters that name a row, by route. Both callers are the user `user-1`, each in its own tenant.
@@ -700,6 +708,8 @@ async def fill(world: World) -> None:
         ("freeze", ("submit", "publish")),
         ("undo", ()),  # and one with an edit to undo
         ("lock", ()),  # and one with a lock, away from the edits that the sweep makes
+        ("sign", ()),  # and one with a demand review to sign off
+        ("review", ()),  # and one with a demand review to read and change
         ("edit", ()),  # and one to edit
     ):
         made = await ask("POST /v1/plan-versions", 201, {"run_id": world.ids["run_id"], "name": f"Before {last}"})
@@ -715,6 +725,27 @@ async def fill(world: World) -> None:
         ready[f"{move}/{route} plan_version_id"] = ready[f"{move}:lock plan_version_id"]
     for route in ("comments", "comments:query"):  # on the edit to undo
         ready[f"{move}/{route} plan_version_id"] = ready[f"{move}:undo plan_version_id"]
+    review = "/v1/plan-versions/{plan_version_id}/demand-review"
+    ready[f"POST {review}:sign-off plan_version_id"] = ready[f"{move}:sign plan_version_id"]
+    for method in ("GET", "PUT"):
+        ready[f"{method} {review} plan_version_id"] = ready[f"{move}:review plan_version_id"]
+    for version in ("sign", "review"):  # the caller has to sign them; the other owner is a member who may approve
+        for table, more, values in (
+            ("demand_reviews", "due_at, set_by", "now() + interval '1 day', 'user-1'"),
+            ("demand_review_owners", "user_id", "'user-1'"),
+        ):
+            await world.admin.execute(
+                f"INSERT INTO planning.{table} (tenant_id, plan_version_id, round, {more}) "  # noqa: S608
+                f"VALUES ($1, $2, 1, {values})",
+                acme.tenant_id,
+                uuid.UUID(ready[f"{move}:{version} plan_version_id"]),
+            )
+    await world.admin.execute(
+        "INSERT INTO tenancy.members (tenant_id, id, user_id, roles, state) "
+        "VALUES ($1, $2, 'user-8', '{approver}', 'active')",
+        acme.tenant_id,
+        uuid.uuid4(),
+    )
     world.ids |= ready
     # A webhook, and the delivery of an event to it that is due.
     world.ids["webhook_id"] = (await ask("POST /v1/webhooks", 201))["id"]
@@ -758,6 +789,15 @@ async def fill(world: World) -> None:
     world.ids["DELETE /v1/plan-versions/{plan_version_id}/comments/{comment_id} comment_id"] = (
         await ask(comments, 201, {"text": "To delete", "cell": cell})
     )["id"]
+    # An upload of acme's agent that still waits for its parts.
+    gateway = next(surface for surface in world.surfaces if surface.name == "gateway")
+    waiting = await gateway.http.post(
+        "/agent/v1/uploads", json={**UPLOAD, "in_parts": True}, headers=dict(gateway.headers[acme])
+    )
+    assert waiting.status_code == 201, waiting.text
+    world.ids["number"] = "1"
+    for route in ("/parts/{number}", ":abort"):
+        world.ids[f"POST /agent/v1/uploads/{{upload_id}}{route} upload_id"] = waiting.json()["upload_id"]
 
 
 @pytest.fixture(scope="module")

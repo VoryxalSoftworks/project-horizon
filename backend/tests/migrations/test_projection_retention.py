@@ -32,12 +32,15 @@ from test_run_inventory_policies import COUNT, policy, store
 from horizon.core.canonical.contracts import Grain
 from horizon.core.clickhouse import UNREACHABLE, ClickHouse, ClickHouseError, provision_retention, provision_tenant
 from horizon.core.db_roles import API, WORKER
+from horizon.core.platform.key_service import DataKey, KeyServiceError
+from horizon.core.platform.local_keys import LocalKeyService
 from horizon.core.settings import load_settings
 from horizon.core.temporal import connect
 from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
 from horizon.core.workflows.interceptor import TenantGrantInterceptor
 from horizon.core.workflows.runs import GrantRuns, StartedRuns
+from horizon.entrypoints import admin as commands
 from horizon.modules.forecasting import api as forecasting
 from horizon.modules.forecasting.application import runs
 from horizon.modules.forecasting.application.pins import pin_published_run_in
@@ -587,6 +590,44 @@ def test_the_scheduler_starts_the_weekly_pass_and_an_operator_a_redrive(
         assert pruned == 1 and following == again and following > due
         assert following.weekday() == 6 and following - due <= timedelta(days=7)
         assert await forecast_rows(x, run_id) == 0
+
+    with_retention(tenants, scenario)
+
+
+def test_a_redrive_makes_one_data_key_and_one_mac_and_unwraps_nothing(
+    migrated: str, clickhouse_database: str, tenants: list[TenantContext], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The operator's command, with the key service of its identity on AWS: it may make data keys under the tenant's
+    key and MACs with the grant key, and nothing else (08 §6). No worker runs here: a worker unwraps."""
+    used: list[tuple[str, str]] = []
+    make, sign = LocalKeyService.generate_data_key, LocalKeyService.sign
+
+    async def generate(self: LocalKeyService, key_ref: str) -> DataKey:
+        used.append(("generate_data_key", key_ref))
+        return await make(self, key_ref)
+
+    async def mac(self: LocalKeyService, key_ref: str, message: bytes) -> bytes:
+        used.append(("sign", key_ref))
+        return await sign(self, key_ref, message)
+
+    async def refuse(_self: LocalKeyService, key_ref: str, *_: object) -> None:
+        raise KeyServiceError(f"AccessDeniedException: {key_ref}")
+
+    async def scenario(x: Loading, api: UnitOfWork) -> None:
+        settings = load_settings()
+        assert settings.tenant_key_pattern is not None and settings.grant_key is not None
+        run_id = await x.completed_run()
+        with monkeypatch.context() as patched:
+            patched.setattr(LocalKeyService, "generate_data_key", generate)
+            patched.setattr(LocalKeyService, "sign", mac)
+            for call in ("decrypt_data_key", "verify", "sign_message", "public_key"):
+                patched.setattr(LocalKeyService, call, refuse)
+            started = await commands._redrive(settings, x.acme.tenant_id, run_id)
+        await (await connect(settings)).get_workflow_handle(started).terminate(reason="the test is over")
+
+        tenants_key = settings.tenant_key_pattern.replace("{tenant_id}", str(x.acme.tenant_id))
+        assert sorted(used) == [("generate_data_key", tenants_key), ("sign", settings.grant_key)]
+        assert await events(api, x, "projection.redrive_requested") == [{"workflow_id": started}]
 
     with_retention(tenants, scenario)
 

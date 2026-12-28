@@ -49,6 +49,9 @@ let refusals: Record<string, { code: string; [more: string]: unknown }[]>;
 /** `grid:locks` answers only once this is done. */
 let held: Promise<void> | undefined;
 let pageSize: number;
+/** What `locks:query` answers, and the cells that it was asked about. */
+let holds: () => Edit[] | Promise<Edit[]>;
+let cells: Record<string, unknown>[];
 
 const applied = () => {
   const waiting = edits.find((edit) => edit.status === "pending");
@@ -102,6 +105,7 @@ async function api(request: Request, me: Me): Promise<Response> {
     if (pathname === ROOT) return Response.json(made, { headers: { ETag: '"1"' } });
     return planApi(pathname, made) ?? apiFor(me)(request);
   }
+  if (path === "/grid:comments") return Response.json({ periods: [], rows: [] });
   const body = (await request.clone().json()) as Record<string, unknown>;
   if (path === "/grid:query") {
     const found = answer(body as unknown as GridQuery, pageSize);
@@ -113,6 +117,10 @@ async function api(request: Request, me: Me): Promise<Response> {
     await held;
     const { periods } = answer(body as unknown as GridQuery);
     return Response.json({ demand_type: null, periods, rows: marks, seq: applied() });
+  }
+  if (path === "/locks:query") {
+    cells.push(body);
+    return Response.json({ demand_type: null, items: await holds() });
   }
   const key = request.headers.get("Idempotency-Key");
   const again = sent.some((one) => one.key !== null && one.key === key);
@@ -229,6 +237,8 @@ beforeEach(() => {
   refusals = {};
   held = undefined;
   pageSize = 200;
+  holds = inForce;
+  cells = [];
   // jsdom has no layout: without a size, nothing is on screen.
   vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(600);
   vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(1200);
@@ -240,6 +250,13 @@ afterEach(() => {
   localStorage.clear();
   vi.restoreAllMocks();
 });
+
+/** The buttons of the bar that change a lock: the one of the comments is always there. */
+const locking = () =>
+  within(bar())
+    .getAllByRole("button")
+    .map(({ textContent }) => textContent)
+    .filter((name) => name !== ptBR["planning.comment.title"]);
 
 describe("the marks", () => {
   it.each(["", "?ranges=true"])(
@@ -516,7 +533,7 @@ describe("locking", () => {
     await toCell();
     await marked();
     expect(within(await locksCard()).queryByRole("button")).not.toBeInTheDocument();
-    expect(within(bar()).queryByRole("button")).not.toBeInTheDocument();
+    expect(locking()).toEqual([]);
     press("l");
     press("u");
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
@@ -538,7 +555,7 @@ describe("locking", () => {
     );
     await closed();
     await waitFor(() => {
-      expect(within(bar()).queryByRole("button")).not.toBeInTheDocument();
+      expect(locking()).toEqual([]);
     });
     expect(barSays()).toHaveTextContent(/: travada$/);
   });
@@ -567,19 +584,207 @@ describe("unlocking", () => {
     });
   });
 
-  it("a cell in a wider lock leads to the list", async () => {
-    add({ last: "2027-01-11" });
+  /** Two locks that hold the cell and one that does not. */
+  const three = () => {
+    const wide = add({ last: "2027-01-11", reason: "Largo" });
+    const other = add({ scope: [{ ...BEB, codes: ["LIM"] }], reason: "Outro" });
+    const all = add({ scope: [], reason: "Tudo" });
     marks = [{ code: "BEB", locked: [12, 12], partly: [0, 0] }];
+    holds = () => inForce().filter(({ id }) => id !== other.id);
+    return { wide, other, all };
+  };
+  const names = (card: HTMLElement) =>
+    within(card)
+      .queryAllByRole("listitem")
+      .map((one) => /Largo|Outro|Tudo/.exec(one.textContent)?.[0]);
+  const status = (card: HTMLElement) => within(card).getByRole("status");
+  const button = (card: HTMLElement, name: string) => within(card).getByRole("button", { name });
+
+  it("a cell that other locks hold shows those alone, and all of them again on request", async () => {
+    three();
     open();
     await toCell();
     await marked();
     press("u");
     const card = await locksCard();
     expect(card).toHaveFocus();
-    expect(within(card).getByRole("status")).toHaveTextContent(
-      /^Bebidas, 04\/01\/2027: a célula está presa/,
+    await waitFor(() => {
+      expect(names(card)).toEqual(["Tudo", "Largo"]);
+    });
+    expect(status(card)).toHaveTextContent(
+      /^Bebidas, 04\/01\/2027: a célula está presa por estas 2 travas/,
     );
+    expect(cells).toEqual([{ scope: [BEB], first: "2027-01-04", last: "2027-01-04" }]);
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(await axeViolations()).toEqual([]);
+
+    fireEvent.click(button(card, ptBR["planning.locks.all"]));
+    expect(names(card)).toEqual(["Tudo", "Outro", "Largo"]);
+    expect(status(card)).toBeEmptyDOMElement();
+    expect(card).toHaveFocus();
+  });
+
+  it("a late answer never shows the locks of another cell", async () => {
+    const { wide, all } = three();
+    let first: () => void = () => {};
+    const answers = [
+      new Promise<Edit[]>((resolve) => {
+        first = () => {
+          resolve([wide]);
+        };
+      }),
+      Promise.resolve([all]),
+    ];
+    holds = () => answers.shift() ?? [];
+    open();
+    await toCell();
+    await marked();
+    press("u");
+    const card = await locksCard();
+    expect(status(card)).toHaveTextContent(/^Bebidas, 04\/01\/2027: procurando/);
+    expect(names(card)).toEqual([]);
+    act(() => {
+      grid().focus();
+    });
+    press("End"); // the next period
+    press("u");
+    await waitFor(() => {
+      expect(names(card)).toEqual(["Tudo"]);
+    });
+    await act(async () => {
+      first();
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    expect(names(card)).toEqual(["Tudo"]);
+    expect(cells).toHaveLength(2);
+  });
+
+  it("shows every lock when those of the cell could not be read, and asks again", async () => {
+    three();
+    open();
+    await toCell();
+    await marked();
+    refusals = { query: [{ code: "unexpected" }] };
+    press("u");
+    const card = await locksCard();
+    const again = await within(card).findByRole("button", { name: ptBR["common.retry"] });
+    expect(names(card)).toEqual(["Tudo", "Outro", "Largo"]);
+    expect(status(card)).toHaveTextContent(/não foi possível ler as travas da célula/);
+    again.focus();
+    fireEvent.click(again);
+    await waitFor(() => {
+      expect(names(card)).toEqual(["Tudo", "Largo"]);
+    });
+    expect(card).toHaveFocus();
+  });
+
+  it("a lock that was taken away leaves, and the last one leaves the words and the focus", async () => {
+    const { wide, other, all } = three();
+    add({ operation: "unlock", undoes: other.seq });
+    open();
+    await toCell();
+    await marked();
+    press("u");
+    const card = await locksCard();
+    for (const [lock, left] of [
+      [all, ["Largo"]],
+      [wide, []],
+    ] as const) {
+      const name = ptBR["planning.unlock.one"].replace("{seq}", String(lock.seq));
+      fireEvent.click(await within(card).findByRole("button", { name }));
+      await dialog();
+      send("Mudou", ptBR["planning.unlock.do"]);
+      await closed();
+      await waitFor(() => {
+        expect(names(card)).toEqual(left);
+      });
+    }
+    await waitFor(() => {
+      expect(status(card)).toHaveTextContent(/nenhuma trava prende a célula agora/);
+    });
+    expect(card).toHaveFocus();
+    fireEvent.click(button(card, ptBR["common.close"]));
+    expect(card).not.toBeInTheDocument();
+    expect(grid()).toHaveFocus();
+  });
+
+  it("a lock that is made meanwhile has the cell asked about again", async () => {
+    three();
+    open();
+    await toCell();
+    await marked();
+    press("u");
+    const card = await locksCard();
+    await waitFor(() => {
+      expect(names(card)).toEqual(["Tudo", "Largo"]);
+    });
+    act(() => {
+      grid().focus();
+    });
+    press("l");
+    await dialog();
+    send("Outro acordo");
+    await closed();
+    await waitFor(() => {
+      expect(names(card)).toEqual(["Outro", "Tudo", "Largo"]);
+    });
+    expect(cells.length).toBeGreaterThan(1);
+    expect(new Set(cells.map((one) => JSON.stringify(one))).size).toBe(1);
+  });
+
+  it("waits for a plan that is being prepared, and keeps the list after a failure", async () => {
+    three();
+    open();
+    await toCell();
+    await marked();
+    refusals = { query: [{ code: "unexpected" }, { code: "grid_not_ready" }] };
+    press("u");
+    const card = await locksCard();
+    fireEvent.click(await within(card).findByRole("button", { name: ptBR["common.retry"] }));
+    await waitFor(() => {
+      expect(status(card)).toHaveTextContent(/procurando as travas/);
+    });
+    expect(names(card)).toEqual(["Tudo", "Outro", "Largo"]);
+    await waitFor(
+      () => {
+        expect(names(card)).toEqual(["Tudo", "Largo"]);
+      },
+      { timeout: 4500 },
+    );
+  });
+
+  it("says when no lock holds the cell any more, and keeps the others at hand", async () => {
+    three();
+    holds = () => [];
+    open();
+    await toCell();
+    await marked();
+    press("u");
+    const card = await locksCard();
+    await waitFor(() => {
+      expect(status(card)).toHaveTextContent(/nenhuma trava prende a célula agora/);
+    });
+    fireEvent.click(button(card, ptBR["planning.locks.all"]));
+    expect(names(card)).toHaveLength(3);
+  });
+
+  it("another view of the grid goes back to all the locks", async () => {
+    three();
+    open();
+    await toCell();
+    await marked();
+    press("u");
+    const card = await locksCard();
+    await waitFor(() => {
+      expect(names(card)).toHaveLength(2);
+    });
+    fireEvent.change(screen.getByRole("combobox", { name: ptBR["planning.view.bucket"] }), {
+      target: { value: "month" },
+    });
+    await waitFor(() => {
+      expect(names(card)).toHaveLength(3);
+    });
+    expect(status(card)).toBeEmptyDOMElement();
   });
 
   it("never says that a cell is free while a lock is being applied", async () => {
@@ -590,7 +795,9 @@ describe("unlocking", () => {
     const card = await locksCard();
     press("u");
     expect(card).toHaveFocus();
-    expect(within(card).getByRole("status")).toHaveTextContent(/a célula está presa/);
+    await waitFor(() => {
+      expect(status(card)).toHaveTextContent(/a célula está presa por esta trava/);
+    });
     expect(screen.queryByText(/não há trava para tirar/)).not.toBeInTheDocument();
   });
 

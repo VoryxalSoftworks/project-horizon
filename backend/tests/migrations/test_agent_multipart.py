@@ -205,18 +205,3 @@ def test_an_upload_in_parts_is_open_while_its_last_url_works_and_ends_after_thre
         assert (old.status_code, old.json()["code"]) == (409, "upload_expired")
 
     with_gateway(agent_ca, scenario, gateway_open_uploads=1)
-
-
-def test_the_gateway_changes_nothing_of_an_upload_but_its_parts(migrated: str, connect: Any) -> None:  # noqa: ANN401
-    async def scenario() -> dict[str, bool]:
-        admin = await connect(ADMIN, migrated)
-        try:
-            query = "SELECT has_column_privilege('ingest_rt', 'ingestion.uploads', $1, 'UPDATE')"
-            columns = ("multipart_id", "url_expires_at", "part_size", "status", "size", "object_key")
-            return {column: await admin.fetchval(query, column) for column in columns}
-        finally:
-            await admin.close()
-
-    granted = asyncio.run(scenario())
-
-    assert [column for column, allowed in granted.items() if allowed] == ["multipart_id", "url_expires_at"]

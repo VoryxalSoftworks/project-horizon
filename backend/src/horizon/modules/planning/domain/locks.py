@@ -74,6 +74,11 @@ class Locks:
         return found
 
 
+def named[T](locks: Sequence[T], bits: int) -> list[T]:
+    """Those of the locks whose bits are in the number, the first one as the lowest."""
+    return [lock for place, lock in enumerate(locks) if bits >> place & 1]
+
+
 def _lookup(codes: Mapping[int, set[str]], locks: int) -> Lookup:
     """`codes`: those that each lock names, by its bit. A lock that names none lets every code pass."""
     default = sum(1 << place for place in range(locks) if place not in codes)

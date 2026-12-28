@@ -56,9 +56,11 @@ def _author(
     *,
     at: str = "created_at",
     kept_for: str = _RECORD_LIFE,
+    names: str = "id",
     more: tuple[str, ...] = (),
 ) -> UserData:
-    exports = (at, "id", *more)
+    """A record that keeps who made it. `names` is the column that says which one it is."""
+    exports = (at, names, *more)
     return UserData(
         table, (column,), purpose, f"{column} = :user", exports, OnDeletion.KEEP, None, _BUSINESS_RECORD, kept_for
     )
@@ -141,6 +143,15 @@ USER_DATA: tuple[UserData, ...] = (
         "user_id = :user",
         ("created_at", "comment_id"),
         OnDeletion.DELETE,
+    ),
+    _author("planning.demand_reviews", "set_by", "Demand reviews the user set", at="set_at", names="plan_version_id"),
+    _author("planning.demand_review_owners", "user_id", "Demand reviews the user owns", names="plan_version_id"),
+    _author(
+        "planning.demand_review_sign_offs",
+        "user_id",
+        "Plans the user signed off",
+        at="signed_at",
+        names="plan_version_id",
     ),
     _author("identity.api_keys", "created_by", "API keys the user created"),
     _author("webhooks.endpoints", "created_by", "Webhook endpoints the user created"),

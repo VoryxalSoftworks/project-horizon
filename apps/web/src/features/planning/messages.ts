@@ -1,7 +1,7 @@
 import type { IntlShape } from "react-intl";
 
 import type { MessageId } from "../../i18n/locales";
-import type { Edit } from "./edits";
+import { maybeMade, type Edit } from "./edits";
 import type { Level, Levels } from "./view";
 
 const ERRORS = [
@@ -29,12 +29,34 @@ const ERRORS = [
   "too_many_locks",
   "adjustment_built_on",
   "adjustments_pending",
+  "demand_review_open",
 ] as const;
 
 /** The message for an API problem code; codes without their own message get the generic one. */
 export function errorMessage(code: string): MessageId {
   const known = ERRORS.find((one) => one === code);
   return known === undefined ? "planning.error.generic" : `planning.error.${known}`;
+}
+
+const COMMENT_ERRORS = [
+  "comment_not_found",
+  "adjustment_not_found",
+  "unknown_mention",
+  "invalid_comment",
+  "too_many_comments",
+  "forbidden",
+] as const;
+
+/** The same, where comments are read and written. */
+export function commentError(code: string): MessageId {
+  const known = COMMENT_ERRORS.find((one) => one === code);
+  return known === undefined ? errorMessage(code) : `planning.comment.error.${known}`;
+}
+
+/** The same, where a comment is deleted. */
+export function deleteError(code: string): MessageId {
+  if (code === "forbidden") return "planning.comment.delete.forbidden";
+  return maybeMade(code) ? "planning.comment.delete.unknown" : errorMessage(code);
 }
 
 const STATUSES = ["draft", "in_review", "published", "superseded", "frozen"] as const;

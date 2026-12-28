@@ -2,10 +2,14 @@ import { useEffect, useRef, useState } from "react";
 import { useIntl, type IntlShape } from "react-intl";
 
 import { useCan } from "../../auth/AuthProvider";
+import { cx } from "../../design-system";
 import { Failure } from "../../lib/Failure";
 import { useLoad } from "../../lib/useLoad";
 import { getPlan, readDemandTypes, typesOf, type Plan } from "./api";
 import { CarriedCard, CarriedStatus, MadeFrom } from "./CarriedEdits";
+import type { Drafts } from "./CommentForm";
+import { CommentPanel, editPlace, type Commented } from "./CommentPanel";
+import { useEditWords } from "./EditLines";
 import { EditList } from "./EditList";
 import { TotalDialog, UndoDialog } from "./EditForms";
 import { cellOf, rowOf, type Cell, type Edit } from "./edits";
@@ -19,6 +23,8 @@ import { errorMessage } from "./messages";
 import { PlanHeader } from "./PlanHeader";
 import { RangeSwitch } from "./RangeSwitch";
 import { useCarried } from "./useCarried";
+import { useCellLocks, type CellAsked } from "./useCellLocks";
+import { useCommentCounts } from "./useCommentCounts";
 import { useEdits } from "./useEdits";
 import { useGrid, type RowsPage } from "./useGrid";
 import { useLocks } from "./useLocks";
@@ -27,6 +33,7 @@ import { ViewControls } from "./ViewControls";
 import {
   addressOf,
   fitsAddress,
+  gridKey,
   toggled,
   viewOf,
   type DemandType,
@@ -172,23 +179,31 @@ function PlanGrid({ plan: loaded, levels, search, onSearch, isNew, onCopied }: P
   const edits = useEdits(plan.id, { seq: grid.newest, pending: grid.pending }, carrying);
   const [inSight, setInSight] = useState<RowsPage[]>([]);
   const locks = useLocks(plan.id, view, inSight, grid.busy, edits, carrying);
+  const counts = useCommentCounts(plan.id, view, inSight, grid.lines, grid.busy);
+  const comments = useCommentPanel(search, onSearch);
   const [asked, setAsked] = useState<Asked>();
   /** The edits made on this page: how each one ended is said. */
   const [made, setMade] = useState<number[]>([]);
+  const editWords = useEditWords(levels);
   const canEdit = plan.status === "draft" && can("consensus.edit");
+  /** What was typed in the panel and not sent: closing it loses nothing. */
+  const [drafts] = useState<Drafts>(() => new Map());
   const table = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLElement>(null);
   const lockList = useRef<HTMLElement>(null);
-  /** Why a cell could not be unlocked from the table, and whether the list of locks says it. */
+  /** The cell whose locks the list shows alone, in the grid that it was chosen in. */
+  const [chosen, setChosen] = useState<CellAsked & { grid: string }>();
+  const gridNow = gridKey(plan.id, view);
+  if (chosen !== undefined && chosen.grid !== gridNow) setChosen(undefined);
+  const held = useCellLocks(plan.id, chosen, locks.list);
+  /** That a cell has nothing to unlock. */
   const [said, setNotice] = useState<{
     words: string;
-    inList: boolean;
     /** What was known of the locks then: once that changes, it may not be so any more. */
     list: Edit[];
     pagesRead: number;
   }>();
-  const isSo = said?.list === locks.list && (said.inList || said.pagesRead === locks.pagesRead);
-  const notice = isSo ? said : undefined;
+  const isSo = said?.list === locks.list && said.pagesRead === locks.pagesRead;
 
   /** Numbers of before an edit that has ended, or of before and after one, are read again. */
   const newest = Math.max(edits.settled, grid.newest);
@@ -217,6 +232,14 @@ function PlanGrid({ plan: loaded, levels, search, onSearch, isNew, onCopied }: P
     const [cell, narrowed] = [cellsOf(target), isNarrowed(target)];
     setAsked({ kind: "lock", target, cell, seq: grid.seq, narrowed });
   };
+  const onComments = (target: Target) => {
+    const [cell, narrowed] = [cellsOf(target), isNarrowed(target)];
+    const words = intl.formatMessage(
+      { id: "planning.comment.onCell" },
+      { row: target.row, period: target.period },
+    );
+    comments.open({ kind: "on", on: { cell }, words, narrowed });
+  };
   const onUnlock = (target: Target) => {
     const { start, known, locked, whole } = target;
     const cell = cellsOf(target);
@@ -227,17 +250,16 @@ function PlanGrid({ plan: loaded, levels, search, onSearch, isNew, onCopied }: P
     const own = view.bucket === undefined;
     const lock = lockOn(locks.list, cell, { first: days.first, last: days.last, own, whole });
     setNotice(undefined);
+    setChosen(undefined);
     if (lock !== undefined) {
       setAsked({ kind: "unlock", lock });
       return;
     }
-    const isFree = known === "known" && !locked && !locks.pending;
-    const inList = !isFree && locks.list.length > 0;
-    const id = inList ? "wider" : isFree ? "free" : known === "failed" ? "failedAt" : "readingAt";
     const cellWords = { row: target.row, period: target.period };
-    const words = intl.formatMessage({ id: `planning.unlock.${id}` }, cellWords);
-    setNotice({ words, inList, list: locks.list, pagesRead: locks.pagesRead });
-    if (inList) lockList.current?.focus();
+    if (known === "known" && !locked && !locks.pending) {
+      const words = intl.formatMessage({ id: "planning.unlock.free" }, cellWords);
+      setNotice({ words, list: locks.list, pagesRead: locks.pagesRead });
+    } else setChosen({ cell, ...cellWords, grid: gridNow });
   };
 
   const onMade = (edit: Edit) => {
@@ -265,7 +287,7 @@ function PlanGrid({ plan: loaded, levels, search, onSearch, isNew, onCopied }: P
     },
   };
   return (
-    <>
+    <div className={cx("flex flex-col gap-4", comments.panel !== undefined && "md:pr-96")}>
       <PlanHeader plan={plan} onPlan={setPlan} onCopied={onCopied} />
       {basedOn !== null && <MadeFrom plan={plan} basedOn={basedOn} takesFocus={isNew} />}
       {basedOn !== null && (
@@ -276,12 +298,11 @@ function PlanGrid({ plan: loaded, levels, search, onSearch, isNew, onCopied }: P
           onShow={() => report.current?.focus()}
         />
       )}
-      {canEdit && (
-        <p className="text-sm text-fg-muted">
-          {intl.formatMessage({ id: "planning.edit.hint" })}{" "}
-          {intl.formatMessage({ id: "planning.lock.hint" })}
-        </p>
-      )}
+      <p className="text-sm text-fg-muted">
+        {canEdit &&
+          `${intl.formatMessage({ id: "planning.edit.hint" })} ${intl.formatMessage({ id: "planning.lock.hint" })} `}
+        {intl.formatMessage({ id: "planning.comment.hint" })}
+      </p>
       <ViewControls
         planId={plan.id}
         levels={levels}
@@ -300,7 +321,7 @@ function PlanGrid({ plan: loaded, levels, search, onSearch, isNew, onCopied }: P
       />
       <EditStatus edits={edits} made={made} grid={grid} behind={behind} carrying={carrying} />
       <p role="status" className="text-sm font-medium empty:sr-only">
-        {notice?.inList === false && notice.words}
+        {isSo && said.words}
       </p>
       {locks.code !== undefined && (
         <Failure
@@ -309,6 +330,15 @@ function PlanGrid({ plan: loaded, levels, search, onSearch, isNew, onCopied }: P
             one === "unauthenticated" ? errorMessage(one) : "planning.lock.unread"
           }
           onRetry={locks.retry}
+        />
+      )}
+      {counts.code !== undefined && (
+        <Failure
+          code={counts.code}
+          message={(one) =>
+            one === "unauthenticated" ? errorMessage(one) : "planning.comment.unread"
+          }
+          onRetry={counts.retry}
         />
       )}
       {refusedAt === here && <p role="alert">{intl.formatMessage({ id: "planning.view.full" })}</p>}
@@ -346,6 +376,7 @@ function PlanGrid({ plan: loaded, levels, search, onSearch, isNew, onCopied }: P
             levels={view.rows}
             ranges={withRanges && ranges.unavailable === null ? ranges : undefined}
             locks={locks}
+            comments={counts}
             onShown={setInSight}
             onToggle={(path) => {
               show(toggled(latest.current, path), true);
@@ -362,6 +393,7 @@ function PlanGrid({ plan: loaded, levels, search, onSearch, isNew, onCopied }: P
             }
             onLock={canEdit ? onLock : undefined}
             onUnlock={canEdit ? onUnlock : undefined}
+            onComments={onComments}
           />
         ))}
       {basedOn !== null && (
@@ -373,12 +405,16 @@ function PlanGrid({ plan: loaded, levels, search, onSearch, isNew, onCopied }: P
           levels={levels}
         />
       )}
-      {locks.list.length > 0 && (
+      {(locks.list.length > 0 || chosen !== undefined) && (
         <LockList
           ref={lockList}
           locks={locks.list}
           levels={levels}
-          notice={notice?.inList === true ? notice.words : undefined}
+          of={chosen}
+          held={held}
+          onAll={() => {
+            setChosen(undefined);
+          }}
           onUnlock={
             canEdit
               ? (lock, button) => {
@@ -400,6 +436,11 @@ function PlanGrid({ plan: loaded, levels, search, onSearch, isNew, onCopied }: P
               }
             : undefined
         }
+        onComments={(edit, button) => {
+          const words = editPlace(intl.formatMessage, editWords, edit);
+          const on = { adjustment_id: edit.id };
+          comments.open({ kind: "on", on, words, narrowed: false }, button);
+        }}
       />
       {asked?.kind === "total" && (
         <TotalDialog
@@ -455,8 +496,74 @@ function PlanGrid({ plan: loaded, levels, search, onSearch, isNew, onCopied }: P
           }}
         />
       )}
-    </>
+      {comments.panel !== undefined && (
+        <CommentPanel
+          key={comments.panel.opened}
+          about={comments.panel.about}
+          planId={plan.id}
+          levels={levels}
+          edits={edits.pages.items}
+          drafts={drafts}
+          canWrite={can("comments.write")}
+          onChanged={(on) => {
+            if ("cell" in on) counts.again();
+          }}
+          onClose={comments.close}
+          onReturnFocus={() => {
+            if (comments.isOpen.current) return;
+            const { button } = comments.panel ?? {};
+            if (button === undefined) table.current?.focus({ preventScroll: true });
+            else (button.isConnected ? button : list.current)?.focus();
+          }}
+        />
+      )}
+    </div>
   );
+}
+
+interface OpenPanel {
+  about: Commented;
+  /** Goes up with each opening: another panel, also for the same thing. */
+  opened: number;
+  /** The button that opened it; without one, the table takes the focus back. */
+  button?: HTMLElement;
+}
+
+/** What the panel of the comments is open for: what a person chose here, or the comment of the address, which leaves
+ * the address once another is chosen or the panel closes. */
+function useCommentPanel(search: ViewSearch, onSearch: PlanGridPageProps["onSearch"]) {
+  const asked = search.comment;
+  const [seen, setSeen] = useState(asked);
+  const [panel, setPanel] = useState<OpenPanel | undefined>(
+    asked === undefined ? undefined : { about: { kind: "comment", id: asked }, opened: 0 },
+  );
+  const isOpen = useRef(false);
+  useEffect(() => {
+    isOpen.current = panel !== undefined;
+  }, [panel]);
+  const show = (about: Commented, button?: HTMLElement) => {
+    setPanel((before) => ({ about, opened: (before?.opened ?? 0) + 1, button }));
+  };
+  if (asked !== seen) {
+    setSeen(asked);
+    if (asked !== undefined) show({ kind: "comment", id: asked }); // of another notice
+  }
+  const forget = () => {
+    if (asked !== undefined) onSearch({ ...search, comment: undefined }, true);
+  };
+  return {
+    panel,
+    /** A panel that closed for another one leaves the focus to it. */
+    isOpen,
+    open: (about: Commented, button?: HTMLElement) => {
+      show(about, button);
+      forget();
+    },
+    close: () => {
+      setPanel(undefined);
+      forget();
+    },
+  };
 }
 
 /** Which demand the numbers are of, in words, for a plan of several kinds. `answered`: what the API says of its numbers

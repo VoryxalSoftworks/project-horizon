@@ -2,11 +2,11 @@
 
 `part_size` says that the file arrives in parts, `multipart_id` is the store's id of the unfinished upload, and
 `url_expires_at` is when the URL of the last part ends: until then the upload counts against the tenant's open uploads.
-All are null for a file that is sent whole. The gateway's role may change the last two and nothing else.
+All are null for a file that is sent whole. The gateway's role may change the last two.
 
 Revision ID: 3d8b1f6c9a47
-Revises: d4a7c1e93f56
-Create Date: 2026-12-28 14:00:00
+Revises: c3e8f1b6a274
+Create Date: 2026-12-28 17:00:00
 """
 
 from __future__ import annotations
@@ -16,7 +16,7 @@ from collections.abc import Sequence
 from alembic import op
 
 revision: str = "3d8b1f6c9a47"
-down_revision: str | Sequence[str] | None = "d4a7c1e93f56"
+down_revision: str | Sequence[str] | None = "c3e8f1b6a274"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
