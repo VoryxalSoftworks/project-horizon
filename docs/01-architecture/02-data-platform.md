@@ -294,7 +294,7 @@ ClickHouse holds **projections** for interactive queries; it never decides what 
 - **Retention and re-drive:** §4.4.
 - **Not yet:**
   - `CREATE WORKLOAD` shares;
-  - the copilot user.
+  - the copilot user: metric queries (#135) run as the tenant's reader, in the `interactive` class.
 
 ### 4.1 Deployment
 
