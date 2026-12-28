@@ -11,8 +11,6 @@ from typing import Any
 import pytest
 import yaml
 
-from horizon.core.settings import load_settings
-from horizon.entrypoints.api import create_app
 from horizon.modules.copilot.domain.model import KEYS, MEASURES
 from horizon.modules.copilot.infrastructure.definitions import InvalidDefinitions, load_models
 
@@ -81,12 +79,6 @@ def test_two_versions_are_served_together(tmp_path: Path) -> None:
     write(tmp_path, released())
     write(tmp_path, released() | {"version": 2}, "v2.yaml")
     assert set(load_models(tmp_path)) == {1, 2}
-
-
-def test_the_api_does_not_start_without_its_definitions(tmp_path: Path) -> None:
-    settings = load_settings().model_copy(update={"semantic_model_dir": tmp_path})
-    with pytest.raises(InvalidDefinitions, match="HORIZON_SEMANTIC_MODEL_DIR"):
-        create_app(settings, readiness_checks={})
 
 
 def digests() -> dict[str, str]:

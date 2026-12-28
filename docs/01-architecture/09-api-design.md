@@ -236,6 +236,7 @@ The contract declares them (`horizon.core.http.contract`). Each `/v1` operation 
 | `grid_not_ready` | 409 | The grid is being prepared | `modules.planning.domain.errors` |
 | `invalid_adjustment` | 422 | Invalid adjustment | `modules.planning.domain.errors` |
 | `invalid_grid_query` | 422 | Invalid grid query | `modules.planning.domain.errors` |
+| `copilot_error` | 400 | Copilot request rejected | `modules.copilot.domain.errors` |
 | `invalid_metric_query` | 422 | Invalid metric query | `modules.copilot.domain.errors` |
 | `metric_query_too_large` | 422 | Metric query reads too much | `modules.copilot.domain.errors` |
 | `locks_exceed_total` | 409 | The locked cells have more than this total | `modules.planning.domain.errors` |
