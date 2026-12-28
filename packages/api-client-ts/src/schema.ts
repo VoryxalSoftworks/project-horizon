@@ -3067,6 +3067,12 @@ export interface components {
              */
             address_cleared: boolean;
         };
+        /**
+         * Awaits
+         * @description What a plan without a result waits for, or why it gets none.
+         * @enum {string}
+         */
+        Awaits: "freeze" | "period" | "demand" | "published_late" | "demand_late" | "level";
         /** BacktestRequest */
         BacktestRequest: {
             /**
@@ -4635,6 +4641,13 @@ export interface components {
              * @description Null while the plan was not compared with what was sold: only a frozen one is, once a period of it has ended and its demand has arrived
              */
             measured_at: string | null;
+            /** @description Without a result, why: `freeze`, the plan is not frozen; `period`, the first period that counts is not over; `demand`, what was sold in it did not arrive, or the day's comparison did not run; `published_late`, no period that could count began after the publication; `demand_late`, nothing arrived while the plan took it; `level`, the plan has a result, and not at this level. Null with a result, and when it is not known */
+            awaits?: components["schemas"]["Awaits"] | null;
+            /**
+             * Expected From
+             * @description With `period`: the day after the last of that period, when it is over
+             */
+            expected_from?: string | null;
             /**
              * Snapshot Version
              * @description Of the demand history that it was compared with
