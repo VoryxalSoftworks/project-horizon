@@ -35,6 +35,7 @@ from horizon.core.unit_of_work import UnitOfWork
 from horizon.core.workflows.interceptor import TenantGrantInterceptor
 from horizon.core.workflows.runs import GrantRuns
 from horizon.entrypoints.api import create_app
+from horizon.ml.panel import OBSERVED
 from horizon.modules.forecasting import api as forecasting
 from horizon.modules.forecasting.application import runs
 from horizon.modules.ingestion import api as ingestion
@@ -122,7 +123,7 @@ class Tenant:
         return found
 
     async def events(self) -> list[tuple[str, dict[str, Any]]]:
-        async with self.work.transaction(self.acme) as connection:
+        async with runtime(API) as (work, _), work.transaction(self.acme) as connection:  # only the API reads it
             rows = await connection.execute(
                 text(
                     "SELECT action, details FROM audit.events WHERE target_type = 'policy_simulation' "
@@ -187,7 +188,7 @@ def group(found: dict[str, Any], segment: str | None = None) -> dict[str, Any]:
 
 def test_a_simulation_replays_the_demand_of_the_run(migrated: str, tenants: list[TenantContext]) -> None:
     async def scenario(t: Tenant) -> None:
-        found = await t.simulated(scope={"item_code": "A"})
+        found = await t.simulated({**FASTER, "lead_time_deviation_days": 0}, scope={"item_code": "A"})
         one = group(found)
         assert (one["item_locations"], one["unpriced"], found["skipped"]) == (1, 0, {})
         now, fast = one["policies"]["current"], one["policies"]["faster supplier"]
@@ -195,7 +196,7 @@ def test_a_simulation_replays_the_demand_of_the_run(migrated: str, tenants: list
             assert 0.8 < result["fill_rate"] <= 1 and 0.7 < result["cycle_service_level"] <= 1
             assert result["average_inventory_value"] == pytest.approx(2 * result["average_inventory_quantity"])
             assert 50 <= result["orders"] <= 52  # one a week of 52
-        # The faster supplier leaves less to cover: at 10 a day, 11 days and not 11 at all.
+        # A supplier that is never late leaves less to cover. Only a shorter lead time would not: what varies counts.
         assert fast["average_inventory_quantity"] < now["average_inventory_quantity"]
 
     with_run(tenants, scenario)
@@ -212,7 +213,7 @@ def test_the_estimated_demand_of_a_stockout_is_replayed(
         assert recorded[90] == 7 and estimated[90] > 40
         others = [number for number in range(WINDOW) if number != 90]
         assert recorded[others].tolist() == estimated[others].tolist()
-        assert (read.panel.state == 0).all()  # what the run found out is no news to the replay's forecasts
+        assert (read.panel.state == OBSERVED).all()  # what the run found out is no news to the replay's forecasts
 
         asked: list[Any] = []
         replay = simulation.replay

@@ -160,6 +160,15 @@ Before changing a policy, the planner can **simulate** it over history and over 
 | 90 | none | 70 | 30 | 89.3 % | 0 of 3 | 28.57 | 57.14 |
 | 90 | 50, 24 | 72 | 24 | 91.4 % | 0 of 3 | 30.71 | 61.43 |
 
+Measured on 2026-12-28 (UTC) on a shared PC with a busy processor: the replay of the current policy and three others, with 60 % intermittent items and a lead time of its own for each. Reading the run and its history is not in it. The memory is of the process, its test data included:
+
+| History | 10,000 item-locations | 50,000 item-locations |
+|---|---|---|
+| 156 weeks | 2.5 min, 0.4 GB | 9 min, 0.5 GB |
+| 730 days | 3 min, 0.7 GB | 13 min, 1.0 GB |
+
+An attempt has 30 minutes, so a simulation takes up to 50,000 item-locations (`simulation_too_large`): a larger tenant compares by segment or location. They are replayed 5,000 at a time.
+
 ## 8. Multi-echelon (P3)
 
 For networks with central and regional stock, single-echelon policies double-buffer. MEIO allocates safety stock across echelons using the guaranteed-service model for tree networks, solved by dynamic programming over the network, and validated by simulation. Scope and algorithm choices will be refined in a dedicated design document before Phase 3.
