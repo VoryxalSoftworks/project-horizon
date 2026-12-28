@@ -1,0 +1,71 @@
+"""A metric query in ClickHouse (issue #135, ADR-0013). The SQL is put together from the fixed pieces below and the
+columns that the checked definitions name; codes, days and ids travel as parameters, and no name of the request is in
+it. The tenant is kept twice: the store shows the tenant's reader its own rows only, and every table is asked for the
+tenant of the caller's context."""
+
+from __future__ import annotations
+
+from uuid import UUID
+
+from horizon.core.clickhouse import ClickHouseError, Row, Serving, Value
+from horizon.core.http.serving import query_serving
+from horizon.core.tenancy import TenantContext
+from horizon.modules.copilot.domain.errors import MetricQueryTooLarge
+from horizon.modules.copilot.domain.model import PERIOD, Bucket, Chosen, Dimension, Source
+
+MAX_ROWS_READ = 50_000_000  # a whole run of 300,000 series × 104 weeks is 31 million
+_TOO_LARGE = frozenset({158, 241})  # TOO_MANY_ROWS, which comes before anything is read, and MEMORY_LIMIT_EXCEEDED
+_OWN = "tenant_id = {tenant:UUID}"
+_FROM = {
+    Source.FORECAST: f"forecast WHERE {_OWN} AND run_id = {{data:UUID}}",
+    Source.DEMAND: f"demand_history WHERE {_OWN} AND source IN "  # noqa: S608 - constants
+    f"(SELECT source FROM snapshot_files WHERE {_OWN} AND snapshot_id = {{data:UUID}})",
+    Source.STOCK: f"inventory_balances WHERE {_OWN} AND snapshot_id = {{data:UUID}}",
+}
+_START = {
+    Bucket.WEEK: f"toMonday({PERIOD})",
+    Bucket.MONTH: f"toStartOfMonth({PERIOD})",
+    Bucket.QUARTER: f"toStartOfQuarter({PERIOD})",
+}
+
+
+def compiled(context: TenantContext, chosen: Chosen, data: UUID, own: Bucket | None) -> tuple[str, dict[str, Value]]:
+    """The query and its parameters: one row more than the limit, to tell whether there are more. `data` is the run or
+    the snapshot, and `own` the length of its periods."""
+    params: dict[str, Value] = {"tenant": context.tenant_id, "data": data, "limit": chosen.limit + 1}
+    keys = [f"d{place}" for place in range(len(chosen.dimensions))]
+    shown = [f"{_key(one, chosen.bucket, own)} AS {key}" for one, key in zip(chosen.dimensions, keys, strict=True)]
+    shown += [f"sum({metric.column}) AS m{place}" for place, metric in enumerate(chosen.metrics)]
+    where = _FROM[chosen.source]
+    for place, (dimension, codes) in enumerate(chosen.filters):
+        where += f" AND {dimension.column} IN {{f{place}:Array(String)}}"
+        params[f"f{place}"] = codes
+    if chosen.first is not None:
+        where += f" AND {PERIOD} >= {{first:Date}}"
+        params["first"] = chosen.first
+    if chosen.last is not None:
+        where += f" AND {PERIOD} <= {{last:Date}}"
+        params["last"] = chosen.last
+    order = ([] if chosen.order_by is None else [f"m{chosen.order_by} DESC NULLS LAST"]) + keys
+    sql = f"SELECT {', '.join(shown)} FROM {where}"  # noqa: S608 - fixed pieces and checked columns
+    # A sum over nothing is a row with 0, which reads as a number of the data: no rows then, as with dimensions.
+    sql += f" GROUP BY {', '.join(keys)}" if keys else " HAVING count() > 0"
+    sql += f" ORDER BY {', '.join(order)}" if order else ""
+    sql += f" LIMIT {{limit:UInt32}} SETTINGS max_rows_to_read = {MAX_ROWS_READ}, read_overflow_mode = 'throw'"
+    return sql, params
+
+
+def _key(dimension: Dimension, bucket: Bucket | None, own: Bucket | None) -> str:
+    if dimension.column != PERIOD:
+        return f"toString({dimension.column})"
+    return f"toString({PERIOD if bucket is None or bucket is own else _START[bucket]})"
+
+
+async def read(serving: Serving, context: TenantContext, chosen: Chosen, data: UUID, own: Bucket | None) -> list[Row]:
+    sql, params = compiled(context, chosen, data, own)
+    try:
+        return await query_serving(serving, context, sql, params)
+    except ClickHouseError as error:
+        if error.code in _TOO_LARGE:
+            raise MetricQueryTooLarge("ask for fewer periods, or for the numbers in parts") from error
+        raise

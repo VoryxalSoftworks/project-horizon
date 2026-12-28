@@ -175,6 +175,15 @@ The grid is the most important screen.
 - **No direct submission.** "Submit" is offered only once the plan is known to have no demand review.
 - **Reading it again:** as a form opens, after each step here, when the plan moves, and when the page knows of a newer edit. What others sign meanwhile is told live (§4).
 
+**Value added by the edits** (#543, [planning engine §6](05-planning-engine.md#6-forecast-value-added-fva)): a card above the grid of a frozen plan, for everyone who sees the plan. On a published one it only says when the plan freezes by itself and what comes then. In the other states there is no card.
+
+- **What it shows.** Whether the edits brought the plan closer to what was sold, in a sentence, then the error of the forecast, that of the plan and the difference. A field chooses the level, and opens on each series on its own. A plan with several kinds of demand follows the one of the grid. The periods are in a table that opens.
+- **A gain and a loss** differ by the sign and by a word, "closer" or "further"; the colour only repeats it. What rounds to zero is "about the same". Where nothing was sold the numbers are in units.
+- **Who edited.** The reader first, then the others by address, never by result, since this is no ranking. What the API gives as one is "Edits of the others, added together", which names nobody. A line says that the numbers do not assess a person.
+- **How much it says.** The part of the plan that was compared, how much was left out as missing or censored, and whether the result is final. A warning stands above the people when one period alone, or less than half of the plan, was compared. When all of it was left out, the card says so and shows no numbers.
+- **No result yet:** one sentence for each `awaits` of the API. Without one, it says what has to happen first.
+- **Reads.** One as the page opens, and one for each level chosen, or when the kind of demand changes or becomes known. When the plan's kinds of demand cannot be read, the card asks for the one that the grid shows. Nothing is asked again on its own: a result changes once a week at most.
+
 **Ranges** (#426): a switch above the table, off at each new visit, shows the low and the high value of `grid:ranges` ([API §4](09-api-design.md#4-bulk-data-endpoints)) in a second line under each number. While it is off, nothing is asked. Rows and columns are larger while it is on.
 
 - **The numbers go first.** Each page of rows on screen is asked for its ranges when no request for numbers waits, from the top down, 2 at a time; until then the line shows "…". Those read stay while the view does, also when they come after the switch was turned off. A failure is one message with a way to ask again, and the numbers stay.
