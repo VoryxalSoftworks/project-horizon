@@ -319,12 +319,14 @@ def test_a_refused_decision_names_what_changed(shop: Run) -> None:
         await s.stock({(item, "L0"): "0,,,,0" for item in ("I1", "I2", "I3")})
         await s.calculated()
         first, second, third = await s.listed()
-        changed = (await buy(first, first["quantity"] + 1)).json()
+        bought = await buy(first, first["quantity"] * 2)  # whole lots, whatever master data a test before left
+        assert bought.status_code == 200, bought.text
+        changed = bought.json()
         rejected = (await s.decide("reject", second, reason="budget")).json()["recommendations"][0]
         # Both that changed, as they are now, and not the third, which did not.
         assert named(await s.decide("accept", first, second, third)) == [changed, rejected]
         assert named(await s.decide("reject", third, first, reason="other")) == [changed]
-        assert named(await buy(first, first["quantity"] + 2)) == [changed]
+        assert named(await buy(first, first["quantity"] * 3)) == [changed]
         assert await s.listed() == [changed, third]  # nothing was written
 
         accepted = (await s.decide("accept", third)).json()["recommendations"][0]
