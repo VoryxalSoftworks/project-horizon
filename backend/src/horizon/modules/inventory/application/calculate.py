@@ -525,5 +525,5 @@ def _values(rows: pa.Table) -> dict[str, list[Any]]:
 
 
 def _kinds(rows: pa.Table) -> Counter[str]:
-    transfers = pc.sum(pc.equal(rows.column("kind"), pa.scalar(Kind.TRANSFER.value))).as_py() or 0
+    transfers = rows.filter(pc.equal(rows.column("kind"), pa.scalar(Kind.TRANSFER.value))).num_rows
     return Counter({Kind.PURCHASE.value: rows.num_rows - transfers, Kind.TRANSFER.value: transfers})
