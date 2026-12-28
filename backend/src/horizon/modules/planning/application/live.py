@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Collection
 from dataclasses import dataclass
+from datetime import datetime
 from uuid import UUID
 
 from horizon.core.tenancy import TenantContext
@@ -19,6 +20,7 @@ class LivePlan:
     revision: int
     seq: int  # of its newest edit
     settled: int  # every edit up to this one has ended
+    reviewed_at: datetime | None  # when its demand review was set or signed last
 
 
 async def read_live(work: UnitOfWork, context: TenantContext, ids: Collection[UUID]) -> dict[UUID, LivePlan]:
@@ -31,6 +33,7 @@ async def read_live(work: UnitOfWork, context: TenantContext, ids: Collection[UU
             revision=row["revision"],
             seq=row["last"],
             settled=row["last"] if row["waiting"] is None else row["waiting"] - 1,
+            reviewed_at=row["reviewed_at"],
         )
         for row in rows
     }

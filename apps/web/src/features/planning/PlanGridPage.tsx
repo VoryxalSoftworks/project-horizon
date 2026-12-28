@@ -114,6 +114,10 @@ interface PlanGridProps extends Pick<PlanGridPageProps, "search" | "onSearch"> {
 /** Pages read before and after an edit can take more than one time to be all of after it. */
 const REFRESHES = 5;
 
+/** The server's pace is for a page with one row open, which reads two pages of the grid and the list twice for an edit of
+ * somebody else: 12 of the tenant's requests a minute. Each other open row is 5 more. */
+const paceOf = (pace: number, open: number) => pace * Math.max(1, (2 + 5 * (1 + open)) / 12);
+
 /** What a dialog is open for. */
 type Asked =
   | { kind: "total"; typed: Typed; cell: Cell; seq: number; narrowed: boolean }
@@ -187,7 +191,7 @@ function PlanGrid({ plan: loaded, levels, search, onSearch, isNew, onCopied }: P
     plan.id,
     { seq: grid.newest, pending: grid.pending },
     carrying,
-    livePlan.now,
+    livePlan.now && { ...livePlan.now, pace: paceOf(livePlan.now.pace, view.open.length) },
   );
   const [inSight, setInSight] = useState<RowsPage[]>([]);
   const locks = useLocks(plan.id, view, inSight, grid.busy, edits, carrying);
@@ -312,6 +316,17 @@ function PlanGrid({ plan: loaded, levels, search, onSearch, isNew, onCopied }: P
 
   const newestEdit = Math.max(edits.pages.items[0]?.seq ?? 0, grid.newest);
   const review = useDemandReview(plan.id, plan.status, newestEdit, onMoved);
+  /** Somebody set the demand review or signed: what is on screen was read before that. */
+  const reviewedAt = livePlan.now?.reviewed_at;
+  const knownReview = useRef(reviewedAt);
+  const { read: readReview } = review;
+  useEffect(() => {
+    if (reviewedAt === undefined || reviewedAt === knownReview.current) return;
+    // The first one is of about when the page read the review itself.
+    const isFirst = knownReview.current === undefined;
+    knownReview.current = reviewedAt;
+    if (!isFirst) readReview().catch(() => {}); // the card says why
+  }, [reviewedAt, readReview]);
   /** Whether every number on screen includes the plan's newest edit: only then they can be signed off. */
   const isCurrent =
     grid.state === "ready" &&

@@ -8,6 +8,7 @@ import asyncio
 import uuid
 from collections.abc import AsyncIterator, Iterator
 from contextlib import AsyncExitStack, asynccontextmanager
+from datetime import UTC, datetime, timedelta
 from itertools import pairwise
 from typing import Any
 
@@ -189,7 +190,27 @@ def test_two_planners_at_once_are_ordered_by_seq(grid: Run) -> None:
     grid(scenario)
 
 
-async def member(g: Grid, name: str) -> str:
+@pytest.mark.usefixtures("no_sweep")
+def test_a_demand_review_that_is_set_and_signed_is_told(grid: Run) -> None:
+    async def scenario(g: Grid) -> None:
+        plan = await Plan.new(g)
+        owners = [await member(g, name, "approver") for name in ("carla", "davi")]
+        async with open_plan(g.api.app, plan, "reader") as reader:
+            assert reader.all[-1]["reviewed_at"] is None
+            due = (datetime.now(UTC) + timedelta(days=2)).isoformat()
+            made = await plan.ask("PUT", "/demand-review", json={"owners": owners, "due_at": due})
+            assert made.status_code == 200, made.text
+            set_at = (await reader.hear(lambda one: one.get("reviewed_at") is not None))["reviewed_at"]
+            url = f"/v1/plan-versions/{plan.id}/demand-review:sign-off"
+            caller = g.api.caller(g.acme, ("approver",)) | {"If-Match": "*", "x-test-user": owners[0]}
+            signed = await g.api.http.post(url, headers=caller, json={"seq": 0})
+            assert signed.status_code == 200, signed.text
+            assert (await reader.hear(lambda one: one.get("reviewed_at", set_at) != set_at))["status"] == "draft"
+
+    grid(scenario)
+
+
+async def member(g: Grid, name: str, role: str = PLANNER) -> str:
     user = f"{name}-{uuid.uuid4().hex[:8]}"
     await g.admin.execute(
         "INSERT INTO tenancy.members (tenant_id, id, user_id, email, roles, state) "
@@ -198,7 +219,7 @@ async def member(g: Grid, name: str) -> str:
         uuid.uuid4(),
         user,
         f"{user}@example.test",
-        [PLANNER],
+        [role],
     )
     return user
 

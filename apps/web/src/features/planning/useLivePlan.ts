@@ -24,6 +24,8 @@ export interface LivePlan {
     /** Every edit up to this one has ended. */
     settled: number;
     status: Plan["status"];
+    /** When its demand review was set or signed last; null without one. */
+    reviewed_at: string | null;
     /** Seconds over which the reads of those who have the plan open are spread. */
     pace: number;
   };

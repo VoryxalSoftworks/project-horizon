@@ -111,7 +111,7 @@ class DemandReviewOut(_Model):
 @router.put(
     "/plan-versions/{plan_version_id}/demand-review",
     responses={200: {"headers": _TAG}},
-    dependencies=[Depends(require_permission(Permission.CONSENSUS_EDIT))],
+    dependencies=[Depends(require_permission(Permission.CONSENSUS_EDIT)), TELL],
 )
 @audited("demand_review.set")
 @raises(PlanVersionNotFound, PlanVersionWrongState, InvalidDemandReview, UnknownReviewOwner)

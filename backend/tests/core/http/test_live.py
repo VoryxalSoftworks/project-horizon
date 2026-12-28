@@ -404,6 +404,6 @@ def test_many_viewers_and_rows_of_a_tenant_are_one_read(monkeypatch: pytest.Monk
 
 
 def test_the_pace_leaves_half_of_the_tenants_requests() -> None:
-    assert [pace(crowd) for crowd in (1, 5, 40, 200)] == [2, 2, 9, 44]
+    assert [pace(crowd) for crowd in (1, 5, 40, 200)] == [2, 2, 10, 48]
     for crowd in range(1, 1000):
-        assert crowd * 11 * 60 / pace(crowd) <= 6000 / 2 or pace(crowd) == 2
+        assert crowd * 12 * 60 / pace(crowd) <= 6000 / 2 or pace(crowd) == 2

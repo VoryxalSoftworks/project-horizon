@@ -95,6 +95,7 @@ export class Live {
       const mine = this.#topics.get(topic);
       if (mine?.listeners.delete(listener) !== true || mine.listeners.size > 0) return;
       this.#topics.delete(topic);
+      this.#toSay.delete(topic);
       if (this.#isReady) this.#send({ type: "unsubscribe", topic });
       if (this.#topics.size === 0)
         this.#linger = setTimeout(() => {

@@ -49,7 +49,12 @@ class PlanTopic:
         return {
             id_: TopicState(
                 order=(one.revision, one.seq, one.settled),
-                payload={"seq": one.seq, "settled": one.settled, "status": one.status.value},
+                payload={
+                    "seq": one.seq,
+                    "settled": one.settled,
+                    "status": one.status.value,
+                    "reviewed_at": None if one.reviewed_at is None else one.reviewed_at.isoformat(),
+                },
                 moving=one.settled < one.seq,
             )
             for id_, one in (await service.read_live(work, context, ids)).items()

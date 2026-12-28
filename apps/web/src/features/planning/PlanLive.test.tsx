@@ -26,6 +26,7 @@ let made: Plan;
 let edits: Edit[]; // the oldest first
 let lists: number;
 let queries: number;
+let reviews: number;
 let sent: { path: string; body: Record<string, unknown> }[];
 
 const settled = () => edits.filter((edit) => edit.status !== "pending").length;
@@ -67,6 +68,7 @@ async function api(request: Request): Promise<Response> {
     lists += 1;
     return Response.json({ items: [...edits].reverse(), next_cursor: null });
   }
+  if (pathname === `${ROOT}/demand-review`) reviews += 1;
   if (pathname === ROOT) return Response.json(made, { headers: { ETag: '"1"' } });
   if (pathname === `${ROOT}/grid:query`) {
     queries += 1;
@@ -121,6 +123,7 @@ const tell = (change: Record<string, unknown> = {}) => {
       seq: edits.length,
       settled: settled(),
       status: made.status,
+      reviewed_at: null,
       pace: 0,
       ...change,
     });
@@ -172,7 +175,7 @@ beforeEach(() => {
   FakeSocket.all = [];
   provider = fakeProvider();
   session = new Session();
-  [made, edits, sent, lists, queries] = [plan, [], [], 0, 0];
+  [made, edits, sent, lists, queries, reviews] = [plan, [], [], 0, 0, 0];
   // jsdom has no layout: without a size, nothing is on screen.
   vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(600);
   vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(1200);
@@ -248,6 +251,17 @@ describe("the changes of others", () => {
     tell();
     await waitFor(() => {
       expect(screen.queryByRole("button", { name: "Lock" })).not.toBeInTheDocument();
+    });
+  });
+
+  it("to the demand review are read, once", async () => {
+    await open();
+    await act(() => new Promise((done) => setTimeout(done, 50)));
+    const before = reviews;
+    tell({ reviewed_at: "2026-12-28T12:00:00Z" });
+    tell({ reviewed_at: "2026-12-28T12:00:00Z" });
+    await waitFor(() => {
+      expect(reviews).toBe(before + 1);
     });
   });
 

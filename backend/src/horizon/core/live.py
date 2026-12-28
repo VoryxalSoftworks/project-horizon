@@ -182,9 +182,11 @@ class _Tenant:
 
 
 def pace(connections: int) -> int:
-    """Seconds over which a client spreads its next read of the numbers. Reading a grid again costs about 11 tokens of
-    the tenant's 6,000 a minute: with this, everybody who has one plan open spends at most half of them."""
-    return max(2, math.ceil(connections * 11 / 50))
+    """Seconds over which a client spreads its next read of the numbers, and the least between two of them. An edit of
+    somebody else costs a page with one row open 12 tokens (measured: the list twice, two pages of the grid) of the
+    tenant's 6,000 a minute: with this, everybody who has one plan open spends at most half of them. A client with more
+    rows open waits longer by itself."""
+    return max(2, math.ceil(connections * 12 / 50))
 
 
 class LiveHub:

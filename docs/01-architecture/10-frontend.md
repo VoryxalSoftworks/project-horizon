@@ -169,7 +169,7 @@ The grid is the most important screen.
 - **Signing off.** An owner with `stages.approve` signs, after a confirmation, the `seq` that the numbers on screen have. The button waits until they include the newest edit. The sign-off is of the whole plan, and the confirmation says so when filters or dates narrow the view.
 - **When the plan changed** (`409 demand_review_stale`, or a newer edit seen before) nothing is signed: the confirmation closes, the numbers are read again, and the owner has to ask again. After a lost answer the review itself says whether it was signed.
 - **No direct submission.** "Submit" is offered only once the plan is known to have no demand review.
-- **Reading it again:** as a form opens, after each step here, when the plan moves, and when the page knows of a newer edit. What others sign meanwhile shows then, or when the page is loaded again (#109).
+- **Reading it again:** as a form opens, after each step here, when the plan moves, and when the page knows of a newer edit. What others sign meanwhile is told live (§4).
 
 **Ranges** (#426): a switch above the table, off at each new visit, shows the low and the high value of `grid:ranges` ([API §4](09-api-design.md#4-bulk-data-endpoints)) in a second line under each number. While it is off, nothing is asked. Rows and columns are larger while it is on.
 
@@ -183,7 +183,7 @@ Requirements and design of the whole grid, edits included:
 |---|---|
 | Hundreds of thousands of rows | Only the visible cells are in the page; expanding a hierarchy node fetches its children through `grid:query` |
 | Any hierarchy level as rows; week / month / quarter as columns | Grid state (row dimensions, levels, filters, measures, periods) is a typed object serialised in the URL; the backend compiles it to a ClickHouse query |
-| Edit an aggregate and see it spread | Edits produce `set_total` adjustments, applied by the worker. The grid shows the new numbers once they are applied, and says until then that an edit is pending. The `plan_version.updated` event replaces reading the list (#109) |
+| Edit an aggregate and see it spread | Edits produce `set_total` adjustments, applied by the worker. The grid shows the new numbers once they are applied, and says until then that an edit is pending. The live state of the version (§4) says when to read the list and the numbers again |
 | Excel-like productivity | Range selection, copy / paste (paste produces a `paste_grid` adjustment), fill handle, keyboard navigation, formulas in edit cells (`=+10%`, `=*1.05`, `=1200`) |
 | Context everywhere | Cell side panel: history (adjustment timeline), comments, explanation, accuracy for that scope, fan chart |
 | Locks and permissions visible | Locked cells hatched, with a padlock, and explained in words above the table (#508); read-only cells greyed; tooltip explains why (role, scope, stage) |
@@ -199,9 +199,15 @@ Requirements and design of the whole grid, edits included:
 
 ## 4. Real-time collaboration
 
-- One WebSocket per tab, multiplexing topics (`plan_version:{id}`, `job:{id}`, `notifications`).
-- Presence (who is viewing which plan and scope) through Redis keys with TTL, broadcast over the socket.
-- On reconnect, the client sends the last `seq` it has seen per plan version; the server replies with "up to date" or "refetch needed".
+**Implemented** for plan versions (#109, `lib/live.ts`, `features/planning/useLivePlan.ts`), on the socket of [API §5](09-api-design.md#5-events-websocket-and-webhooks). Later: the topics `job:{id}` and `notifications`, and comments.
+
+- **One WebSocket per tab**, for every topic that its page follows. It opens with the first and closes 2 s after the last.
+- **After a gap** the client follows its topics again, and the server answers each with its state now. A state that is behind or the same as the page changes nothing. Reconnections wait 1 s, then twice as long each time up to 30 s, with jitter.
+- **An idle session goes idle.** The socket gets a newer token only when the person gave a sign in the last 5 minutes. Otherwise it ends with its token, and opens again with the next sign (§2.1).
+- **Reading again.** The list of edits is read when it is behind the `seq` or the `settled` of the state, and the numbers after it, once for however many edits came. An edit made on the page is read at once, one of somebody else after a wait that grows with the number of viewers (`pace`) and with the open rows. A hidden tab waits until it is looked at.
+- **Without the socket** the page works as before it existed: it follows the edits it knows of, and shows nobody.
+- **People.** A list above the grid, by address, and a mark on the cell that somebody is on: a letter, or how many they are, with a pencil for whoever edits. The words are there for a screen reader, and in the bar for the current cell. Somebody is editing while they type in a cell or have a dialog open.
+- **Said aloud:** how many edits of others came in, each time that the numbers were read. Not who comes, goes or moves.
 
 ## 5. Internationalisation and localisation
 
