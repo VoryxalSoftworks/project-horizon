@@ -91,6 +91,14 @@ The inventory health screen (`features/inventory`, #112) at `/inventory` shows, 
 - **The view is in the address:** scope, grouping, segment, location, and what the list is of.
 - **The day of the balances** is always shown, with their age, and a warning when they are old. Without any, the screen leads to the uploads.
 
+The purchases (`features/inventory`, #552) are at `/purchases`, for whoever has `data.read`; deciding and releasing take `recommendations.manage`. The rules are those of [inventory §6](06-inventory-optimization.md#6-replenishment-suggestions-p2).
+
+- **The lists.** Proposed, accepted or rejected suggestions, in the API's order, 100 at a time, narrowed by exact item and location code. The list and the codes are in the address. A row's details say in a sentence how its quantity came about, and give the numbers behind it.
+- **Decisions.** Up to 500 of those shown are accepted, rejected for a reason or taken back at once. The list is not read again after each: what was decided leaves it, so it keeps its place, and the next page is read when nothing is left.
+- **Two people at once.** A request names the revisions on screen. When some changed, nothing is written: the screen shows what each one was and is, takes those out of the choice, and sends the others only when asked again.
+- **A lost answer:** the same request can be sent again. When the API then says that every suggestion is already as this person asked, the screen says that it is done. A release sends its `Idempotency-Key` again.
+- **Releases** are made from the accepted list, of the chosen ones or of all, after a confirmation that says it is for good. `/purchases/releases` lists them, the newest first, each with its file (`lib/ExportButton.tsx`, which the forecast review uses too).
+
 The upload screens (`features/data`, #394) take a CSV or XLSX file to a loaded dataset: `/data/uploads` lists the uploads, `/data/uploads/new` sends one, and `/data/uploads/$uploadId` opens at the step the upload is at: its check, the columns to map, the load, its quality report ([data platform §2.2](02-data-platform.md#22-data-quality-rules)), or what to fix. Reading needs `data.read`; sending, mapping and loading need `data.ingest`.
 
 - The browser sends the file straight to the object store with the upload's link, and never the user's token. The store must allow the app's origin (CORS, #383).
