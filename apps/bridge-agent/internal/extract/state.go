@@ -44,7 +44,8 @@ type State struct {
 	Whole time.Time `json:"whole,omitzero"`
 	// Full is a full read that is not finished.
 	Full *Full `json:"full,omitempty"`
-	// Digests are by the period's first day. Master data has the one key "all".
+	// Digests are by the period's first day. Master data has the one key "all". Horizon may hold rows of a period that is not
+	// there, from before an approval or a lost state: it is sent even if it is empty.
 	Digests map[string]Digest `json:"digests,omitempty"`
 	// Sending is a file that Horizon may have accepted without this agent knowing how it ended.
 	Sending *Sending `json:"sending,omitempty"`
@@ -151,7 +152,7 @@ func (a *adder) add(row []any, scratch []byte) []byte {
 
 func (a *adder) digest() Digest {
 	if a.rows == 0 {
-		return Digest{} // as a period that was never sent
+		return Digest{Sum: "empty"} // which is not the same as a period that nothing is known of
 	}
 	var sum []byte
 	for _, lane := range a.lanes {

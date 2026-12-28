@@ -78,6 +78,7 @@ Why a run sent nothing is in the log and in `GET /v1/source-mappings`, as a code
 | `source_can_write` | Give the agent a user that can only read |
 | `connection_failed`, `query_failed` | `source check` shows the database's own message, which is never logged |
 | `table_not_found`, `column_not_found`, `unsupported_type`, `unsupported_filter`, `unsupported_watermark`, `time_zone_required`, `invalid_value` | Correct the mapping, or read a view that gives the column another type. Names are compared with their case |
+| `no_rows` | The table, or what the filters leave of it, is empty |
 | `rows_dropped` | A period has under half of the rows it had, or the source answers none. If that is right, approve the mapping again |
 | `batch_quarantined`, `batch_failed` | See the batch in Horizon |
 | `gateway_unavailable`, `batch_pending` | Nothing: it is tried again |

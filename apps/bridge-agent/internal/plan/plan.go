@@ -318,6 +318,18 @@ func (j Job) check() error {
 }
 
 func (m Mapping) checkTimes() error {
+	if m.Grain != nil {
+		period, ok := m.Columns["period_start"]
+		if m.Dataset == "inventory_snapshot" {
+			period, ok = m.Columns["snapshot_date"]
+		}
+		if !ok || period.Kind != "column" && period.Kind != "today" {
+			return errors.New("no column says which period a row is of")
+		}
+		if period.Kind == "column" && (m.HistoryFrom == nil || m.Reread == nil) {
+			return errors.New("a dataset with periods needs history_from and reread")
+		}
+	}
 	if m.Grain != nil && (len(m.Grain.Keys) == 0 || slices.ContainsFunc(m.Grain.Keys, func(one string) bool { return !key.MatchString(one) }) || !slices.Contains([]string{"day", "week", "month"}, m.Grain.Bucket)) {
 		return errors.New("the grain is not valid")
 	}

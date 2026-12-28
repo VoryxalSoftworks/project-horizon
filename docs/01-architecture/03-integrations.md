@@ -212,7 +212,7 @@ The address, the user and the password stay in `sources.json`. A failure is logg
 2. finds the periods with a row at or above the last mark less the overlap, without the mapping's filters, so that a row just cancelled marks its period;
 3. adds the last few periods (`reread`) and those since the last run. Only periods that have ended are read;
 4. reads them whole, grouped by the database, and compares each with the digest of what it sent before;
-5. sends the windows with a period that changed: at most 4 between two full reads, since each batch is a version of the history;
+5. sends the windows with a period that changed. Between two full reads that is at most 4 stretches, each cut at a year, since each batch is a version of the history;
 6. saves the new mark once every batch is `committed`.
 
 | Case | What happens |
@@ -221,7 +221,8 @@ The address, the user and the password stay in `sources.json`. A failure is logg
 | A deleted row, or one moved to another period | Nothing marks where it was. The last periods find it, or the full read, every 7 days by default |
 | The agent stops half-way | The mark did not move. A batch that was on its way is waited for first, so an old one is never committed over a new one |
 | A period has under half of its rows and lost more than 10, or the source answers nothing | `rows_dropped`: nothing is sent, since a lost right or a broken view looks the same. A new approval accepts the numbers |
-| A new version, a new approval, or a lost state | Everything since `history_from` is read and sent again |
+| A new version, a new approval, or a lost state | Everything since `history_from` is read and sent again, periods without a row too: Horizon may hold rows of them from before |
+| Hierarchy files | Sent at each run, changed or not: Horizon loads levels, nodes and leaves together, once a new one of each is there |
 | A period lost all its rows, and no other changed | It goes in one window with the closest period that has some, because a batch without a row fails |
 
 **Full reads** go a year at a time, and go on where they stopped when the allowed hours end. Each window is read in a snapshot of its own, and the connection is closed before the file is sent: a transaction that stayed open meanwhile would keep the customer's database from cleaning up. What changes between two windows is above the mark of the run, so the next run reads it.

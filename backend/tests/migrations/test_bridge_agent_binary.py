@@ -269,8 +269,9 @@ async def reading_a_database(
     assert "job done" in log, log
     assert "only-reads" not in log and reader not in log
     batches = await committed(acme, mapping_id)
-    # A year at a time, up to the last week that has ended; the weeks after the last order are read, and not sent.
-    assert [one.rows for one in batches] == [53 * 9, 7 * 9], log
+    # A year at a time, up to the last week that has ended; the weeks after the last order go
+    # with the last one that has rows, since Horizon might hold some of them from before.
+    assert [one.rows for one in batches] == [53 * 9, 7 * 9, 9], log
     assert batches[0].window_first == date(2024, 1, 1) and batches[0].window_last == date(2024, 12, 30)
 
 

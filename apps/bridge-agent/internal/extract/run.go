@@ -10,8 +10,10 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/VoryxalSoftworks/project-horizon/apps/bridge-agent/internal/gateway"
@@ -163,13 +165,7 @@ func (r *run) save() error { return r.state.save(r.Dir, r.job.MappingID) }
 
 // keep remembers what was committed.
 func (r *run) keep(s Sending) {
-	for one, digest := range s.Digests {
-		if digest.Rows == 0 {
-			delete(r.state.Digests, one)
-			continue
-		}
-		r.state.Digests[one] = digest
-	}
+	maps.Copy(r.state.Digests, s.Digests)
 }
 
 func (r *run) open(ctx context.Context) (err error) {
@@ -218,7 +214,9 @@ func (r *run) list(ctx context.Context) error {
 	if now.Rows == 0 || dropped(before, now) {
 		return &Stop{Code: "rows_dropped"}
 	}
-	if r.state.Digests[name] != now {
+	// Horizon loads the three hierarchy files together, once a new one of each is there. So each is sent every time, or a
+	// change of one would wait for the other two for ever.
+	if r.state.Digests[name] != now || strings.HasPrefix(r.job.Mapping.Dataset, "hierarchy_") {
 		if err := r.send(ctx, path, w, digests); err != nil {
 			return err
 		}
@@ -229,6 +227,9 @@ func (r *run) list(ctx context.Context) error {
 	}
 	return r.save()
 }
+
+// errEmpty says that a window has no row, and no period is known that has some and could go with it.
+var errEmpty = errors.New("no row to send")
 
 // periods reads the periods that changed, or all of them a year at a time. Only periods that have ended are read.
 func (r *run) periods(ctx context.Context) error {
@@ -264,6 +265,49 @@ func (r *run) periods(ctx context.Context) error {
 			return err
 		}
 	}
+	if err := r.each(ctx, todo, first, last); err != nil {
+		return err
+	}
+	if s.Full != nil {
+		if err := r.empty(ctx, first, last); err != nil {
+			return err
+		}
+		mark, s.Whole, s.Full = s.Full.Mark, s.Full.Began, nil
+	}
+	s.Mark, s.Through = mark, key(last)
+	return r.save()
+}
+
+// empty sends the periods without a row that a full read could not send by themselves, now that others are known.
+func (r *run) empty(ctx context.Context, first, last time.Time) error {
+	bucket := r.job.Mapping.Grain.Bucket
+	var unknown []time.Time
+	for at := first; !at.After(last); at = source.Next(bucket, at, 1) {
+		if _, ok := r.state.Digests[key(at)]; !ok {
+			unknown = append(unknown, at)
+		}
+	}
+	for _, w := range windows(bucket, unknown) {
+		if err := r.open(ctx); err != nil {
+			return err
+		}
+		err := r.stretch(ctx, w, first, last)
+		if errors.Is(err, errEmpty) {
+			return &Stop{Code: "no_rows"}
+		}
+		if errors.Is(err, errTooLarge) {
+			return &Stop{Code: "extract_too_large"}
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// each reads and sends one window after the other.
+func (r *run) each(ctx context.Context, todo []window, first, last time.Time) error {
+	s, bucket := r.state, r.job.Mapping.Grain.Bucket
 	for len(todo) > 0 {
 		w := todo[0]
 		todo = todo[1:]
@@ -280,6 +324,13 @@ func (r *run) periods(ctx context.Context) error {
 			todo = append(parts, todo...)
 			continue
 		}
+		if errors.Is(err, errEmpty) {
+			if s.Full == nil {
+				return &Stop{Code: "rows_dropped"}
+			}
+			r.close()
+			err = nil // for the end of the full read
+		}
 		if err != nil {
 			return err
 		}
@@ -290,11 +341,7 @@ func (r *run) periods(ctx context.Context) error {
 			return err
 		}
 	}
-	if s.Full != nil {
-		mark, s.Whole, s.Full = s.Full.Mark, s.Full.Began, nil
-	}
-	s.Mark, s.Through = mark, key(last)
-	return r.save()
+	return nil
 }
 
 // changed is what a run between two full reads reads: the periods with a changed row, the last few, and the ones since the
@@ -330,13 +377,13 @@ func (r *run) stretch(ctx context.Context, w window, first, last time.Time) erro
 	if err != nil {
 		return err
 	}
-	different, rows, before := false, int64(0), int64(0)
+	different, rows := false, int64(0)
 	for one, now := range digests {
 		was := r.state.Digests[one]
 		if dropped(was, now) {
 			return &Stop{Code: "rows_dropped"}
 		}
-		rows, before = rows+now.Rows, before+was.Rows
+		rows += now.Rows
 		different = different || now != was
 	}
 	if !different {
@@ -345,8 +392,8 @@ func (r *run) stretch(ctx context.Context, w window, first, last time.Time) erro
 	}
 	if rows == 0 { // Horizon refuses a batch without a row, so the periods go with one that has some
 		wider, ok := r.widen(w, first, last)
-		if !ok || before == 0 {
-			return &Stop{Code: "rows_dropped"}
+		if !ok {
+			return errEmpty
 		}
 		return r.stretch(ctx, wider, first, last)
 	}

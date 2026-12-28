@@ -7,8 +7,8 @@ import (
 	"github.com/VoryxalSoftworks/project-horizon/apps/bridge-agent/internal/source"
 )
 
-// maxWindows is how many batches a run between two full reads makes at most. Each batch is a version of the tenant's
-// history, of which Horizon keeps 26: periods that are far apart are sent with what lies between them.
+// maxWindows is how many stretches of periods a run between two full reads sends at most, each cut at a year. Each batch is a
+// version of the tenant's history, of which Horizon keeps 26: periods that are far apart go with what lies between them.
 const maxWindows = 4
 
 // window is a stretch of periods, both ends included, by their first days.

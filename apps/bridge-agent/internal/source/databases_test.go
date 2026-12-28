@@ -25,8 +25,10 @@ const schema = "agent_test"
 const setUp = `
 DROP SCHEMA IF EXISTS agent_test CASCADE;
 DROP ROLE IF EXISTS agent_reader; DROP ROLE IF EXISTS agent_writer; DROP ROLE IF EXISTS agent_blind;
+DROP ROLE IF EXISTS agent_switcher; DROP ROLE IF EXISTS agent_clerk;
 CREATE ROLE agent_reader LOGIN PASSWORD 'reader-secret'; CREATE ROLE agent_writer LOGIN PASSWORD 'reader-secret';
 CREATE ROLE agent_blind LOGIN PASSWORD 'reader-secret';
+CREATE ROLE agent_clerk; CREATE ROLE agent_switcher LOGIN NOINHERIT PASSWORD 'reader-secret' IN ROLE agent_clerk;
 CREATE SCHEMA agent_test;
 CREATE DOMAIN agent_test.code AS char(8);
 CREATE TABLE agent_test."Orders" (
@@ -45,8 +47,10 @@ INSERT INTO agent_test."Orders" VALUES
 CREATE VIEW agent_test.done_orders AS SELECT * FROM agent_test."Orders" WHERE done;
 CREATE TABLE agent_test.odd (code numeric, amount float8, day text);
 INSERT INTO agent_test.odd VALUES (1.5, 'NaN', '20260199');
-GRANT USAGE ON SCHEMA agent_test TO agent_reader, agent_writer, agent_blind;
-GRANT SELECT ON ALL TABLES IN SCHEMA agent_test TO agent_reader, agent_writer;
+GRANT USAGE ON SCHEMA agent_test TO agent_reader, agent_writer, agent_blind, agent_switcher;
+GRANT SELECT ON ALL TABLES IN SCHEMA agent_test TO agent_reader, agent_writer, agent_switcher;
+GRANT INSERT ON agent_test."Orders" TO agent_clerk;
+CREATE INDEX ON agent_test."Orders" (day_text);
 GRANT UPDATE (flag) ON agent_test."Orders" TO agent_writer;`
 
 func database(t *testing.T) Source {
@@ -254,10 +258,13 @@ func TestDatabaseUserMayOnlyRead(t *testing.T) {
 	if _, err := r.tx.Exec(context.Background(), "CREATE TEMP TABLE x (y int)"); err == nil {
 		t.Fatal("the transaction is not read-only")
 	}
-	writer := s
-	writer.User = "agent_writer"
-	_, err := Connect(context.Background(), writer, sales())
-	_ = failure(t, err, "source_can_write")
+	var err error
+	for _, user := range []string{"agent_writer", "agent_switcher"} { // the second one after a SET ROLE
+		writer := s
+		writer.User = user
+		_, err = Connect(context.Background(), writer, sales())
+		_ = failure(t, err, "source_can_write")
+	}
 	admin, _ := pgx.ParseConfig(os.Getenv("HORIZON_AGENT_TEST_POSTGRES"))
 	super := s
 	super.User = admin.User
@@ -352,6 +359,30 @@ func TestDatabaseFailuresHoldNoSecret(t *testing.T) {
 		}
 		if strings.Contains(f.Detail(), "reader-secret") || strings.Contains(f.Detail(), "wrong-secret") {
 			t.Errorf("%s: the detail holds the password", name)
+		}
+	}
+}
+
+func TestDatabasePeriodsUseTheIndex(t *testing.T) {
+	s, ctx := database(t), context.Background()
+	for _, column := range []string{"day", "day_text"} {
+		m := sales()
+		m.Columns["period_start"], m.TextDates = from(column), column == "day_text"
+		r := open(t, s, m).(*postgres)
+		if _, err := r.tx.Exec(ctx, "SET LOCAL enable_seqscan = off"); err != nil { // the table is small
+			t.Fatal(err)
+		}
+		query, args, err := r.rowsQuery(monday(5), monday(12))
+		if err != nil {
+			t.Fatal(err)
+		}
+		lines, err := r.tx.Query(ctx, "EXPLAIN "+query, args...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		steps, err := pgx.CollectRows(lines, pgx.RowTo[string])
+		if text := strings.Join(steps, "\n"); err != nil || !strings.Contains(text, "Index Cond") {
+			t.Errorf("%s: %v\n%s", column, err, text)
 		}
 	}
 }

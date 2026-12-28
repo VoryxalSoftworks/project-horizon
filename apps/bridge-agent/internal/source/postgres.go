@@ -120,14 +120,15 @@ func (p *postgres) begin(ctx context.Context) error {
 	return nil
 }
 
+// The user can write if any role that it is a member of can: SET ROLE reaches the ones it does not inherit from too.
 const relationQuery = `
 SELECT c.oid::int8,
        EXISTS (SELECT 1 FROM pg_catalog.pg_roles r
-               WHERE (r.rolsuper OR r.rolname IN ('pg_execute_server_program', 'pg_write_server_files'))
-                 AND pg_catalog.pg_has_role(r.oid, 'MEMBER'))
-       OR pg_catalog.pg_has_role(c.relowner, 'MEMBER')
-       OR pg_catalog.has_table_privilege(c.oid, 'INSERT, UPDATE, DELETE, TRUNCATE')
-       OR pg_catalog.has_any_column_privilege(c.oid, 'INSERT, UPDATE')
+               WHERE pg_catalog.pg_has_role(r.oid, 'MEMBER')
+                 AND (r.rolsuper OR r.oid = c.relowner
+                      OR r.rolname IN ('pg_execute_server_program', 'pg_write_server_files')
+                      OR pg_catalog.has_table_privilege(r.oid, c.oid, 'INSERT, UPDATE, DELETE, TRUNCATE')
+                      OR pg_catalog.has_any_column_privilege(r.oid, c.oid, 'INSERT, UPDATE')))
 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
 WHERE n.nspname = $1::text AND c.relname = $2::text AND c.relkind IN ('r', 'p', 'v', 'm', 'f')`
 
@@ -360,8 +361,8 @@ func (p *postgres) Mark(ctx context.Context) (string, error) {
 func (p *postgres) within(first, last time.Time, args *arguments) string {
 	name := *p.mapping.Columns[Period(p.mapping)].Value
 	end, form, as := Next(p.mapping.Grain.Bucket, last, 1), time.DateOnly, "date"
-	if slices.Contains(pgText, p.types[name].name) {
-		form, as = "20060102", "text"
+	if t := p.types[name].name; slices.Contains(pgText, t) {
+		form, as = "20060102", t // its own type: next to a text, a char(8) would be converted row by row
 	}
 	from := args.add(first.Format(form), as)
 	return column(name) + " >= " + from + " AND " + column(name) + " < " + args.add(end.Format(form), as)

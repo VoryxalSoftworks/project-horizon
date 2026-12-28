@@ -336,8 +336,9 @@ func TestARunWithoutAChangeSendsNothing(t *testing.T) {
 	b.do(OK)
 	b.later(24 * 8) // a full read, and a new week without a row
 	b.do(OK)
-	if len(b.other.batches) != sent {
-		t.Fatalf("sent again: %v", b.other.batches[sent:])
+	// Only the year that the new week is in: Horizon might hold rows of that week.
+	if got := b.other.batches[sent:]; len(got) != 1 || got[0] != (gateway.Window{First: "2026-01-12", Last: "2026-03-02"}) {
+		t.Fatalf("sent again: %v", got)
 	}
 }
 
@@ -524,6 +525,31 @@ func TestASourceThatLosesItsRowsErasesNothing(t *testing.T) {
 	b.same()
 }
 
+func TestAnApprovalAlsoEmptiesPeriods(t *testing.T) {
+	for _, lost := range []bool{false, true} { // an approval, or a state that was lost
+		b := newBench(t, weekly())
+		b.history(60, 30)
+		b.do(OK)
+		b.table.lines = slices.DeleteFunc(b.table.lines, func(one line) bool {
+			return key(one.day) < "2026-01-19" || key(one.day) >= "2026-02-16" // the whole first year, and the end
+		})
+		b.later(24 * 7)
+		b.do("rows_dropped")
+		if lost {
+			if err := os.Remove(statePath(b.run.Dir, mappingID)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		b.job.Approval++
+		b.do(OK)
+		b.same()
+	}
+}
+
+func TestATableWithoutARowSaysSo(t *testing.T) {
+	newBench(t, weekly()).do("no_rows")
+}
+
 func TestANewVersionReadsEverythingAgain(t *testing.T) {
 	b := newBench(t, weekly())
 	b.history(60, 3)
@@ -692,6 +718,22 @@ func TestAListIsSentWhenItChanged(t *testing.T) {
 	b.table.lost = false
 	b.history(1, 1)
 	b.do(OK)
+	if len(l.files) != 2 {
+		t.Fatalf("sent %v", l.files)
+	}
+}
+
+func TestAHierarchyFileIsSentEachTime(t *testing.T) {
+	m := plan.Mapping{
+		Source: "erp", Dataset: "hierarchy_leaves",
+		Columns:  map[string]plan.Column{"member_code": {Kind: "column", Value: ptr("item")}, "node_code": {Kind: "column", Value: ptr("unit")}},
+		Schedule: plan.Schedule{EveryMinutes: ptr(60)},
+	}
+	b, l := newBench(t, m), &lister{}
+	b.run.Sender = l
+	b.history(1, 3)
+	b.do(OK)
+	b.do(OK) // unchanged, but another file of the hierarchy may wait for it
 	if len(l.files) != 2 {
 		t.Fatalf("sent %v", l.files)
 	}
