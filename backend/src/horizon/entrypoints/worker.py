@@ -23,6 +23,7 @@ from datetime import date, timedelta
 from functools import partial
 from pathlib import Path
 from typing import Any, Protocol
+from uuid import UUID
 
 import httpx
 from sqlalchemy import text
@@ -301,6 +302,10 @@ def _grid_activities(resources: Resources) -> Sequence[Callable[..., Any]]:
 
     if resources.clickhouse is None or resources.identities is None:
         raise RuntimeError("the projection queue needs ClickHouse: set HORIZON_CH_URL and HORIZON_CH_KEY")
+
+    async def snapshot_of_run(unit_of_work: UnitOfWork, context: TenantContext, run_id: UUID) -> UUID:
+        return (await forecasting.get_run(unit_of_work, context, run_id)).snapshot_id
+
     made = planning.GridActivities(
         resources.unit_of_work,
         resources.storage,
@@ -308,8 +313,9 @@ def _grid_activities(resources: Resources) -> Sequence[Callable[..., Any]]:
         resources.identities,
         forecasting.load_grid_series,
         forecasting.load_grid_history,
+        snapshot_of_run,
     )
-    return (made.load, made.apply_edits, made.expire)
+    return (made.load, made.apply_edits, made.expire, made.freeze, made.measure)
 
 
 def _projection() -> Registration:

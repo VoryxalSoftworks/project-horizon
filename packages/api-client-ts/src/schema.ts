@@ -1790,6 +1790,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/plan-versions/{plan_version_id}/fva": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read Fva
+         * @description How far the forecast and the plan were from what was sold, at one level, and what each adjuster's edits did to
+         *     that. Edits that cancel out inside a node change nothing at its level, so each level has its own answer.
+         */
+        get: operations["read_fva_v1_plan_versions__plan_version_id__fva_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/plan-versions/{plan_version_id}/grid:ranges": {
         parameters: {
             query?: never;
@@ -2407,6 +2428,13 @@ export interface components {
             hierarchy: "product" | "location" | "customer" | "channel";
             /** Version */
             version: number;
+        };
+        /** AdjusterOut */
+        AdjusterOut: {
+            /** @description Null for all those whose part the caller does not see, as one */
+            person: components["schemas"]["PersonOut"] | null;
+            /** @description How much less error their edits left, each judged by the numbers it found: below zero when they took the plan further from what was sold. The parts add up to `added` of the plan */
+            added: components["schemas"]["ErrorOut"];
         };
         /** AdjustmentIn */
         AdjustmentIn: {
@@ -3844,6 +3872,18 @@ export interface components {
          * @enum {string}
          */
         EditStatus: "pending" | "applied" | "failed";
+        /** ErrorOut */
+        ErrorOut: {
+            /** Units */
+            units: number;
+            /**
+             * Percent
+             * @description Of what was sold; null when that is not above zero
+             */
+            percent: number | null;
+            /** By Period */
+            by_period: components["schemas"]["ShareOut"][];
+        };
         /** EventIn */
         EventIn: {
             /** @description `holiday`, `promotion`, `campaign`, `closure` or `other` */
@@ -4080,6 +4120,69 @@ export interface components {
              * @description Lowest level first
              */
             quantiles: components["schemas"]["QuantileOut"][];
+        };
+        /** FvaOut */
+        FvaOut: {
+            /**
+             * Plan Version Id
+             * Format: uuid
+             */
+            plan_version_id: string;
+            /** Plan Status */
+            plan_status: string;
+            /** @description Null: each series on its own */
+            hierarchy: components["schemas"]["Hierarchy"] | null;
+            /** Level */
+            level: number | null;
+            demand_type: components["schemas"]["DemandType"] | null;
+            /**
+             * Measured At
+             * @description Null while the plan was not compared with what was sold: only a frozen one is, once a period of it has ended and its demand has arrived
+             */
+            measured_at: string | null;
+            /**
+             * Snapshot Version
+             * @description Of the demand history that it was compared with
+             */
+            snapshot_version: number | null;
+            /**
+             * Final
+             * @description Whether later corrections of the demand change nothing any more
+             */
+            final: boolean;
+            /**
+             * Periods
+             * @description The start of each period that counts, the order of every `by_period`
+             */
+            periods: string[];
+            /** Sold */
+            sold: number[];
+            /**
+             * Compared
+             * @description By period, the series compared
+             */
+            compared: number[];
+            /**
+             * Missing
+             * @description By period, the series left out for want of a record
+             */
+            missing: number[];
+            /**
+             * Censored
+             * @description By period, the series left out because stock ran short
+             */
+            censored: number[];
+            /** @description Of the statistical forecast; `percent` is its WAPE */
+            forecast_error: components["schemas"]["ErrorOut"] | null;
+            /** @description Of the plan, with its edits */
+            plan_error: components["schemas"]["ErrorOut"] | null;
+            /** @description The forecast's error less the plan's: the forecast value added */
+            added: components["schemas"]["ErrorOut"] | null;
+            /**
+             * Adjusters
+             * @description Null for an API key
+             */
+            adjusters: components["schemas"]["AdjusterOut"][] | null;
         };
         /**
          * GrainIn
@@ -5741,6 +5844,11 @@ export interface components {
             published_at: string | null;
             /** Published By */
             published_by: string | null;
+            /**
+             * Freezes At
+             * @description When a published version freezes by itself, as its first period begins. Null before that
+             */
+            freezes_at: string | null;
             /** Superseded At */
             superseded_at: string | null;
             /** Frozen At */
@@ -6570,6 +6678,16 @@ export interface components {
             CY: number;
             /** Cz */
             CZ: number;
+        };
+        /** ShareOut */
+        ShareOut: {
+            /** Units */
+            units: number;
+            /**
+             * Percent
+             * @description Of what was sold; null when that is not above zero
+             */
+            percent: number | null;
         };
         /** SignOffIn */
         SignOffIn: {
@@ -21631,6 +21749,131 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
                         code?: "identity_unavailable" | "workflows_unavailable";
+                    };
+                };
+            };
+        };
+    };
+    read_fva_v1_plan_versions__plan_version_id__fva_get: {
+        parameters: {
+            query?: {
+                /** @description Measure at a level of this hierarchy; without it, each series on its own */
+                hierarchy?: components["schemas"]["Hierarchy"] | null;
+                /** @description Of the hierarchy; 1, its members, unless named */
+                level?: number | null;
+                /** @description Needed when the plan has several */
+                demand_type?: components["schemas"]["DemandType"] | null;
+            };
+            header?: never;
+            path: {
+                plan_version_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FvaOut"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "unauthenticated";
+                    };
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "forbidden";
+                    };
+                };
+            };
+            /** @description Plan version not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "plan_version_not_found";
+                    };
+                };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "request_too_large";
+                    };
+                };
+            };
+            /** @description Demand type required; Invalid grid query; Request validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "demand_type_required" | "invalid_grid_query" | "validation_failed";
+                    };
+                };
+            };
+            /** @description Too many requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "rate_limited";
+                    };
+                };
+            };
+            /** @description Tenant context missing */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "tenant_context_missing";
+                    };
+                };
+            };
+            /** @description Identity provider unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "identity_unavailable";
                     };
                 };
             };

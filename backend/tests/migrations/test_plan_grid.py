@@ -123,6 +123,7 @@ class Grid:
     version: str = ""
     without_errors: str = ""  # for the tests of the ranges, whose `version` has errors
     rows: list[dict[str, Any]] = field(default_factory=list)
+    temporal: Any = None  # the client of `worker`
 
     async def ask(self, method: str, path: str, *roles: str, **options: Any) -> httpx.Response:  # noqa: ANN401
         tenant = options.pop("tenant", self.acme)
@@ -207,15 +208,18 @@ async def build(stack: Any, opened: AsyncExitStack[Any]) -> Grid:  # noqa: ANN40
     admin = await connect_as(ADMIN, stack.database)
     opened.push_async_callback(admin.close)
 
+    async def snapshot_of_run(unit_of_work: UnitOfWork, context: TenantContext, run_id: uuid.UUID) -> uuid.UUID:
+        return (await forecasting.get_run(unit_of_work, context, run_id)).snapshot_id
+
     def worker(load_run: Any = forecasting.load_grid_series) -> Worker:  # noqa: ANN401
         activities = planning.GridActivities(
-            work, storage, s.clickhouse, s.identities, load_run, forecasting.load_grid_history
+            work, storage, s.clickhouse, s.identities, load_run, forecasting.load_grid_history, snapshot_of_run
         )
         return Worker(
             client,
             task_queue=PROJECTION_TASK_QUEUE,
             workflows=list(planning.GRID_WORKFLOWS),
-            activities=[activities.load, activities.apply_edits],
+            activities=[activities.load, activities.apply_edits, activities.freeze, activities.measure],
             interceptors=[interceptor],
         )
 
@@ -232,6 +236,7 @@ async def build(stack: Any, opened: AsyncExitStack[Any]) -> Grid:  # noqa: ANN40
             assert (await grid.ask("POST", f"/{dataset}", PLANNING_ADMIN, json=body)).status_code == 201
         made = await grid.ask("POST", f"/hierarchies/{hierarchy}/versions", PLANNING_ADMIN, json=tree(hierarchy))
         assert made.status_code == 201, made.text
+    grid.temporal = client
     grid.version = await grid.plan(await grid.run())
     await grid.load(grid.version)
     return grid

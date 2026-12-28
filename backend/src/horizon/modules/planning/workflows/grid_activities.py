@@ -1,5 +1,5 @@
-"""The activities of `PlanGridLoadWorkflow`, `PlanEditsWorkflow` and `PlanRetentionWorkflow`, bound to a
-worker's clients."""
+"""The activities of `PlanGridLoadWorkflow`, `PlanEditsWorkflow`, `PlanRetentionWorkflow`,
+`PlanFreezeWorkflow` and `PlanAccuracyWorkflow`, bound to a worker's clients."""
 
 from __future__ import annotations
 
@@ -22,11 +22,15 @@ from horizon.core.workflows.conventions import TenantScoped
 from horizon.core.workflows.projection_queue import heartbeats
 from horizon.modules.audit.api import Actor
 from horizon.modules.planning.application.apply_edits import apply_edits
+from horizon.modules.planning.application.fva import SnapshotOfRun
 from horizon.modules.planning.application.grid_load import LoadHistory, LoadRun, load_grid, load_history
 from horizon.modules.planning.application.plan_retention import expire_plans
+from horizon.modules.planning.application.versions import freeze_due_version
 from horizon.modules.planning.domain.errors import GridNotReady, PlanVersionNotFound
 from horizon.modules.planning.infrastructure.grid_loads_table import record_failure
+from horizon.modules.planning.workflows.accuracy import MEASURE_PLANS
 from horizon.modules.planning.workflows.edits import PLAN_EDITS, PlanEditsInput
+from horizon.modules.planning.workflows.freeze import FREEZE_PLAN, PlanFreezeInput
 from horizon.modules.planning.workflows.grid_load import GRID_LOAD, GridLoadInput
 from horizon.modules.planning.workflows.plan_retention import EXPIRE_PLANS
 
@@ -49,6 +53,7 @@ class GridActivities:
         identities: TenantIdentities,
         load_run: LoadRun,
         load_history: LoadHistory,
+        snapshot_of_run: SnapshotOfRun,
     ) -> None:
         self._unit_of_work = unit_of_work
         self._storage = storage
@@ -56,6 +61,7 @@ class GridActivities:
         self._identities = identities
         self._load_run = load_run
         self._load_history = load_history
+        self._snapshot_of_run = snapshot_of_run
 
     @activity.defn(name=GRID_LOAD)
     @not_audited("copies a run's results and hierarchy versions, which their own events record, into the serving store")
@@ -66,16 +72,19 @@ class GridActivities:
 
     async def _load(self, context: TenantContext, version_id: UUID) -> None:
         async with self._failures(context, version_id), heartbeats():
-            await load_grid(
-                self._unit_of_work,
-                self._storage,
-                self._clickhouse,
-                self._identities,
-                context,
-                version_id,
-                load_run=self._load_run,
-                beat=activity.heartbeat,
-            )
+            await self._load_grid(context, version_id)
+
+    async def _load_grid(self, context: TenantContext, version_id: UUID) -> None:
+        await load_grid(
+            self._unit_of_work,
+            self._storage,
+            self._clickhouse,
+            self._identities,
+            context,
+            version_id,
+            load_run=self._load_run,
+            beat=activity.heartbeat,
+        )
 
     async def _load_past(self, context: TenantContext, version_id: UUID) -> None:
         """What the series sold, for the edits that are shared by it."""
@@ -155,3 +164,33 @@ class GridActivities:
         except ClickHouseError as error:
             raise ApplicationError(str(error), type="clickhouse", non_retryable=error.code not in RETRYABLE) from None
         return expired.plans
+
+    @activity.defn(name=FREEZE_PLAN)
+    @audited("plan_version.frozen")
+    async def freeze(self, arg: PlanFreezeInput) -> bool:
+        """Whether it froze the version."""
+        actor = Actor.system(activity.info().workflow_id or "unknown")
+        return await freeze_due_version(self._unit_of_work, _tenant(), UUID(arg.plan_version_id), actor=actor)
+
+    @activity.defn(name=MEASURE_PLANS)
+    @not_audited("works out numbers from frozen plans and committed demand, which their own events record")
+    async def measure(self, arg: TenantScoped) -> int:
+        """The plans measured."""
+        # Here, since the API imports this module and its image has no numpy.
+        from horizon.modules.planning.application.fva_measure import Stores, measure_plans  # noqa: PLC0415
+
+        stores = Stores(self._unit_of_work, self._storage, self._clickhouse, self._identities)
+        try:
+            async with heartbeats():
+                return await measure_plans(
+                    stores,
+                    _tenant(),
+                    now=datetime.now(UTC),
+                    load=self._load_grid,
+                    snapshot_of_run=self._snapshot_of_run,
+                    beat=activity.heartbeat,
+                )
+        except ClickHouseError as error:
+            raise ApplicationError(str(error), type="clickhouse", non_retryable=error.code not in RETRYABLE) from None
+        except HorizonError as error:
+            raise ApplicationError(str(error), type=str(error.code), non_retryable=True) from None

@@ -2,7 +2,8 @@
 the grid of one (issues #414 and #418), its edits (issue #431) and its locks (issue #506). `GRID_WORKFLOWS` and
 `GridActivities` run on the projection queue. `exported_plan` and `read_plan_rows` are what the export of one takes from
 here (issue #314). `PlanRetentionWorkflow` deletes frozen plans past their period every week (issue #463);
-`preview_plans` says which.
+`preview_plans` says which. `PlanFreezeWorkflow` freezes a published plan as its first period begins, and
+`PlanAccuracyWorkflow` compares the frozen ones with what was sold every day (issue #32).
 
 `told_of` says whom a comment tells, for the notifications (issue #108), whose event is `ADDED_TOPIC`.
 
@@ -17,26 +18,39 @@ from horizon.modules.planning.application.export_rows import read_plan_rows
 from horizon.modules.planning.application.plan_retention import enroll_plan_retention, preview_plans
 from horizon.modules.planning.application.versions import PUBLISHED_TOPIC
 from horizon.modules.planning.domain.errors import PlanningError, PlanVersionNotFound, PlanVersionWrongState
+from horizon.modules.planning.domain.fva import ACCURACY_KIND, FREEZE_KIND
 from horizon.modules.planning.domain.plan_retention import PLAN_RETENTION_KIND
 from horizon.modules.planning.domain.versions import PlanStatus, PlanVersion
 from horizon.modules.planning.http.comments import router as comments_router
 from horizon.modules.planning.http.demand_review import router as demand_review_router
 from horizon.modules.planning.http.edits import router as edits_router
 from horizon.modules.planning.http.exports import exported_plan
+from horizon.modules.planning.http.fva import router as fva_router
 from horizon.modules.planning.http.grid import ranges_router
 from horizon.modules.planning.http.grid import router as grid_router
 from horizon.modules.planning.http.locks import router as locks_router
 from horizon.modules.planning.http.router import creation_router, router
+from horizon.modules.planning.workflows.accuracy import PlanAccuracyWorkflow
 from horizon.modules.planning.workflows.edits import PlanEditsWorkflow
+from horizon.modules.planning.workflows.freeze import PlanFreezeWorkflow
+from horizon.modules.planning.workflows.fva_starter import start_due_accuracy, start_due_freeze
 from horizon.modules.planning.workflows.grid_activities import GridActivities
 from horizon.modules.planning.workflows.grid_load import PlanGridLoadWorkflow
 from horizon.modules.planning.workflows.plan_retention import PlanRetentionWorkflow
 from horizon.modules.planning.workflows.plan_retention_starter import start_due_plan_retention
 
-GRID_WORKFLOWS: Sequence[type] = (PlanGridLoadWorkflow, PlanEditsWorkflow, PlanRetentionWorkflow)
+GRID_WORKFLOWS: Sequence[type] = (
+    PlanGridLoadWorkflow,
+    PlanEditsWorkflow,
+    PlanRetentionWorkflow,
+    PlanFreezeWorkflow,
+    PlanAccuracyWorkflow,
+)
 
 __all__: list[str] = [
+    "ACCURACY_KIND",
     "ADDED_TOPIC",
+    "FREEZE_KIND",
     "GRID_WORKFLOWS",
     "PLAN_RETENTION_KIND",
     "PUBLISHED_TOPIC",
@@ -52,12 +66,15 @@ __all__: list[str] = [
     "edits_router",
     "enroll_plan_retention",
     "exported_plan",
+    "fva_router",
     "grid_router",
     "locks_router",
     "preview_plans",
     "ranges_router",
     "read_plan_rows",
     "router",
+    "start_due_accuracy",
+    "start_due_freeze",
     "start_due_plan_retention",
     "told_of",
 ]

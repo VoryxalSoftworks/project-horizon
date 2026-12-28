@@ -362,9 +362,9 @@ Forecasts produced at different levels (SKU-location, category-region, total) do
 
 Backtests tell us how a model *would* have done. **Frozen snapshots** tell us how the *published plan* actually did:
 
-1. When a plan version is published, the `planning` module freezes, for every configured lag L (for example 1, 2, 3 months), the values that will be compared with actuals L periods later.
-2. When actuals arrive, the `AccuracyWorkflow` joins snapshots and actuals and writes accuracy facts to ClickHouse: per series, per period, per lag, for every layer (naive, statistical, each input stage, consensus).
-3. This produces the **FVA waterfall**: naive → statistical → sales input → marketing input → consensus. Each layer's accuracy shows whether that step added or destroyed value.
+1. A published plan version freezes as its first period begins. It is the snapshot for every lag: its run is pinned, its edits are never overwritten, and a period's place in the plan is its lag.
+2. When actuals arrive, `PlanAccuracyWorkflow` compares the frozen plans with them, period by period and at every level ([planning engine §6](05-planning-engine.md#6-forecast-value-added-fva), #32). Implemented for the statistical forecast and the consensus, by adjuster.
+3. The aim is the whole **FVA waterfall**: naive → statistical → sales input → marketing input → consensus. Each layer's accuracy shows whether that step added or destroyed value.
 
 These numbers are the product's proof. They appear in the demand review, the executive summary and the customer success health score.
 

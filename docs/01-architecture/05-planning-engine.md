@@ -49,16 +49,19 @@ stateDiagram-v2
 | `:reopen` | in review → draft | `plans.publish` |
 | `:publish` | in review → published | `plans.publish` |
 | `:freeze` | published → frozen | `plans.publish` |
+| by itself, as the first period begins (#32) | published → frozen | – |
 
 - **What it is made from.** A version is built on its scope's published forecast run (`409 run_not_published` for another; a copy may stay on the run of the version it is made from), which it pins for good ([data platform §4.4](02-data-platform.md#44-forecast-retention-per-run)), and records the latest version of each hierarchy. It has a number within its scope. None of this ever changes.
 - **One published version per scope.** Publishing another makes it superseded, in the same transaction. A frozen version stays frozen.
 - **Moves.** Each one names the revision its caller read (`If-Match`), so an approver publishes only what they saw; `If-Match: *` asks for any revision. A move from another state is `409 plan_version_wrong_state`. The database refuses it too: the API's role may change only the state and its times, and triggers check the move and that nothing recorded before it changes.
+- **Freezing by itself** (#32). The database records with the publication when, in `freezes_at`: 03:00 UTC on the first day of the plan's first period, which is midnight in São Paulo, or at once when that has passed. No caller chooses it. The scheduler starts `PlanFreezeWorkflow` then, and looks again an hour later. Until the freeze a newer version may supersede this one, and afterwards none does. The worker has no right to change a version: `planning.freeze_due_plan` freezes one that is due, on the database's clock.
+- **The frozen version is its own snapshot.** Its run is pinned, and the rows of its edits are never overwritten, so the values for every lag stay as they were and nothing is copied.
 - **In the web app** (#415), at `/plans`: making a version, and every move after a confirmation ([frontend §2](10-frontend.md#2-application-structure)).
 - **Audit.** Each move is a `plan_version.*` event: `created`, `submitted`, `reopened`, `published`, `superseded`, `frozen`.
 - **The grid** (#414): `POST /v1/plan-versions/{id}/grid:query` answers the version's numbers at any level of its hierarchies ([API §4](09-api-design.md#4-bulk-data-endpoints), [data platform §4.3](02-data-platform.md#43-grid-query-pattern)). It has two measures: `statistical`, the point forecast of the run, and `consensus`, the same with the version's edits (#431, §3). The web app shows it at `/plans` ([frontend §3](10-frontend.md#3-the-planning-grid), #30).
 - **One demand type** (#427): every number of a plan is of one kind of demand (order, shipment, invoice, pos). A request about a plan whose run has several names one, or gets `422 demand_type_required`. `GET /v1/plan-versions/{id}` lists them in `demand_types`. The edits of #31 follow the same rule (`planning.domain.demand_types`).
 - **Its ranges** (#418): `POST /v1/plan-versions/{id}/grid:ranges` answers the 80 % range of the same rows, by week, from the joint errors of their series ([forecasting §9](04-forecasting-engine.md#9-uncertainty-and-calibration)). They are those of the run's forecast, not of what planners edit.
-- **Not yet:** the automatic freeze with its snapshots (#32), making or undoing an edit in the web app (#432), and archiving. Until #32, an approver freezes a version by hand, and it has no accuracy snapshot.
+- **Not yet:** archiving.
 
 ### 2.1 Demand review
 
@@ -251,13 +254,46 @@ A comment is on **cells** (a scope, periods and a demand type, as an edit has) o
 
 ## 6. Forecast Value Added (FVA)
 
-Because each measure corresponds to a process step and every change is an attributed event:
+Every change is an attributed event, so once it is known what was sold, the plan can be scored edit by edit.
 
-- **Per stage:** accuracy of `statistical` vs `sales_input` vs `consensus` at the decision lag, against frozen snapshots.
-- **Per person / team:** accuracy impact of the events each author created (counterfactual: the cell value with and without their events).
-- **Per reason code:** for example "promotion" adjustments added +4 pp of accuracy on average; "target alignment" adjustments destroyed 6 pp.
+**Implemented** (#32), through the API: `GET /v1/plan-versions/{id}/fva` ([API §4](09-api-design.md#4-bulk-data-endpoints)). It has the error of the forecast, that of the plan and what each adjuster added, at each level of each hierarchy or for each series on its own. The screen is a separate issue (`p1-fva-screen`).
 
-The demand review page shows the FVA waterfall by default. This is one of Horizon's main differentiators: it turns S&OP arguments into evidence.
+A *cell* is one node of the level in one period. `A` is what was sold, `V0` the statistical forecast and `Vk` the plan after its k-th edit, each summed over the series of the node first.
+
+- `error(V) = Σ over cells |V − A|`, and `WAPE(V) = error(V) / Σ A`.
+- **An edit is judged in its place in the log:** it adds `|V(k−1) − A| − |Vk − A|` in each cell. What an adjuster added is the sum over their edits, divided by `Σ A`. The parts add up to `WAPE(forecast) − WAPE(plan)`. Where `Σ A` is not above zero there are units and no percentage.
+- **Not "the plan without their edits".** With a forecast of 100, one adds 50, another sets the total back to 100, and 100 are sold. Without the first edit the plan would be 50, so the mistake would score +50. In order, it has −50 and the correction +50.
+
+One period, a category with four SKUs. P1 adds 30 to A, then P2 sets B to 40:
+
+| SKU | Forecast | After P1 | After P2 = plan | Sold |
+|---|---|---|---|---|
+| A | 80 | 110 | 110 | 100 |
+| B | 70 | 70 | 40 | 50 |
+| C | 10 | 10 | 10 | no record: left out |
+| D | 20 | 20 | 20 | 5, censored: left out |
+
+| Level | WAPE of the forecast | P1 | P2 | WAPE of the plan |
+|---|---|---|---|---|
+| SKU | 26.67 % | +6.67 pp | +6.67 pp | 13.33 % |
+| Category | 0 % | −20.00 pp | +20.00 pp | 0 % |
+
+The same edits help at one level and cancel out at the other, so each level has its own answer.
+
+**What counts**
+
+- **Frozen plans only,** against the newest demand snapshot of their run's grain.
+- **The first 13 weeks, 3 months or 28 days** of the plan, by its bucket. Of those, a period counts when it had ended by the time the snapshot was made, is not after the last period that the snapshot has, and began after the plan was published: later than that it was no prediction.
+- **Missing and censored** series are left out of a period on every side: forecast, plan and sold. The answer has how many. A stockout that only a forecast run found is not marked in the snapshot, so that period counts.
+- **An edit and its undo** count for nobody, nor does one that failed. A copied edit (§5.4) is of whoever made it. Locks change no number.
+- **Corrections** of the demand replace the whole result, until 8 weeks after those first periods. In the week after that there is one last look, for what arrived since, and then the result is `final`.
+- **Series outside a hierarchy** are one node at its levels from 2 up, as they are one row of the grid. Their errors cancel out there as those of any node do.
+
+**How it is worked out.** `PlanAccuracyWorkflow` runs once a day per tenant (03:30 UTC) on the projection queue. It compares the plans that have a newer snapshot, each at most once a week, one after the other. The worker reads the series in slices of about 100,000, and adds up the nodes that several slices share from its temporary disk ([data platform §4.3](02-data-platform.md#43-grid-query-pattern)). First it loads what the grid needs of the plan, where that is not there. The series and the members of the hierarchies have to be as many as were loaded, and in each slice the edits have to add up to what the grid reads. If not, the comparison fails and the earlier result stays. A plan that fails does not stop the others. The results are in PostgreSQL, `planning.plan_accuracy` and `planning.fva_results`, with a row per demand type, level and adjuster.
+
+**Who sees it.** `data.read` sees the plan as a whole. What one person's edits did is about their work: `plans.publish` sees it by adjuster, and anybody else their own part and the others' as one. That is no secret from who knows that only one other person edited the plan: the total less the own part is theirs. An API key gets no adjusters.
+
+**Later:** the naive forecast as the first layer, a score per stage (`sales_input`, `marketing_input`), per reason code and over several plans. The demand review page is to show the waterfall by default.
 
 ## 7. S&OP cycle workflow
 

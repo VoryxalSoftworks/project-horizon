@@ -162,12 +162,18 @@ POSTGRESQL: Mapping[str, Retention] = {
         RecordClass.BUSINESS, "With its plan version", EnforcedBy.CASCADE, "planning.plan_versions"
     ),
     "planning.expired_plans": _until_erased(RecordClass.EVIDENCE),
+    "planning.fva_results": Retention(
+        RecordClass.DERIVED, "With its plan's comparison", EnforcedBy.CASCADE, "planning.plan_accuracy"
+    ),
     "planning.grid_load_failures": _PLAN,
     "planning.grid_loads": Retention(
         RecordClass.TECHNICAL,
         "A run's: with it. A hierarchy's: until the tenant is erased",
         EnforcedBy.FUNCTION,
         _RUN.name,
+    ),
+    "planning.plan_accuracy": Retention(
+        RecordClass.DERIVED, "With its plan version", EnforcedBy.CASCADE, "planning.plan_versions"
     ),
     "planning.plan_version_hierarchies": _PLAN,
     "planning.plan_versions": _PLAN,

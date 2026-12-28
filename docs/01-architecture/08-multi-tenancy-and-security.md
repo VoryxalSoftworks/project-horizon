@@ -237,6 +237,7 @@ Horizon processes mostly **business data**. Personal data is limited to: users o
 | planning.demand_reviews: Demand reviews the user set | As long as the record | The customer's business record. Without the account and the member row, the id leads to nobody |
 | planning.demand_review_owners: Demand reviews the user owns | As long as the record | The customer's business record. Without the account and the member row, the id leads to nobody |
 | planning.demand_review_sign_offs: Plans the user signed off | As long as the record | The customer's business record. Without the account and the member row, the id leads to nobody |
+| planning.fva_results: What the user's plan edits did to the accuracy | As long as the record | The customer's business record. Without the account and the member row, the id leads to nobody |
 | identity.api_keys: API keys the user created | As long as the record | The customer's business record. Without the account and the member row, the id leads to nobody |
 | webhooks.endpoints: Webhook endpoints the user created | As long as the record | The customer's business record. Without the account and the member row, the id leads to nobody |
 | tenancy.member_changes: Membership changes the user asked for | As long as the record | The customer's business record. Without the account and the member row, the id leads to nobody |
