@@ -3,9 +3,9 @@
  * the body or throws an `ApiError` with the problem's `code`, so screens show a message per code.
  */
 import type { components } from "@horizon/api-client-ts";
-import { body, type Page } from "@horizon/web-kit/lib";
 
 import { api } from "../../api/client";
+import { body, type Page } from "../../lib/apiError";
 import type { RunRequest } from "./newRun";
 
 export type Data = components["schemas"]["GrainReadinessOut"];

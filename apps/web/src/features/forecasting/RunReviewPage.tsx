@@ -1,13 +1,15 @@
 import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { useIntl } from "react-intl";
-import { Button, Card, TextField } from "@horizon/web-kit/design-system";
-import { useFormat, useLoad, usePages } from "@horizon/web-kit/lib";
 
+import { Button, Card, TextField } from "../../design-system";
+import { useFormat } from "../../lib/format";
 import { getChart, getRun, listSeries, runsOf, type RunReview, type Series } from "./api";
 import { ExportButton } from "./ExportButton";
 import { errorMessage, reasonMessage, stateMessage } from "./messages";
 import { stateOf, type RunState } from "./state";
 import { useFollowedRuns } from "./useFollowedRuns";
+import { useLoad } from "../../lib/useLoad";
+import { usePages } from "../../lib/usePages";
 
 // ECharts is loaded with the first chart, not with the app.
 const SeriesChart = lazy(() =>

@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { useIntl } from "react-intl";
-import { ApiError } from "@horizon/web-kit/lib";
-import { Button } from "@horizon/web-kit/design-system";
 
+import { Button } from "../../design-system";
+import { ApiError } from "../../lib/apiError";
 import { downloadExport, getExport, requestExport, type ExportFormat } from "./api";
 import { errorMessage } from "./messages";
 
