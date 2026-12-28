@@ -84,6 +84,7 @@ class ItemLocationHealth:
     state: StockState
     on_hand: float | None
     in_transit: float | None
+    on_order: float | None
     allocated: float | None
     blocked: float | None
     available: float | None

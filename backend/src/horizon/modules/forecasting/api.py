@@ -60,7 +60,7 @@ from horizon.modules.forecasting.application.backtesting import (
     read_selection_weights,
 )
 from horizon.modules.forecasting.application.calendar import CALENDAR, read_calendar_features
-from horizon.modules.forecasting.application.export_files import PlanRows
+from horizon.modules.forecasting.application.export_files import PlanRows, ReleaseRows
 from horizon.modules.forecasting.application.forecast import ERRORS as FORECAST_ERRORS
 from horizon.modules.forecasting.application.forecast import (
     FORECAST,
@@ -71,6 +71,7 @@ from horizon.modules.forecasting.application.forecast import (
 )
 from horizon.modules.forecasting.application.grid_history import load_grid_history
 from horizon.modules.forecasting.application.grid_series import GridSeries, load_grid_series
+from horizon.modules.forecasting.application.inventory_health import balances_are_there, newest_balances
 from horizon.modules.forecasting.application.profiling import (
     CORRECTIONS_SCHEMA,
     PROFILES_SCHEMA,
@@ -92,6 +93,8 @@ from horizon.modules.forecasting.application.runs import (
     published_run,
 )
 from horizon.modules.forecasting.domain.errors import ForecastingError, ModelWeightsUnavailable, RunInputsChanged
+from horizon.modules.forecasting.domain.inventory_health import Balances, NoInventoryBalances
+from horizon.modules.forecasting.domain.run_policies import RunWithoutPolicies
 from horizon.modules.forecasting.domain.runs import (
     DEFAULT_SCOPE,
     OutputsInvalid,
@@ -102,6 +105,8 @@ from horizon.modules.forecasting.domain.runs import (
     RunRecord,
     RunStatus,
 )
+from horizon.modules.forecasting.infrastructure.health_reads import levels_and_stock
+from horizon.modules.forecasting.infrastructure.serving_reads import has_policies
 from horizon.modules.forecasting.workflows.export import EXPORT_TASK_QUEUE, ForecastExportWorkflow
 from horizon.modules.forecasting.workflows.export_activities import ExportActivities
 from horizon.modules.forecasting.workflows.forecast_run import ForecastActivities, ForecastRunWorkflow
@@ -173,15 +178,25 @@ def compute_activities(resources: WorkerResources) -> Sequence[Callable[..., Any
     return (made.compute,)
 
 
-def export_activities(resources: WorkerResources, plan_rows: PlanRows | None = None) -> Sequence[Callable[..., Any]]:
-    """The activities of `EXPORT_TASK_QUEUE`. Without `plan_rows` the export of a plan fails."""
-    made = ExportActivities(resources.unit_of_work, resources.storage, plan_rows)
+def export_activities(
+    resources: WorkerResources, plan_rows: PlanRows | None = None, release_rows: ReleaseRows | None = None
+) -> Sequence[Callable[..., Any]]:
+    """The activities of `EXPORT_TASK_QUEUE`. Without `plan_rows` the export of a plan fails, and without
+    `release_rows` that of a purchase release."""
+    made = ExportActivities(resources.unit_of_work, resources.storage, plan_rows, release_rows)
     return (made.make, made.finish)
 
 
 EXPORT_WORKFLOWS: Sequence[type] = (ForecastExportWorkflow,)
 
 __all__ = [
+    "Balances",
+    "NoInventoryBalances",
+    "RunWithoutPolicies",
+    "balances_are_there",
+    "has_policies",
+    "levels_and_stock",
+    "newest_balances",
     "CALENDAR",
     "EXPORT_TASK_QUEUE",
     "EXPORT_WORKFLOWS",

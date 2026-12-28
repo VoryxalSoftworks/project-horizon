@@ -15,7 +15,7 @@ from horizon.core.tenancy import TenantContext, current_tenant
 from horizon.core.unit_of_work import UnitOfWork
 from horizon.modules.audit.api import Actor
 from horizon.modules.forecasting.application import exports
-from horizon.modules.forecasting.application.export_files import PlanRows, make_export
+from horizon.modules.forecasting.application.export_files import PlanRows, ReleaseRows, make_export
 from horizon.modules.forecasting.domain.errors import ForecastingError
 from horizon.modules.forecasting.workflows.export import FINISH, MAKE, ExportInput, FinishInput, MadeExport
 from horizon.modules.ingestion.api import IngestionError
@@ -37,17 +37,31 @@ async def _heartbeat() -> None:
 
 
 class ExportActivities:
-    def __init__(self, unit_of_work: UnitOfWork, storage: ObjectStorage, plan_rows: PlanRows | None = None) -> None:
+    def __init__(
+        self,
+        unit_of_work: UnitOfWork,
+        storage: ObjectStorage,
+        plan_rows: PlanRows | None = None,
+        release_rows: ReleaseRows | None = None,
+    ) -> None:
         self._unit_of_work = unit_of_work
         self._storage = storage
         self._plan_rows = plan_rows
+        self._release_rows = release_rows
 
     @activity.defn(name=MAKE)
     @not_audited("writes the export's file in the lake; the export's end is audited")
     async def make(self, arg: ExportInput) -> MadeExport:
         beating = asyncio.create_task(_heartbeat())
         try:
-            made = await make_export(self._unit_of_work, self._storage, _tenant(), UUID(arg.export_id), self._plan_rows)
+            made = await make_export(
+                self._unit_of_work,
+                self._storage,
+                _tenant(),
+                UUID(arg.export_id),
+                self._plan_rows,
+                self._release_rows,
+            )
         except (ForecastingError, IngestionError, ProjectionMismatch) as error:  # asking again cannot change them
             raise ApplicationError(str(error), type=error.code, non_retryable=True) from None
         finally:

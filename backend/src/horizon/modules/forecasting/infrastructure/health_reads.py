@@ -9,11 +9,15 @@ that is `ServingBusy`, to be asked again, and not an error of the query.
 
 from __future__ import annotations
 
+import io
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from typing import Any, cast
 from uuid import UUID
+
+import pyarrow as pa
+import pyarrow.parquet as pq
 
 from horizon.core.canonical.contracts import Bucket
 from horizon.core.clickhouse import ClickHouseError, Row, Serving, Value
@@ -36,9 +40,10 @@ _RANKS = {state: rank for rank, state in enumerate(StockState)}  # the order of 
 
 # A run without locations has one row per item: the stock of all its locations. Rounded, since a sum of floats may
 # depend on the order of its rows and the pages of a list may not.
-_AMOUNTS = ("on_hand", "in_transit", "allocated", "blocked")
+_AMOUNTS = ("on_hand", "in_transit", "on_order", "allocated", "blocked")
 _BALANCES = (
-    "SELECT item_code, location_code, 1 AS held, on_hand, in_transit, allocated, blocked FROM inventory_balances"
+    "SELECT item_code, location_code, 1 AS held, on_hand, in_transit, on_order, allocated, blocked "
+    "FROM inventory_balances"
 )
 _BALANCES_OF_ITEMS = (
     "SELECT item_code, '' AS location_code, 1 AS held, "  # noqa: S608 - constants
@@ -188,12 +193,14 @@ def _source(run_id: UUID, snapshot_id: UUID, only: HealthFilter, locations: bool
         "if(p.planned = 1, p.review_days, NULL) AS review_days, "
         "p.reorder_point AS reorder_point, p.order_up_to AS order_up_to, p.daily_demand AS daily_demand, "
         f"if(p.planned = 1, p.uncomputed, '{NOT_IN_RUN}') AS uncomputed, b.held AS held, "
-        "if(b.held = 1, b.on_hand, NULL) AS on_hand, b.in_transit AS in_transit, b.allocated AS allocated, "
-        "b.blocked AS blocked, b.on_hand - ifNull(b.allocated, 0) - ifNull(b.blocked, 0) AS available, "
-        "available + ifNull(b.in_transit, 0) AS position "
+        "if(b.held = 1, b.on_hand, NULL) AS on_hand, b.in_transit AS in_transit, b.on_order AS on_order, "
+        "b.allocated AS allocated, b.blocked AS blocked, "
+        "b.on_hand - ifNull(b.allocated, 0) - ifNull(b.blocked, 0) AS available, "
+        "available + ifNull(b.in_transit, 0) + ifNull(b.on_order, 0) AS position "
         f"FROM ({policies}) AS p FULL JOIN ({held}) AS b "
         "ON p.item_code = b.item_code AND p.location_code = b.location_code "
-        "WHERE p.planned = 1 OR b.on_hand != 0 OR ifNull(b.in_transit, 0) != 0"
+        "WHERE p.planned = 1 OR b.on_hand != 0 OR ifNull(b.in_transit, 0) != 0 "
+        "OR ifNull(b.on_order, 0) != 0"
     )
     ranks = ", ".join(f"state = '{state.value}', {rank}" for state, rank in _RANKS.items())
     source = (
@@ -207,6 +214,28 @@ def _source(run_id: UUID, snapshot_id: UUID, only: HealthFilter, locations: bool
         source = f"SELECT * FROM ({source}) WHERE segment = {{only_segment:String}}"  # noqa: S608 - constants
         params["only_segment"] = only.segment
     return source, params
+
+
+async def levels_and_stock(
+    serving: Serving, context: TenantContext, run_id: UUID, snapshot_id: UUID, first: str, last: str
+) -> pa.Table:
+    """The run's levels of the items from `first` to `last`, by item, location and demand type, each with its balance:
+    `held` is 0 without one."""
+    items = " AND item_code >= {first:String} AND item_code <= {last:String}"
+    amounts = ", ".join(f"b.{name} AS {name}" for name in _AMOUNTS)
+    sql = (
+        "SELECT p.item_code AS item_code, p.location_code AS location_code, "  # noqa: S608 - constants
+        "toString(p.demand_type) AS demand_type, p.lead_time_days AS lead_time_days, p.review_days AS review_days, "
+        "p.expected_demand AS expected_demand, p.safety_stock AS safety_stock, p.order_up_to AS order_up_to, "
+        f"toString(p.uncomputed) AS uncomputed, b.held AS held, {amounts} "
+        f"FROM (SELECT * FROM inventory_policies WHERE run_id = {{run:UUID}}{items}) AS p "
+        f"LEFT JOIN ({_BALANCES} WHERE snapshot_id = {{snapshot:UUID}}{items}) AS b "
+        "ON p.item_code = b.item_code AND p.location_code = b.location_code "
+        "ORDER BY item_code, location_code, demand_type" + _SETTINGS
+    )
+    params: dict[str, Value] = {"run": run_id, "snapshot": snapshot_id, "first": first, "last": last}
+    body = await serving.clickhouse.parquet(await serving.identities.reader(context.tenant_id), sql, params)
+    return pq.read_table(io.BytesIO(body))
 
 
 async def _query(serving: Serving, context: TenantContext, sql: str, params: Mapping[str, Value]) -> list[Row]:

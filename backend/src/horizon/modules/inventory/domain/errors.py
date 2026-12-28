@@ -43,14 +43,6 @@ class InvalidOrderQuantity(InventoryError):
     title = "Invalid order quantity"
 
 
-class PlanNotPublished(InventoryError):
-    """Purchases follow a published plan, or one frozen since."""
-
-    code = "plan_not_published"
-    status = 409
-    title = "Plan not published"
-
-
 class PlanWithoutLocations(InventoryError):
     """The plan is not by location, and an order needs one."""
 

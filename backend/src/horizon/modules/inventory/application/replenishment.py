@@ -1,8 +1,9 @@
 """What to buy now (06-inventory-optimization §6, issue #46): the numbers of a block of item-locations.
 
 Pure arrays, one row per item-location. The policy is (R, S): an order brings the stock position up to the level that
-covers the plan's demand over the lead time and the review period, at the service level. The levels are those of the
-plan's run, scaled to the plan's demand from the day of the calculation on, so the shape of the uncertainty is the run's.
+covers the plan's demand over the lead time and the review period, at the service level. The levels are those of the run
+that the plan is built on, scaled to the plan's demand from the day of the calculation on, so the shape of the
+uncertainty is the run's.
 
 Days count from the first day of the plan's first period.
 """

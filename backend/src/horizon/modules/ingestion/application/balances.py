@@ -29,7 +29,7 @@ from horizon.core.unit_of_work import UnitOfWork
 from horizon.modules.ingestion.domain.snapshots import InventorySnapshot, SnapshotVersion, newest_of_each_grain
 from horizon.modules.ingestion.infrastructure import snapshot_tables
 
-_COLUMNS = "snapshot_date, item_code, location_code, on_hand, in_transit, allocated, blocked"
+_COLUMNS = "snapshot_date, item_code, location_code, on_hand, in_transit, allocated, blocked, on_order"
 
 
 async def list_inventory_versions(unit_of_work: UnitOfWork, context: TenantContext) -> list[SnapshotVersion]:
@@ -68,7 +68,7 @@ async def load_balances(
             continue
         sql = (  # names are constants or checked (structure); every value is a parameter
             f"INSERT INTO inventory_balances (tenant_id, snapshot_id, source, {_COLUMNS}) "  # noqa: S608
-            f"SELECT {TENANT}, {{snapshot:UUID}}, {{source:String}}, {_COLUMNS} "
+            f"SELECT {TENANT}, {{snapshot:UUID}}, {{source:String}}, {_selected(schema)} "
             f"FROM input('{structure(schema)}') WHERE snapshot_date = {{day:Date}} FORMAT Parquet"
         )
         token = f"{context.tenant_id}:{snapshot.id}:{file.sha256}:{today}"
@@ -117,6 +117,12 @@ def _rows_of(data: memoryview, day: date) -> tuple[pa.Schema, int]:
     file = pq.ParquetFile(pa.BufferReader(pa.py_buffer(data)))
     days = file.read(columns=["snapshot_date"]).column("snapshot_date")
     return file.schema_arrow, days.filter(pc.equal(days, pa.scalar(day, pa.date32()))).length()
+
+
+def _selected(schema: pa.Schema) -> str:
+    """The columns, with null for one that the contract got after the file was written."""
+    names = _COLUMNS.split(", ")
+    return ", ".join(name if name in schema.names else f"NULL AS {name}" for name in names)
 
 
 async def _listed(clickhouse: ClickHouse, reader: Credentials, snapshot_id: UUID) -> bool:

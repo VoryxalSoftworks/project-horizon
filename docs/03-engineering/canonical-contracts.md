@@ -130,6 +130,8 @@ Business key: `item_code` and `location_code`, unique in an upload. Both name ot
 | `lead_time_days` | float64 | no | Days from an order to its receipt (0 to 3650) |
 | `lead_time_deviation_days` | float64 | no | Standard deviation of the lead time, in days (0 to 3650) |
 | `review_days` | float64 | no | Days between two orders (0 to 3650) |
+| `minimum_order_quantity` | float64 | no | Smallest quantity of an order (0 or more) |
+| `lot_multiple` | float64 | no | An order is a whole number of lots of this quantity (1e-06 or more) |
 
 ### `hierarchy_levels` v1
 
@@ -204,3 +206,4 @@ Grain: `snapshot_date` plus any of `item_code`, `location_code`; every grain has
 | `in_transit` | float64 | no | On its way to the location |
 | `allocated` | float64 | no | Reserved for orders |
 | `blocked` | float64 | no | Held, for example by quality |
+| `on_order` | float64 | no | Ordered from suppliers, neither received nor in transit |
