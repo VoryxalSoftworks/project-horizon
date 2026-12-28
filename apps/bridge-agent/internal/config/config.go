@@ -20,6 +20,12 @@ import (
 // File is the settings file's name in the data folder.
 const File = "agent.json"
 
+// The Windows services that the MSI installs: the agent, and the one that updates it. Linux has units in packaging/linux.
+const (
+	ServiceName = "HorizonAgent"
+	UpdaterName = "HorizonAgentUpdater"
+)
+
 // Config is what agent.json holds.
 type Config struct {
 	// Gateway is the ingestion gateway's base URL, https://agents.<region>.…
