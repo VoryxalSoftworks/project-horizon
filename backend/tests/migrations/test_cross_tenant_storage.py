@@ -19,7 +19,7 @@ import pytest
 from test_clickhouse_projections import ACCESS_DENIED, Serving, run_with_serving
 
 from horizon.core.clickhouse import ClickHouseError, Credentials, identifier
-from horizon.core.db_roles import ADMIN, API, OWNER, RUNTIME_ROLES, WORKER
+from horizon.core.db_roles import ADMIN, API, CONSOLE, OWNER, RUNTIME_ROLES, WORKER
 from horizon.core.tenant_tables import CROSS_TENANT_INDEX, TENANT_SETTING, tenant_isolation_statements
 
 pytestmark = pytest.mark.integration
@@ -64,6 +64,10 @@ VALUES = {
     "timestamp with time zone": "now()",
     "time without time zone": "localtime",
 }
+
+# The one read across tenants by design: the admin console's directory of tenants, these columns only (ADR-0031).
+DIRECTORY = f"{CONSOLE} read tenancy.tenants"
+DIRECTORY_COLUMNS = {"id", "slug", "name", "status", "created_at"}
 
 # Columns some rule of its own reads, beyond the tenant: only a delivered event may be deleted.
 FILLED = {"core.outbox": {"dispatched_at": "now()"}}
@@ -232,7 +236,14 @@ def test_no_role_reaches_another_tenants_row_in_any_table(migrated: str, connect
     async def scenario(admin: asyncpg.Connection, found: list[Relation]) -> None:
         swept = await sweep(connect, migrated, found)
 
-        assert swept.leaks == []
+        # Equal, not a subset: another leak fails, and so does the exception once the directory no longer needs it.
+        assert swept.leaks == [DIRECTORY]
+        readable = await admin.fetch(
+            "SELECT attname FROM pg_attribute WHERE attrelid = 'tenancy.tenants'::regclass AND attnum > 0 "
+            "AND NOT attisdropped AND has_column_privilege($1, attrelid, attnum, 'SELECT')",
+            CONSOLE,
+        )
+        assert {row["attname"] for row in readable} == DIRECTORY_COLUMNS
         assert swept.vacuous == [], "the row populate() makes is one this statement skips: add the column to FILLED"
         assert {relation.name for relation in found} - swept.attacked == {CROSS_TENANT_INDEX}
 

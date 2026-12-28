@@ -2,6 +2,7 @@
 gateway app."""
 
 import re
+import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -27,7 +28,18 @@ def test_ci_builds_the_gateway_image_and_smoke_checks_it() -> None:
 
 
 def test_the_wheel_ships_the_gateway_package() -> None:
-    pyproject = (ROOT / "backend/pyproject.toml").read_text(encoding="utf-8")
+    pyproject = tomllib.loads((ROOT / "backend/pyproject.toml").read_text(encoding="utf-8"))
 
-    assert 'packages = ["src/horizon", "src/horizon_gateway"]' in pyproject
-    assert 'id = "gateway-imports-core-and-ingestion"' in pyproject
+    assert "src/horizon_gateway" in pyproject["tool"]["hatch"]["build"]["targets"]["wheel"]["packages"]
+    assert "gateway-imports-core-and-ingestion" in {one["id"] for one in pyproject["tool"]["importlinter"]["contracts"]}
+
+
+def test_no_image_ships_or_starts_the_admin_console() -> None:
+    """The images copy all of `backend/src`, so the console stays out of the build context (ADR-0031)."""
+    context = (ROOT / ".dockerignore").read_text(encoding="utf-8").splitlines()
+
+    # The last matching line decides.
+    assert context.index("backend/src/horizon_console") > context.index("!backend/src/**")
+    assert not [line for line in context if line.startswith("!") and "horizon_console" in line]
+    for dockerfile in (ROOT / "infra/docker").glob("*.Dockerfile"):
+        assert "horizon_console" not in dockerfile.read_text(encoding="utf-8"), dockerfile.name
