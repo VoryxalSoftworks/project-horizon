@@ -94,6 +94,22 @@ def test_waiting_demand_is_served_first() -> None:
     assert (found.cycles[0], found.served_cycles[0]) == (1, 0)
 
 
+def test_a_cycle_that_begins_with_demand_waiting_is_not_served() -> None:
+    found = by_day([10, 0, 0, 0, 0, 0], 0, terms(lead=1, review=1), supply())
+    assert (found.cycles[0], found.served_cycles[0], found.waiting_days[0]) == (1, 0, 2)
+    # Two orders of 10 for the 20 that wait: nobody buys between the receipts, and the second cycle failed too.
+    slower = run_two_receipts()
+    assert (slower.cycles[0], slower.served_cycles[0]) == (2, 0)
+
+
+def run_two_receipts() -> Outcome:
+    """20 wait from day 0, and the level goes from -10 to 0 on day 3: two orders of 10."""
+    levels_by_day = np.array([[0, -10, -10, 0, 0, 0, 0]], dtype=np.float64)
+    demand = np.array([[20, 0, 0, 0, 0, 0, 0]], dtype=np.float64)
+    days = Days(np.arange(7), np.ones(7), 0, 20_000)
+    return run(demand, demand >= 0, levels_by_day, terms(1, 1), supply(), days, np.zeros(1), rounded_up)
+
+
 def test_the_run_in_is_not_counted() -> None:
     demand = [10.0] * 28
     late = by_day(demand, 90)

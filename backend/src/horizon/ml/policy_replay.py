@@ -204,7 +204,7 @@ def run(
         hand, waiting = hand - served, waiting + late
         if measured:
             counts = counted[:, period]
-            short |= late > 0
+            short |= waiting > 0
             sums["stock"] += np.where(counts, hand, 0.0)
             sums["days"] += counts
             sums["demand"] += np.where(counts, wanted, 0.0)
