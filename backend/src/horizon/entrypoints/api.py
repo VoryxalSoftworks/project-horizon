@@ -319,6 +319,7 @@ def create_app(
     app.include_router(plan_exports_router(planning.exported_plan))
     app.include_router(tenancy.router)
     app.include_router(tenancy.members_router)
+    app.include_router(tenancy.sso_router)
     app.include_router(identity.router)
     app.include_router(notifications.router)
     app.include_router(webhooks.router)

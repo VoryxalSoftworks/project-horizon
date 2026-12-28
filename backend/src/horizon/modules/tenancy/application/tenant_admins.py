@@ -1,9 +1,11 @@
 """Keeping at least one tenant admin in each tenant (issue #260, 08-multi-tenancy-and-security §3).
 
-Who counts: a user who, in the identity provider, is a member of the tenant's organization, holds `tenant-admin` and is
-enabled. An invited member holds no role until they accept, so they do not count. The identity provider is the judge,
-since `tenancy.members` can be behind (ADR-0023): the table only says whom to ask about first, and nothing is refused
-before every member of the organization was looked at.
+Who counts: a user who, in the identity provider, is a member of the tenant's organization, holds `tenant-admin`, is
+enabled and has a Horizon account of their own. Somebody who comes through the tenant's own provider does not count
+(#37): it can stop working, or take the role away at any sign-in, and then nobody could correct the connection. An
+invited member holds no role until they accept, so they do not count. The identity provider is the judge, since
+`tenancy.members` can be behind (ADR-0023): the table only says whom to ask about first, and nothing is refused before
+every member of the organization was looked at.
 
 A change that can cost the tenant an admin holds the lock on the tenant's admins from this check until its transaction
 ends, so two admins who demote each other are decided one after the other. A change that makes someone an admin holds
@@ -46,6 +48,10 @@ class AdminDirectory(Protocol):
 
     async def get_account(self, user_id: UUID) -> Account:
         """Raises `UserNotFound`."""
+        ...
+
+    async def is_federated(self, user_id: UUID) -> bool:
+        """Whether the user signs in through a tenant's identity provider. Raises `UserNotFound`."""
         ...
 
     async def members_of(self, organization_id: str) -> list[Account]:
@@ -103,12 +109,13 @@ async def _is_admin(directory: AdminDirectory, organization_id: str, user_id: UU
         enabled = (await directory.get_account(user_id)).enabled
     except UserNotFound:
         return False
-    return enabled and TENANT_ADMIN in await directory.roles_of(user_id)
+    return enabled and TENANT_ADMIN in await directory.roles_of(user_id) and not await directory.is_federated(user_id)
 
 
 async def _any_holds_it(directory: AdminDirectory, users: Sequence[UUID]) -> bool:
     for some in batched(users, _AT_ONCE):
         held = await asyncio.gather(*(directory.roles_of(user_id) for user_id in some))
-        if any(TENANT_ADMIN in roles for roles in held):
-            return True
+        for user_id, roles in zip(some, held, strict=True):
+            if TENANT_ADMIN in roles and not await directory.is_federated(user_id):
+                return True
     return False

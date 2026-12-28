@@ -16,6 +16,7 @@ roles or a proxy in between) and raises `IdentityProviderRefused`.
 from __future__ import annotations
 
 from collections.abc import Mapping
+from typing import Self
 from uuid import UUID
 
 import httpx
@@ -113,7 +114,7 @@ class KeycloakOrganizations:
         )
 
     @classmethod
-    def for_members(cls, settings: Settings, http: httpx.AsyncClient) -> KeycloakOrganizations:
+    def for_members(cls, settings: Settings, http: httpx.AsyncClient) -> Self:
         """As the client that may map roles and create users: the identity worker's, and `set-member-roles`'s."""
         if settings.oidc_issuer is None or settings.keycloak_members_secret is None:
             raise SettingsError("set HORIZON_OIDC_ISSUER and HORIZON_KEYCLOAK_MEMBERS_SECRET")
@@ -330,6 +331,12 @@ class KeycloakOrganizations:
             raise UserNotFound("the identity provider has no user with this id")
         links = _json(response)
         return isinstance(links, list) and len(links) > 0
+
+    async def providers_of(self, user_id: UUID) -> frozenset[str]:
+        links = _json(await self._request("GET", f"/users/{user_id}/federated-identity"))
+        if not isinstance(links, list):
+            raise IdentityProviderRefused("the identity provider answered a list request with something else")
+        return frozenset(str(each["identityProvider"]) for each in links if isinstance(each, dict))
 
     async def remove_second_factors(self, user_id: UUID) -> int:
         credentials = f"/users/{user_id}/credentials"

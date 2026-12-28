@@ -62,6 +62,7 @@ from horizon.modules.tenancy.domain.members import (
 from horizon.modules.tenancy.infrastructure import members_table
 from horizon.modules.tenancy.infrastructure.member_lock import lock_email, lock_user
 
+OUTSIDER_DELETED = "sso.account_deleted"
 _DECISIONS = 5  # times a change is decided again because the member changed under it
 
 
@@ -85,8 +86,12 @@ class MembersDirectory(MemberDirectory, RoleDirectory, Protocol):
         """How many members the organization has, by the identity provider's own count."""
         ...
 
-    async def is_federated(self, user_id: UUID) -> bool:
-        """Whether the user signs in through a tenant's identity provider."""
+    async def providers_of(self, user_id: UUID) -> frozenset[str]:
+        """The aliases of the identity providers the user signs in through."""
+        ...
+
+    async def delete_account(self, user_id: UUID) -> None:
+        """Delete the user; one already gone is no error."""
         ...
 
     async def add_member(self, organization_id: str, user_id: UUID) -> None:
@@ -250,6 +255,9 @@ class _Changes:
         disabled one and a federated one are refused alike. The caller holds the lock on the user."""
         account = await self.directory.get_account(user_id)
         tenants = {each.id for each in await self.directory.organizations_of(user_id)}
+        if not tenants and organization.alias in await self.directory.providers_of(user_id):
+            await self._delete_outsider(user_id)
+            raise _Stale  # the address is free now
         if not account.enabled or tenants - {organization.id} or await self.directory.is_federated(user_id):
             raise InvitationNotPossible("this address cannot be invited")
         held = await self.directory.roles_of(user_id)
@@ -263,6 +271,13 @@ class _Changes:
             await self.directory.end_sessions(user_id)
             await self.directory.add_member(organization.id, user_id)
         await self.directory.set_locale(user_id, locale)
+
+    async def _delete_outsider(self, user_id: UUID) -> None:
+        """Delete an account that the tenant's own identity provider made for an address outside the tenant's domains
+        (`sso_outsiders`): it is in no organization and opens nothing, but it holds the address."""
+        await self.directory.delete_account(user_id)
+        async with self.unit_of_work.transaction(self.context) as connection:
+            await record(connection, self.context.tenant_id, self.actor, OUTSIDER_DELETED, target=("user", user_id))
 
     async def _record_invited(self, connection: AsyncConnection, change: MemberChange, user_id: str) -> None:
         details: dict[str, str | int | None] = {"change_id": str(change.id), "roles": ",".join(sorted(change.roles))}

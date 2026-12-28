@@ -64,12 +64,18 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
     items[:] = sorted((item for item in items if item.path in place), key=lambda item: place[item.path])
 
 
+# Another Keycloak than the local stack's, to test a realm file that the local realm does not have yet.
+TEST_KEYCLOAK = os.environ.get("HORIZON_TEST_KEYCLOAK")
+
+
 @pytest.fixture(autouse=True)
 def _clean_horizon_environment(monkeypatch: pytest.MonkeyPatch) -> None:
     """Each test starts from the local defaults, whatever HORIZON_* the shell exports."""
     for name in list(os.environ):
         if name.upper().startswith("HORIZON_"):
             monkeypatch.delenv(name)
+    if TEST_KEYCLOAK is not None:
+        monkeypatch.setenv("HORIZON_OIDC_ISSUER", f"{TEST_KEYCLOAK}/realms/horizon")
 
 
 @contextmanager
@@ -236,6 +242,8 @@ def local_keycloak(tmp_path_factory: pytest.TempPathFactory) -> None:
         for name in list(os.environ):
             if name.upper().startswith("HORIZON_") and name != "HORIZON_OTLP_ENDPOINT":
                 monkeypatch.delenv(name)
+        if TEST_KEYCLOAK is not None:
+            monkeypatch.setenv("HORIZON_OIDC_ISSUER", f"{TEST_KEYCLOAK}/realms/horizon")
         module.bootstrap(load_settings())
 
 

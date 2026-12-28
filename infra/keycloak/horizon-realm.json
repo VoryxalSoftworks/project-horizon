@@ -234,7 +234,7 @@
     {
       "clientId": "horizon-members",
       "name": "Horizon tenant members",
-      "description": "Service account of the identity worker and of the operator's set-member-roles (ADR-0023): invites, changes and removes the members of tenants. Its secret is set per environment.",
+      "description": "Service account of the identity worker and of the operator's set-member-roles (ADR-0023): invites, changes and removes the members of tenants, and connects tenants' own identity providers (ADR-0032). Its secret is set per environment.",
       "enabled": true,
       "publicClient": false,
       "clientAuthenticatorType": "client-secret",
@@ -372,7 +372,8 @@
         "realm-management": [
           "manage-organizations",
           "view-organizations",
-          "manage-users"
+          "manage-users",
+          "manage-identity-providers"
         ]
       }
     }
@@ -408,7 +409,8 @@
         "roles": [
           "manage-organizations",
           "view-organizations",
-          "manage-users"
+          "manage-users",
+          "manage-identity-providers"
         ]
       }
     ]
@@ -753,7 +755,7 @@
           "userSetupAllowed": false,
           "authenticator": "idp-review-profile",
           "authenticatorFlow": false,
-          "authenticatorConfig": "review profile when missing"
+          "authenticatorConfig": "never review the profile"
         },
         {
           "requirement": "REQUIRED",
@@ -812,9 +814,9 @@
       }
     },
     {
-      "alias": "review profile when missing",
+      "alias": "never review the profile",
       "config": {
-        "update.profile.on.first.login": "missing"
+        "update.profile.on.first.login": "off"
       }
     },
     {

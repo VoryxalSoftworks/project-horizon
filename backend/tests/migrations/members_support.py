@@ -19,6 +19,7 @@ class User:
     locale: str = "pt-BR"
     enabled: bool = True
     federated: bool = False
+    providers: set[str] = field(default_factory=set)  # the aliases of the ones a federated user comes through
     roles: set[str] = field(default_factory=set)
     organizations: set[str] = field(default_factory=set)
     sessions_ended: int = 0
@@ -118,6 +119,12 @@ class InMemoryDirectory:
 
     async def set_locale(self, user_id: UUID, locale: str) -> None:
         self._user(user_id).locale = locale
+
+    async def providers_of(self, user_id: UUID) -> frozenset[str]:
+        return frozenset(self._user(user_id).providers)
+
+    async def delete_account(self, user_id: UUID) -> None:
+        self.users.pop(user_id, None)
 
     async def is_federated(self, user_id: UUID) -> bool:
         return self._user(user_id).federated

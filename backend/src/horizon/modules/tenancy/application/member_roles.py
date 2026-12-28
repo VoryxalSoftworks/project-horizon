@@ -33,9 +33,15 @@ from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
 from horizon.modules.audit.api import Actor, record
 from horizon.modules.tenancy.application.tenant_admins import CHECK_SECONDS, AdminDirectory, keep_an_admin
-from horizon.modules.tenancy.domain.errors import IdentityProviderUnavailable, MemberNotFound, RolesShared
+from horizon.modules.tenancy.domain.errors import (
+    IdentityProviderUnavailable,
+    MemberNotFound,
+    RolesFromProvider,
+    RolesShared,
+)
 from horizon.modules.tenancy.infrastructure.member_lock import lock_admins, lock_user
 from horizon.modules.tenancy.infrastructure.members_table import write_granted_roles
+from horizon.modules.tenancy.infrastructure.sso_table import groups_decide
 
 logger = logging.getLogger("horizon.tenancy")
 
@@ -70,6 +76,7 @@ async def set_member_roles(
     """Give the tenant's member exactly `roles`, end their sessions and record `member.roles_changed` with the roles
     before and after. `False` when they already held exactly these (the rest happens all the same). Raises
     `MemberNotFound` for a user outside the tenant, `RolesShared` for a user of several organizations,
+    `RolesFromProvider` for one whose roles are their provider's groups',
     `LastTenantAdmin`, `UserNotFound` or `IdentityProviderUnavailable`.
 
     `end_sessions` is false only for an invited member who accepts: they held no role, so no token carries an old one,
@@ -89,6 +96,8 @@ async def set_member_roles(
                 raise RolesShared("the user belongs to several organizations; their roles would change in all of them")
             if check is not None:
                 await check(connection)
+            if await groups_decide(connection) and await directory.is_federated(user_id):
+                raise RolesFromProvider("the groups of the tenant's identity provider decide this member's roles")
             before = await directory.roles_of(user_id)
             if TENANT_ADMIN in before - roles:
                 await keep_an_admin(
