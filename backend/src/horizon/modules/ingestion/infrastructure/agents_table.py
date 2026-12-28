@@ -214,11 +214,12 @@ async def lock_quotas(conn: AsyncConnection, tenant_id: UUID) -> None:
 
 
 async def usage(conn: AsyncConnection, *, upload_url_seconds: int) -> Usage:
-    """The tenant's open uploads (a file still awaited while its URL works, or a batch still staging) and the
-    declared bytes of the uploads asked for since 00:00 UTC."""
+    """The tenant's open uploads (a file still awaited while its URL works, or the URL of its last part, or a batch
+    still staging) and the declared bytes of the uploads asked for since 00:00 UTC."""
+    first_url = uploads.c.created_at + func.make_interval(0, 0, 0, 0, 0, 0, upload_url_seconds)
     awaited = select(func.count()).where(
         uploads.c.status == UploadStatus.AWAITING_FILE.value,
-        uploads.c.created_at > func.now() - func.make_interval(0, 0, 0, 0, 0, 0, upload_url_seconds),
+        func.coalesce(uploads.c.url_expires_at, first_url) > func.now(),
     )
     staging = select(func.count()).where(batches.c.status.in_(_OPEN_BATCHES))
     today = select(func.coalesce(func.sum(uploads.c.size), 0)).where(uploads.c.created_at >= _MIDNIGHT_UTC)

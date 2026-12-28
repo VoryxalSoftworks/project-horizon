@@ -277,6 +277,7 @@ OTHER_COLUMNS: Mapping[str, tuple[str, ...]] = {
         "header",
         "header_signature",
         "rejection",
+        "multipart_id",
     ),
     "inventory.policies": ("item_code", "location_code"),
     "inventory.segmentation_settings": ("service_levels",),

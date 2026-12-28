@@ -369,3 +369,57 @@ def test_a_cancelled_download_stops_and_leaves_no_file(tmp_path: Path) -> None:
     asyncio.run(cancel_soon())  # returns once the thread has stopped
     assert not list(tmp_path.iterdir())
     assert len(client.ranges) <= 4  # no part asked for after the cancellation
+
+
+def test_presign_part_signs_the_upload_the_number_and_the_size(monkeypatch: pytest.MonkeyPatch) -> None:
+    part = signing_storage(monkeypatch).presign_part("k", "m-1", 3, content_length=42, expires=timedelta(minutes=15))
+
+    query = parse_qs(urlsplit(part.url).query)
+    assert (query["uploadId"], query["partNumber"], query["X-Amz-Expires"]) == (["m-1"], ["3"], ["900"])
+    assert set(query["X-Amz-SignedHeaders"][0].split(";")) == {"content-length", "host"}
+    assert part.headers == {"Content-Length": "42"}
+    with pytest.raises(ValueError, match="expires"):
+        signing_storage(monkeypatch).presign_part("k", "m-1", 3, content_length=42, expires=timedelta(0))
+
+
+class MultipartClient:
+    """A store that refuses to join or abort with `code`."""
+
+    def __init__(self, code: str) -> None:
+        self.error = ClientError({"Error": {"Code": code}}, "CompleteMultipartUpload")
+        self.asked: dict[str, object] = {}
+
+    def complete_multipart_upload(self, **asked: object) -> None:
+        self.asked = asked
+        raise self.error
+
+    def abort_multipart_upload(self, **asked: object) -> None:
+        raise self.error
+
+
+@pytest.mark.parametrize(
+    ("code", "error"),
+    [
+        ("NoSuchUpload", object_storage.MultipartNotFound),
+        ("InvalidPart", object_storage.PartsRefused),
+        ("PreconditionFailed", object_storage.ObjectAlreadyExists),
+        ("SlowDown", ObjectStorageError),
+    ],
+)
+def test_parts_are_joined_once_and_a_refusal_says_why(code: str, error: type[Exception]) -> None:
+    client = MultipartClient(code)
+    storage = ObjectStorage(client, "lake")  # type: ignore[arg-type]
+
+    with pytest.raises(error) as refused:
+        asyncio.run(storage.complete_multipart("k", "m-1", ['"a"', '"b"']))
+
+    assert type(refused.value) is error
+    assert client.asked["IfNoneMatch"] == "*"
+    parts = [{"PartNumber": 1, "ETag": '"a"'}, {"PartNumber": 2, "ETag": '"b"'}]
+    assert client.asked["MultipartUpload"] == {"Parts": parts}
+
+
+def test_aborting_an_upload_that_is_not_open_is_no_error() -> None:
+    asyncio.run(ObjectStorage(MultipartClient("NoSuchUpload"), "lake").abort_multipart("k", "m-1"))  # type: ignore[arg-type]
+    with pytest.raises(ObjectAccessDenied):
+        asyncio.run(ObjectStorage(MultipartClient("AccessDenied"), "lake").abort_multipart("k", "m-1"))  # type: ignore[arg-type]

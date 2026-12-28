@@ -1,5 +1,5 @@
 // Package fakegateway is an in-process stand-in for the ingestion gateway, for tests: TLS, a test agent CA,
-// enrolment with one code, rotation and heartbeats, checked the way the real gateway does. Never in a release.
+// enrolment with one code, rotation, heartbeats and uploads (uploads.go), checked the way the real gateway does. Never in a release.
 package fakegateway
 
 import (
@@ -50,6 +50,7 @@ type Gateway struct {
 	Names      string // when set, what its certificates name in place of TenantID:AgentID
 	Plan       []byte // the answer of GET /agent/v1/plan; nil: nothing was approved
 	Known      string // the last `known` that was asked with
+	Uploads    Uploads
 }
 
 // Start runs a fake gateway until the test ends.
@@ -76,6 +77,7 @@ func Start(t *testing.T) *Gateway {
 	g.Server.TLS = &tls.Config{ClientAuth: tls.VerifyClientCertIfGiven, ClientCAs: pool, MinVersion: tls.VersionTLS12}
 	g.Server.StartTLS()
 	t.Cleanup(g.Server.Close)
+	g.Uploads.start(t)
 	g.CABundle = filepath.Join(t.TempDir(), "gateway-ca.crt")
 	block := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: g.Server.Certificate().Raw})
 	if err := os.WriteFile(g.CABundle, block, 0o600); err != nil {
@@ -92,8 +94,14 @@ func (g *Gateway) Current() string {
 }
 
 func (g *Gateway) serve(w http.ResponseWriter, r *http.Request) {
-	var body map[string]string
-	_ = json.NewDecoder(r.Body).Decode(&body)
+	var fields map[string]any
+	_ = json.NewDecoder(r.Body).Decode(&fields)
+	body := map[string]string{}
+	for name, value := range fields {
+		if s, ok := value.(string); ok {
+			body[name] = s
+		}
+	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if r.URL.Path == "/agent/v1/enrol" {
@@ -135,7 +143,7 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request) {
 		g.Versions = append(g.Versions, body["version"])
 		w.WriteHeader(http.StatusNoContent)
 	default:
-		http.NotFound(w, r)
+		g.Uploads.serve(w, r, fields)
 	}
 }
 

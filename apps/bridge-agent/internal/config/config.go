@@ -1,8 +1,8 @@
 // Package config holds the agent's settings and where it keeps its state.
 //
 // The data folder holds agent.json (these settings, no secret), identity.pem (the agent's private key and its
-// certificate chain, readable by the service account and administrators only) and plan.json (the last job plan the agent
-// took, as it was signed).
+// certificate chain, readable by the service account and administrators only) plan.json (the last job plan the agent
+// took, as it was signed) and queue (the extracts that wait to be sent, internal/queue).
 package config
 
 import (
@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"time"
 )
 
 // File is the settings file's name in the data folder.
@@ -27,6 +28,8 @@ type Config struct {
 	// inspect TLS with their own CA. Empty: the system's roots.
 	CABundle string `json:"ca_bundle,omitempty"`
 	Update   Update `json:"update"`
+	// Buffer bounds the extracts that wait on this machine while they cannot be sent.
+	Buffer Buffer `json:"buffer,omitzero"`
 	// PlanKeys are the fingerprints of the keys that may sign this agent's job plan. They come from the enrolment code or
 	// from `horizon-agent trust`, never from the gateway.
 	PlanKeys []string `json:"plan_keys,omitempty"`
@@ -46,6 +49,43 @@ type Update struct {
 	Pin string `json:"pin,omitempty"`
 	// Disabled turns self-update off.
 	Disabled bool `json:"disabled,omitempty"`
+}
+
+// Buffer says how much may wait on disk, and for how long. When a bound is hit, the oldest extract is dropped.
+type Buffer struct {
+	// MaxMB is the most disk space the waiting extracts take, in MiB. 0: DefaultBufferMB.
+	MaxMB int64 `json:"max_mb,omitempty"`
+	// MaxAgeHours is how long an extract waits before it is dropped. 0: DefaultBufferHours.
+	MaxAgeHours int64 `json:"max_age_hours,omitempty"`
+}
+
+// The bounds when agent.json has none.
+const (
+	DefaultBufferMB    = 5 * 1024
+	DefaultBufferHours = 7 * 24
+)
+
+// Bytes is the size bound.
+func (b Buffer) Bytes() int64 {
+	if b.MaxMB == 0 {
+		return DefaultBufferMB << 20
+	}
+	return b.MaxMB << 20
+}
+
+// Age is the age bound.
+func (b Buffer) Age() time.Duration {
+	if b.MaxAgeHours == 0 {
+		return DefaultBufferHours * time.Hour
+	}
+	return time.Duration(b.MaxAgeHours) * time.Hour
+}
+
+func (b Buffer) validate() error {
+	if b.MaxMB < 0 || b.MaxMB > 1<<24 || b.MaxAgeHours < 0 || b.MaxAgeHours > 365*24 {
+		return errors.New("buffer: max_mb is at most 16777216 and max_age_hours at most 8760; leave one out for its default")
+	}
+	return nil
 }
 
 // DefaultDir is the data folder when none is given.
@@ -68,6 +108,9 @@ func (c Config) Validate() error {
 	}
 	if c.Update.ManifestURL != "" && !strings.HasPrefix(c.Update.ManifestURL, "https://") {
 		return errors.New("the update manifest URL is https://")
+	}
+	if err := c.Buffer.validate(); err != nil {
+		return err
 	}
 	if c.Update.Window != "" {
 		if _, _, err := ParseWindow(c.Update.Window); err != nil {

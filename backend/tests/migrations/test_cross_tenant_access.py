@@ -222,6 +222,8 @@ BODIES: dict[str, dict[str, Any]] = {
     "PUT /v1/uploads/{upload_id}/mappings/{dataset}": mapping_body(SMALL),
     "POST /agent/v1/heartbeat": {},
     "POST /agent/v1/uploads": UPLOAD,
+    "POST /agent/v1/uploads/{upload_id}/parts/{number}": {},
+    "POST /agent/v1/uploads/{upload_id}:abort": {},
     "POST /agent/v1/uploads/{upload_id}:ingest": {"dataset": "demand_history", "mapping_id": "{mapping_id}"},
 }
 # Query parameters that name a row, by route. Both callers are the user `user-1`, each in its own tenant.
@@ -787,6 +789,15 @@ async def fill(world: World) -> None:
     world.ids["DELETE /v1/plan-versions/{plan_version_id}/comments/{comment_id} comment_id"] = (
         await ask(comments, 201, {"text": "To delete", "cell": cell})
     )["id"]
+    # An upload of acme's agent that still waits for its parts.
+    gateway = next(surface for surface in world.surfaces if surface.name == "gateway")
+    waiting = await gateway.http.post(
+        "/agent/v1/uploads", json={**UPLOAD, "in_parts": True}, headers=dict(gateway.headers[acme])
+    )
+    assert waiting.status_code == 201, waiting.text
+    world.ids["number"] = "1"
+    for route in ("/parts/{number}", ":abort"):
+        world.ids[f"POST /agent/v1/uploads/{{upload_id}}{route} upload_id"] = waiting.json()["upload_id"]
 
 
 @pytest.fixture(scope="module")

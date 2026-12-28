@@ -10,6 +10,9 @@ Enrolment and rotation (#34, ADR-0022): `POST /enrol` is the one route without a
 one-time code and a certificate signing request, and answers the agent's first certificate. `POST /certificate`,
 with the current certificate, answers the next one.
 
+Large files (#328): an upload asked for `in_parts` gets a URL per part (`/uploads/{id}/parts/{n}`), so an agent whose
+link broke goes on from the first part that it did not send.
+
 Job plans (#507): `GET /plan` hands out the agent's plan as the API signed it. The gateway holds no key that signs one,
 so it can hand out an old plan and never make one. An `:ingest` of a file read for a plan names its job, and the gateway
 refuses a job that is not approved now. The heartbeat may say how the last run of each job went.
@@ -23,7 +26,7 @@ from datetime import date, datetime
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query, Request, Response
+from fastapi import APIRouter, Depends, Path, Query, Request, Response
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 from horizon.core.http.resources import Database, Lake, Workflows
@@ -81,6 +84,7 @@ class UploadRequest(_Model):
     filename: Name
     content_type: Name = Field(description="text/csv, or the media type of XLSX or Parquet")
     size: int = Field(gt=0, description="Exact size in bytes; the URL accepts this size only")
+    in_parts: bool = Field(default=False, description="Send the file in parts, which can be resumed (#328)")
 
 
 class UploadTicketOut(_Model):
@@ -88,6 +92,27 @@ class UploadTicketOut(_Model):
     url: str
     headers: dict[str, str]
     expires_at: datetime
+
+
+class PartsTicketOut(_Model):
+    upload_id: UUID
+    part_size: int = Field(description="Every part has this size but the last, which has the rest")
+    expires_at: datetime = Field(description="Until when parts can be sent; after it, ask for a new upload")
+
+
+class PartTicketOut(_Model):
+    url: str
+    headers: dict[str, str]
+    expires_at: datetime
+
+
+ETag = Annotated[str, StringConstraints(pattern=r"^[\x21-\x7e]{1,128}$")]
+
+
+class CompleteIn(_Model):
+    etags: list[ETag] = Field(
+        min_length=1, max_length=ingestion.MAX_PARTS, description="What the store answered for each part, in order"
+    )
 
 
 class UploadOut(_Model):
@@ -261,8 +286,9 @@ async def rotate(body: CertificateIn, session: Session, authority: Authority, da
 @router.post("/uploads", status_code=201)
 async def create_upload(
     body: UploadRequest, request: Request, session: Session, database: Database, lake: Lake
-) -> UploadTicketOut:
-    """A write-once URL for exactly `size` bytes, within the tenant's quotas (`429 quota_exceeded`)."""
+) -> UploadTicketOut | PartsTicketOut:
+    """A write-once URL for exactly `size` bytes, or with `in_parts` the size of the parts to ask URLs for, within the
+    tenant's quotas (`429 quota_exceeded`)."""
     settings = request.app.state.settings
     ticket = await ingestion.request_agent_upload(
         database,
@@ -275,15 +301,51 @@ async def create_upload(
         max_bytes=settings.limits.upload_mb * MB,
         quotas=request.app.state.quotas,
         host=session.host,
+        in_parts=body.in_parts,
     )
+    if isinstance(ticket, ingestion.PartsTicket):
+        return PartsTicketOut(upload_id=ticket.upload_id, part_size=ticket.part_size, expires_at=ticket.expires_at)
     return UploadTicketOut(
         upload_id=ticket.upload_id, url=ticket.url, headers=dict(ticket.headers), expires_at=ticket.expires_at
     )
 
 
+@router.post("/uploads/{upload_id}/parts/{number}", status_code=201)
+async def request_part(
+    upload_id: UUID,
+    number: Annotated[int, Path(ge=1, le=ingestion.MAX_PARTS)],
+    request: Request,
+    session: Session,
+    database: Database,
+    lake: Lake,
+) -> PartTicketOut:
+    """A URL for one part of an upload in parts. Asking again gives another: a part sent twice replaces itself.
+    `409 upload_expired` when the upload is too old to go on with, `429 quota_exceeded` when it was left for a while and
+    the tenant has no open upload to spare."""
+    quotas = request.app.state.quotas
+    part = await ingestion.request_part(database, lake, session.context, upload_id, number, quotas=quotas)
+    return PartTicketOut(url=part.url, headers=dict(part.headers), expires_at=part.expires_at)
+
+
+@router.post("/uploads/{upload_id}:abort", status_code=204)
+async def abort_upload(upload_id: UUID, session: Session, database: Database, lake: Lake) -> Response:
+    """The agent will not finish this upload: delete the parts it sent. Safe to repeat."""
+    await ingestion.abort_parts(database, lake, session.context, upload_id)
+    return Response(status_code=204)
+
+
 @router.post("/uploads/{upload_id}:complete", status_code=202)
-async def complete_upload(upload_id: UUID, session: Session, database: Database, starter: Starter) -> UploadOut:
-    """The file is sent: inspect it. Poll the upload for the result."""
+async def complete_upload(
+    upload_id: UUID,
+    session: Session,
+    database: Database,
+    lake: Lake,
+    starter: Starter,
+    body: CompleteIn | None = None,
+) -> UploadOut:
+    """The file is sent: inspect it. Poll the upload for the result. An upload in parts names them, and they are joined
+    first. Safe to repeat."""
+    await ingestion.join_parts(database, lake, session.context, upload_id, None if body is None else body.etags)
     return UploadOut.of(await ingestion.complete_upload(database, starter, session.context, upload_id))
 
 

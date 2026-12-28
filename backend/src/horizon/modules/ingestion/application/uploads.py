@@ -41,6 +41,7 @@ from horizon.modules.ingestion.domain.uploads import (
     Batch,
     BatchSource,
     BatchStatus,
+    FileFormat,
     Run,
     Upload,
     UploadStatus,
@@ -144,12 +145,38 @@ async def request_upload_in(
 ) -> UploadTicket:
     """`request_upload` in the caller's tenant transaction: an idempotent HTTP create records its key in it."""
     fmt = format_of(content_type)
-    name = check_upload(filename, size, max_bytes)
+    check_upload(filename, size, max_bytes)
     upload_id = uuid7()
     key, put = TenantLake(storage, context).presign_upload(
         upload_id, stored_name(fmt), content_type=CONTENT_TYPE_OF[fmt], size=size, expires=UPLOAD_URL_TTL
     )
-    await tables.insert_upload(connection, context.tenant_id, upload_id, filename=name, fmt=fmt, size=size, key=key)
+    await record_request(connection, context, upload_id, filename=filename, fmt=fmt, size=size, key=key, actor=actor)
+    return UploadTicket(upload_id=upload_id, url=put.url, headers=put.headers, expires_at=put.expires_at)
+
+
+async def record_request(
+    connection: AsyncConnection,
+    context: TenantContext,
+    upload_id: UUID,
+    *,
+    filename: str,
+    fmt: FileFormat,
+    size: int,
+    key: str,
+    actor: Actor,
+    part_size: int | None = None,
+) -> None:
+    """The row and the audit event of an upload that was asked for. `filename` and `size` are checked already."""
+    await tables.insert_upload(
+        connection,
+        context.tenant_id,
+        upload_id,
+        filename=filename.strip(),
+        fmt=fmt,
+        size=size,
+        key=key,
+        part_size=part_size,
+    )
     await record(
         connection,
         context.tenant_id,
@@ -158,7 +185,6 @@ async def request_upload_in(
         target=("upload", upload_id),
         details={"file_format": fmt.value, "size": size},
     )
-    return UploadTicket(upload_id=upload_id, url=put.url, headers=put.headers, expires_at=put.expires_at)
 
 
 async def complete_upload(

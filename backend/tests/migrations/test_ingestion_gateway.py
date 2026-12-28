@@ -486,7 +486,7 @@ def test_the_gateway_role_reaches_only_agents_uploads_and_batches(migrated: str,
     }
 
 
-def test_the_gateway_role_updates_only_the_attempt_and_only_in_its_tenant(
+def test_the_gateway_role_updates_only_the_attempt_and_the_parts_and_only_in_its_tenant(
     migrated: str, sd2: bytes, tenants: list[TenantContext], agent_ca: TestCA, connect: Connect
 ) -> None:
     async def scenario(gateway: Gateway) -> tuple[set[tuple[str, str]], dict[tuple[str, str], str]]:
@@ -532,7 +532,8 @@ def test_the_gateway_role_updates_only_the_attempt_and_only_in_its_tenant(
 
     granted, outcomes = with_gateway(agent_ca, scenario)
 
-    assert granted == {("uploads", "run_attempt"), ("batches", "run_attempt")}
+    parts = {("uploads", "multipart_id"), ("uploads", "url_expires_at")}
+    assert granted == {("uploads", "run_attempt"), ("batches", "run_attempt"), *parts}
     for table in ("uploads", "batches"):
         assert outcomes[table, "own"] == "UPDATE 1"
         assert outcomes[table, "other tenant"] == "UPDATE 0"

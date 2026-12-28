@@ -4,6 +4,7 @@ API and the real gateway. Run `make up` first, then `pytest -m integration`."""
 from __future__ import annotations
 
 import asyncio
+import re
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
@@ -150,12 +151,12 @@ def test_the_list_is_read_by_pages(migrated: str, tenants: Tenants) -> None:
 def test_a_revoked_agent_is_refused_from_the_next_request(migrated: str, tenants: Tenants, agent_ca: TestCA) -> None:
     """Its current certificate and the next one that a rotation signed, on every route of the gateway."""
     calls = [
-        (method, route.path.replace("{upload_id}", str(uuid.uuid4())).replace("{batch_id}", str(uuid.uuid4())))
+        (method, re.sub(r"\{(\w+)\}", lambda name: "1" if name[1] == "number" else str(uuid.uuid4()), route.path))
         for route in gateway_routes.routes
         for method in route.methods  # type: ignore[attr-defined]
         if route.path != "/agent/v1/enrol"  # type: ignore[attr-defined]
     ]
-    assert len(calls) == 8
+    assert len(calls) == 10
 
     async def ask(gateway: Gateway, certificate: x509.Certificate) -> list[httpx.Response]:
         headers = gateway.as_agent(certificate)

@@ -198,21 +198,43 @@ async def scenario(
     assert code == 0, log
     assert "committed" in log and f"{sd2.count(b'\n') - 1} rows, 0 problems" in log, log
 
+    # The gateway is away: a file that goes in parts waits on disk, and the running agent sends it once it is back.
+    large = tmp_path / "SD2-large.csv"
+    header, rows = sd2.split(b"\n", 1)
+    large.write_bytes(header + b"\n" + rows * (17 * 1024 * 1024 // len(rows) + 1))
+    settings = data / "agent.json"
+    known = settings.read_text()
+    settings.write_text(known.replace(gateway, f"https://127.0.0.1:{free_port()}"))
+    code, log = await go(agent, "upload", *common, "--dataset", "demand_history", str(large))
+    assert code == 0 and "kept" in log, log
+    assert len(list((data / "queue").iterdir())) == 1
+    settings.write_text(known)
+
     process = await asyncio.create_subprocess_exec(
         agent, "run", *common, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE
     )
     try:
-        for _ in range(100):
-            await asyncio.sleep(0.1)
+        for _ in range(300):
+            await asyncio.sleep(0.2)
             async with runtime(INGEST) as (work, _), work.transaction(acme) as conn:
+                delivered = (
+                    await conn.execute(
+                        text(
+                            "SELECT u.part_size FROM ingestion.uploads u JOIN ingestion.batches b"
+                            " ON b.tenant_id = u.tenant_id AND b.upload_id = u.id WHERE u.size = :size"
+                        ),
+                        {"size": large.stat().st_size},
+                    )
+                ).scalar_one_or_none()
                 seen = (
                     await conn.execute(
                         text("SELECT last_seen_at, version FROM ingestion.agents WHERE id = :id"), {"id": new.agent.id}
                     )
                 ).one()
-            if seen.last_seen_at is not None:
+            if seen.last_seen_at is not None and delivered and not list((data / "queue").iterdir()):
                 break
         assert seen.version == "1.0.0"  # the heartbeat of the running agent
+        assert delivered == 16 * 1024 * 1024 and not list((data / "queue").iterdir())
     finally:
         process.terminate()
         await process.wait()

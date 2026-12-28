@@ -313,6 +313,8 @@
 "tenancy.tenants(status)" = ["SELECT"]
 "ingestion.uploads" = ["INSERT", "SELECT"]
 "ingestion.uploads(run_attempt)" = ["UPDATE"]
+"ingestion.uploads(multipart_id)" = ["UPDATE"]
+"ingestion.uploads(url_expires_at)" = ["UPDATE"]
 "ingestion.batches" = ["INSERT", "SELECT"]
 "ingestion.batches(run_attempt)" = ["UPDATE"]
 "ingestion.column_mappings" = ["SELECT"]

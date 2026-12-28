@@ -165,6 +165,7 @@ The contract declares them (`horizon.core.http.contract`). Each `/v1` operation 
 | `invalid_idempotency_key` | 400 | Invalid Idempotency-Key | `core.http.errors` |
 | `invalid_lake_path` | 500 | Invalid lake path | `core.lake` |
 | `invalid_mapping` | 422 | Invalid mapping | `modules.ingestion.domain.errors` |
+| `invalid_parts` | 422 | Invalid parts | `modules.ingestion.domain.errors` |
 | `invalid_plan` | 422 | Invalid plan | `modules.billing.domain.usage` |
 | `invalid_run_request` | 422 | Invalid forecast run request | `modules.forecasting.domain.errors` |
 | `invalid_slug` | 422 | Invalid slug | `modules.tenancy.domain.errors` |
@@ -271,6 +272,7 @@ The contract declares them (`horizon.core.http.contract`). Each `/v1` operation 
 | `unauthenticated` | 401 | Authentication required | `core.http.errors` |
 | `unreadable_file` | 422 | Unreadable file | `modules.ingestion.infrastructure.parsing` |
 | `unsupported_file` | 422 | Unsupported file | `modules.ingestion.domain.errors` |
+| `upload_expired` | 409 | Upload expired | `modules.ingestion.domain.errors` |
 | `upload_not_found` | 404 | Upload not found | `modules.ingestion.domain.errors` |
 | `upload_not_ready` | 409 | Upload not ready | `modules.ingestion.domain.errors` |
 | `user_not_found` | 404 | User not found | `modules.tenancy.domain.errors` |

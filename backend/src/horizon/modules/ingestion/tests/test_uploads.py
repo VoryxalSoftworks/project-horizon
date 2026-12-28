@@ -2,8 +2,16 @@
 
 import pytest
 
-from horizon.modules.ingestion.domain.errors import UnsupportedFile
-from horizon.modules.ingestion.domain.uploads import FileFormat, check_upload, format_of, sniff, stored_name
+from horizon.modules.ingestion.domain.errors import InvalidParts, UnsupportedFile
+from horizon.modules.ingestion.domain.uploads import (
+    FileFormat,
+    check_upload,
+    format_of,
+    part_count,
+    part_length,
+    sniff,
+    stored_name,
+)
 from horizon.modules.ingestion.tests.xlsx import workbook
 
 MB = 1024 * 1024
@@ -50,3 +58,12 @@ def test_a_good_name_is_kept_trimmed() -> None:
 )
 def test_the_type_is_sniffed_from_the_bytes(head: bytes, expected: FileFormat | None) -> None:
     assert sniff(head) is expected
+
+
+def test_the_parts_of_a_file_add_up_to_its_size() -> None:
+    for size in (1, 9, 10, 11, 25):
+        count = part_count(size, 10)
+        assert sum(part_length(size, 10, number) for number in range(1, count + 1)) == size
+        for number in (0, count + 1):
+            with pytest.raises(InvalidParts):
+                part_length(size, 10, number)

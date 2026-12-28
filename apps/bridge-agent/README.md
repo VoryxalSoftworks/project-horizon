@@ -7,8 +7,8 @@ Horizon's Bridge Agent: a single static Go binary that a customer runs inside th
 | Command | Does |
 |---|---|
 | `horizon-agent enrol --gateway https://agents.… --code <code>` | Makes the agent's key, spends the one-time code a tenant admin created (`POST /v1/agents`, valid 24 h) for its first certificate, and saves the identity and settings. `HORIZON_AGENT_CODE` may hold the code instead, which keeps it out of the process list. Options: `--ca-bundle` (a PEM of the CAs that sign the gateway's certificate, for networks that inspect TLS) and `--update-window HH:MM-HH:MM` |
-| `horizon-agent run` | Heartbeat every minute, a new certificate once fewer than 10 of its 30 days are left, and updates within the window. A revoked agent stops |
-| `horizon-agent upload --dataset demand_history <file>` | Sends one CSV or XLSX file: a write-once URL from the gateway, the bytes straight to it, then inspection and ingestion. A tenant admin maps the file's columns once, in the app |
+| `horizon-agent run` | Heartbeat every minute, a new certificate once fewer than 10 of its 30 days are left, and updates within the window. Beside them it sends the files that wait. A revoked agent stops |
+| `horizon-agent upload --dataset demand_history <file>` | Sends one CSV, XLSX or Parquet file (`--content-type`): the bytes go straight to the store, whole or in parts, then inspection and ingestion. A tenant admin maps the file's columns once, in the app. If the gateway is busy or away, or other files wait already, the command keeps a copy and says so, and `horizon-agent run` sends it. Run it as the agent's own account, so that the agent can read and remove that copy |
 | `horizon-agent plan` | Gets the agent's signed job plan, checks it and prints what it reads: tables, columns and datasets. It reads no database yet (#104) |
 | `horizon-agent trust <fingerprint>` | Trusts another key to sign job plans. The enrolment code brings the first one, and the ids of the agent and its tenant. Needed once on an agent enrolled before that (`GET /v1/agent-plan-key` shows the fingerprint; compare the ids that the command prints with those in Horizon), and before the key is replaced. The last two stay trusted, and so does the key of the stored plan |
 | `horizon-agent version` | The version |
@@ -20,6 +20,25 @@ Every command takes `--data <folder>`. The default is `%ProgramData%\Horizon Age
 - **`agent.json`:** the settings, with no secret. The `update` block holds `window`, `pin` (stay on one version), `disabled`, and `manifest_url` (the release channel; by default this repository's latest release). `plan_keys`, `tenant_id` and `agent_id` say which key may sign its job plan, and for whom.
 - **`plan.json`:** the last job plan it took, as Horizon signed it. Its version is what stops an older plan from coming back, so a file that does not verify stops the agent from taking any plan. Remove it only if that happens, and check `horizon-agent plan` afterwards.
 - **`identity.pem`:** the private key (ECDSA P-256, made on this machine, never sent) and the certificate chain. Only the agent's account, SYSTEM and administrators can read it: the folder's access list on Windows drops what `ProgramData` grants every user, and the file is mode 0600 on Linux.
+- **`queue/`:** the extracts that could not be sent, one folder each, with a copy of the file and how far it got. See below.
+
+## What waits to be sent
+
+An extract that gets `429` or a `5xx`, or no answer, waits in `queue/`, and the running agent sends it later, the oldest first ([03 Integrations §3.2](../../docs/01-architecture/03-integrations.md#32-flow)). A file above 16 MiB goes in parts, and goes on from the last one after a broken link or a restart.
+
+Two settings in `agent.json` bound the queue. They apply when the agent starts:
+
+```json
+"buffer": { "max_mb": 5120, "max_age_hours": 168 }
+```
+
+These are the defaults, 5 GiB and 7 days. When a bound is hit, the oldest extract is dropped first, with the log line `extract dropped`: the extract's id, dataset, size and age. Those rows reach Horizon only when they are sent again, so watch for that line.
+
+**The queue holds customer data**, not encrypted by the agent:
+
+- Only the agent's account, SYSTEM and administrators can read it on Windows, and only its owner on Linux. Encrypt the disk (BitLocker, LUKS), and leave the folder out of backups.
+- An extract is deleted once Horizon accepts it, or when it is dropped. A new enrolment empties the queue.
+- An agent that is stopped or was revoked keeps its queue. When you remove the agent, delete the data folder.
 
 ## Updates
 
@@ -57,9 +76,10 @@ go build -o bin/horizon-agent ./cmd/horizon-agent
 
 **Layout:**
 - `cmd/horizon-agent`: the command line.
-- `internal/agent`: enrolment and the run loop.
-- `internal/gateway`: the HTTPS client.
+- `internal/agent`: enrolment, the run loop and the sender of what waits.
+- `internal/gateway`: the HTTPS client, and uploads that can be resumed.
 - `internal/identity`: the key, the CSR and the protected file.
+- `internal/queue`: the extracts that wait on disk.
 - `internal/plan`: the checks of the signed job plan, and its format. `testdata/plan.json` is an example that the backend's tests check too.
 - `internal/update`: the signed manifest and the binary swap.
 - `internal/config`: the settings.

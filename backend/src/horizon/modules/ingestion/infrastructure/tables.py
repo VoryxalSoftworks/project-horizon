@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import hashlib
 from collections.abc import Mapping, Sequence
-from datetime import date
+from datetime import date, datetime
 from uuid import UUID
 
 from sqlalchemy import (
@@ -63,6 +63,9 @@ uploads = Table(
     Column("created_at", DateTime(timezone=True), nullable=False),
     Column("updated_at", DateTime(timezone=True), nullable=False),
     Column("run_attempt", SmallInteger, nullable=False),
+    Column("part_size", Integer),
+    Column("multipart_id", Text),
+    Column("url_expires_at", DateTime(timezone=True)),  # of the last part's URL
 )
 
 column_mappings = Table(
@@ -127,13 +130,35 @@ _SELECT_UPLOAD = select(
 
 
 async def insert_upload(
-    conn: AsyncConnection, tenant_id: UUID, upload_id: UUID, *, filename: str, fmt: FileFormat, size: int, key: str
+    conn: AsyncConnection,
+    tenant_id: UUID,
+    upload_id: UUID,
+    *,
+    filename: str,
+    fmt: FileFormat,
+    size: int,
+    key: str,
+    part_size: int | None = None,
 ) -> None:
+    values = {"filename": filename, "file_format": fmt.value, "size": size, "object_key": key}
+    if part_size is not None:
+        values["part_size"] = part_size
+    await conn.execute(insert(uploads).values(tenant_id=tenant_id, id=upload_id, **values))
+
+
+async def set_multipart(conn: AsyncConnection, upload_id: UUID, multipart_id: str) -> str:
+    """Record the store's id of an upload in parts, unless another request did. Returns the one recorded."""
     await conn.execute(
-        insert(uploads).values(
-            tenant_id=tenant_id, id=upload_id, filename=filename, file_format=fmt.value, size=size, object_key=key
-        )
+        update(uploads)
+        .where(uploads.c.id == upload_id, uploads.c.multipart_id.is_(None))
+        .values(multipart_id=multipart_id)
     )
+    return str((await conn.execute(select(uploads.c.multipart_id).where(uploads.c.id == upload_id))).scalar_one())
+
+
+async def set_url_expiry(conn: AsyncConnection, upload_id: UUID, expires_at: datetime) -> None:
+    """Until when the upload counts as open (`agents_table.usage`)."""
+    await conn.execute(update(uploads).where(uploads.c.id == upload_id).values(url_expires_at=expires_at))
 
 
 async def read_upload(conn: AsyncConnection, upload_id: UUID) -> Upload | None:
@@ -194,6 +219,9 @@ def _upload(row: RowMapping) -> Upload:
         else UploadBatch(row["batch_id"], row["batch_dataset"], BatchStatus(row["batch_status"])),
         created_at=row["created_at"],
         run_attempt=row["run_attempt"],
+        part_size=row["part_size"],
+        multipart_id=row["multipart_id"],
+        url_expires_at=row["url_expires_at"],
     )
 
 
