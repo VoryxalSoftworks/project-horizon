@@ -408,7 +408,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $certificate = New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=Throwaway' -CertStoreLocation Cert:\CurrentUser\My
-          Export-Certificate $certificate -FilePath "$env:RUNNER_TEMP/throwaway.cer" | Out-Null
+          Export-Certificate -Cert $certificate -FilePath "$env:RUNNER_TEMP/throwaway.cer" | Out-Null
           Import-Certificate "$env:RUNNER_TEMP/throwaway.cer" -CertStoreLocation Cert:\LocalMachine\Root | Out-Null
           foreach ($version in '1.0.0', '1.1.0') {
             $folder = Join-Path $env:RELEASES $version
