@@ -7,7 +7,7 @@ import hashlib
 import io
 import json
 from collections.abc import Iterator
-from datetime import date
+from datetime import date, datetime
 from typing import Any
 from uuid import UUID
 
@@ -431,6 +431,31 @@ async def read_launched_items(connection: AsyncConnection, day: date) -> pa.Tabl
     items, _ = ENTITY_TABLES["items"]
     query = select(items.c.item_code, items.c.launch_date).where(items.c.launch_date > day).order_by(items.c.item_code)
     return await _item_dates(connection, query, "launch_date")
+
+
+async def read_unit_costs(connection: AsyncConnection, tenant_id: UUID, before: datetime) -> pa.Table:
+    """The cost of one unit of each item that had one just before `before`, by code: `item_code` and `unit_cost`. It
+    waits for a load that is running, whose versions may be from before then: so every read as of a time is the same."""
+    lock = text("SELECT pg_advisory_xact_lock_shared(hashtextextended(:key, 0))")
+    await connection.execute(lock, {"key": lock_key(tenant_id, "items")})
+    versions = HISTORY_TABLES["items"].c
+    latest = (
+        select(versions.item_code, versions.unit_cost)
+        .distinct(versions.entity_id)
+        .where(versions.valid_from < before)
+        .order_by(versions.entity_id, versions.valid_from.desc())
+        .subquery("latest")
+    )
+    query = select(latest.c.item_code, latest.c.unit_cost).where(latest.c.unit_cost.is_not(None))
+    fields: list[pa.Field[pa.DataType]] = [pa.field("item_code", pa.string()), pa.field("unit_cost", pa.float64())]
+    schema = pa.schema(fields)
+    result = await connection.stream(query.order_by(latest.c.item_code))
+    batches = []
+    async for part in result.partitions(BATCH_ROWS):
+        codes, costs = zip(*part, strict=True)
+        arrays = [pa.array(codes, pa.string()), pa.array([float(cost) for cost in costs], pa.float64())]
+        batches.append(pa.RecordBatch.from_arrays(arrays, schema=schema))
+    return pa.Table.from_batches(batches, schema=schema)
 
 
 async def _item_dates(connection: AsyncConnection, query: Select[Any], name: str) -> pa.Table:

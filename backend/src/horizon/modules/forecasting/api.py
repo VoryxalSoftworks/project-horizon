@@ -81,7 +81,7 @@ from horizon.modules.forecasting.application.profiling import (
     read_profiles,
 )
 from horizon.modules.forecasting.application.projections import project_run, projection_ready
-from horizon.modules.forecasting.application.run_history import RunHistory, run_history
+from horizon.modules.forecasting.application.run_history import RunDemand, RunHistory, run_demand, run_history
 from horizon.modules.forecasting.application.run_tables import RunTables
 from horizon.modules.forecasting.application.runs import (
     COMPLETED_TOPIC,
@@ -225,6 +225,7 @@ __all__ = [
     "OutputsInvalid",
     "ProjectionMismatch",
     "ProjectionsNotReady",
+    "RunDemand",
     "RunHistory",
     "RunManifest",
     "RunNotCompleted",
@@ -246,6 +247,7 @@ __all__ = [
     "load_grid_history",
     "load_grid_series",
     "published_run",
+    "run_demand",
     "run_history",
     "read_calendar_features",
     "read_forecast",

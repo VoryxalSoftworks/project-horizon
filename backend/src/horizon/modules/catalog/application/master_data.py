@@ -37,6 +37,7 @@ from horizon.modules.catalog.infrastructure.master_tables import (
     unknown_location_codes,
     upsert_entities,
 )
+from horizon.modules.catalog.infrastructure.master_tables import read_unit_costs as read_costs
 
 HIERARCHY_DATASETS = ("hierarchy_levels", "hierarchy_nodes", "hierarchy_leaves")
 
@@ -301,6 +302,13 @@ async def read_items_launched_after(unit_of_work: UnitOfWork, context: TenantCon
     """The tenant's items with a `launch_date` after `day`: `item_code` and `launch_date`, inactive items included."""
     async with unit_of_work.transaction(context) as connection:
         return await read_launched_items(connection, day)
+
+
+async def read_unit_costs(unit_of_work: UnitOfWork, context: TenantContext, *, before: datetime) -> pa.Table:
+    """The cost of one unit of each item that had one just before `before`: `item_code` and `unit_cost`. The same
+    whenever it is asked."""
+    async with unit_of_work.transaction(context) as connection:
+        return await read_costs(connection, context.tenant_id, before)
 
 
 async def read_known_codes(
