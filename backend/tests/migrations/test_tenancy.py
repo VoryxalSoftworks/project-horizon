@@ -430,9 +430,10 @@ def test_the_tenants_table_is_isolated_by_its_own_id(migrated: str, connect: Con
                 """
                 SELECT c.relrowsecurity, c.relforcerowsecurity, p.polpermissive, p.polcmd, p.polroles,
                        pg_get_expr(p.polqual, p.polrelid) AS qual, pg_get_expr(p.polwithcheck, p.polrelid) AS checks,
-                       (SELECT count(*) FROM pg_policy WHERE polrelid = c.oid) AS policies
+                       (SELECT array_agg(polname::text ORDER BY polname) FROM pg_policy WHERE polrelid = c.oid)
+                       AS policies
                 FROM pg_class c JOIN pg_policy p ON p.polrelid = c.oid
-                WHERE c.oid = 'tenancy.tenants'::regclass
+                WHERE c.oid = 'tenancy.tenants'::regclass AND p.polname = 'tenant_isolation'
                 """
             )
         finally:
@@ -441,7 +442,8 @@ def test_the_tenants_table_is_isolated_by_its_own_id(migrated: str, connect: Con
     row = asyncio.run(scenario())
     expected = "(id = (NULLIF(current_setting('app.tenant_id'::text, true), ''::text))::uuid)"
     assert row["relrowsecurity"] and row["relforcerowsecurity"]
-    assert (row["polpermissive"], row["polcmd"], list(row["polroles"]), row["policies"]) == (True, b"*", [0], 1)
+    assert (row["polpermissive"], row["polcmd"], list(row["polroles"])) == (True, b"*", [0])
+    assert row["policies"] == ["console_directory", "tenant_isolation"]  # the first is test_console_isolation.py's
     assert row["qual"] == row["checks"] == expected
 
 

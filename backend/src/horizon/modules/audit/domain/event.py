@@ -24,6 +24,7 @@ class ActorType(StrEnum):
     OPERATOR = "operator"  # id: the command an operator of the platform ran
     AGENT = "agent"  # id: the Bridge Agent's id, from its verified client certificate (#103)
     API_KEY = "api_key"  # id: the id of the API key that called (ADR-0024)
+    PLATFORM_ADMIN = "platform_admin"  # id: the subject of a person of the Horizon team in their own realm (ADR-0031)
 
 
 @dataclass(frozen=True, slots=True)
@@ -63,6 +64,11 @@ class Actor:
     @classmethod
     def api_key(cls, key_id: str, *, host: str | None = None, user_agent: str | None = None) -> Actor:
         return cls(ActorType.API_KEY, key_id, _ip(host), _clean(user_agent))
+
+    @classmethod
+    def platform_admin(cls, subject: str) -> Actor:
+        """No address and no browser: the tenant reads its log, and the event's id leads the team to the person."""
+        return cls(ActorType.PLATFORM_ADMIN, subject)
 
 
 class HashFormat(IntEnum):

@@ -28,6 +28,8 @@ command `retention-hold` (issue #463).
 `count_active_members` says how many members hold a role, for the planner seats that `billing` meters (issue #319).
 `read_colleagues` and `find_colleagues` are the members as other members see them, and `can` says what one may do
 (issue #108).
+`list_tenants` is the directory of all tenants, for the internal admin console (ADR-0031): only its database role sees
+more than the bound tenant.
 A tenant's sign-in through its own identity provider (issue #37, ADR-0032) is asked for through `sso_router` and made by
 the same worker: `sso_activities` of an `SsoWorker`, with a `KeycloakSso`.
 Feature flags (issue #80) are defined in `tenancy.domain.flags`; routes and worker activities ask
@@ -58,6 +60,7 @@ from horizon.modules.tenancy.application.data_subjects import (
     export_user,
     kept_after_deletion,
 )
+from horizon.modules.tenancy.application.directory import list_tenants
 from horizon.modules.tenancy.application.erasure import (
     ErasedStore,
     ErasureDirectory,
@@ -86,7 +89,7 @@ from horizon.modules.tenancy.application.second_factor_reset import (
     reset_second_factor,
 )
 from horizon.modules.tenancy.application.sso_changes import SsoDirectory, SsoWorker
-from horizon.modules.tenancy.application.tenants import create_tenant, get_tenant, refuse_erased
+from horizon.modules.tenancy.application.tenants import create_tenant, get_tenant, refuse_erased, refuse_erased_in
 from horizon.modules.tenancy.domain.closing import Closing
 from horizon.modules.tenancy.domain.data_subjects import Correction, correction_of
 from horizon.modules.tenancy.domain.erasure import Erased, Erasure, ErasurePreview
@@ -227,6 +230,7 @@ __all__: list[str] = [
     "erase_tenant",
     "export_user",
     "feature_flags",
+    "list_tenants",
     "find_colleagues",
     "flag_enabled",
     "get_tenant",
@@ -239,6 +243,7 @@ __all__: list[str] = [
     "preview_erasure",
     "read_colleagues",
     "refuse_erased",
+    "refuse_erased_in",
     "release_retention",
     "remove_member",
     "reopen_tenant",

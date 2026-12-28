@@ -83,3 +83,21 @@ There are no recovery codes. A local account that lost its OTP device or WebAuth
 The command is safe to run again after a failure: a retry deletes what is left and records the events again, with only what it deleted in `credentials`. It prints the tenants it audited; a user of no tenant is reset with no audit event (Keycloak's admin events still keep it).
 
 A federated user is refused (`federated_user`): their second factor is their identity provider's. A local account that an admin linked to an identity provider is refused too: remove the link first.
+
+## The platform admins' realm
+
+`horizon-platform-realm.json` is the realm `horizon-platform`: the accounts of the Horizon team for the internal admin console ([ADR-0031](../../docs/02-adr/0031-platform-admins-and-the-admin-console.md)). It is apart from the customers' realm because two service accounts there can change any user. It holds no users and no secrets.
+
+| Part | Setting |
+|---|---|
+| Sign-in | Flow `platform browser`: password, then a security key or passkey with user verification, for everyone. An account without a key registers one on that sign-in, before any token |
+| Other ways in | None: no OTP, identity provider, self-registration, reset by e-mail or service account. The realm's password grant always refuses, for Keycloak's built-in `admin-cli` too |
+| `horizon-console` | Bearer-only: the audience of the tokens, with the one role `platform-admin` |
+| `horizon-console-web` | Public client, Authorization Code + PKCE S256. The console refuses a token of any other client |
+| Tokens and sessions | As the customers' realm: 270 s, 30 minutes idle, 10 hours at most |
+
+**A new platform admin.** A Keycloak administrator creates the user in this realm with a temporary password, maps the role `platform-admin` of `horizon-console`, and hands the password over in person or by a call. Until the first sign-in the password alone registers a key, so it is done at once, and the administrator checks then that the account has the person's key (Users → Credentials).
+
+**One who leaves, or whose key or session may be stolen.** Disable the user and sign out their sessions: their access ends within 5 minutes. Their changes are in the log of each tenant, as `platform_admin` with their user id. The event names what a change of plan replaced.
+
+**A lost key.** Confirm who is asking by a call, delete the credential, set a new temporary password, and go on as for a new one.

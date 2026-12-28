@@ -584,6 +584,7 @@
   "admin.actor.operator": "Equipe do Horizon",
   "admin.actor.agent": "Agente de integração",
   "admin.actor.api_key": "Chave de API",
+  "admin.actor.platform_admin": "Equipe do Horizon",
   "admin.action.agent.created": "Agente de integração: criado",
   "admin.action.agent.enrolled": "Agente de integração: conectado",
   "admin.action.agent.registered": "Agente de integração: registrado",

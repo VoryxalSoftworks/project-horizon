@@ -212,7 +212,7 @@ goal = "What a paying customer needs around the product: their own SSO, notifica
 exit = [
   "Customer SSO through OIDC and SAML (p1-platform).",
   "Usage metering of active series per tenant (p1-metering).",
-  "Admin console and notifications (p1-admin-console, p1-notifications).",
+  "Admin console and notifications (p1-admin-console, p1-admin-console-web, p1-admin-console-flags, p1-admin-console-tenants, p1-support-access, p1-notifications).",
 ]
 
 [[milestone]]

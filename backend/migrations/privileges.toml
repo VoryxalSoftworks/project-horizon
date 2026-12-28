@@ -455,3 +455,14 @@
 "webhooks.endpoints(id)" = ["SELECT"]
 "webhooks.endpoints(created_by)" = ["SELECT"]
 "webhooks.endpoints(created_at)" = ["SELECT"]
+
+[console_rt]  # the internal admin console (ADR-0031): who the tenants are, their plans and usage counts
+"audit.events" = ["INSERT"]
+"billing.subscriptions" = ["INSERT", "SELECT", "UPDATE"]
+"billing.usage_daily" = ["SELECT"]
+"billing.usage_warnings" = ["SELECT"]
+"tenancy.tenants(id)" = ["SELECT"]
+"tenancy.tenants(slug)" = ["SELECT"]
+"tenancy.tenants(name)" = ["SELECT"]
+"tenancy.tenants(status)" = ["SELECT"]
+"tenancy.tenants(created_at)" = ["SELECT"]

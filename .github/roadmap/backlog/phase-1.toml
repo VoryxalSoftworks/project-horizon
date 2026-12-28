@@ -1241,14 +1241,72 @@ key = "p1-admin-console"
 milestone = "m1-customer-platform"
 area = "platform"
 title = "platform: internal admin console"
-outcome = "The Horizon team manages tenants, plans, limits, feature flags and support access in one audited place."
+outcome = "A person of the Horizon team signs in to a console of its own, sees the tenants with their plans and usage, and changes a plan and its limits. Every change is in the tenant's audit log."
 acceptance = [
-  "Support access is time-boxed, approved and audited",
+  "An ADR says who a platform admin is, and which process holds the credentials that creating a tenant takes",
+  "Only a platform admin gets in: a customer's token is refused by the console, and a platform admin's by the API",
   "Tenant plan and limits editable",
-  "Feature flags per tenant",
-  "Tenants are created in the console by a platform admin, after an ADR on who that is and which process holds the credentials it takes",
+  "Every change is audited with the person who made it, in the log of the tenant concerned",
+  "The console's database role reads no business data, and no other role lists tenants",
 ]
 prereqs = ["p0-admin-ui", "p0-feature-flags", "p1-metering"]
+
+[[issue]]
+key = "p1-admin-console-web"
+milestone = "m1-customer-platform"
+area = "platform"
+title = "platform: the web app of the internal admin console"
+outcome = "The Horizon team manages tenants, plans and limits on screens, reached only from the private network."
+acceptance = [
+  "A platform admin signs in with their security key, finds a tenant, and sees its plan, limits and usage",
+  "Changing a plan or a limit shows what it replaces and asks for confirmation; a change made meanwhile by someone else is shown, not overwritten",
+  "The console and its app have an image and a deployment of their own, with no public address, and only the console's database role and the platform realm's address in their settings",
+  "The app shares the design system and passes the accessibility checks of the customers' app",
+]
+prereqs = ["p1-admin-console"]
+
+[[issue]]
+key = "p1-admin-console-flags"
+milestone = "m1-customer-platform"
+area = "platform"
+title = "platform: feature flags per tenant in the admin console"
+outcome = "The Horizon team turns a feature on or off for one tenant, also one that the tenant may not choose itself."
+acceptance = [
+  "A platform admin sees every flag of a tenant, whether it is on, and what decided it: the environment, the tenant or the platform",
+  "A platform admin turns any flag on or off for one tenant, or gives the decision back; the platform's choice wins over the tenant's",
+  "API and workers follow a change within 60 seconds",
+  "Each change is in the tenant's audit log",
+]
+prereqs = ["p1-admin-console-web"]
+
+[[issue]]
+key = "p1-admin-console-tenants"
+milestone = "m1-customer-platform"
+area = "platform"
+title = "platform: create tenants in the admin console"
+outcome = "A platform admin creates a tenant in the console, while the credentials it takes stay in a process that nobody can reach from the network."
+acceptance = [
+  "A platform admin asks for a tenant by slug and name and sees it become active, or why it did not",
+  "Only the provisioner process holds the credentials of the identity provider, ClickHouse and the key service; it takes no network requests and refuses to start with those of another process",
+  "A request that stops half-way is completed by a repeat and never makes two tenants",
+  "The request and the creation are audited with the platform admin who asked",
+]
+prereqs = ["p1-admin-console-web"]
+
+[[issue]]
+key = "p1-support-access"
+milestone = "m1-customer-platform"
+area = "platform"
+title = "platform: support access approved by the tenant"
+outcome = "The Horizon team can look into a tenant's problem only while that tenant allows it, and the tenant sees everything that was done."
+acceptance = [
+  "An ADR says how the context of a support access is made and what vouches for it",
+  "A platform admin asks for access with a reason, and nothing opens until a tenant admin approves it in the app",
+  "Access is read-only, ends by itself after at most 4 hours, and a tenant admin can end it at once",
+  "The request, the approval, each read and the end are in the tenant's audit log, and tenant admins see open and past accesses",
+  "Without an approved access, no route or database role of the platform reads a tenant's data",
+]
+prereqs = ["p1-admin-console-web"]
 
 [[issue]]
 key = "p1-notifications"
