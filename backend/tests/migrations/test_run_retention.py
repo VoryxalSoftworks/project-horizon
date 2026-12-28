@@ -420,8 +420,10 @@ def test_a_new_reference_to_a_run_or_a_plan_must_be_known_to_retention(migrated:
             "planning.demand_review_sign_offs.plan_version_id",  # as above
             "planning.demand_reviews.plan_version_id",  # as above
             "planning.expired_plans.plan_version_id",
+            "planning.fva_results.plan_version_id",  # goes with the plan's row of plan_accuracy
             "planning.grid_load_failures.plan_version_id",
             "planning.grid_loads.target_id",
+            "planning.plan_accuracy.plan_version_id",  # goes with the plan
             "planning.plan_version_hierarchies.plan_version_id",
             "planning.plan_versions.based_on",
             "planning.plan_versions.run_id",
@@ -442,6 +444,7 @@ def test_a_new_reference_to_a_run_or_a_plan_must_be_known_to_retention(migrated:
             "planning.comments > planning.plan_versions",
             "planning.demand_reviews > planning.plan_versions",
             "planning.grid_load_failures > planning.plan_versions",
+            "planning.plan_accuracy > planning.plan_versions",
             "planning.plan_version_hierarchies > planning.plan_versions",
             "planning.plan_versions > forecasting.run_pins",
             "planning.plan_versions > planning.plan_versions",

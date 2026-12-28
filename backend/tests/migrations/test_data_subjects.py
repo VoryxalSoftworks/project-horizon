@@ -183,6 +183,11 @@ async def seed(root: asyncpg.Connection, tenant: UUID, user: User, other: User, 
     await put("planning.demand_reviews", **review, due_at=datetime.now(UTC), set_by=me)
     await put("planning.demand_review_owners", **review, user_id=me)
     await put("planning.demand_review_sign_offs", **review, seq=1, user_id=me)
+    await put(
+        "planning.plan_accuracy", plan_version_id=version, snapshot_version=1, first_period=date(2026, 1, 5), periods=1
+    )
+    compared = {"plan_version_id": version, "demand_type": "", "hierarchy": "", "level": 0}
+    await put("planning.fva_results", **compared, adjuster=me, gained=[1.0])
     key = {"name": "secret of the key", "secret_sha256": b"0" * 32, "permissions": ["data.read"]}
     await put("identity.api_keys", id=uuid4(), **key, created_by=me, expires_at=datetime.now(UTC) + timedelta(days=30))
     hook = {
