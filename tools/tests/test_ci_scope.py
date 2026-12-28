@@ -44,6 +44,7 @@ def test_docs_only_change_skips_the_heavy_jobs() -> None:
         ("docs/01-architecture/09-api-design.md", BACKEND),
         ("backend/src/horizon/modules/copilot/prompts/answer.md", BACKEND | {"preview"}),
         ("apps/web/src/main.tsx", {"web", "preview"}),
+        ("apps/console/src/main.tsx", {"web", "preview"}),
         ("packages/api-client-ts/src/index.ts", {"web", "preview"}),
         ("pnpm-lock.yaml", {"web", "preview"}),
         ("infra/terraform/envs/dev/main.tf", {"infra"}),

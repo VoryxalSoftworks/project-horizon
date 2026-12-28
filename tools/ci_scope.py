@@ -40,7 +40,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 # Patterns are matched with fnmatch on the whole path, so `*` also crosses `/`: `docs/*` is everything under docs.
 PROSE = ("docs/*", "*.md", "LICENSE", ".claude/*", ".github/roadmap/*", ".github/ISSUE_TEMPLATE/*")
-WEB = ("apps/web/*", "packages/*", "package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml")
+WEB = ("apps/web/*", "apps/console/*", "packages/*", "package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml")
 TERRAFORM_AND_RUNNER = ("infra/terraform/*", "infra/runner/*")
 
 BACKEND_SKIPS = (*PROSE, *WEB, *TERRAFORM_AND_RUNNER, "tools/*")

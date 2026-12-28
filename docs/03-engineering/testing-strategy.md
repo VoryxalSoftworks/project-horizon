@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Accepted |
-| **Last reviewed** | 2026-12-24 |
+| **Last reviewed** | 2026-12-28 |
 | **Related** | [Development workflow](development-workflow.md) · [Forecasting engine §14](../01-architecture/04-forecasting-engine.md#14-model-governance) |
 
 ---
@@ -55,6 +55,8 @@ The planning engine's invariants ([domain model §6](../01-architecture/01-domai
 - **It runs against any address.** The environment, the user and the file come from variables ([apps/web/README.md](../../apps/web/README.md#end-to-end-test)); making the tenant and the user is not part of it.
 - **It waits for a state, never for a time,** and is not retried: a test that passes the second time hides what failed the first.
 - **A failure names the step** and, on a local address only, keeps a trace and a screenshot, which `ci` stores for 7 days as the artefact `browser-test`. They can hold passwords, tokens and data, and the artefacts of a public repository are public, so against any other address the test keeps nothing but the step's name and the error.
+
+**Implemented: a platform admin in the internal admin console** (#548). `apps/console/e2e/console.e2e.ts` registers a security key on the first sign-in, is refused with the password alone, signs in with the key, finds a tenant, and changes its plan while a second window is deciding on the same plan. It runs in the `preview` job against its Keycloak and PostgreSQL, and starts the console's service and the built app itself. The key is Chromium's virtual one: it goes through the browser's own WebAuthn and Keycloak's own pages, and says nothing about the hardware of a physical key, which a person tries.
 
 ## 5. ML evaluation gates
 

@@ -86,10 +86,11 @@ Custom methods use the `:verb` suffix (Google AIP-136 style) for actions that ar
 
 ### The internal admin console
 
-A service of its own, for the Horizon team only ([ADR-0031](../02-adr/0031-platform-admins-and-the-admin-console.md)). It is not part of the API or of its contract, and follows the same conventions for errors, pages and `If-Match`.
+A service of its own, for the Horizon team only ([ADR-0031](../02-adr/0031-platform-admins-and-the-admin-console.md)). It is not part of the API or of its contract, and follows the same conventions for errors, pages and `If-Match`. Its own contract is `api/console.openapi.yaml`, from `python -m horizon_console.openapi`; a test fails while it differs from the service. Only [its app](10-frontend.md#22-the-internal-admin-console) reads it, and both ship from the same commit, so it has no version and no check for breaking changes.
 
 ```
 /console/v1
+├── /plans                          (GET: each plan and its limits)
 ├── /tenants                        (GET list by slug; ?slug= for the start of one)
 └── /tenants/{id}                   (GET: plan, limits, this month's usage; its ETag is the plan's version)
     └── /plan                       (PUT, If-Match: plan and limits; a limit of null is the plan's)
