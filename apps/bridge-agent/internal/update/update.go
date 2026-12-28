@@ -23,6 +23,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -184,6 +185,54 @@ func newer(a, b [3]int) bool {
 	return false
 }
 
+// Upgrade moves the binary at exe to the release channel's version when it is newer than current and the customer's
+// settings allow it now. It answers the new version, or "" when there was nothing to do. It never goes back, not even to a
+// pinned version: it runs with more rights than the account that can write the settings.
+func Upgrade(ctx context.Context, client *http.Client, settings config.Update, current, exe string, now time.Time) (string, error) {
+	have, err := parseVersion(current)
+	if err != nil || settings.Disabled || !inWindow(settings.Window, now) {
+		return "", nil // a development build stays as it is
+	}
+	key, err := PublicKey()
+	if err != nil {
+		return "", nil // so does a build without a release key
+	}
+	manifest, err := Fetch(ctx, client, settings.ManifestURL, key)
+	if err != nil {
+		return "", err
+	}
+	if want, _ := parseVersion(manifest.Version); !newer(want, have) {
+		return "", nil
+	}
+	release, err := Choose(manifest, current, settings, now, Platform())
+	if err != nil || release == nil {
+		return "", err
+	}
+	if err := Apply(ctx, client, release, exe, Runs); err != nil {
+		return "", err
+	}
+	return release.Version, nil
+}
+
+// Client reads the release channel and downloads binaries.
+func Client() *http.Client {
+	return &http.Client{Transport: &http.Transport{Proxy: http.ProxyFromEnvironment}, Timeout: 30 * time.Minute}
+}
+
+// Runs checks that a verified binary starts on this machine and is the version it should be.
+func Runs(ctx context.Context, path, version string) error {
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, path, "version").Output() // #nosec G204 -- its SHA-256 is in the signed manifest
+	if err != nil {
+		return fmt.Errorf("the new binary does not start: %w", err)
+	}
+	if got := strings.TrimSpace(string(out)); got != version {
+		return fmt.Errorf("the new binary says it is version %q, not %s", got, version)
+	}
+	return nil
+}
+
 // Fetch reads the manifest and its signature and verifies them.
 func Fetch(ctx context.Context, client *http.Client, manifestURL string, key *ecdsa.PublicKey) (*Manifest, error) {
 	if manifestURL == "" {
@@ -223,9 +272,10 @@ func get(ctx context.Context, client *http.Client, url string, limit int64) ([]b
 	return data, nil
 }
 
-// Apply downloads the release's binary, checks its SHA-256, and puts it in place of the binary at exe. The old
+// Apply downloads the release's binary, checks its SHA-256 and that it runs, and puts it in place of the binary at exe. The old
 // binary is kept as exe.old until the next start (Windows cannot delete a running binary, only rename it).
-func Apply(ctx context.Context, client *http.Client, release *Release, exe string) error {
+func Apply(ctx context.Context, client *http.Client, release *Release, exe string,
+	runs func(ctx context.Context, path, version string) error) error {
 	data, err := get(ctx, client, release.File.URL, maxBinary)
 	if err != nil {
 		return err
@@ -236,6 +286,10 @@ func Apply(ctx context.Context, client *http.Client, release *Release, exe strin
 	}
 	next := exe + ".new"
 	if err := os.WriteFile(next, data, 0o755); err != nil { // #nosec G306 -- an executable
+		return err
+	}
+	if err := runs(ctx, next, release.Version); err != nil {
+		_ = os.Remove(next)
 		return err
 	}
 	old := exe + ".old"

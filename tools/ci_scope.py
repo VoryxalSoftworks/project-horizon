@@ -89,6 +89,8 @@ SKIPS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
     "preview": ((*PROSE, *TERRAFORM_AND_RUNNER, "backend/tests/*", "tools/*"), PREVIEW_READS),
     "bridge-agent": ((*PROSE, *WEB, "backend/*", "infra/*", "tools/*"), ()),
     "agent-databases": ((*PROSE, *WEB, "backend/*", "infra/*", "tools/*"), ()),
+    "agent-linux": ((*PROSE, *WEB, "backend/*", "infra/*", "tools/*", "api/*"), ()),
+    "agent-windows": ((*PROSE, *WEB, "backend/*", "infra/*", "tools/*", "api/*"), ()),
 }
 # `coverage` reports what these measured, so it runs whenever one of them does.
 MEASURED = ("backend", "integration")

@@ -35,4 +35,5 @@ Use [`template.md`](template.md). Number ADRs sequentially. Open them as pull re
 | [0027](0027-answer-data-subjects-with-operator-commands.md) | Answer data subject requests with operator commands and one declaration of personal data | Accepted | 2026-12-25 |
 | [0028](0028-erase-a-closed-tenant.md) | Erase a closed tenant store by store, and certify it a week later | Accepted, amended by 0029 | 2026-12-26 |
 | [0029](0029-clear-addresses-in-a-sealed-log.md) | Clear addresses in a sealed audit log, and keep a proof of them | Accepted | 2026-12-27 |
+| [0030](0030-agent-service-accounts-and-updater.md) | Run the Bridge Agent with few rights, and update it from a separate privileged part | Accepted | 2026-12-28 |
 | [0031](0031-platform-admins-and-the-admin-console.md) | Give platform admins a realm and a console process of their own | Accepted | 2026-12-28 |
