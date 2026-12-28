@@ -12,21 +12,32 @@ from collections.abc import Iterator, Sequence
 from contextlib import AsyncExitStack
 from datetime import UTC, datetime, time, timedelta
 from itertools import product as every
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 import test_plan_grid
+from temporalio.worker import Worker
 from test_demand_snapshots import committed
+from test_ingestion import grants
 from test_plan_adjustments import Plan, Run
 from test_plan_grid import KEYS, MEMBERS, WEEKS, Grid, build, forecast_rows, node, series
 
 from horizon.core.canonical.contracts import Grain
 from horizon.core.clickhouse_loads import ProjectionMismatch
 from horizon.core.permissions import APPROVER, VIEWER
+from horizon.core.schedules import run_due
 from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
+from horizon.core.workflows.conventions import workflow_id
+from horizon.core.workflows.interceptor import TenantGrantInterceptor
+from horizon.core.workflows.projection_queue import PROJECTION_TASK_QUEUE
+from horizon.core.workflows.runs import GrantRuns
+from horizon.entrypoints.scheduler import starters
+from horizon.entrypoints.worker import _grid_activities
 from horizon.modules.forecasting import api as forecasting
 from horizon.modules.ingestion import api as ingestion
+from horizon.modules.planning import api as planning
 from horizon.modules.planning.application import fva_measure
 from horizon.modules.planning.application.fva_measure import Stores, measure_plan, measure_plans
 from horizon.modules.planning.infrastructure import fva_reads, fva_table
@@ -134,7 +145,8 @@ async def measure(plan: Plan, snapshot: str = "sold", now: datetime = NOW, times
     g = plan.grid
     stores = Stores(g.work, g.storage, g.serving.clickhouse, g.serving.identities)
     async with g.work.transaction(g.acme) as connection:
-        (frozen,) = [one for one in await fva_table.frozen_plans(connection) if str(one.id) == plan.id]
+        frozen = await fva_table.get_frozen(connection, uuid.UUID(plan.id))
+        assert frozen is not None
 
     async def newest(*_: object) -> ingestion.DemandSnapshot:
         return snapshots[snapshot]
@@ -405,20 +417,109 @@ def test_a_plan_that_lost_rows_keeps_its_earlier_result(grid: Run) -> None:
     grid(scenario)
 
 
+def test_a_plan_without_its_hierarchy_or_series_is_not_measured(grid: Run) -> None:
+    """Every series would be under no node, or some would be gone, and the scores wrong without a word."""
+
+    async def scenario(g: Grid) -> None:
+        plan, _, _ = await edited(g)
+        assert await measure(plan)
+        before = await ask(plan, ("product", 3))
+        version = uuid.UUID(plan.id)
+        for kind, query in (
+            (
+                "hierarchy",
+                "SELECT hierarchy_version_id FROM planning.plan_version_hierarchies "
+                "WHERE hierarchy = 'product' AND plan_version_id = $1",
+            ),
+            ("run", "SELECT run_id FROM planning.plan_versions WHERE id = $1"),
+        ):
+            target = await g.admin.fetchval(query, version)
+            change = "UPDATE planning.grid_loads SET rows = rows + $3 WHERE kind = $1 AND target_id = $2"
+            await g.admin.execute(change, kind, target, 1)  # as if ClickHouse had lost one
+            with pytest.raises(ProjectionMismatch):
+                await measure(plan, "fixed")
+            await g.admin.execute(change, kind, target, -1)
+        assert await ask(plan, ("product", 3)) == before
+        assert await measure(plan, "fixed")
+
+    grid(scenario)
+
+
 def test_the_daily_pass_measures_what_is_due(grid: Run) -> None:
     async def scenario(g: Grid) -> None:
         plan, _, _ = await edited(g)
-        stores = Stores(g.work, g.storage, g.serving.clickhouse, g.serving.identities)
+        failing, _, _ = await edited(g)
+        s = g.serving
+        stores = Stores(g.work, g.storage, s.clickhouse, s.identities)
+        asked: list[str] = []
+
+        async def load(_: TenantContext, version_id: uuid.UUID) -> None:
+            asked.append(str(version_id))
+            if str(version_id) == failing.id:
+                raise ProjectionMismatch("lost")
+            await g.load(str(version_id))
 
         async def run(now: datetime) -> int:
-            return await measure_plans(stores, g.acme, now=now, snapshot_of_run=snapshot_of_run)
+            return await measure_plans(stores, g.acme, now=now, load=load, snapshot_of_run=snapshot_of_run)
 
-        final = datetime.combine(WEEKS[0] + timedelta(weeks=len(WEEKS) + 8), time(12), tzinfo=UTC)
-        assert await run(final) == 0  # no correction counts any more
-        assert (await ask(plan))["measured_at"] is None and (await ask(plan))["final"] is False
-        await g.admin.execute("DELETE FROM planning.plan_accuracy WHERE plan_version_id <> $1", uuid.UUID(plan.id))
-        assert await run(NOW) >= 1
+        assert await run(NOW + timedelta(weeks=60)) == 0 and asked == []  # too old to look at
+        with pytest.raises(ProjectionMismatch):  # after the others
+            await run(NOW)
+        assert {plan.id, failing.id} <= set(asked)
         assert (await ask(plan))["snapshot_version"] == snapshots["fixed"].version
-        assert await run(NOW + timedelta(days=1)) == 0 == await run(NOW + timedelta(days=8))
+        assert (await ask(failing))["measured_at"] is None
+        written = "SELECT measured_at FROM planning.plan_accuracy WHERE plan_version_id = $1"
+        at = await g.admin.fetchval(written, uuid.UUID(plan.id))
+        with pytest.raises(ProjectionMismatch):
+            await run(NOW + timedelta(days=8))
+        assert await g.admin.fetchval(written, uuid.UUID(plan.id)) == at  # nothing newer was sold
+
+    grid(scenario)
+
+
+def test_the_scheduler_and_a_worker_freeze_a_plan_and_measure_it(grid: Run) -> None:
+    """From the due rows to the results, with the activities as the projection worker has them."""
+
+    async def scenario(g: Grid) -> None:
+        if not shared:
+            shared.append(await g.run())
+        plan = await loaded(g, shared[0])
+        version, s = uuid.UUID(plan.id), g.serving
+        for move in ("submit", "publish"):
+            headers = g.api.caller(g.acme, ("demand-planner", APPROVER)) | {"If-Match": "*"}
+            assert (await g.api.http.post(f"/v1/plan-versions/{plan.id}:{move}", headers=headers)).status_code == 200
+        resources = SimpleNamespace(
+            unit_of_work=g.work, storage=g.storage, clickhouse=s.clickhouse, identities=s.identities
+        )
+        activities = _grid_activities(resources)  # type: ignore[arg-type]
+        client = g.temporal
+        interceptor = TenantGrantInterceptor(grants(), GrantRuns.in_postgres(g.work))
+        api: UnitOfWork = g.api.app.state.unit_of_work
+        kinds = starters(api, client, grants())
+        due = "SELECT due_at FROM core.due_work WHERE tenant_id = $1 AND kind = $2 AND item_id = $3"
+        # A tick takes five rows of a tenant: those of the other tests' plans go, which were frozen by hand.
+        others = "DELETE FROM core.due_work WHERE kind = $1 AND item_id <> $2"
+        await g.admin.execute(others, planning.FREEZE_KIND, plan.id)
+        async with Worker(
+            client,
+            task_queue=PROJECTION_TASK_QUEUE,
+            workflows=list(planning.GRID_WORKFLOWS),
+            activities=activities,
+            interceptors=[interceptor],
+        ):
+            for kind, item in ((planning.FREEZE_KIND, plan.id), (planning.ACCURACY_KIND, "all")):
+                at = await g.admin.fetchval(due, g.acme.tenant_id, kind, item)
+                key = f"{item}.{int(at.timestamp())}" if kind == planning.FREEZE_KIND else at.date().isoformat()
+                tick = await run_due(api.engine, {kind: kinds[kind]})
+                assert tick.started >= 1 and tick.failed == 0
+                handle = client.get_workflow_handle(workflow_id(str(g.acme.tenant_id), kind, key))
+                found = await asyncio.wait_for(handle.result(), 60)
+                assert found is True if kind == planning.FREEZE_KIND else found == 0, kind
+        assert (await plan.ask("GET", "")).json()["status"] == "frozen"
+        # The plan's periods began before it was published, and long ago: there is nothing to measure.
+        assert (
+            await g.admin.fetchval("SELECT count(*) FROM planning.plan_accuracy WHERE plan_version_id = $1", version)
+            == 0
+        )
 
     grid(scenario)

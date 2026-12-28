@@ -1,7 +1,7 @@
 """What the comparison of a frozen plan with what was sold reads of the serving store (issue #32, 02-data-platform
 §4.3), as the tenant's reader: a slice of the series at a time, one row per series and one per series and turn of
-edits, so that no query meets the reader's limits however large the plan is. The SQL is put together from fixed
-pieces."""
+edits, so that no query meets the reader's limits however large the plan is. As for an edit, no other identity will do:
+the tenant's batch user only writes (ADR-0025). The SQL is put together from fixed pieces."""
 
 from __future__ import annotations
 
@@ -61,6 +61,13 @@ async def slices_of(ask: Ask, of: Compared) -> list[Slice]:
         cuts = -(-rows // ROWS) or 1
         found += [Slice(part.first, part.last, part.part + part.parts * cut, part.parts * cuts) for cut in range(cuts)]
     return found
+
+
+async def count_members(ask: Ask, version_id: UUID) -> int:
+    """How many members of a hierarchy version are there to join."""
+    sql = "SELECT count() AS n FROM hierarchy_members WHERE hierarchy_version_id = {version:UUID}"
+    (row,) = await ask(sql, {"version": version_id})
+    return int(str(row["n"]))
 
 
 async def _turn_rows(ask: Ask, of: Compared, part: Slice) -> int:

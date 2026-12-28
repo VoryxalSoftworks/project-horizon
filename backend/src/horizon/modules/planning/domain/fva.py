@@ -18,12 +18,13 @@ from horizon.modules.planning.domain.grid import Bucket, Level, step
 
 FREEZE_KIND = "plan-freeze"  # the due row's kind, whose item is the plan version, and the workflow's type
 ACCURACY_KIND = "plan-accuracy"
-ACCURACY_ITEM = "all"  # a tenant has one row
 ACCURACY_AT = Recurrence("daily", time(3, 30), "UTC")  # after the freezes of the day
 DAY_BEGINS = time(3, 0, tzinfo=UTC)  # midnight in São Paulo; the database has it too (migration 6f2b9d4e8a13)
 WINDOW = {Bucket.DAY: 28, Bucket.WEEK: 13, Bucket.MONTH: 3}  # the first periods of a plan, by the run's: those measured
 SETTLES = timedelta(weeks=8)  # how long after its window a plan still takes corrections
 AGAIN = timedelta(days=6, hours=12)  # a plan is measured once a week at most
+LAST_LOOK = timedelta(days=7)  # after a plan has settled, to take what arrived since it was last measured
+OLDEST = timedelta(days=170)  # before now: no plan that began earlier is measured (`WINDOW`, `SETTLES`, `LAST_LOOK`)
 
 
 def begins_at(day: date) -> datetime:
@@ -47,9 +48,21 @@ def counted(
     return Span(places[0], len(places)) if places else None
 
 
-def is_live(first: date, periods: int, own: Bucket, now: datetime) -> bool:
-    """Whether newer actuals may still change the result."""
-    return now < begins_at(step(first, min(periods, WINDOW[own]), own)) + SETTLES
+def settles_at(first: date, periods: int, own: Bucket) -> datetime:
+    """From when on corrections of what was sold change nothing any more."""
+    return begins_at(step(first, min(periods, WINDOW[own]), own)) + SETTLES
+
+
+def is_due(settles: datetime, measured: datetime | None, now: datetime) -> bool:
+    """Whether to look for newer actuals of a plan, which was last measured at `measured`. Once it has settled there is
+    one last look, or a correction that came since would be lost."""
+    if now < settles:
+        return measured is None or now - measured >= AGAIN
+    return now < settles + LAST_LOOK and (measured is None or measured < settles)
+
+
+def is_final(settles: datetime, measured: datetime, now: datetime) -> bool:
+    return measured >= settles or now >= settles + LAST_LOOK
 
 
 @dataclass(frozen=True, slots=True)
@@ -83,6 +96,11 @@ class Counted:
     compared: tuple[int, ...]
     missing: tuple[int, ...]  # without a record
     censored: tuple[int, ...]  # sold less than was wanted, for want of stock
+
+    @property
+    def series(self) -> int:
+        """All of them: each is in one of the three in every period."""
+        return self.compared[0] + self.missing[0] + self.censored[0]
 
 
 @dataclass(frozen=True, slots=True)

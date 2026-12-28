@@ -10,12 +10,16 @@ import pytest
 
 from horizon.modules.planning.domain.edits import Change, Edit, EditStatus, Operation, Span
 from horizon.modules.planning.domain.fva import (
+    LAST_LOOK,
+    OLDEST,
     Counted,
     LevelResult,
     Turn,
     begins_at,
     counted,
-    is_live,
+    is_due,
+    is_final,
+    settles_at,
     turns_of,
 )
 from horizon.modules.planning.domain.fva_errors import Added, Nodes, Tally, grouped
@@ -137,10 +141,26 @@ def test_only_periods_that_ended_and_were_a_prediction_count() -> None:
     assert months == Span(0, 3)
 
 
-def test_a_result_is_final_eight_weeks_after_its_window() -> None:
-    end = at(MONDAY + timedelta(weeks=13))
-    assert is_live(MONDAY, 52, Bucket.WEEK, end + timedelta(weeks=8) - timedelta(seconds=1))
-    assert not is_live(MONDAY, 52, Bucket.WEEK, end + timedelta(weeks=8))
+def test_a_plan_is_measured_weekly_until_it_settles_and_once_after_it() -> None:
+    settles = settles_at(MONDAY, 52, Bucket.WEEK)
+    assert settles == at(MONDAY + timedelta(weeks=13 + 8))
+    day = timedelta(days=1)
+    before = settles - 20 * day
+    assert is_due(settles, None, before) and not is_due(settles, before - 3 * day, before)
+    assert is_due(settles, before - 7 * day, before)
+    # Measured three days before it settles: what came since is taken once more, and then it is final.
+    last = settles - 3 * day
+    assert not is_due(settles, last, settles - day) and not is_final(settles, last, settles - day)
+    assert is_due(settles, last, settles + day) and not is_final(settles, last, settles + day)
+    assert not is_due(settles, settles + day, settles + 2 * day) and is_final(settles, settles + day, settles + 2 * day)
+    assert not is_due(settles, last, settles + 7 * day) and is_final(settles, last, settles + 7 * day)
+    assert not is_due(settles, None, settles + 7 * day)
+
+
+def test_no_plan_that_may_be_due_is_too_old_to_look_at() -> None:
+    for bucket in (Bucket.DAY, Bucket.WEEK, Bucket.MONTH):
+        for first in (MONDAY, date(2027, 7, 1)):
+            assert settles_at(first, 400, bucket) + LAST_LOOK < at(first) + OLDEST
 
 
 def test_nothing_sold_has_no_percentage() -> None:

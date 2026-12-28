@@ -28,7 +28,7 @@ from horizon.modules.planning.application.versions import freeze_due_version
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("local_lake")]
 
-AHEAD = (datetime.now(UTC).date() - AS_OF).days + 30  # a run whose first period begins in a month
+AHEAD = ((datetime.now(UTC).date() - AS_OF).days // 7 + 5) * 7  # a run whose first week begins in a month
 
 
 async def freeze(p: Plans, path: str) -> bool:
@@ -48,8 +48,9 @@ def begins(days: int) -> datetime:
 
 def test_a_published_version_freezes_when_its_first_period_begins(migrated: str, tenants: list[TenantContext]) -> None:
     async def scenario(p: Plans) -> None:
-        path = await p.made(await p.run(days=AHEAD), "published")
+        path = await p.made(await p.run(days=AHEAD + 2), "published")  # as of a Wednesday: its week began on Monday
         version = path.rsplit("/", 1)[1]
+        assert set(await due(p, planning.ACCURACY_KIND)) == {"all"}
         found = (await p.ask("GET", path)).json()
         assert datetime.fromisoformat(found["freezes_at"]) == begins(AHEAD)
         assert await due(p, planning.FREEZE_KIND) == {version: begins(AHEAD)}

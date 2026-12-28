@@ -72,16 +72,19 @@ class GridActivities:
 
     async def _load(self, context: TenantContext, version_id: UUID) -> None:
         async with self._failures(context, version_id), heartbeats():
-            await load_grid(
-                self._unit_of_work,
-                self._storage,
-                self._clickhouse,
-                self._identities,
-                context,
-                version_id,
-                load_run=self._load_run,
-                beat=activity.heartbeat,
-            )
+            await self._load_grid(context, version_id)
+
+    async def _load_grid(self, context: TenantContext, version_id: UUID) -> None:
+        await load_grid(
+            self._unit_of_work,
+            self._storage,
+            self._clickhouse,
+            self._identities,
+            context,
+            version_id,
+            load_run=self._load_run,
+            beat=activity.heartbeat,
+        )
 
     async def _load_past(self, context: TenantContext, version_id: UUID) -> None:
         """What the series sold, for the edits that are shared by it."""
@@ -183,6 +186,7 @@ class GridActivities:
                     stores,
                     _tenant(),
                     now=datetime.now(UTC),
+                    load=self._load_grid,
                     snapshot_of_run=self._snapshot_of_run,
                     beat=activity.heartbeat,
                 )

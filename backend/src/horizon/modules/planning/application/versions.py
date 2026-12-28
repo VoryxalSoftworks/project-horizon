@@ -6,7 +6,6 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Awaitable, Callable, Mapping
-from datetime import UTC, datetime
 from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncConnection
@@ -15,7 +14,6 @@ from horizon.core.http.pagination import PageParams
 from horizon.core.http.preconditions import Precondition
 from horizon.core.ids import uuid7
 from horizon.core.outbox import write_event
-from horizon.core.schedules import put_due
 from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
 from horizon.modules.audit.api import Actor, record
@@ -27,7 +25,6 @@ from horizon.modules.planning.domain.errors import (
     PlanVersionNotFound,
     RunOfAnotherScope,
 )
-from horizon.modules.planning.domain.fva import ACCURACY_AT, ACCURACY_ITEM, ACCURACY_KIND, FREEZE_KIND
 from horizon.modules.planning.domain.versions import Move, PlanStatus, PlanVersion, after
 from horizon.modules.planning.infrastructure import adjustments_table, demand_reviews_table, versions_table
 
@@ -182,8 +179,8 @@ async def applied_progress(connection: AsyncConnection, version_id: UUID) -> Pro
 async def make_move(
     connection: AsyncConnection, context: TenantContext, version: PlanVersion, move: Move, *, actor: Actor
 ) -> PlanVersion:
-    """Move a version that `version_to_move` answered, with its audit events. A publication also has its event, and
-    makes the version's freeze due, and the tenant's daily comparison of its frozen plans."""
+    """Move a version that `version_to_move` answered, with its audit events and the event of a publication. The
+    database makes the freeze of a published one due (migration 6f2b9d4e8a13)."""
     to = after(move, version.status)
     if to is PlanStatus.PUBLISHED:
         replaced = await versions_table.published_version(connection, version.scope)
@@ -201,12 +198,7 @@ async def make_move(
         }
         event_id = uuid.uuid5(_EVENTS, f"{PUBLISHED_TOPIC}:{version.id}")
         await write_event(connection, context, event_id, PUBLISHED_TOPIC, payload)
-    moved = await _existing(connection, version.id)
-    if to is PlanStatus.PUBLISHED and moved.freezes_at is not None:
-        await put_due(connection, context.tenant_id, FREEZE_KIND, str(moved.id), moved.freezes_at)
-        compared = ACCURACY_AT.next_after(datetime.now(UTC))
-        await put_due(connection, context.tenant_id, ACCURACY_KIND, ACCURACY_ITEM, compared)
-    return moved
+    return await _existing(connection, version.id)
 
 
 async def freeze_due_version(

@@ -123,6 +123,7 @@ class Grid:
     version: str = ""
     without_errors: str = ""  # for the tests of the ranges, whose `version` has errors
     rows: list[dict[str, Any]] = field(default_factory=list)
+    temporal: Any = None  # the client of `worker`
 
     async def ask(self, method: str, path: str, *roles: str, **options: Any) -> httpx.Response:  # noqa: ANN401
         tenant = options.pop("tenant", self.acme)
@@ -235,6 +236,7 @@ async def build(stack: Any, opened: AsyncExitStack[Any]) -> Grid:  # noqa: ANN40
             assert (await grid.ask("POST", f"/{dataset}", PLANNING_ADMIN, json=body)).status_code == 201
         made = await grid.ask("POST", f"/hierarchies/{hierarchy}/versions", PLANNING_ADMIN, json=tree(hierarchy))
         assert made.status_code == 201, made.text
+    grid.temporal = client
     grid.version = await grid.plan(await grid.run())
     await grid.load(grid.version)
     return grid

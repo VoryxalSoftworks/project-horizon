@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from datetime import datetime
 from uuid import UUID
 
 from sqlalchemy import (
@@ -72,22 +73,37 @@ class FrozenPlan:
     id: UUID
     run_id: UUID
     run: RunPeriods
+    series: int  # the run's
     measured: Measured | None
 
 
-async def frozen_plans(connection: AsyncConnection) -> list[FrozenPlan]:
-    """The tenant's frozen plans whose run is loaded, the newest first, with their last comparison."""
+async def frozen_since(connection: AsyncConnection, since: datetime) -> list[UUID]:
+    """The tenant's frozen plans whose first period began after `since`, those first that were never measured, then
+    those measured the longest ago."""
     query = (
-        select(plan_versions.c.id, plan_versions.c.run_id)
-        .where(plan_versions.c.status == PlanStatus.FROZEN.value)
-        .order_by(plan_versions.c.frozen_at.desc(), plan_versions.c.id)
+        select(plan_versions.c.id)
+        .outerjoin(
+            plan_accuracy,
+            (plan_accuracy.c.tenant_id == plan_versions.c.tenant_id)
+            & (plan_accuracy.c.plan_version_id == plan_versions.c.id),
+        )
+        .where(plan_versions.c.status == PlanStatus.FROZEN.value, plan_versions.c.freezes_at > since)
+        .order_by(plan_accuracy.c.measured_at.asc().nulls_first(), plan_versions.c.id)
     )
-    found = []
-    for row in (await connection.execute(query)).all():
-        run = await grid_loads_table.get_run_periods(connection, row.run_id)
-        if run is not None:
-            found.append(FrozenPlan(row.id, row.run_id, run, await get_measured(connection, row.id)))
-    return found
+    return list((await connection.execute(query)).scalars())
+
+
+async def get_frozen(connection: AsyncConnection, plan_version_id: UUID) -> FrozenPlan | None:
+    """A frozen plan with its last comparison; None when it, or what is loaded of its run, is not there."""
+    query = select(plan_versions.c.run_id).where(
+        plan_versions.c.id == plan_version_id, plan_versions.c.status == PlanStatus.FROZEN.value
+    )
+    run_id = (await connection.execute(query)).scalar_one_or_none()
+    run = None if run_id is None else await grid_loads_table.get_run_periods(connection, run_id)
+    series = None if run_id is None else await grid_loads_table.loaded_series(connection, run_id)
+    if run_id is None or run is None or series is None:
+        return None
+    return FrozenPlan(plan_version_id, run_id, run, series, await get_measured(connection, plan_version_id))
 
 
 async def get_measured(connection: AsyncConnection, plan_version_id: UUID) -> Measured | None:

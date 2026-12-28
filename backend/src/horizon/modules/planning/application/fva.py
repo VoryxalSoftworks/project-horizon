@@ -13,7 +13,7 @@ from horizon.core.unit_of_work import UnitOfWork
 from horizon.modules.catalog.api import read_hierarchy_level_counts_in
 from horizon.modules.planning.domain.demand_types import DemandType, demand_type_of
 from horizon.modules.planning.domain.errors import InvalidGridQuery, PlanVersionNotFound
-from horizon.modules.planning.domain.fva import Key, LevelResult, Measured, is_live
+from horizon.modules.planning.domain.fva import Key, LevelResult, Measured, is_final, settles_at
 from horizon.modules.planning.domain.grid import Level, step
 from horizon.modules.planning.domain.versions import PlanVersion
 from horizon.modules.planning.infrastructure import fva_table, grid_loads_table, versions_table
@@ -80,7 +80,7 @@ async def read_fva(
         gained = _shown(dict(zip(adjusters, result.gained, strict=True)), reader, sees_all)
         people = await tenancy.read_colleagues(connection, [one.user_id for one in gained if one.user_id is not None])
     starts = tuple(step(measured.first_period, place, run.bucket) for place in range(measured.periods))
-    final = not is_live(run.first, run.periods, run.bucket, now)
+    final = is_final(settles_at(run.first, run.periods, run.bucket), measured.measured_at, now)
     return Fva(version, demand_type, measured, final, starts, result, gained, people)
 
 

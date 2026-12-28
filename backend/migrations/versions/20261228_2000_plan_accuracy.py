@@ -3,7 +3,8 @@
 
 - `planning.plan_versions.freezes_at`: when a published version is due to freeze, 03:00 UTC on the first day of its
   first period, which is midnight in São Paulo. The lifecycle trigger writes it at the publication and refuses any other
-  value, so no caller chooses it.
+  value, so no caller chooses it. It also writes the due rows of the freeze and of the tenant's daily comparison, so
+  a version that the release before publishes while this one is rolled out has them too.
 - `planning.freeze_due_plan(version, by)`: freezes a published version that is due, on the database's clock, and says
   whether it did. `SECURITY DEFINER`, and only `worker_rt` may execute it: the worker still updates no plan version. It
   refuses to run without a bound tenant, names it, and refuses an owner that row-level security would not bind.
@@ -36,11 +37,13 @@ FIXED = "tenant_id, id, scope, version, name, run_id, created_by, created_at"
 
 
 def freezes_at(version: str) -> str:
-    """A run that is not loaded for the grid yet says only when it was made as of, which is in its first period."""
+    """The first period of a run that is not loaded for the grid yet is the one that its as-of date is in."""
     return f"""((coalesce(
         (SELECT l.first_period FROM planning.grid_loads l
          WHERE l.tenant_id = {version}.tenant_id AND l.kind = 'run' AND l.target_id = {version}.run_id),
-        (SELECT r.as_of FROM forecasting.runs r WHERE r.tenant_id = {version}.tenant_id AND r.id = {version}.run_id)
+        (SELECT date_trunc(s.grain ->> 'bucket', r.as_of::timestamp)::date FROM forecasting.runs r
+         JOIN ingestion.demand_snapshots s ON s.tenant_id = r.tenant_id AND s.id = r.snapshot_id
+         WHERE r.tenant_id = {version}.tenant_id AND r.id = {version}.run_id)
     ) + time '03:00') AT TIME ZONE 'UTC')"""  # noqa: S608 - fixed pieces
 
 
@@ -81,7 +84,13 @@ FREEZES = f"""
             END IF;
             IF NEW.status = 'published' THEN
                 NEW.freezes_at := {freezes_at("NEW")};
-            END IF;"""
+                IF NEW.freezes_at IS NOT NULL THEN
+                    INSERT INTO core.due_work (tenant_id, kind, item_id, due_at)
+                    VALUES (NEW.tenant_id, 'plan-freeze', NEW.id::text, NEW.freezes_at) ON CONFLICT DO NOTHING;
+                END IF;
+                INSERT INTO core.due_work (tenant_id, kind, item_id, due_at)
+                VALUES (NEW.tenant_id, 'plan-accuracy', 'all', now()) ON CONFLICT DO NOTHING;
+            END IF;"""  # noqa: S608 - fixed pieces
 
 FREEZE = f"""
 CREATE FUNCTION planning.freeze_due_plan(plan_version uuid, by_whom text) RETURNS boolean
@@ -141,7 +150,8 @@ CREATE TABLE planning.fva_results (
 )
 """
 TABLES = ("plan_accuracy", "fva_results")
-READ_BY_ALL = ("planning.plan_versions", "planning.grid_loads", "forecasting.runs")  # by the statements below
+# Read by the statements below.
+READ_BY_ALL = ("planning.plan_versions", "planning.grid_loads", "forecasting.runs", "ingestion.demand_snapshots")
 
 
 def upgrade() -> None:

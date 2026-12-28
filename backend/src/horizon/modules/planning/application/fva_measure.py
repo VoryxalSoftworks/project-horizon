@@ -12,7 +12,7 @@ import io
 import logging
 import tempfile
 import zlib
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
 from functools import partial
@@ -35,10 +35,26 @@ from horizon.modules.catalog.api import read_hierarchy_level_counts_in
 from horizon.modules.ingestion import api as ingestion
 from horizon.modules.planning.application.fva import SnapshotOfRun
 from horizon.modules.planning.domain.edits import tolerance
-from horizon.modules.planning.domain.fva import AGAIN, Counted, Key, LevelResult, Measured, counted, is_live, turns_of
+from horizon.modules.planning.domain.fva import (
+    OLDEST,
+    Counted,
+    Key,
+    LevelResult,
+    Measured,
+    counted,
+    is_due,
+    settles_at,
+    turns_of,
+)
 from horizon.modules.planning.domain.fva_errors import Added, Nodes, Places, Tally, grouped
 from horizon.modules.planning.domain.grid import Bucket, Hierarchy, Level, step
-from horizon.modules.planning.infrastructure import adjustments_table, fva_reads, fva_table, versions_table
+from horizon.modules.planning.infrastructure import (
+    adjustments_table,
+    fva_reads,
+    fva_table,
+    grid_loads_table,
+    versions_table,
+)
 from horizon.modules.planning.infrastructure.edit_reads import Slice
 from horizon.modules.planning.infrastructure.fva_reads import CENSORED, MISSING, OBSERVED, Compared
 from horizon.modules.planning.infrastructure.fva_table import FrozenPlan
@@ -46,6 +62,7 @@ from horizon.modules.planning.infrastructure.lock_reads import MEMBER
 
 Codes = npt.NDArray[np.str_]
 Beat = Callable[[], None]
+LoadPlan = Callable[[TenantContext, UUID], Awaitable[None]]
 
 logger = logging.getLogger(__name__)
 
@@ -62,31 +79,42 @@ class Stores:
 
 
 async def measure_plans(
-    stores: Stores, context: TenantContext, *, now: datetime, snapshot_of_run: SnapshotOfRun, beat: Beat = lambda: None
+    stores: Stores,
+    context: TenantContext,
+    *,
+    now: datetime,
+    load: LoadPlan,
+    snapshot_of_run: SnapshotOfRun,
+    beat: Beat = lambda: None,
 ) -> int:
-    """Measure each frozen plan that has newer actuals, one after the other, and count them. One that was measured in
-    the last days waits, and so does one whose result is final. A plan that fails does not stop the others: raises the
-    first failure after them, and at once a ClickHouseError that asking again may not get."""
+    """Measure each frozen plan that is due and has newer actuals, one after the other, and count them. `load` puts
+    what the grid reads of a plan in the serving store, where it is not there. A plan that fails does not stop the
+    others: raises a failure after them, one that asking again may not get before any other."""
     async with stores.unit_of_work.transaction(context) as connection:
-        plans = await fva_table.frozen_plans(connection)
-    failure: Exception | None = None
+        plan_ids = await fva_table.frozen_since(connection, now - OLDEST)
+    failures: list[Exception] = []
     done = 0
-    for plan in plans:
-        if not is_live(plan.run.first, plan.run.periods, plan.run.bucket, now):
-            continue
-        if plan.measured is not None and now - plan.measured.measured_at < AGAIN:
-            continue
+    for plan_id in plan_ids:
         try:
-            done += await measure_plan(stores, context, plan, now=now, snapshot_of_run=snapshot_of_run, beat=beat)
+            await load(context, plan_id)
+            async with stores.unit_of_work.transaction(context) as connection:
+                plan = await fva_table.get_frozen(connection, plan_id)
+            if plan is None:  # deleted meanwhile
+                continue
+            settles = settles_at(plan.run.first, plan.run.periods, plan.run.bucket)
+            if is_due(settles, None if plan.measured is None else plan.measured.measured_at, now):
+                done += await measure_plan(stores, context, plan, now=now, snapshot_of_run=snapshot_of_run, beat=beat)
         except Exception as error:
-            if isinstance(error, ClickHouseError) and error.code in RETRYABLE:
-                raise
-            logger.error("a plan was not measured", extra={"plan_version_id": str(plan.id)}, exc_info=error)
-            failure = failure or error
+            logger.error("a plan was not measured", extra={"plan_version_id": str(plan_id)}, exc_info=error)
+            failures.append(error)
         beat()
-    if failure is not None:
-        raise failure
+    if failures:
+        raise next((one for one in failures if _passes(one)), failures[0])
     return done
+
+
+def _passes(error: Exception) -> bool:
+    return isinstance(error, ClickHouseError) and error.code in RETRYABLE
 
 
 async def measure_plan(
@@ -100,7 +128,7 @@ async def measure_plan(
 ) -> bool:
     """Compare the plan with the newest demand snapshot of its grain, and put the result in the place of the earlier
     one: whether it did. Nothing changes when the plan was compared with that snapshot, or has no period that
-    counts. Raises ProjectionMismatch when ClickHouse does not have the plan's edits whole."""
+    counts. Raises ProjectionMismatch when ClickHouse does not have the plan's series, nodes and edits whole."""
     work = stores.unit_of_work
     made_from = await ingestion.get_snapshot(work, context, await snapshot_of_run(work, context, plan.run_id))
     snapshot = await ingestion.latest_demand_snapshot(work, context, made_from.grain)
@@ -114,6 +142,7 @@ async def measure_plan(
         level_counts = await read_hierarchy_level_counts_in(connection, made_with.values())
         adjusters, turns = turns_of(await adjustments_table.applied_edits(connection, plan.id))
         progress = await adjustments_table.progress(connection, plan.id)
+        members = await grid_loads_table.loaded_members(connection, made_with.values())
     run = plan.run
     last = max((file.periods.last for file in snapshot.files), default=None)
     span = counted(
@@ -125,12 +154,20 @@ async def measure_plan(
     first = step(run.first, span.skipped, run.bucket)
     counts = {name: level_counts.get(id_, 1) for name, id_ in made_with.items()}
     levels = {Hierarchy(name): (id_, counts[name]) for name, id_ in made_with.items() if counts[name] > 1}
+    ask = partial(Serving(stores.clickhouse, stores.identities).query, context)
+    for id_, _ in levels.values():  # without them, every series would be under no node, and the errors would cancel out
+        if await fva_reads.count_members(ask, id_) != members.get(id_):
+            raise ProjectionMismatch(f"hierarchy version {id_}: ClickHouse does not hold its members")
     results: dict[Key, LevelResult] = {}
+    series = 0
     for demand_type in run.demand_types or (None,):
         of = Compared(plan.id, plan.run_id, run.forecast_table, demand_type, span, progress, turns, levels)
         reader = _Reader(stores, context, of, snapshot.id, first, step(first, span.length, run.bucket), run.bucket)
         found = await _measure(reader, len(adjusters), fva_table.levels_of(counts), beat)
+        series += found[None].counted.series
         results |= {Key(demand_type, level): one for level, one in found.items()}
+    if series != plan.series:
+        raise ProjectionMismatch(f"run {plan.run_id}: ClickHouse does not hold its series")
     measured = Measured(plan.id, snapshot.version, first, span.length, now)
     async with work.transaction(context) as connection:
         return await fva_table.record_results(connection, context.tenant_id, measured, adjusters, results)
