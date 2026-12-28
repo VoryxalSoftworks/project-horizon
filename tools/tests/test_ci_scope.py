@@ -16,7 +16,8 @@ sys.path.insert(0, str(ROOT / "tools"))
 import ci_scope  # noqa: E402
 
 BACKEND = {"backend", "integration", "coverage"}
-ALL = {*BACKEND, "web", "infra", "preview", "bridge-agent"}
+AGENT = {"bridge-agent", "agent-databases"}
+ALL = {*BACKEND, "web", "infra", "preview", *AGENT}
 
 
 def jobs(*changed: str) -> set[str]:
@@ -46,15 +47,15 @@ def test_docs_only_change_skips_the_heavy_jobs() -> None:
         ("pnpm-lock.yaml", {"web", "preview"}),
         ("infra/terraform/envs/dev/main.tf", {"infra"}),
         ("infra/runner/Dockerfile", {"infra"}),
-        ("infra/docker/compose.yaml", ALL - {"web", "bridge-agent"}),
-        ("infra/helm/horizon-api/values.yaml", ALL - {"web", "bridge-agent"}),
-        ("infra/environments/preview/api.values.yaml", ALL - {"web", "bridge-agent"}),
+        ("infra/docker/compose.yaml", ALL - {"web", *AGENT}),
+        ("infra/helm/horizon-api/values.yaml", ALL - {"web", *AGENT}),
+        ("infra/environments/preview/api.values.yaml", ALL - {"web", *AGENT}),
         ("apps/bridge-agent/internal/config/config.go", ALL),
         ("backend/src/horizon/modules/catalog/api.py", BACKEND | {"preview"}),
         ("backend/src/horizon/core/settings.py", BACKEND | {"preview", "infra"}),
         ("backend/migrations/versions/0001_x.py", BACKEND | {"preview"}),
         ("backend/tests/core/test_cache.py", BACKEND),
-        ("api/openapi.yaml", BACKEND | {"web", "preview", "bridge-agent"}),
+        ("api/openapi.yaml", BACKEND | {"web", "preview", *AGENT}),
         ("tools/check.py", {"infra"}),
         ("tools/lake_local.py", BACKEND | {"infra", "preview"}),
         ("tools/keycloak_local.py", BACKEND | {"infra", "preview"}),
