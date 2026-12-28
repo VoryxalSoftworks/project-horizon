@@ -44,6 +44,7 @@ class Member:
     roles: frozenset[str]  # an invited member's: the ones accepting grants
     state: MemberState
     expires_at: datetime | None  # an invitation's
+    federated: bool = False  # came through the tenant's own identity provider, as of the last comparison
 
     @property
     def tag(self) -> str:

@@ -27,7 +27,7 @@ from sqlalchemy import (
     select,
     update,
 )
-from sqlalchemy.dialects.postgresql import JSONB, insert
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB, insert
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from horizon.modules.tenancy.domain.sso import (
@@ -71,6 +71,7 @@ connections = Table(
     Column("status", Text, nullable=False),
     Column("error_code", Text),
     Column("changed_at", DateTime(timezone=True)),
+    Column("reminded", ARRAY(Text), nullable=False),  # the ends that tenant admins were told of (sso_reminders)
 )
 # What the API may read: never the secret.
 _SHOWN = [each for each in connections.c if each.name not in {"tenant_id", "secret", "secret_key"}]
@@ -123,10 +124,7 @@ async def delete_domain(connection: AsyncConnection, domain_id: UUID) -> None:
     await connection.execute(delete(domains).where(domains.c.id == domain_id))
 
 
-async def get_connection(connection: AsyncConnection) -> Connection | None:
-    row = (await connection.execute(select(*_SHOWN))).one_or_none()
-    if row is None:
-        return None
+def _connection(row: Row[Any]) -> Connection:
     return Connection(
         settings=_settings(row.provider, row.settings),
         pairs=tuple(GroupRole(**pair) for pair in row.pairs),
@@ -138,6 +136,21 @@ async def get_connection(connection: AsyncConnection) -> Connection | None:
         error_code=row.error_code,
         changed_at=row.changed_at,
     )
+
+
+async def get_connection(connection: AsyncConnection) -> Connection | None:
+    row = (await connection.execute(select(*_SHOWN))).one_or_none()
+    return None if row is None else _connection(row)
+
+
+async def lock_reminded(connection: AsyncConnection) -> tuple[Connection, tuple[str, ...]] | None:
+    """The connection and what was told of its ends, locked until the transaction ends."""
+    row = (await connection.execute(select(*_SHOWN).with_for_update())).one_or_none()
+    return None if row is None else (_connection(row), tuple(row.reminded))
+
+
+async def set_reminded(connection: AsyncConnection, told: Sequence[str]) -> None:
+    await connection.execute(update(connections).values(reminded=list(told)))
 
 
 async def put_connection(

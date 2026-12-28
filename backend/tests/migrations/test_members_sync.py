@@ -27,6 +27,8 @@ from horizon.modules.tenancy.application import member_requests as requests
 from horizon.modules.tenancy.application import members_sync
 from horizon.modules.tenancy.application.organizations import Account
 from horizon.modules.tenancy.domain.members import ChangeStatus, Member, MemberState
+from horizon.modules.tenancy.domain.sso import Provider, ProviderSettings
+from horizon.modules.tenancy.infrastructure import sso_table
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("local_lake")]
 
@@ -106,6 +108,33 @@ def test_a_member_of_the_customers_provider_is_listed(migrated: str, tenants: li
         await sync(acme)
         member = (await listed(acme))[str(user.id)]
         assert (member.state, member.roles, member.email) == (ACTIVE, frozenset(), "federated@example.test")
+
+    with_tenants(tenants, scenario)
+
+
+def test_who_came_through_the_provider_is_marked(migrated: str, tenants: list[TenantContext]) -> None:
+    async def scenario(acme: Tenant, _: Tenant) -> None:
+        theirs, ours = join(acme, "federated", "viewer", federated=True), join(acme, "local", "viewer")
+        await sync(acme)
+        assert not any(each.federated for each in (await listed(acme)).values())  # no connection: nobody is asked about
+
+        async with acme.api.transaction(acme.context) as connection:
+            settings = ProviderSettings(Provider.GOOGLE, client_id="app")
+            assert await sso_table.put_connection(
+                connection,
+                acme.context.tenant_id,
+                settings,
+                (),
+                enabled=False,
+                secret_ends_on=None,
+                secret=None,
+                sign_out=False,
+                version=1,
+            )
+        assert (await sync(acme)).corrections == 1
+        found = await listed(acme)
+        assert (found[str(theirs.id)].federated, found[str(ours.id)].federated) == (True, False)
+        assert (await sync(acme)).corrections == 0
 
     with_tenants(tenants, scenario)
 
@@ -241,6 +270,7 @@ def test_events_hold_no_address(migrated: str, tenants: list[TenantContext], cap
             "state_before": "active",
             "state_after": "active",
             "address": "changed",
+            "through_provider": 0,
         }
         assert "@" not in json.dumps(found) and "example.test" not in json.dumps(found)
 

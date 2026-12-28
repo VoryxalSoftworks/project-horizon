@@ -46,10 +46,14 @@ class _Model(BaseModel):
 class NotificationOut(_Model):
     id: UUID
     kind: NoticeKind = Field(description="What happened")
-    run_id: UUID | None = Field(description="The forecast run it is about; null for a comment")
-    plan_version_id: UUID | None = Field(description="The plan version that was commented on; null for a run")
-    comment_id: UUID | None = Field(description="The comment, which may have been deleted since; null for a run")
-    scope: str = Field(description="The scope of the run or of the plan version")
+    run_id: UUID | None = Field(description="The forecast run it is about; null for the other kinds")
+    plan_version_id: UUID | None = Field(description="The plan version that was commented on; null for the other kinds")
+    comment_id: UUID | None = Field(
+        description="The comment, which may have been deleted since; null for the other kinds"
+    )
+    scope: str = Field(
+        description="The scope of the run or of the plan version. For `sso_ending`, the last day (ISO 8601)"
+    )
     created_at: datetime
     read_at: datetime | None = Field(description="Null while it is unread")
 
@@ -91,7 +95,8 @@ async def list_notifications(
     unread: Annotated[bool, Query(description="Only the unread ones")] = False,
 ) -> CursorPage[NotificationOut]:
     """The signed-in user's notifications in their active tenant, the newest first: the forecast runs they started or
-    scheduled that finished or failed, and the comments on plans that mention or answer them. Kept for 90 days."""
+    scheduled that finished or failed, the comments on plans that mention or answer them and, for tenant admins,
+    a certificate or client secret of the organization's sign-in that ends. Kept for 90 days."""
     found, cursor = await notices.list_notices(database, identity.tenant, user_id, page, unread=unread)
     return CursorPage(
         items=[

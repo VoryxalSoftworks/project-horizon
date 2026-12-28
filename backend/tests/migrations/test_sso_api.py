@@ -340,3 +340,33 @@ def test_roles_that_groups_decide_are_not_changed_here(
             await change()
 
     with_tenants(monkeypatch, tenants, scenario)
+
+
+def test_the_list_says_whose_roles_the_groups_decide(
+    migrated: str, monkeypatch: pytest.MonkeyPatch, tenants: list[TenantContext]
+) -> None:
+    async def scenario(acme: Tenant, globex: Tenant) -> None:
+        person = acme.directory.user("p@acme.com", acme.context.tenant_id, federated=True, roles={"viewer"})
+
+        async def said() -> dict[str, tuple[bool, bool]]:
+            async with runtime(IDENTITY) as (work, _):
+                await tenancy.sync_members(work, acme.context, actor=SYSTEM, directory=acme.directory)
+            answer = (await acme.http.get("/v1/members", headers=acme.me())).json()
+            for each in answer["items"]:
+                assert (await acme.http.get(f"/v1/members/{each['id']}", headers=acme.me())).json() == each
+            return {
+                each["user_id"]: (each["through_provider"], each["roles_from_provider"]) for each in answer["items"]
+            }
+
+        await acme.prove("acme.com")
+        await acme.put(ENTRA)
+        found = await said()
+        assert found.pop(str(person.id)) == (True, False)  # no pairs: tenant admins give the roles
+        assert set(found.values()) == {(False, False)}
+        await acme.put(ENTRA, groups=[{"group": "g1", "role": "viewer"}])
+        found = await said()
+        assert found.pop(str(person.id)) == (True, True)
+        assert set(found.values()) == {(False, False)}  # the admin with a Horizon account
+        assert (await globex.http.get("/v1/members", headers=globex.me())).json()["items"] == []
+
+    with_tenants(monkeypatch, tenants, scenario)
