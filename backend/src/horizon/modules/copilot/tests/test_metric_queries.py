@@ -129,6 +129,8 @@ def test_a_query_names_a_served_version() -> None:
         asked("demand_quantity", first=JANUARY),
         asked("demand_quantity", first=JUNE, last=JANUARY),
         asked("demand_quantity", first=date(2020, 1, 1), last=JUNE),
+        asked("forecast_quantity", first=date(1, 1, 1)),
+        asked("forecast_quantity", last=date(9999, 12, 31)),
     ],
 )
 def test_what_does_not_go_together_is_refused(query: MetricQuery) -> None:

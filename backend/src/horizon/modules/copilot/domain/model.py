@@ -11,6 +11,7 @@ from urllib.parse import quote
 from horizon.core.permissions import Permission
 from horizon.modules.copilot.domain.errors import InvalidMetricQuery
 
+FIRST_DAY, LAST_DAY = date(1970, 1, 1), date(2149, 6, 6)  # that the store can hold
 MAX_DAYS = 1830  # of a query's period: five years
 MAX_ENCODED = 30_000  # characters of the filters' codes in the request to the store, as in the planning grid
 
@@ -168,6 +169,8 @@ def _check_period(query: MetricQuery, source: Source, *, by_period: bool) -> Non
         raise InvalidMetricQuery("a bucket needs the dimension of the periods")
     if source is Source.DEMAND and (first is None or last is None):
         raise InvalidMetricQuery("demand needs both `first` and `last`")
+    if any(day is not None and not FIRST_DAY <= day <= LAST_DAY for day in (first, last)):
+        raise InvalidMetricQuery(f"days go from {FIRST_DAY} to {LAST_DAY}")
     if first is not None and last is not None and not 0 <= (last - first).days <= MAX_DAYS:
         raise InvalidMetricQuery(f"`last` is not before `first`, and at most {MAX_DAYS} days after it")
 
