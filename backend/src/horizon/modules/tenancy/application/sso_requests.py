@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 from horizon.core.http.errors import PreconditionFailed
 from horizon.core.http.preconditions import Precondition
 from horizon.core.ids import uuid7
+from horizon.core.schedules import put_due
 from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
 from horizon.core.workflows.codec import TenantKeys
@@ -39,6 +40,7 @@ from horizon.modules.tenancy.domain.sso import (
     ProviderSettings,
     check_settings,
 )
+from horizon.modules.tenancy.domain.sso_reminders import REMINDER_ITEM, REMINDER_KIND
 from horizon.modules.tenancy.infrastructure import sso_table
 from horizon.modules.tenancy.infrastructure.member_lock import lock_sso_request
 from horizon.modules.tenancy.infrastructure.sso_secrets import seal
@@ -161,6 +163,8 @@ async def request_connection(
         )
         if not written:
             raise PreconditionFailed("the connection changed meanwhile: read it again")
+        # The scheduler looks at once for what ends, and says when to look again.
+        await put_due(connection, context.tenant_id, REMINDER_KIND, REMINDER_ITEM, datetime.now(UTC))
         details: dict[str, str | int | None] = {"version": version + 1, "provider": settings.provider.value}
         details |= {"enabled": int(enabled), "pairs": len(pairs), "secret": "new" if secret else "same"}
         target = ("sso_connection", context.tenant_id)

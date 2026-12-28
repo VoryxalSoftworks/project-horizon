@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Mapping, Sequence
+from datetime import UTC, timedelta
 from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncConnection
@@ -17,6 +18,7 @@ from horizon.modules.notifications.domain.errors import NotificationNotFound
 from horizon.modules.notifications.domain.notices import TOPICS, About, Channels, Notice, NoticeKind
 from horizon.modules.notifications.infrastructure import tables
 from horizon.modules.planning import api as planning
+from horizon.modules.tenancy import api as tenancy
 
 logger = logging.getLogger("horizon.notifications")
 
@@ -25,7 +27,7 @@ def consumers(unit_of_work: UnitOfWork) -> Sequence[Consumer]:
     """The outbox consumers, one per topic: each writes the notice of its event, once. They send no mail: the
     dispatcher delivers a tenant's events in order, and a slow mail server would hold them all."""
     runs = [_consumer(unit_of_work, topic, kind) for topic, kind in TOPICS.items()]
-    return [*runs, _comment_consumer(unit_of_work)]
+    return [*runs, _comment_consumer(unit_of_work), _sso_consumer(unit_of_work)]
 
 
 def _consumer(unit_of_work: UnitOfWork, topic: str, kind: NoticeKind) -> Consumer:
@@ -67,6 +69,22 @@ def _comment_consumer(unit_of_work: UnitOfWork) -> Consumer:
             _log(kind, notice_ids)
 
     consumer = Consumer("notifications.on_comment_added", planning.ADDED_TOPIC, handle)
+    return consumer
+
+
+def _sso_consumer(unit_of_work: UnitOfWork) -> Consumer:
+    """The event says how many days were left on its own day. The tenant admins are read now."""
+
+    async def handle(context: TenantContext, event: Event) -> None:
+        last_day = event.created_at.astimezone(UTC).date() + timedelta(days=int(event.payload["days_left"] or 0))
+        async with unit_of_work.transaction(context) as connection:
+            if not await first_delivery(connection, context, consumer, event):
+                return
+            admins = await tenancy.active_tenant_admins(connection)
+            made = await _tell(connection, context, admins, NoticeKind.SSO_ENDING, About(), last_day.isoformat())
+        _log(NoticeKind.SSO_ENDING, made)
+
+    consumer = Consumer("notifications.on_sso_ending", tenancy.SSO_ENDING_TOPIC, handle)
     return consumer
 
 

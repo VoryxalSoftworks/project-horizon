@@ -133,6 +133,10 @@ def starters(unit_of_work: UnitOfWork, client: Client, grants: TenantGrants) -> 
         del item_id, due_at  # one row a tenant; the function goes by the database's clock
         return await tenancy.expire_erased_records(unit_of_work, context, now)
 
+    async def sso_reminder(context: TenantContext, item_id: str, due_at: datetime, now: datetime) -> datetime | None:
+        del due_at  # it reads what ends
+        return await tenancy.remind_of_sso(unit_of_work, context, item_id, now)
+
     return {
         SCHEDULE_KIND: forecast_run,
         billing.DAILY_KIND: daily_usage,
@@ -146,6 +150,7 @@ def starters(unit_of_work: UnitOfWork, client: Client, grants: TenantGrants) -> 
         webhooks.WEBHOOK_KIND: webhook_delivery,
         tenancy.SYNC_KIND: members_sync,
         tenancy.ERASED_RECORDS_KIND: erased_records,
+        tenancy.REMINDER_KIND: sso_reminder,
         idempotency_purge.KIND: idempotency_purge.purge_starter(unit_of_work, client, grants),
         grant_runs_purge.KIND: grant_runs_purge.purge_starter(unit_of_work, client, grants),
         outbox_dispatch.KIND: outbox_dispatch.dispatch_starter(unit_of_work, client, grants),

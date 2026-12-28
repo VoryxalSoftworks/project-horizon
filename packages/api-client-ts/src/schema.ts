@@ -2510,7 +2510,8 @@ export interface paths {
         /**
          * List Notifications
          * @description The signed-in user's notifications in their active tenant, the newest first: the forecast runs they started or
-         *     scheduled that finished or failed, and the comments on plans that mention or answer them. Kept for 90 days.
+         *     scheduled that finished or failed, the comments on plans that mention or answer them and, for tenant admins,
+         *     a certificate or client secret of the organization's sign-in that ends. Kept for 90 days.
          */
         get: operations["list_notifications_v1_notifications_get"];
         put?: never;
@@ -3109,6 +3110,12 @@ export interface components {
              */
             address_cleared: boolean;
         };
+        /**
+         * Awaits
+         * @description What a plan without a result waits for, or why it gets none.
+         * @enum {string}
+         */
+        Awaits: "freeze" | "period" | "demand" | "published_late" | "demand_late" | "level";
         /** BacktestRequest */
         BacktestRequest: {
             /**
@@ -4677,6 +4684,13 @@ export interface components {
              * @description Null while the plan was not compared with what was sold: only a frozen one is, once a period of it has ended and its demand has arrived
              */
             measured_at: string | null;
+            /** @description Without a result, why: `freeze`, the plan is not frozen; `period`, the first period that counts is not over; `demand`, what was sold in it did not arrive, or the day's comparison did not run; `published_late`, no period that could count began after the publication; `demand_late`, nothing arrived while the plan took it; `level`, the plan has a result, and not at this level. Null with a result, and when it is not known */
+            awaits?: components["schemas"]["Awaits"] | null;
+            /**
+             * Expected From
+             * @description With `period`: the day after the last of that period, when it is over
+             */
+            expected_from?: string | null;
             /**
              * Snapshot Version
              * @description Of the demand history that it was compared with
@@ -5998,6 +6012,16 @@ export interface components {
              * @description Until when an invitation can be accepted; null for the others
              */
             expires_at: string | null;
+            /**
+             * Through Provider
+             * @description Signs in through the organization's own identity provider, as of the last daily comparison
+             */
+            through_provider: boolean;
+            /**
+             * Roles From Provider
+             * @description The provider's groups decide the roles: they cannot be changed here
+             */
+            roles_from_provider: boolean;
         };
         /** MentionOut */
         MentionOut: {
@@ -6296,7 +6320,7 @@ export interface components {
          * @description What happened. A kind is added with the event it comes from.
          * @enum {string}
          */
-        NoticeKind: "run_completed" | "run_failed" | "comment_mention" | "comment_reply";
+        NoticeKind: "run_completed" | "run_failed" | "comment_mention" | "comment_reply" | "sso_ending";
         /** NotificationOut */
         NotificationOut: {
             /**
@@ -6308,22 +6332,22 @@ export interface components {
             kind: components["schemas"]["NoticeKind"];
             /**
              * Run Id
-             * @description The forecast run it is about; null for a comment
+             * @description The forecast run it is about; null for the other kinds
              */
             run_id: string | null;
             /**
              * Plan Version Id
-             * @description The plan version that was commented on; null for a run
+             * @description The plan version that was commented on; null for the other kinds
              */
             plan_version_id: string | null;
             /**
              * Comment Id
-             * @description The comment, which may have been deleted since; null for a run
+             * @description The comment, which may have been deleted since; null for the other kinds
              */
             comment_id: string | null;
             /**
              * Scope
-             * @description The scope of the run or of the plan version
+             * @description The scope of the run or of the plan version. For `sso_ending`, the last day (ISO 8601)
              */
             scope: string;
             /**
