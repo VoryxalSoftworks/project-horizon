@@ -44,6 +44,7 @@ def test_the_preview_settings_are_settings_and_load(monkeypatch: pytest.MonkeyPa
 
 
 @pytest.mark.parametrize("env", ["preview", "sandbox", "dev", "staging", "production"])
+@pytest.mark.whole
 def test_every_queue_the_worker_knows_has_one_worker(env: str) -> None:
     defaults = yaml.safe_load(CHART.read_text(encoding="utf-8"))
     values = yaml.safe_load((ENVIRONMENTS / env / "worker.values.yaml").read_text(encoding="utf-8"))["worker"]

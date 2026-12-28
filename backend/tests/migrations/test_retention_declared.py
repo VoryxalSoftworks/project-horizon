@@ -83,6 +83,7 @@ async def _fetch(
 
 
 @pytest.mark.integration
+@pytest.mark.whole
 def test_every_table_is_declared(migrated: str, connect: Connect) -> None:
     async def scenario() -> tuple[list[asyncpg.Record], list[asyncpg.Record]]:
         [before] = await _fetch(connect, migrated, (TABLES, ()))
@@ -122,6 +123,7 @@ async def _clickhouse_tables(database: str) -> dict[str, tuple[str, bool]]:
 
 
 @pytest.mark.integration
+@pytest.mark.whole
 def test_every_clickhouse_table_is_declared_and_what_deletes_it_may(clickhouse_database: str) -> None:
     tables = asyncio.run(_clickhouse_tables(clickhouse_database))
     assert undeclared(set(tables), set(CLICKHOUSE)) == (set(), set()), "declare it in horizon.core.retention"
@@ -136,6 +138,7 @@ def test_every_clickhouse_table_is_declared_and_what_deletes_it_may(clickhouse_d
 
 
 @pytest.mark.integration
+@pytest.mark.whole
 def test_what_is_declared_enforces_it(migrated: str, connect: Connect) -> None:
     held = "SELECT t AS name FROM unnest($1::text[]) t WHERE has_table_privilege($2, t, 'DELETE')"
     declared = dict(POSTGRESQL)
@@ -171,6 +174,7 @@ def _prefixes_of_the_layout() -> set[str]:
     return made
 
 
+@pytest.mark.whole
 def test_every_lake_prefix_is_declared() -> None:
     made = _prefixes_of_the_layout()
     assert {key.split("/")[1] for key in made} == {each.value for each in DataClass}, "the scan finds every method"

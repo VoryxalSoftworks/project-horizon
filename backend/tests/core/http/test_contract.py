@@ -50,6 +50,7 @@ def test_the_api_declares_its_contract() -> None:
     assert contract_violations(app) == []
 
 
+@pytest.mark.whole
 def test_every_error_is_a_problem_with_its_codes() -> None:
     spec = _spec()
     for method, path, operation in _operations(spec):
@@ -64,6 +65,7 @@ def test_every_error_is_a_problem_with_its_codes() -> None:
     assert "HTTPValidationError" not in str(spec) and "ValidationError" not in spec["components"]["schemas"]
 
 
+@pytest.mark.whole
 def test_every_operation_names_the_permission_it_needs() -> None:
     spec = _spec()
     open_to_all = {path for _, path, operation in _operations(spec) if "x-permission" not in operation}
@@ -98,6 +100,7 @@ def test_a_route_that_starts_work_may_find_it_unavailable() -> None:
     assert "workflows_unavailable" not in _codes(paths["/v1/uploads/{upload_id}"]["get"], "503")
 
 
+@pytest.mark.whole
 def test_every_v1_operation_needs_the_bearer_token_and_the_probes_none() -> None:
     spec = _spec()
     schemes = spec["components"]["securitySchemes"]
