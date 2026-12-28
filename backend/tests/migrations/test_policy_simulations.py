@@ -7,7 +7,7 @@ import asyncio
 import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
-from datetime import timedelta
+from datetime import date, timedelta
 from typing import Any
 
 import httpx
@@ -22,7 +22,7 @@ from test_inventory_snapshots import committed as committed_inventory
 from test_master_data_commit import committed as committed_master_data
 from test_run_inventory_policies import policy, store
 from test_segments import BY_CUSTOMER, RUN
-from test_series_profiles import inputs, week
+from test_series_profiles import inputs
 from test_upload_routes import VIEWER, Api, HeaderIdentity, until
 
 from horizon.core.db_roles import API, WORKER
@@ -48,6 +48,7 @@ pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("local_lake")]
 ROUTE = "/v1/policy-simulations"
 PLANNER = ("supply-planner",)
 WINDOW = 104
+FIRST = date(2024, 1, 1)  # two years that are over: a file with later periods is refused
 MASTER = ingestion.ColumnMapping(
     dataset="items",
     columns={
@@ -67,6 +68,10 @@ SUPPLY = ingestion.ColumnMapping(
 )
 FASTER = {"name": "faster supplier", "lead_time_days": 3}
 SAFER = {"name": "safer", "service_levels": {"AX": 0.999}}
+
+
+def week(number: int) -> date:
+    return FIRST + timedelta(days=7 * number)
 
 
 def sales(low: int | None = None) -> bytes:
@@ -136,7 +141,7 @@ async def completed(
     run_id = uuid.uuid4()
     plan = forecasting.RunManifest("default", snapshot.id, week(WINDOW), 4, settings.configuration())
     await runs.register_run(work, acme, run_id, plan, code_version="test", actor=ACTOR)
-    given = replace(inputs(snapshot.id, WINDOW), window=WINDOW)
+    given = replace(inputs(snapshot.id), as_of=week(WINDOW), window=WINDOW)
     if low is not None:
         empty = await committed_inventory(acme, balances(("A", week(low), 0)))
         given = replace(given, inventory_snapshot_id=empty.id)
