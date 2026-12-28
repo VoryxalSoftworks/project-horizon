@@ -41,6 +41,10 @@ CONTRIBUTOR_WORKFLOWS = {"ci.yml", "quickstart.yml"}
 LIGHT_RUNNER = f"${{{{ {PRIVATE} && (vars.HORIZON_RUNNER_LIGHT || vars.HORIZON_RUNNER) || 'ubuntu-latest' }}}}"
 LIGHT_WORKFLOWS = {"workbot.yml", "workbot-sweep.yml", "roadmap-progress.yml", "ai-review.yml", "merge-when-ready.yml"}
 MATRIX_RUNNER = "${{ matrix.os }}"  # quickstart: its matrix picks the runner (see below)
+# The MSI of the Bridge Agent is built and installed on Windows (issue #327). The label is GitHub's own runner whatever the
+# visibility, so these jobs reach nobody's PC.
+WINDOWS_RUNNER = "windows-latest"
+WINDOWS_JOBS = ["agent-release.yml", "ci.yml"]  # one job in each
 
 
 def runs_on_lines() -> list[tuple[str, int, str]]:
@@ -64,25 +68,29 @@ def test_no_job_reaches_a_pc_while_the_repository_is_public() -> None:
     for path in WORKFLOWS:
         for line in path.read_text(encoding="utf-8").splitlines():
             choice = re.match(r"\s*(?:-\s+)?runs-on:(.*)", line)
-            if choice and choice.group(1).strip() != MATRIX_RUNNER:
+            if choice and choice.group(1).strip() not in (MATRIX_RUNNER, WINDOWS_RUNNER):
                 assert choice.group(1).startswith(f" ${{{{ {PRIVATE} && "), f"{path.name}: {line.strip()}"
                 assert choice.group(1).endswith(" || 'ubuntu-latest' }}"), f"{path.name}: {line.strip()}"
             elif not line.lstrip().startswith("#") and re.search(r"horizon-(ci|wsl)|vars\.HORIZON_\w*RUNNER", line):
                 assert re.match(rf"\s*os: \$\{{\{{ {re.escape(PRIVATE)} && \(", line), f"{path.name}: {line.strip()}"
 
 
+def test_only_the_agents_msi_runs_on_windows() -> None:
+    assert sorted(name for name, _, value in runs_on_lines() if value == WINDOWS_RUNNER) == WINDOWS_JOBS
+
+
 def test_linux_jobs_use_runner_variable() -> None:
     wrong = [
         f"{name}:{number}: runs-on: {value}"
         for name, number, value in runs_on_lines()
-        if name not in LIGHT_WORKFLOWS | CONTRIBUTOR_WORKFLOWS and value != RUNNER
+        if name not in LIGHT_WORKFLOWS | CONTRIBUTOR_WORKFLOWS and value not in (RUNNER, WINDOWS_RUNNER)
     ]
     assert not wrong, f"runs-on must be {RUNNER}:\n" + "\n".join(wrong)
 
 
 def test_pr_jobs_ask_for_the_authors_runner() -> None:
     values = [value for name, _, value in runs_on_lines() if name == "ci.yml"]
-    assert values and set(values) == {PR_RUNNER}
+    assert values and set(values) == {PR_RUNNER, WINDOWS_RUNNER}
 
 
 def test_only_ci_and_quickstart_use_contributor_labels() -> None:

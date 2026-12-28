@@ -7,7 +7,11 @@
 //	horizon-agent plan                                                 what Horizon may ask this agent to read
 //	horizon-agent trust <fingerprint>                                  another key that may sign that plan
 //	horizon-agent source add|list|remove|check|preview                 the databases it may read, on this machine only
+//	horizon-agent remove-data --yes                                    delete what it keeps, before or after an uninstall
 //	horizon-agent version
+//
+// The packages call two more: `update --service` replaces the binary with a newer release and restarts the service, and on
+// Windows `prepare-service` finishes the installation.
 package main
 
 import (
@@ -24,10 +28,14 @@ import (
 
 	"github.com/VoryxalSoftworks/project-horizon/apps/bridge-agent/internal/agent"
 	"github.com/VoryxalSoftworks/project-horizon/apps/bridge-agent/internal/config"
+	"github.com/VoryxalSoftworks/project-horizon/apps/bridge-agent/internal/gateway"
 	"github.com/VoryxalSoftworks/project-horizon/apps/bridge-agent/internal/identity"
 	"github.com/VoryxalSoftworks/project-horizon/apps/bridge-agent/internal/plan"
 	"github.com/VoryxalSoftworks/project-horizon/apps/bridge-agent/internal/update"
 )
+
+// exitRefused is how `run` ends when the gateway refuses the agent: it was revoked, so systemd does not start it again.
+const exitRefused = 3
 
 // version is set at build time (-ldflags "-X main.version=1.2.3"); "dev" never updates itself.
 var version = "dev"
@@ -37,7 +45,7 @@ func main() {
 }
 
 func run(args []string, stdout, stderr io.Writer) int {
-	log := slog.New(slog.NewJSONHandler(stderr, nil))
+	log := slog.New(slog.NewJSONHandler(serviceLog(stderr), nil))
 	if len(args) == 0 {
 		usage(stderr)
 		return 2
@@ -58,6 +66,12 @@ func run(args []string, stdout, stderr io.Writer) int {
 		err = trust(args[1:], stdout)
 	case "source":
 		err = sources(ctx, args[1:], os.Stdin, stdout)
+	case "update":
+		err = updater(ctx, args[1:], log)
+	case "prepare-service":
+		err = prepareService()
+	case "remove-data":
+		err = removeData(args[1:], stdout)
 	case "version":
 		_, err = fmt.Fprintln(stdout, version)
 	default:
@@ -66,13 +80,24 @@ func run(args []string, stdout, stderr io.Writer) int {
 	}
 	if err != nil {
 		log.Error("failed", "command", args[0], "error", err)
+		if args[0] == "run" && gateway.Refused(err) {
+			return exitRefused
+		}
 		return 1
 	}
 	return 0
 }
 
 func usage(w io.Writer) {
-	fmt.Fprintln(w, "usage: horizon-agent enrol|run|upload|plan|trust|source|version [flags]")
+	fmt.Fprintln(w, "usage: horizon-agent enrol|run|upload|plan|trust|source|remove-data|version [flags]")
+}
+
+// open reads the flags, and then leaves root for the account that owns the data folder.
+func open(fs *flag.FlagSet, dir *string, args []string) error {
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	return identity.Become(*dir)
 }
 
 func dirFlag(fs *flag.FlagSet) *string {
@@ -86,7 +111,7 @@ func enrol(ctx context.Context, args []string, stdout io.Writer) error {
 	code := fs.String("code", "", "the one-time enrolment code (or HORIZON_AGENT_CODE)")
 	caBundle := fs.String("ca-bundle", "", "PEM file of the CAs that sign the gateway's certificate (optional)")
 	window := fs.String("update-window", "", "local hours updates may be applied in, HH:MM-HH:MM (optional)")
-	if err := fs.Parse(args); err != nil {
+	if err := open(fs, dir, args); err != nil {
 		return err
 	}
 	if *code == "" {
@@ -107,8 +132,23 @@ func enrol(ctx context.Context, args []string, stdout io.Writer) error {
 func serve(ctx context.Context, args []string, log *slog.Logger) error {
 	fs := flag.NewFlagSet("run", flag.ContinueOnError)
 	dir := dirFlag(fs)
-	if err := fs.Parse(args); err != nil {
+	service := fs.Bool("service", false, "run as the installed service: wait for the enrolment, and leave updates to the updater")
+	if err := open(fs, dir, args); err != nil {
 		return err
+	}
+	if *service {
+		return asService(ctx, config.ServiceName, func(ctx context.Context) error {
+			if err := enrolled(ctx, *dir, log); err != nil || ctx.Err() != nil {
+				return err
+			}
+			a, err := agent.Open(*dir, version, log)
+			if err != nil {
+				return err
+			}
+			a.Settings.Update.Disabled = true
+			log.Info("agent started", "version", version)
+			return a.Run(ctx)
+		})
 	}
 	if exe, err := update.Executable(); err == nil {
 		update.Clean(exe)
@@ -142,7 +182,7 @@ func serve(ctx context.Context, args []string, log *slog.Logger) error {
 func showPlan(ctx context.Context, args []string, stdout io.Writer, log *slog.Logger) error {
 	fs := flag.NewFlagSet("plan", flag.ContinueOnError)
 	dir := dirFlag(fs)
-	if err := fs.Parse(args); err != nil {
+	if err := open(fs, dir, args); err != nil {
 		return err
 	}
 	a, err := agent.Open(*dir, version, log)
@@ -169,7 +209,7 @@ func showPlan(ctx context.Context, args []string, stdout io.Writer, log *slog.Lo
 func trust(args []string, stdout io.Writer) error {
 	fs := flag.NewFlagSet("trust", flag.ContinueOnError)
 	dir := dirFlag(fs)
-	if err := fs.Parse(args); err != nil {
+	if err := open(fs, dir, args); err != nil {
 		return err
 	}
 	if fs.NArg() != 1 {
@@ -204,7 +244,7 @@ func upload(ctx context.Context, args []string, stdout io.Writer, log *slog.Logg
 	dir := dirFlag(fs)
 	dataset := fs.String("dataset", "", "the canonical dataset, such as demand_history")
 	contentType := fs.String("content-type", "text/csv", "text/csv, or the media type of XLSX or Parquet")
-	if err := fs.Parse(args); err != nil {
+	if err := open(fs, dir, args); err != nil {
 		return err
 	}
 	if fs.NArg() != 1 || *dataset == "" {

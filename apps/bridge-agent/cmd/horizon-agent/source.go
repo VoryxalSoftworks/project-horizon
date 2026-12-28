@@ -56,7 +56,7 @@ func sources(ctx context.Context, args []string, stdin *os.File, stdout io.Write
 		fs.StringVar(&s.Hours, "hours", "", "local hours the database may be read in, HH:MM-HH:MM (optional)")
 		fs.Var((*tables)(&s.Tables), "table", "a table or view that may be read, schema.table or schema.table:column,column; repeat it")
 	}
-	if err := fs.Parse(args); err != nil {
+	if err := open(fs, dir, args); err != nil {
 		return err
 	}
 	if fs.NArg() > 0 || (argument == "") != (verb == "list") {

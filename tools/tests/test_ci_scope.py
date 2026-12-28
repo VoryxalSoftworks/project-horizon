@@ -17,7 +17,8 @@ import ci_scope  # noqa: E402
 
 BACKEND = {"backend", "integration", "coverage"}
 AGENT = {"bridge-agent", "agent-databases"}
-ALL = {*BACKEND, "web", "infra", "preview", *AGENT}
+PACKAGES = {"agent-linux", "agent-windows"}
+ALL = {*BACKEND, "web", "infra", "preview", *AGENT, *PACKAGES}
 
 
 def jobs(*changed: str) -> set[str]:
@@ -47,9 +48,9 @@ def test_docs_only_change_skips_the_heavy_jobs() -> None:
         ("pnpm-lock.yaml", {"web", "preview"}),
         ("infra/terraform/envs/dev/main.tf", {"infra"}),
         ("infra/runner/Dockerfile", {"infra"}),
-        ("infra/docker/compose.yaml", ALL - {"web", *AGENT}),
-        ("infra/helm/horizon-api/values.yaml", ALL - {"web", *AGENT}),
-        ("infra/environments/preview/api.values.yaml", ALL - {"web", *AGENT}),
+        ("infra/docker/compose.yaml", ALL - {"web", *AGENT, *PACKAGES}),
+        ("infra/helm/horizon-api/values.yaml", ALL - {"web", *AGENT, *PACKAGES}),
+        ("infra/environments/preview/api.values.yaml", ALL - {"web", *AGENT, *PACKAGES}),
         ("apps/bridge-agent/internal/config/config.go", ALL),
         ("backend/src/horizon/modules/catalog/api.py", BACKEND | {"preview"}),
         ("backend/src/horizon/core/settings.py", BACKEND | {"preview", "infra"}),
