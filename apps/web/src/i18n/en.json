@@ -583,6 +583,7 @@
   "admin.actor.operator": "Horizon team",
   "admin.actor.agent": "Bridge Agent",
   "admin.actor.api_key": "API key",
+  "admin.actor.platform_admin": "Horizon team",
   "admin.action.agent.created": "Bridge Agent: created",
   "admin.action.agent.enrolled": "Bridge Agent: enrolled",
   "admin.action.agent.registered": "Bridge Agent: registered",

@@ -2670,10 +2670,10 @@ export interface components {
              * Actor Type
              * @enum {string}
              */
-            actor_type: "user" | "system" | "operator" | "agent" | "api_key";
+            actor_type: "user" | "system" | "operator" | "agent" | "api_key" | "platform_admin";
             /**
              * Actor Id
-             * @description The id of the user (at the identity provider), workflow, agent or API key, or the command
+             * @description The id of the user (at the identity provider), workflow, agent, API key or person of the Horizon team (`platform_admin`), or the command
              */
             actor_id: string;
             /**

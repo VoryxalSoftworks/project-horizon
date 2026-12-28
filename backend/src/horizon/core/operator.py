@@ -7,8 +7,11 @@ credentials of the platform's operators (`horizon.entrypoints.admin`), never in 
 of the tenant verifies the id; the operator's own access does, and every change the command makes is audited with
 an operator actor.
 
-Only `horizon.entrypoints.admin` may import this module: the import-linter contract `operator-context-guarded`
-enforces it for static imports under `src/horizon`.
+The internal admin console (`horizon_console`, ADR-0031) makes the context of the tenant that a request names the same
+way, once the token of a platform admin is verified (`horizon_console.identity`).
+
+Only `horizon.entrypoints.admin` and `horizon_console.identity` may import this module: the import-linter contract
+`operator-context-guarded` enforces it for static imports under `src`.
 """
 
 from __future__ import annotations
@@ -19,5 +22,5 @@ from horizon.core.tenancy import TenantContext
 
 
 def operator_context(tenant_id: UUID) -> TenantContext:
-    """The context of a tenant an operator command acts for."""
+    """The context of a tenant an operator command, or a platform admin, acts for."""
     return TenantContext(tenant_id)

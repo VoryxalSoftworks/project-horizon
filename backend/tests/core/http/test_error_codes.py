@@ -11,15 +11,16 @@ from pathlib import Path
 import pytest
 
 import horizon
+import horizon_console
 import horizon_gateway
 from horizon.core.errors import HorizonError
 
-APPS = {"horizon_gateway.app"}  # modules that build an app when imported, like the entrypoints
+APPS = {"horizon_gateway.app", "horizon_console.app"}  # modules that build an app when imported, like the entrypoints
 DOC = Path(__file__).resolve().parents[4] / "docs" / "01-architecture" / "09-api-design.md"
 
 
 def every_error() -> list[type[HorizonError]]:
-    for package in (horizon, horizon_gateway):
+    for package in (horizon, horizon_gateway, horizon_console):
         for module in pkgutil.walk_packages(package.__path__, f"{package.__name__}."):
             if module.name not in APPS and not module.name.startswith("horizon.entrypoints"):
                 importlib.import_module(module.name)

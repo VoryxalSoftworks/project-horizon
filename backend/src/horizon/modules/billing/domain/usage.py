@@ -90,11 +90,19 @@ class Subscription:
     since: datetime
     frozen_plan_years: int | None = None  # what the contract says; None: the plan's period (02-data-platform §6)
     planner_seats_limit: int | None = None  # with the extra seats sold; None: the plan's
+    updated_at: datetime | None = None  # the last change of any of these: which version a caller saw
 
     def limit(self, meter: Meter) -> int | None:
         """The subscription's own limit, or the plan's; None for a meter without one."""
         own = {Meter.ACTIVE_SERIES: self.active_series_limit, Meter.PLANNER_SEATS: self.planner_seats_limit}.get(meter)
         return PLANS[self.plan].limits.get(meter) if own is None else own
+
+
+def version_of(subscription: Subscription | None) -> str:
+    """The version of a tenant's subscription, for `If-Match`; `none` before its first plan."""
+    if subscription is None or subscription.updated_at is None:
+        return "none"
+    return subscription.updated_at.astimezone(UTC).strftime("%Y%m%dT%H%M%S.%f")
 
 
 @dataclass(frozen=True, slots=True)

@@ -78,7 +78,7 @@ class Caller:
     display_name: str | None = field(default=None, repr=False)  # personal data: kept out of logs and traces
 
 
-class _Rejected(Exception):
+class TokenRejected(Exception):
     """A token that is not accepted; `reason` is for the span only."""
 
     def __init__(self, reason: str) -> None:
@@ -86,8 +86,9 @@ class _Rejected(Exception):
         self.reason = reason
 
 
-class AccessTokenVerifier:
-    """Verifies access tokens of one issuer for one audience, with the issuer's keys cached in memory."""
+class TokenVerifier[C]:
+    """Verifies access tokens of one issuer for one audience, with the issuer's keys cached in memory. A subclass says
+    who the caller of a verified token is (`_caller`)."""
 
     def __init__(self, *, issuer: str, audience: str, http: httpx.AsyncClient, jwks_url: str | None = None) -> None:
         self.issuer = issuer
@@ -98,31 +99,31 @@ class AccessTokenVerifier:
         self._fetched_at: float | None = None  # monotonic time of the last fetch attempt
         self._loaded_at: float | None = None  # monotonic time of the last successful fetch
         self._refreshing: asyncio.Task[None] | None = None
-        self._remembered: OrderedDict[bytes, tuple[Caller, float]] = OrderedDict()  # digest → caller, until (epoch)
+        self._remembered: OrderedDict[bytes, tuple[C, float]] = OrderedDict()  # digest → caller, until (epoch)
         self._warned_at: float | None = None
 
-    async def verify(self, authorization: str | None) -> Caller:
+    async def verify(self, authorization: str | None) -> C:
         """The caller of a request with this `Authorization` header. `Unauthenticated` unless it carries an
         acceptable Bearer token; `IdentityUnavailable` when no key could ever be fetched."""
         span = trace.get_current_span()
         try:
             caller = await self._verify(authorization)
-        except _Rejected as rejected:
+        except TokenRejected as rejected:
             span.set_attribute("auth.outcome", "rejected")
             span.set_attribute("auth.reason", rejected.reason)
             raise Unauthenticated("a valid access token is required", challenge=INVALID_TOKEN) from None
         span.set_attribute("auth.outcome", "accepted")
         return caller
 
-    async def _verify(self, authorization: str | None) -> Caller:
+    async def _verify(self, authorization: str | None) -> C:
         if authorization is None:
-            raise _Rejected("missing")
+            raise TokenRejected("missing")
         scheme, _, token = authorization.partition(" ")
         token = token.strip()
         if scheme.lower() != "bearer" or not token:
-            raise _Rejected("not_bearer")
+            raise TokenRejected("not_bearer")
         if len(token) > MAX_TOKEN:
-            raise _Rejected("too_large")
+            raise TokenRejected("too_large")
         self._refresh_if_stale()
         digest = hashlib.sha256(token.encode()).digest()
         remembered = self._remembered.get(digest)
@@ -135,12 +136,12 @@ class AccessTokenVerifier:
         try:
             header = jwt.get_unverified_header(token)
         except jwt.InvalidTokenError:
-            raise _Rejected("malformed") from None
+            raise TokenRejected("malformed") from None
         if header.get("alg") not in ALGORITHMS:
-            raise _Rejected("algorithm")
+            raise TokenRejected("algorithm")
         kid = header.get("kid")
         if not isinstance(kid, str):
-            raise _Rejected("no_key_id")
+            raise TokenRejected("no_key_id")
         key = await self._key(kid)
         try:
             claims = jwt.decode(
@@ -153,20 +154,24 @@ class AccessTokenVerifier:
                 options={"require": ["exp", "iat", "iss", "aud", "sub"]},
             )
         except jwt.ExpiredSignatureError:
-            raise _Rejected("expired") from None
+            raise TokenRejected("expired") from None
         except jwt.InvalidAudienceError:
-            raise _Rejected("audience") from None
+            raise TokenRejected("audience") from None
         except jwt.InvalidIssuerError:
-            raise _Rejected("issuer") from None
+            raise TokenRejected("issuer") from None
         except jwt.InvalidTokenError:
-            raise _Rejected("invalid") from None
+            raise TokenRejected("invalid") from None
         if claims.get("typ") != "Bearer":
-            raise _Rejected("not_an_access_token")
-        caller = Caller(_tenant(claims), _subject(claims), self._roles(claims), _display_name(claims))
+            raise TokenRejected("not_an_access_token")
+        caller = self._caller(claims)
         self._remember(digest, caller, float(claims["exp"]))
         return caller
 
-    def _remember(self, digest: bytes, caller: Caller, expires: float) -> None:
+    def _caller(self, claims: Mapping[str, Any]) -> C:
+        """The caller the verified `claims` name; `TokenRejected` when they name none."""
+        raise NotImplementedError
+
+    def _remember(self, digest: bytes, caller: C, expires: float) -> None:
         self._remembered[digest] = (caller, min(expires, time.time() + REMEMBER))
         if len(self._remembered) > REMEMBERED:
             self._remembered.popitem(last=False)  # the least recently used
@@ -201,7 +206,7 @@ class AccessTokenVerifier:
             return key
         if not self._keys:
             raise IdentityUnavailable("the identity provider's keys could not be fetched")
-        raise _Rejected("unknown_key")
+        raise TokenRejected("unknown_key")
 
     async def refresh(self) -> None:
         """Fetch the issuer's keys once for every caller waiting on them. A failure keeps the cached keys."""
@@ -263,10 +268,17 @@ class AccessTokenVerifier:
         return bool(self._keys)
 
 
-def _subject(claims: Mapping[str, Any]) -> str:
+class AccessTokenVerifier(TokenVerifier[Caller]):
+    """Verifies the tokens of the customers' realm: their caller acts for one tenant."""
+
+    def _caller(self, claims: Mapping[str, Any]) -> Caller:
+        return Caller(_tenant(claims), token_subject(claims), self._roles(claims), _display_name(claims))
+
+
+def token_subject(claims: Mapping[str, Any]) -> str:
     subject = claims.get("sub")
     if not isinstance(subject, str) or not subject or len(subject) > 255:
-        raise _Rejected("subject")
+        raise TokenRejected("subject")
     return subject
 
 
@@ -283,12 +295,12 @@ def _tenant(claims: Mapping[str, Any]) -> TenantContext:
     """The tenant of the token's single organization (ADR-0016: the only source of a request's tenant)."""
     organizations = claims.get(TENANT_CLAIM)
     if not isinstance(organizations, dict) or len(organizations) != 1:
-        raise _Rejected("organizations")  # none, several, or not the mapper's shape
+        raise TokenRejected("organizations")  # none, several, or not the mapper's shape
     (attributes,) = organizations.values()
     values = attributes.get("tenant_id") if isinstance(attributes, dict) else None
     if not isinstance(values, list) or len(values) != 1 or not isinstance(values[0], str):
-        raise _Rejected("tenant")
+        raise TokenRejected("tenant")
     try:
         return TenantContext(uuid.UUID(values[0]))
     except ValueError:
-        raise _Rejected("tenant") from None
+        raise TokenRejected("tenant") from None

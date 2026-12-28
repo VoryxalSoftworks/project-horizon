@@ -2,7 +2,7 @@
 openapi: 3.1.0
 info:
   title: Horizon API
-  version: 0.32.0
+  version: 0.35.0
 paths:
   /v1/agents:
     post:
@@ -21654,11 +21654,12 @@ components:
           - operator
           - agent
           - api_key
+          - platform_admin
           title: Actor Type
         actor_id:
           type: string
           title: Actor Id
-          description: The id of the user (at the identity provider), workflow, agent or API key, or the command
+          description: The id of the user (at the identity provider), workflow, agent, API key or person of the Horizon team (`platform_admin`), or the command
         action:
           type: string
           title: Action

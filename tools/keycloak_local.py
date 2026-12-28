@@ -5,6 +5,7 @@
   placeholders (the SMTP settings) resolved from the environment as Keycloak's own import does.
   An existing realm is not brought up to date, except for `registrationEmailAsUsername` (#465): one imported before the fine-grained admin permissions (#307) is
   refused, since `horizon-provisioner` reaches too much there and the admin API cannot set all of them.
+- The realm `horizon-platform` of infra/keycloak/horizon-platform-realm.json, imported when it is missing.
 - The local secrets of the realm's confidential clients, `horizon-provisioner` and `horizon-members`.
 
 The realm file (infra/keycloak/horizon-realm.json) declares the clients without a secret, as every environment sets
@@ -30,15 +31,17 @@ import httpx
 
 from horizon.core.settings import Settings, load_settings
 
-REALM_FILE = Path(__file__).resolve().parents[1] / "infra/keycloak/horizon-realm.json"
+REALMS = Path(__file__).resolve().parents[1] / "infra/keycloak"
+REALM_FILE = REALMS / "horizon-realm.json"
+PLATFORM_REALM = "horizon-platform"  # the platform admins' (ADR-0031): no secrets, so nothing but the import
 _LOOPBACK = frozenset({"127.0.0.1", "::1", "localhost"})
 _PLACEHOLDER = re.compile(r"\$\{([A-Z0-9_]+)(?::([^}]*))?\}")
 
 
-def realm_file() -> dict[str, Any]:
+def realm_file(path: Path = REALM_FILE) -> dict[str, Any]:
     """The realm file as Keycloak's `--import-realm` reads it: each `${NAME:default}` is the environment's NAME, else
     the default. The admin API imports what it is sent, so a realm made through it needs them resolved here."""
-    text = REALM_FILE.read_text(encoding="utf-8")
+    text = path.read_text(encoding="utf-8")
     return dict(
         json.loads(
             _PLACEHOLDER.sub(
@@ -88,6 +91,12 @@ def bootstrap(settings: Settings, *, timeout: float = 30) -> None:
             http.put(
                 admin, json={"registrationEmailAsUsername": True}
             ).raise_for_status()
+        platform = http.get(f"/admin/realms/{PLATFORM_REALM}")
+        if platform.status_code == 404:
+            body = realm_file(REALMS / "horizon-platform-realm.json")
+            http.post("/admin/realms", json=body).raise_for_status()
+        else:
+            platform.raise_for_status()
         for client_id, secret in secrets.items():
             assert secret is not None
             client = _client(http, admin, client_id)

@@ -62,7 +62,7 @@ def assert_broken(result: subprocess.CompletedProcess[str], contract: str) -> No
 def test_repository_keeps_every_contract() -> None:
     result = lint_imports(BACKEND / "src")
     assert result.returncode == 0, result.stdout + result.stderr
-    assert "7 kept, 0 broken" in result.stdout
+    assert "8 kept, 0 broken" in result.stdout
 
 
 def test_the_gateway_may_not_import_a_module_beyond_ingestions_api(src: Path) -> None:
@@ -70,6 +70,18 @@ def test_the_gateway_may_not_import_a_module_beyond_ingestions_api(src: Path) ->
         "from horizon.modules.ingestion.infrastructure import agents_table\n", encoding="utf-8"
     )
     assert_broken(lint_imports(src), "The gateway imports only core and ingestion's api.py (ADR-0014)")
+
+
+CONSOLE = "The console imports only core and three modules' api.py (ADR-0031)"
+
+
+@pytest.mark.parametrize(
+    "statement",
+    ["from horizon.modules.planning import api", "from horizon.modules.billing.infrastructure import usage_tables"],
+)
+def test_the_admin_console_may_not_import_business_modules(src: Path, statement: str) -> None:
+    (src / "horizon_console/rogue.py").write_text(f"{statement}\n", encoding="utf-8")
+    assert_broken(lint_imports(src), CONSOLE)
 
 
 @pytest.mark.slow
@@ -212,7 +224,7 @@ def test_tenant_creation_may_bind_the_new_tenant(src: Path, where: str) -> None:
     assert result.returncode == 0, result.stdout + result.stderr
 
 
-OPERATOR = "Only operator commands make an operator's tenant context (ADR-0021)"
+OPERATOR = "Only commands and the console make an operator's tenant context"
 
 
 @pytest.mark.parametrize(
@@ -227,4 +239,11 @@ OPERATOR = "Only operator commands make an operator's tenant context (ADR-0021)"
 def test_an_operator_context_outside_the_operator_commands_breaks_the_contract(src: Path, where: str) -> None:
     add(src, where, "from horizon.core.operator import operator_context\n")
 
+    assert_broken(lint_imports(src), OPERATOR)
+
+
+def test_only_the_consoles_identity_makes_its_tenant_context(src: Path) -> None:
+    (src / "horizon_console/rogue.py").write_text(
+        "from horizon.core.operator import operator_context\n", encoding="utf-8"
+    )
     assert_broken(lint_imports(src), OPERATOR)

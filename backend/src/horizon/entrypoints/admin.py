@@ -112,8 +112,8 @@ Every command here makes the context of a tenant it acts for with `horizon.core.
 file's SHA-256 first and writes only what is missing. It needs lake credentials that may write `models/`, which no
 runtime has: locally the administrator's, deployed the operator's.
 
-This is the only way to create a tenant: what it takes is held by no process that serves requests (ADR-0021). Creating
-one from the admin console needs an ADR of its own first (#114).
+This is the only way to create a tenant: what it takes is held by no process that serves requests (ADR-0021). The
+admin console will ask a process of its own for one, which takes no requests from the network either (ADR-0031).
 """
 
 from __future__ import annotations

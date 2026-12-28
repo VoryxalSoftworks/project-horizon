@@ -28,6 +28,8 @@ command `retention-hold` (issue #463).
 `count_active_members` says how many members hold a role, for the planner seats that `billing` meters (issue #319).
 `read_colleagues` and `find_colleagues` are the members as other members see them, and `can` says what one may do
 (issue #108).
+`list_tenants` is the directory of all tenants, for the internal admin console (ADR-0031): only its database role sees
+more than the bound tenant.
 Feature flags (issue #80) are defined in `tenancy.domain.flags`; routes and worker activities ask
 `flag_enabled(unit_of_work, context, key, environment, cache)`.
 """
@@ -56,6 +58,7 @@ from horizon.modules.tenancy.application.data_subjects import (
     export_user,
     kept_after_deletion,
 )
+from horizon.modules.tenancy.application.directory import list_tenants
 from horizon.modules.tenancy.application.erasure import (
     ErasedStore,
     ErasureDirectory,
@@ -216,6 +219,7 @@ __all__: list[str] = [
     "erase_tenant",
     "export_user",
     "feature_flags",
+    "list_tenants",
     "find_colleagues",
     "flag_enabled",
     "get_tenant",
