@@ -94,7 +94,7 @@ export async function downloadExport(made: Export): Promise<void> {
   const url = URL.createObjectURL(file);
   const link = document.createElement("a");
   link.href = url;
-  link.download = `${made.kind}-${made.run_id}.${made.format}`; // the file's name in the lake
+  link.download = `${made.kind}-${made.release_id ?? made.run_id ?? made.id}.${made.format}`; // the file's name in the lake
   link.click();
   // Later: the browser may not have started reading it when `click` returns.
   setTimeout(() => {

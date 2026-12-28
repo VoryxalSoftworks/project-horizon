@@ -23,6 +23,7 @@
   "test_members_sync.py": 60,
   "test_live_plans.py": 60,
   "test_grid_by_code.py": 56,
+  "test_recommendations.py": 55,
   "test_cross_tenant_access.py": 53,
   "test_snapshot_rows.py": 53,
   "test_run_start.py": 48,

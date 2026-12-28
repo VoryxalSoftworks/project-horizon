@@ -7,6 +7,7 @@
 - `holdout`: one row per segment and lag range of the holdout window, the chosen models' WAPE, bias and MASE next
   to seasonal naive's, from the run's `backtest_scores`.
 - `plan` (issue #314): one row per series and period of a plan version. The planning module reads them (`PlanRows`).
+- `release` (issue #46): one row per purchase of a release, for the ERP. The inventory module reads them.
 
 A run's export comes from the run's tables and the demand snapshot it names, which never change, so an export
 made twice has the same rows, and a run made by older method versions is exported too. A run is never held whole
@@ -73,6 +74,10 @@ _OTHER_SERIES = "the run's forecast is not of the series of its snapshot"
 PlanRows = Callable[[TenantContext, UUID, int], Awaitable[tuple[list[str], Generator[pa.Table], int]]]
 
 
+# The lines of a purchase release: `inventory.api.read_release_rows`, passed in as the plan's rows are.
+ReleaseRows = Callable[[TenantContext, UUID], Awaitable[tuple[list[str], Generator[pa.Table], int]]]
+
+
 @dataclass(frozen=True, slots=True)
 class ExportFile:
     rows: int  # data rows, the header left out
@@ -86,6 +91,7 @@ async def make_export(
     context: TenantContext,
     export_id: UUID,
     plan_rows: PlanRows | None = None,
+    release_rows: ReleaseRows | None = None,
 ) -> ExportFile:
     """Write the export's file to `exports/{export_id}/` and return its facts. Raises `ExportTooLarge` when an XLSX
     would not fit in a worksheet, and `RunNotCompleted` for a run that is not completed."""
@@ -93,18 +99,23 @@ async def make_export(
         export = await exports_table.get_export(connection, export_id)
         if export is None:
             raise domain.ExportNotFound("no such export")
-        run = await runs_table.get_run(connection, export.run_id)
-    if run is None:
-        raise RunNotFound("no such forecast run")
-    if run.status is not RunStatus.COMPLETED:
-        raise RunNotCompleted("only a completed run is exported")
+        run = None if export.run_id is None else await runs_table.get_run(connection, export.run_id)
+    if export.release_id is None:
+        if run is None:
+            raise RunNotFound("no such forecast run")
+        if run.status is not RunStatus.COMPLETED:
+            raise RunNotCompleted("only a completed run is exported")
 
     def fits(rows: int) -> None:
         if export.format is domain.ExportFormat.XLSX and rows + 1 > domain.XLSX_ROWS:
             raise domain.ExportTooLarge(f"{rows} rows do not fit in one worksheet; export it as CSV or Parquet")
 
     with ExitStack() as opened:
-        if export.plan is not None:
+        if run is None:
+            if release_rows is None or export.release_id is None:
+                raise RuntimeError("this worker has no reader of purchase releases")
+            header, blocks, rows = await release_rows(context, export.release_id)
+        elif export.plan is not None:
             if plan_rows is None:
                 raise RuntimeError("the export of a plan needs ClickHouse: set HORIZON_CH_URL and HORIZON_CH_KEY")
             header, blocks, rows = await plan_rows(context, export.plan.version_id, export.plan.edits_seq)
@@ -116,9 +127,11 @@ async def make_export(
         file = opened.enter_context(tempfile.TemporaryFile())
         writer = _WRITERS[export.format]
 
+        made_at = export.created_at if run is None else run.created_at
+
         def write() -> None:
             with closing(blocks):  # in this thread: they end what they read
-                writer(file, header, blocks, export.kind.value, run.created_at)
+                writer(file, header, blocks, export.kind.value, made_at)
 
         await asyncio.to_thread(write)
         size, digest = await asyncio.to_thread(_digest, file)

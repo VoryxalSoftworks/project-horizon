@@ -179,6 +179,25 @@ async def seed(root: asyncpg.Connection, tenant: UUID, user: User, other: User, 
     comment = {"id": uuid4(), "plan_version_id": version, "adjustment_id": edited, "created_by": me}
     await put("planning.comments", **comment, body=f"secret: {other.email}, see @[1]")
     await put("planning.comment_mentions", comment_id=comment["id"], place=1, user_id=them)
+    bought = {"plan_version_id": version, "run_id": run, "edits_seq": 0}
+    calculation, day = uuid4(), date(2026, 1, 1)
+    ended = {"status": "failed", "error_code": "calculation_failed", "finished_at": datetime.now(UTC)}
+    await put("inventory.replenishment_calculations", id=calculation, **bought, **ended, created_by=me)
+    await put(
+        "inventory.recommendations",
+        **{"id": uuid4(), "calculation_id": calculation, "state": "accepted", "urgency": 0, "item_code": "secret"},
+        **{
+            "location_code": "L1",
+            "order_date": day,
+            "lead_time_days": 1.0,
+            "review_days": 7.0,
+            "expected_receipt": day,
+            "need": 1.0,
+        },
+        **{"quantity": 1.0, "suggested_quantity": 1.0, "position": 0.0, "reorder_point": 1.0, "order_up_to": 1.0},
+        **{"below_reorder_point": True, "decided_at": datetime.now(UTC), "decided_by": me},
+    )
+    await put("inventory.purchase_releases", id=uuid4(), created_by=me, lines=1)
     review = {"plan_version_id": version, "round": 1}
     await put("planning.demand_reviews", **review, due_at=datetime.now(UTC), set_by=me)
     await put("planning.demand_review_owners", **review, user_id=me)

@@ -33,6 +33,7 @@ STATES = tuple(sorted(STATE_CODES))
 MUNICIPALITY_CODE = r"[1-5][0-9]{6}"  # IBGE: the state's two digits, four more and a check digit
 MAX_LEVELS = 8
 MAX_DAYS = 3650.0  # the longest lead time or review period: ten years
+MIN_LOT = 0.000001  # above zero: quantities are rounded to six decimals
 
 
 class InvalidGrain(HorizonError):
@@ -200,6 +201,10 @@ ITEM_LOCATIONS = DatasetContract(
             maximum=MAX_DAYS,
         ),
         Column("review_days", "float64", False, "Days between two orders", minimum=0, maximum=MAX_DAYS),
+        Column("minimum_order_quantity", "float64", False, "Smallest quantity of an order", minimum=0),
+        Column(
+            "lot_multiple", "float64", False, "An order is a whole number of lots of this quantity", minimum=MIN_LOT
+        ),
     ),
     key=("item_code", "location_code"),
     references=("item_code", "location_code"),
@@ -275,6 +280,7 @@ INVENTORY_SNAPSHOT = DatasetContract(
         Column("in_transit", "float64", False, "On its way to the location"),
         Column("allocated", "float64", False, "Reserved for orders"),
         Column("blocked", "float64", False, "Held, for example by quality"),
+        Column("on_order", "float64", False, "Ordered from suppliers, neither received nor in transit"),
     ),
     fact=FactShape("snapshot_date", ("item_code", "location_code"), ("item_code", "location_code")),
 )

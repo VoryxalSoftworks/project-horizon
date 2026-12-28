@@ -36,7 +36,7 @@ exports = Table(
     metadata,
     Column("tenant_id", Uuid, primary_key=True),
     Column("id", Uuid, primary_key=True),
-    Column("run_id", Uuid, nullable=False),
+    Column("run_id", Uuid),
     Column("kind", Text, nullable=False),
     Column("format", Text, nullable=False),
     Column("status", Text, nullable=False),
@@ -49,6 +49,7 @@ exports = Table(
     Column("expires_at", DateTime(timezone=True), nullable=False),
     Column("plan_version_id", Uuid),
     Column("edits_seq", Integer),
+    Column("release_id", Uuid),
 )
 
 
@@ -67,6 +68,7 @@ def _record(row: RowMapping) -> ExportRecord:
         finished_at=row["finished_at"],
         expires_at=row["expires_at"],
         plan=None if row["plan_version_id"] is None else ExportedPlan(row["plan_version_id"], row["edits_seq"]),
+        release_id=row["release_id"],
     )
 
 
@@ -74,13 +76,14 @@ async def insert_export(
     connection: AsyncConnection,
     tenant_id: UUID,
     export_id: UUID,
-    run_id: UUID,
+    run_id: UUID | None,
     kind: ExportKind,
     fmt: ExportFormat,
     *,
     now: datetime,
     expires_at: datetime,
     plan: ExportedPlan | None = None,
+    release_id: UUID | None = None,
 ) -> ExportRecord:
     statement = (
         exports.insert()
@@ -94,6 +97,7 @@ async def insert_export(
             expires_at=expires_at,
             plan_version_id=None if plan is None else plan.version_id,
             edits_seq=None if plan is None else plan.edits_seq,
+            release_id=release_id,
         )
         .returning(*exports.c)
     )
@@ -103,14 +107,14 @@ async def insert_export(
 async def lock_requests(
     connection: AsyncConnection,
     tenant_id: UUID,
-    run_id: UUID,
+    of: UUID,
     kind: ExportKind,
     fmt: ExportFormat,
     plan: ExportedPlan | None = None,
 ) -> None:
-    """Let one request for the run's or the plan's export of this kind and format decide at a time, until this
+    """Let one request for the export of this kind and format of a run, a release or a plan decide at a time, until this
     transaction ends: two at once make one export. An advisory lock, since the API may not lock the run's row."""
-    key = f"forecasting.export:{tenant_id}:{run_id}:{kind.value}:{fmt.value}"
+    key = f"forecasting.export:{tenant_id}:{of}:{kind.value}:{fmt.value}"
     if plan is not None:
         key += f":{plan.version_id}:{plan.edits_seq}"
     await connection.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"), {"key": key})
@@ -122,12 +126,14 @@ async def get_export(connection: AsyncConnection, export_id: UUID) -> ExportReco
 
 
 async def latest_export(
-    connection: AsyncConnection, run_id: UUID, kind: ExportKind, fmt: ExportFormat, plan: ExportedPlan | None = None
+    connection: AsyncConnection, of: UUID, kind: ExportKind, fmt: ExportFormat, plan: ExportedPlan | None = None
 ) -> ExportRecord | None:
-    """The run's newest export of this kind and format or, with `plan`, that of the plan version with those edits."""
+    """The newest export of this kind and format of a run or a release or, with `plan`, that of the plan version
+    with those edits."""
+    source = exports.c.release_id if kind is ExportKind.RELEASE else exports.c.run_id
     query = (
         select(exports)
-        .where(exports.c.run_id == run_id, exports.c.kind == kind.value, exports.c.format == fmt.value)
+        .where(source == of, exports.c.kind == kind.value, exports.c.format == fmt.value)
         .order_by(exports.c.created_at.desc())
         .limit(1)
     )

@@ -85,24 +85,48 @@ async def request_plan_export(
     return await _started(start, context, export)
 
 
+async def request_release_export(
+    unit_of_work: UnitOfWork,
+    start: StartExport,
+    context: TenantContext,
+    release_id: UUID,
+    fmt: ExportFormat,
+    *,
+    actor: audit.Actor,
+) -> ExportRecord:
+    """The same for a purchase release of the tenant, which the caller found. Its lines never change."""
+    async with unit_of_work.transaction(context) as connection:
+        export = await _find_or_add(connection, context, release_id, ExportKind.RELEASE, fmt, actor=actor)
+    return await _started(start, context, export)
+
+
 async def _find_or_add(
     connection: AsyncConnection,
     context: TenantContext,
-    run_id: UUID,
+    of: UUID,
     kind: ExportKind,
     fmt: ExportFormat,
     plan: ExportedPlan | None = None,
     *,
     actor: audit.Actor,
 ) -> ExportRecord:
-    """The export to reuse, or a new one, audited."""
+    """The export to reuse, or a new one, audited. `of` is the run, or the release."""
     now = _now()
-    await exports_table.lock_requests(connection, context.tenant_id, run_id, kind, fmt, plan)
-    found = await exports_table.latest_export(connection, run_id, kind, fmt, plan)
+    await exports_table.lock_requests(connection, context.tenant_id, of, kind, fmt, plan)
+    found = await exports_table.latest_export(connection, of, kind, fmt, plan)
     if found is not None and found.reusable(now):
         return found
     export = await exports_table.insert_export(
-        connection, context.tenant_id, uuid7(), run_id, kind, fmt, now=now, expires_at=now + EXPORT_TTL, plan=plan
+        connection,
+        context.tenant_id,
+        uuid7(),
+        None if kind is ExportKind.RELEASE else of,
+        kind,
+        fmt,
+        now=now,
+        expires_at=now + EXPORT_TTL,
+        plan=plan,
+        release_id=of if kind is ExportKind.RELEASE else None,
     )
     details = {**_source(export), "format": fmt.value}
     await audit.record(
@@ -113,7 +137,8 @@ async def _find_or_add(
 
 def _source(export: ExportRecord) -> dict[str, str | int | None]:
     """What the export is of, for the audit log."""
-    source: dict[str, str | int | None] = {"run_id": str(export.run_id), "kind": export.kind.value}
+    of = {"run_id": str(export.run_id)} if export.release_id is None else {"release_id": str(export.release_id)}
+    source: dict[str, str | int | None] = {**of, "kind": export.kind.value}
     if export.plan is not None:
         source |= {"plan_version_id": str(export.plan.version_id), "edits_seq": export.plan.edits_seq}
     return source
