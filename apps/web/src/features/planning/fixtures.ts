@@ -22,6 +22,7 @@ export const plan: Plan = {
   submitted_by: null,
   published_at: null,
   published_by: null,
+  freezes_at: null,
   superseded_at: null,
   frozen_at: null,
   frozen_by: null,

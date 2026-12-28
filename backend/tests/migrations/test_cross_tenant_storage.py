@@ -294,11 +294,13 @@ def test_a_new_table_is_swept_without_a_change_here(migrated: str, connect: Conn
 # They keep the newest 26 snapshots of a grain, so 27 leave one to remove.
 GRAIN = '{"keys": ["item_code"], "bucket": "week"}'
 AGENT = "0197f2f4-0000-7000-8000-000000000329"
+PLAN = uuid.UUID(int=32)  # a published plan version of acme whose time to freeze has come
 DEFINERS = {
     "ingestion.revoke_agent": f"SELECT coalesce(ingestion.revoke_agent('{AGENT}')::int, 0)",
     "billing.expire_usage": "SELECT days FROM billing.expire_usage(now())",
     "forecasting.expire_runs": "SELECT expired FROM forecasting.expire_runs(10, now())",
     "planning.expire_frozen_plans": "SELECT expired FROM planning.expire_frozen_plans(10, now())",
+    "planning.freeze_due_plan": f"SELECT planning.freeze_due_plan('{PLAN}', 'a workflow')::int",
     "core.redrive_outbox": "SELECT coalesce(sum(redriven), 0) FROM core.redrive_outbox(NULL)",
     "audit.clear_addresses": "SELECT cleared FROM audit.clear_addresses(10, now())",
     "ingestion.remove_demand_snapshots": (
@@ -366,6 +368,13 @@ def test_functions_with_their_owners_rights_act_on_the_bound_tenant_only(migrate
             "billing.subscriptions SET plan = 'essencial', updated_at = now() - interval '60 days'",
         ):
             await admin.execute(f"UPDATE {change} WHERE tenant_id = $1", ACME)  # noqa: S608 - the changes above
+        await admin.execute(
+            "INSERT INTO planning.plan_versions (tenant_id, id, scope, version, name, run_id, created_by, status, "
+            "submitted_at, submitted_by, published_at, published_by, freezes_at) SELECT $1, $2, 'due', 1, 'Due', "
+            "gen_random_uuid(), 'u', 'published', now(), 'u', now(), 'u', now()",
+            ACME,
+            PLAN,
+        )
         await admin.execute("SET session_replication_role = origin")
 
         for name, role in ((row["name"], row["role"]) for row in listed if row["name"] in DEFINERS):

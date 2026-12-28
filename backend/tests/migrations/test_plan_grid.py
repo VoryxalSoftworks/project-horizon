@@ -207,15 +207,18 @@ async def build(stack: Any, opened: AsyncExitStack[Any]) -> Grid:  # noqa: ANN40
     admin = await connect_as(ADMIN, stack.database)
     opened.push_async_callback(admin.close)
 
+    async def snapshot_of_run(unit_of_work: UnitOfWork, context: TenantContext, run_id: uuid.UUID) -> uuid.UUID:
+        return (await forecasting.get_run(unit_of_work, context, run_id)).snapshot_id
+
     def worker(load_run: Any = forecasting.load_grid_series) -> Worker:  # noqa: ANN401
         activities = planning.GridActivities(
-            work, storage, s.clickhouse, s.identities, load_run, forecasting.load_grid_history
+            work, storage, s.clickhouse, s.identities, load_run, forecasting.load_grid_history, snapshot_of_run
         )
         return Worker(
             client,
             task_queue=PROJECTION_TASK_QUEUE,
             workflows=list(planning.GRID_WORKFLOWS),
-            activities=[activities.load, activities.apply_edits],
+            activities=[activities.load, activities.apply_edits, activities.freeze, activities.measure],
             interceptors=[interceptor],
         )
 

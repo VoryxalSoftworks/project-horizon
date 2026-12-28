@@ -60,6 +60,12 @@ def test_a_mistake_that_another_puts_right_is_not_rewarded() -> None:
     assert found.gained == ((-50.0,), (50.0,))
 
 
+def test_nodes_without_an_edit_have_the_error_of_the_forecast() -> None:
+    nobody = Added(np.empty(0, np.int64), np.empty(0, np.int64), np.empty((0, 1)))
+    found = result(*grouped(Nodes(column(80, 70), column(100, 50)), nobody, np.array([0, 1]), 2))
+    assert (found.forecast_error, found.plan_error, found.gained) == ((40.0,), (40.0,), ((0.0,), (0.0,)))
+
+
 @pytest.mark.parametrize("seed", range(20))
 def test_adjusters_add_up_to_the_total(seed: int) -> None:
     random = np.random.default_rng(seed)

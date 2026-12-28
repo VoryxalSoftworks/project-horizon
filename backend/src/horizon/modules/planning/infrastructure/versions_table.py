@@ -49,6 +49,7 @@ plan_versions = Table(
     Column("submitted_by", Text),
     Column("published_at", DateTime(timezone=True)),
     Column("published_by", Text),
+    Column("freezes_at", DateTime(timezone=True)),  # the database writes it with the publication
     Column("superseded_at", DateTime(timezone=True)),
     Column("frozen_at", DateTime(timezone=True)),
     Column("frozen_by", Text),
@@ -172,6 +173,13 @@ async def move_version(connection: AsyncConnection, version: PlanVersion, move: 
     stamp = _STAMPS.get(move)
     stamps = {} if stamp is None else {f"{stamp}_at": func.now(), f"{stamp}_by": by}
     await _update(connection, version, to, stamps)
+
+
+async def freeze_due(connection: AsyncConnection, plan_version_id: UUID, by: str) -> bool:
+    """Freeze a published version whose time has come, by the database's clock: whether it did. The worker's only way
+    to change a version."""
+    query = text("SELECT planning.freeze_due_plan(:version, :by)")
+    return bool((await connection.execute(query, {"version": plan_version_id, "by": by})).scalar_one())
 
 
 async def supersede_version(connection: AsyncConnection, version: PlanVersion) -> None:

@@ -2,7 +2,7 @@
 openapi: 3.1.0
 info:
   title: Horizon API
-  version: 0.30.0
+  version: 0.32.0
 paths:
   /v1/agents:
     post:
@@ -17226,6 +17226,171 @@ paths:
       security:
       - bearerAuth: []
       x-permission: stages.approve
+  /v1/plan-versions/{plan_version_id}/fva:
+    get:
+      tags:
+      - planning
+      summary: Read Fva
+      description: 'How far the forecast and the plan were from what was sold, at one level, and what each adjuster''s edits did to
+
+        that. Edits that cancel out inside a node change nothing at its level, so each level has its own answer.'
+      operationId: read_fva_v1_plan_versions__plan_version_id__fva_get
+      parameters:
+      - name: plan_version_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Plan Version Id
+      - name: hierarchy
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - $ref: '#/components/schemas/Hierarchy'
+          - type: 'null'
+          description: Measure at a level of this hierarchy; without it, each series on its own
+          title: Hierarchy
+        description: Measure at a level of this hierarchy; without it, each series on its own
+      - name: level
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: integer
+            maximum: 8
+            minimum: 1
+          - type: 'null'
+          description: Of the hierarchy; 1, its members, unless named
+          title: Level
+        description: Of the hierarchy; 1, its members, unless named
+      - name: demand_type
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - $ref: '#/components/schemas/DemandType'
+          - type: 'null'
+          description: Needed when the plan has several
+          title: Demand Type
+        description: Needed when the plan has several
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FvaOut'
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '404':
+          description: Plan version not found
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - plan_version_not_found
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Demand type required; Invalid grid query; Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - demand_type_required
+                      - invalid_grid_query
+                      - validation_failed
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+      security:
+      - bearerAuth: []
+      x-permission: data.read
   /v1/plan-versions/{plan_version_id}/grid:ranges:
     post:
       tags:
@@ -21113,6 +21278,22 @@ components:
       - hierarchy
       - version
       title: AddedVersionOut
+    AdjusterOut:
+      properties:
+        person:
+          anyOf:
+          - $ref: '#/components/schemas/PersonOut'
+          - type: 'null'
+          description: Null for all those whose part the caller does not see, as one
+        added:
+          $ref: '#/components/schemas/ErrorOut'
+          description: 'How much less error their edits left, each judged by the numbers it found: below zero when they took the plan further from what was sold. The parts add up to `added` of the plan'
+      additionalProperties: false
+      type: object
+      required:
+      - person
+      - added
+      title: AdjusterOut
     AdjustmentIn:
       properties:
         operation:
@@ -23520,6 +23701,29 @@ components:
       - applied
       - failed
       title: EditStatus
+    ErrorOut:
+      properties:
+        units:
+          type: number
+          title: Units
+        percent:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Percent
+          description: Of what was sold; null when that is not above zero
+        by_period:
+          items:
+            $ref: '#/components/schemas/ShareOut'
+          type: array
+          title: By Period
+      additionalProperties: false
+      type: object
+      required:
+      - units
+      - percent
+      - by_period
+      title: ErrorOut
     EventIn:
       properties:
         kind:
@@ -23890,6 +24094,120 @@ components:
       - forecast
       - quantiles
       title: ForecastPointOut
+    FvaOut:
+      properties:
+        plan_version_id:
+          type: string
+          format: uuid
+          title: Plan Version Id
+        plan_status:
+          type: string
+          title: Plan Status
+        hierarchy:
+          anyOf:
+          - $ref: '#/components/schemas/Hierarchy'
+          - type: 'null'
+          description: 'Null: each series on its own'
+        level:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Level
+        demand_type:
+          anyOf:
+          - $ref: '#/components/schemas/DemandType'
+          - type: 'null'
+        measured_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Measured At
+          description: 'Null while the plan was not compared with what was sold: only a frozen one is, once a period of it has ended and its demand has arrived'
+        snapshot_version:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Snapshot Version
+          description: Of the demand history that it was compared with
+        final:
+          type: boolean
+          title: Final
+          description: Whether later corrections of the demand change nothing any more
+        periods:
+          items:
+            type: string
+            format: date
+          type: array
+          title: Periods
+          description: The start of each period that counts, the order of every `by_period`
+        sold:
+          items:
+            type: number
+          type: array
+          title: Sold
+        compared:
+          items:
+            type: integer
+          type: array
+          title: Compared
+          description: By period, the series compared
+        missing:
+          items:
+            type: integer
+          type: array
+          title: Missing
+          description: By period, the series left out for want of a record
+        censored:
+          items:
+            type: integer
+          type: array
+          title: Censored
+          description: By period, the series left out because stock ran short
+        forecast_error:
+          anyOf:
+          - $ref: '#/components/schemas/ErrorOut'
+          - type: 'null'
+          description: Of the statistical forecast; `percent` is its WAPE
+        plan_error:
+          anyOf:
+          - $ref: '#/components/schemas/ErrorOut'
+          - type: 'null'
+          description: Of the plan, with its edits
+        added:
+          anyOf:
+          - $ref: '#/components/schemas/ErrorOut'
+          - type: 'null'
+          description: 'The forecast''s error less the plan''s: the forecast value added'
+        adjusters:
+          anyOf:
+          - items:
+              $ref: '#/components/schemas/AdjusterOut'
+            type: array
+          - type: 'null'
+          title: Adjusters
+          description: Null for an API key
+      additionalProperties: false
+      type: object
+      required:
+      - plan_version_id
+      - plan_status
+      - hierarchy
+      - level
+      - demand_type
+      - measured_at
+      - snapshot_version
+      - final
+      - periods
+      - sold
+      - compared
+      - missing
+      - censored
+      - forecast_error
+      - plan_error
+      - added
+      - adjusters
+      title: FvaOut
     GrainIn:
       properties:
         keys:
@@ -26511,6 +26829,13 @@ components:
           - type: string
           - type: 'null'
           title: Published By
+        freezes_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Freezes At
+          description: When a published version freezes by itself, as its first period begins. Null before that
         superseded_at:
           anyOf:
           - type: string
@@ -26546,6 +26871,7 @@ components:
       - submitted_by
       - published_at
       - published_by
+      - freezes_at
       - superseded_at
       - frozen_at
       - frozen_by
@@ -27804,6 +28130,23 @@ components:
       - CZ
       title: ServiceLevels
       description: 'The default service level of each segment, 0 to 1: `AX` is high value and steady demand.'
+    ShareOut:
+      properties:
+        units:
+          type: number
+          title: Units
+        percent:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Percent
+          description: Of what was sold; null when that is not above zero
+      additionalProperties: false
+      type: object
+      required:
+      - units
+      - percent
+      title: ShareOut
     SignOffIn:
       properties:
         seq:

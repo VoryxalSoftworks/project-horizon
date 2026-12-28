@@ -63,7 +63,9 @@ class Tally:
         self._forecast += error.sum(axis=0)
         order = np.argsort(added.turn, kind="stable")
         numbers, starts = np.unique(added.turn[order], return_index=True)
-        for turn, rows in zip(numbers, np.split(order, starts[1:]), strict=True):
+        ends = [*starts[1:], len(order)]
+        for turn, start, end in zip(numbers, starts, ends if len(starts) else [], strict=True):
+            rows = order[start:end]
             touched = added.node[rows]
             value[touched] += added.values[rows]
             after = np.abs(value[touched] - nodes.sold[touched])

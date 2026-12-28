@@ -91,12 +91,20 @@ async def read_slices(ask: Ask, numbers: Numbers, change: Change | None) -> list
     """Slices that hold each series of the change's scope once, or each of the run. They come from the rows of the run
     and its hierarchies alone, which never change, so asking again gives the same."""
     most = max(1, min(SLICE_CELLS // numbers.periods, SLICE_SERIES))
-    params: dict[str, Value] = {"run": numbers.run_id, "most": most}
+    params: dict[str, Value] = {}
     scope = "" if change is None else _scope(change, numbers.hierarchies, params)
+    return await cut_run(ask, numbers.run_id, numbers.forecast_table, most, scope, params)
+
+
+async def cut_run(
+    ask: Ask, run_id: UUID, forecast_table: str, most: int, scope: str, params: dict[str, Value]
+) -> list[Slice]:
+    """Slices of about `most` series, and under three times as many, of those of the run that pass `scope`."""
+    params |= {"run": run_id, "most": most}
     rows = await ask(
         "SELECT min(item_code) AS first, max(item_code) AS last, sum(series) AS series FROM ("  # noqa: S608 - fixed pieces
         "SELECT item_code, series, intDiv(sum(series) OVER (ORDER BY item_code) - 1, {most:UInt64}) AS place FROM ("
-        f"SELECT item_code, count() AS series FROM {numbers.forecast_table} WHERE run_id = {{run:UUID}}{scope} "
+        f"SELECT item_code, count() AS series FROM {forecast_table} WHERE run_id = {{run:UUID}}{scope} "
         "GROUP BY item_code)) GROUP BY place ORDER BY place",
         params,
     )

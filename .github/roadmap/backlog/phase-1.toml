@@ -1037,6 +1037,20 @@ acceptance = [
 ]
 prereqs = ["p1-demand-review", "p1-champion"]
 
+[[issue]]
+key = "p1-fva-screen"
+milestone = "m1-planning"
+area = "frontend"
+title = "frontend: forecast value added of a plan"
+outcome = "Planners and approvers see, on the page of a frozen plan, whether its edits brought it closer to what was sold. Second part of #32, whose API it uses."
+acceptance = [
+  "The page of a frozen plan shows the error of the forecast and of the plan, and what the edits added, at the level chosen",
+  "Who may publish plans sees each adjuster; anybody else sees their own part and the others' as one",
+  "The page says how much was left out as missing or censored, whether the result is final, and when there is none yet, why",
+  "Works by keyboard, in pt-BR, en and es-419",
+]
+prereqs = ["p1-publish-fva"]
+
 
 # =========================================================================== M1.4 Inventory v1
 

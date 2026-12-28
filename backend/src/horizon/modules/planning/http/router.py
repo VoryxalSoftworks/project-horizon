@@ -105,6 +105,9 @@ class PlanVersionOut(_Model):
     submitted_by: str | None
     published_at: datetime | None
     published_by: str | None
+    freezes_at: datetime | None = Field(
+        description="When a published version freezes by itself, as its first period begins. Null before that"
+    )
     superseded_at: datetime | None
     frozen_at: datetime | None
     frozen_by: str | None
@@ -127,6 +130,7 @@ class PlanVersionOut(_Model):
             submitted_by=version.submitted_by,
             published_at=version.published_at,
             published_by=version.published_by,
+            freezes_at=version.freezes_at,
             superseded_at=version.superseded_at,
             frozen_at=version.frozen_at,
             frozen_by=version.frozen_by,

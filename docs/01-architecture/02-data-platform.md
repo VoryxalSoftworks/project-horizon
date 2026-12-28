@@ -429,6 +429,7 @@ GROUP BY code ORDER BY code = '', code LIMIT {limit:UInt32}
   - **Loaded with the run,** from the run's own snapshot, in ranges of `series_id` of about 2.5 million cells, each one insert of one block. `planning.grid_loads.history` says that it is there. A plan loaded before #107 gets it with its next edit, or at the first query that needs it, which answers `409 grid_not_ready` meanwhile. When that fails for now, only an edit that needs it waits, with those after it; when it fails for good, that edit ends as `failed`.
   - **Cost.** The load took 17 s for 200,000 series × 52 weeks and 112 s for 2,000,000 on that busy machine, in queries of at most 3.1 s and 208 MB. The rows take 32 and 323 MB on disk, against 48 and 479 MB of the forecast. A year of days (365 periods) was not measured.
   - **The ranges are fixed,** as the slices of an edit are.
+- **Comparing a frozen plan with what was sold** (#32, [planning engine §6](05-planning-engine.md#6-forecast-value-added-fva)). The worker reads slices of about 100,000 series, as the tenant's reader, with three queries each: the forecast with the nodes of each series, what was sold from `demand_history`, and the edits by turn. It joins them itself. What a slice has of a node that others share goes to the temporary disk, spread by a hash of the node, and is added up a part at a time.
 - **Months and quarters** are summed from the periods after the query, by the API. A week counts in the month it starts in.
 - **A series whose member is in no node** of the hierarchy version gets a row without a code, so the rows of every level add up to the same total.
 - **Latency.** `python -m horizon.benchmarks grid` times the routes on 200,000 series on the local stack and names the machine ([development workflow](../03-engineering/development-workflow.md#benchmarks)). CI does not judge the time: a test there fails when a query reads more than a row per series.
@@ -570,7 +571,9 @@ The first production cell is sized from the result of this test ([infrastructure
 | PostgreSQL: `planning.comments`, `planning.demand_reviews` | business | With its plan version | foreign key `planning.plan_versions` |
 | PostgreSQL: `planning.demand_review_owners` | business | With its demand review | foreign key `planning.demand_reviews` |
 | PostgreSQL: `planning.demand_review_sign_offs` | business | With its owner's row | foreign key `planning.demand_review_owners` |
+| PostgreSQL: `planning.fva_results` | derived | With its plan's comparison | foreign key `planning.plan_accuracy` |
 | PostgreSQL: `planning.grid_loads` | technical | A run's: with it. A hierarchy's: until the tenant is erased | database function `forecasting.expire_runs` |
+| PostgreSQL: `planning.plan_accuracy` | derived | With its plan version | foreign key `planning.plan_versions` |
 | PostgreSQL: `platform.grant_runs` | technical | Until the grant expires | scheduled workflow `grant-runs-purge` |
 | PostgreSQL: `platform.idempotency_keys` | technical | 24 hours | scheduled workflow `idempotency-purge` |
 | PostgreSQL: `tenancy.closings`, `tenancy.erasures` | evidence | 5 years after the certificate of the tenant's erasure | database function `tenancy.expire_erased` |
