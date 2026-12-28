@@ -18,6 +18,7 @@ import { ApiKeysPage } from "../features/admin/ApiKeysPage";
 import { AuditPage } from "../features/admin/AuditPage";
 import { filterOf } from "../features/admin/audit";
 import { MembersPage } from "../features/admin/MembersPage";
+import { SsoPage } from "../features/admin/sso/SsoPage";
 import { DataBrowserPage } from "../features/data/DataBrowserPage";
 import { NewUploadPage } from "../features/data/NewUploadPage";
 import { UploadPage } from "../features/data/UploadPage";
@@ -26,6 +27,9 @@ import { RunReviewPage } from "../features/forecasting/RunReviewPage";
 import { NewRunPage } from "../features/forecasting/NewRunPage";
 import { RunsPage } from "../features/forecasting/RunsPage";
 import { InventoryHealthPage } from "../features/inventory/InventoryHealthPage";
+import { purchaseViewOf } from "../features/inventory/purchases";
+import { PurchasesPage } from "../features/inventory/PurchasesPage";
+import { ReleasesPage } from "../features/inventory/ReleasesPage";
 import { viewOf } from "../features/inventory/view";
 import { NotificationsPage } from "../features/notifications/NotificationsPage";
 import { PreferencesPage } from "../features/notifications/PreferencesPage";
@@ -61,7 +65,9 @@ export const navigation: readonly { to: string; labelId: MessageId }[] = [
   { to: "/forecast-runs", labelId: "review.navLabel" },
   { to: "/plans", labelId: "planning.title" },
   { to: "/inventory", labelId: "inventory.nav" },
+  { to: "/purchases", labelId: "purchases.nav" },
   { to: "/admin/members", labelId: "admin.nav" },
+  { to: "/admin/sso", labelId: "admin.sso.nav" },
   { to: "/admin/api-keys", labelId: "admin.apiKeys.nav" },
   { to: "/admin/audit", labelId: "admin.audit.nav" },
 ];
@@ -293,11 +299,44 @@ const inventoryRoute = createRoute({
   },
 });
 
+const purchasesRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/purchases",
+  staticData: { openTo: "data.read" },
+  validateSearch: purchaseViewOf, // the view is in the address, to reload and to share
+  component: function PurchasesRoute() {
+    const navigate = purchasesRoute.useNavigate();
+    return (
+      <PurchasesPage
+        view={purchaseViewOf(purchasesRoute.useSearch())} // the router keeps what the validation left out
+        canManage={useCan()("recommendations.manage")}
+        onView={(search) => {
+          void navigate({ search });
+        }}
+      />
+    );
+  },
+});
+
+const purchaseReleasesRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/purchases/releases",
+  staticData: { openTo: "data.read" },
+  component: ReleasesPage,
+});
+
 const membersRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/admin/members",
   staticData: { openTo: "users.manage" },
   component: MembersPage,
+});
+
+const ssoRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/admin/sso",
+  staticData: { openTo: "sso.manage" },
+  component: SsoPage,
 });
 
 const apiKeysRoute = createRoute({
@@ -341,7 +380,9 @@ const notificationPreferencesRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/notifications/preferences",
   staticData: { openTo: "everyone" },
-  component: PreferencesPage,
+  component: function PreferencesRoute() {
+    return <PreferencesPage managesSso={useCan()("sso.manage")} />;
+  },
 });
 
 const routeTree = rootRoute.addChildren([
@@ -356,7 +397,10 @@ const routeTree = rootRoute.addChildren([
   plansRoute,
   planGridRoute,
   inventoryRoute,
+  purchasesRoute,
+  purchaseReleasesRoute,
   membersRoute,
+  ssoRoute,
   apiKeysRoute,
   auditRoute,
   notificationsRoute,

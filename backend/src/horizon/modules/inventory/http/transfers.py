@@ -8,7 +8,7 @@ from collections.abc import Awaitable, Callable
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import Depends
+from fastapi import Depends, Request
 from fastapi.responses import JSONResponse, Response
 from pydantic import Field
 
@@ -31,7 +31,13 @@ from horizon.modules.inventory.domain.errors import (
     ReleaseNotFound,
 )
 from horizon.modules.inventory.domain.recommendations import Kind, Recommendation, Seen
-from horizon.modules.inventory.http.replenishment import ReleaseIn, ReleaseLine, ReleaseMade, ReleaseOut
+from horizon.modules.inventory.http.replenishment import (
+    ReleaseIn,
+    ReleaseLine,
+    ReleaseMade,
+    ReleaseOut,
+    changed_problem,
+)
 
 READ = Depends(require_permission(Permission.DATA_READ))
 MANAGE = Depends(require_permission(Permission.RECOMMENDATIONS_MANAGE))
@@ -56,25 +62,32 @@ class TransferLine(ReleaseLine):
 @raises(NothingToRelease, RecommendationNotFound, RecommendationChanged)
 async def create_transfer_release(
     body: ReleaseIn,
+    request: Request,
     identity: Identity,
     actor: Caller,
     idempotent: Annotated[IdempotentRequest, Depends(idempotency)],
     database: Database,
 ) -> Response:
     """Hand accepted transfers over to the ERP, for good, as `POST /v1/purchase-releases` does with purchases. Send an
-    `Idempotency-Key`: a repeated request then gets the same release."""
-    async with database.transaction(identity.tenant) as connection:
+    `Idempotency-Key`: a repeated request then gets the same release. A refusal names what changed, as for
+    `POST /v1/recommendations:accept`."""
+    chosen = None
+    if body.recommendations is not None:
+        chosen = [Seen(one.id, one.revision) for one in body.recommendations]
+    try:
+        async with database.transaction(identity.tenant) as connection:
 
-        async def create() -> Response:
-            chosen = None
-            if body.recommendations is not None:
-                chosen = [Seen(one.id, one.revision) for one in body.recommendations]
-            made, left = await service.release_in(connection, identity.tenant, chosen, actor=actor, kind=Kind.TRANSFER)
-            out = ReleaseMade(**ReleaseOut.of(made).model_dump(), left=left)
-            location = {"Location": f"/v1/transfer-releases/{made.id}"}
-            return JSONResponse(out.model_dump(mode="json"), 201, location)
+            async def create() -> Response:
+                made, left = await service.release_in(
+                    connection, identity.tenant, chosen, actor=actor, kind=Kind.TRANSFER
+                )
+                out = ReleaseMade(**ReleaseOut.of(made).model_dump(), left=left)
+                location = {"Location": f"/v1/transfer-releases/{made.id}"}
+                return JSONResponse(out.model_dump(mode="json"), 201, location)
 
-        return await idempotent.respond(connection, create)
+            return await idempotent.respond(connection, create)
+    except RecommendationChanged as refused:
+        return changed_problem(refused, request)
 
 
 @router.get("/transfer-releases", dependencies=[READ])

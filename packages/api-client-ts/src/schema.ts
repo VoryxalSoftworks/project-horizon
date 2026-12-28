@@ -1332,7 +1332,8 @@ export interface paths {
         /**
          * Change Recommendation Quantity
          * @description Take another quantity than the one proposed. It keeps the minimum order quantity and the lots. A transfer may
-         *     be lowered, and not raised above `suggested_quantity`: the rest is given to other locations.
+         *     be lowered, and not raised above `suggested_quantity`: the rest is given to other locations. `409
+         *     recommendation_changed` adds `recommendations`, with the suggestion as it is now.
          */
         put: operations["change_recommendation_quantity_v1_recommendations__recommendation_id__quantity_put"];
         post?: never;
@@ -1353,7 +1354,8 @@ export interface paths {
         put?: never;
         /**
          * Accept Recommendations
-         * @description Accept proposals, all or none. They wait for a release.
+         * @description Accept proposals, all or none. They wait for a release. `409 recommendation_changed` adds `recommendations`,
+         *     those that changed since the caller read them, as they are now.
          */
         post: operations["accept_recommendations_v1_recommendations_accept_post"];
         delete?: never;
@@ -1373,7 +1375,8 @@ export interface paths {
         put?: never;
         /**
          * Reject Recommendations
-         * @description Reject proposals for one reason, all or none. The next calculation may propose the item-locations again.
+         * @description Reject proposals for one reason, all or none. The next calculation may propose the item-locations again. A
+         *     refusal names what changed, as for `:accept`.
          */
         post: operations["reject_recommendations_v1_recommendations_reject_post"];
         delete?: never;
@@ -1393,7 +1396,8 @@ export interface paths {
         put?: never;
         /**
          * Reopen Recommendations
-         * @description Take back acceptances and rejections, all or none, until they are released.
+         * @description Take back acceptances and rejections, all or none, until they are released. A refusal names what changed, as
+         *     for `:accept`.
          */
         post: operations["reopen_recommendations_v1_recommendations_reopen_post"];
         delete?: never;
@@ -1418,7 +1422,8 @@ export interface paths {
         /**
          * Create Purchase Release
          * @description Hand accepted suggestions over to the ERP: they leave the list for good, in this release and in no other. Read
-         *     its lines, or make a file of it. Send an `Idempotency-Key`: a repeated request then gets the same release.
+         *     its lines, or make a file of it. Send an `Idempotency-Key`: a repeated request then gets the same release. A
+         *     refusal names what changed, as for `:accept`.
          */
         post: operations["create_purchase_release_v1_purchase_releases_post"];
         delete?: never;
@@ -1480,7 +1485,8 @@ export interface paths {
         /**
          * Create Transfer Release
          * @description Hand accepted transfers over to the ERP, for good, as `POST /v1/purchase-releases` does with purchases. Send an
-         *     `Idempotency-Key`: a repeated request then gets the same release.
+         *     `Idempotency-Key`: a repeated request then gets the same release. A refusal names what changed, as for
+         *     `POST /v1/recommendations:accept`.
          */
         post: operations["create_transfer_release_v1_transfer_releases_post"];
         delete?: never;
@@ -2228,6 +2234,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/metrics:query": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Query Governed Metrics
+         * @description The metrics of the semantic model (`packages/semantic-model`) by its dimensions, for the caller's tenant.
+         *     Each metric needs its own permission too. The answer names the run, the snapshot or the day it read.
+         */
+        post: operations["query_governed_metrics_v1_metrics_query_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/feature-flags": {
         parameters: {
             query?: never;
@@ -2595,7 +2622,8 @@ export interface paths {
         /**
          * List Notifications
          * @description The signed-in user's notifications in their active tenant, the newest first: the forecast runs they started or
-         *     scheduled that finished or failed, and the comments on plans that mention or answer them. Kept for 90 days.
+         *     scheduled that finished or failed, the comments on plans that mention or answer them and, for tenant admins,
+         *     a certificate or client secret of the organization's sign-in that ends. Kept for 90 days.
          */
         get: operations["list_notifications_v1_notifications_get"];
         put?: never;
@@ -3194,6 +3222,12 @@ export interface components {
              */
             address_cleared: boolean;
         };
+        /**
+         * Awaits
+         * @description What a plan without a result waits for, or why it gets none.
+         * @enum {string}
+         */
+        Awaits: "freeze" | "period" | "demand" | "published_late" | "demand_late" | "level";
         /** BacktestRequest */
         BacktestRequest: {
             /**
@@ -4786,6 +4820,13 @@ export interface components {
              * @description Null while the plan was not compared with what was sold: only a frozen one is, once a period of it has ended and its demand has arrived
              */
             measured_at: string | null;
+            /** @description Without a result, why: `freeze`, the plan is not frozen; `period`, the first period that counts is not over; `demand`, what was sold in it did not arrive, or the day's comparison did not run; `published_late`, no period that could count began after the publication; `demand_late`, nothing arrived while the plan took it; `level`, the plan has a result, and not at this level. Null with a result, and when it is not known */
+            awaits?: components["schemas"]["Awaits"] | null;
+            /**
+             * Expected From
+             * @description With `period`: the day after the last of that period, when it is over
+             */
+            expected_from?: string | null;
             /**
              * Snapshot Version
              * @description Of the demand history that it was compared with
@@ -6131,6 +6172,16 @@ export interface components {
              * @description Until when an invitation can be accepted; null for the others
              */
             expires_at: string | null;
+            /**
+             * Through Provider
+             * @description Signs in through the organization's own identity provider, as of the last daily comparison
+             */
+            through_provider: boolean;
+            /**
+             * Roles From Provider
+             * @description The provider's groups decide the roles: they cannot be changed here
+             */
+            roles_from_provider: boolean;
         };
         /** MentionOut */
         MentionOut: {
@@ -6170,6 +6221,128 @@ export interface components {
             days: components["schemas"]["DayOut"][];
             /** Warnings */
             warnings: components["schemas"]["WarningOut"][];
+        };
+        /** MetricAnswerOut */
+        MetricAnswerOut: {
+            /** Version */
+            version: number;
+            source: components["schemas"]["Source"];
+            /** Metrics */
+            metrics: components["schemas"]["MetricOut"][];
+            /**
+             * Run Id
+             * @description Null for stock
+             */
+            run_id: string | null;
+            /**
+             * Snapshot Id
+             * Format: uuid
+             * @description Of the demand history that the run was made from, or of the stock balances
+             */
+            snapshot_id: string;
+            /**
+             * Balances On
+             * @description The day of the stock balances; null for the rest
+             */
+            balances_on: string | null;
+            /** @description The length of the periods; null for stock */
+            bucket: components["schemas"]["Bucket"] | null;
+            /**
+             * Rows
+             * @description None when no row of the data matches
+             */
+            rows: components["schemas"]["MetricRowOut"][];
+            /**
+             * Truncated
+             * @description Whether `limit` left rows out
+             */
+            truncated: boolean;
+        };
+        /** MetricFilterIn */
+        MetricFilterIn: {
+            /** Dimension */
+            dimension: string;
+            /**
+             * Codes
+             * @description Any of them. The codes of all filters together have a limit of about 30,000 characters
+             */
+            codes: string[];
+        };
+        /** MetricOut */
+        MetricOut: {
+            /** Name */
+            name: string;
+            /** @description `item_units`: each item in its own unit. `currency`: the tenant's */
+            unit: components["schemas"]["Unit"];
+        };
+        /** MetricQueryIn */
+        MetricQueryIn: {
+            /**
+             * Version
+             * @description Of the semantic model. In a version a name never changes its meaning
+             */
+            version: number;
+            /**
+             * Metrics
+             * @description All of one source: forecast, demand or stock
+             */
+            metrics: string[];
+            /**
+             * Dimensions
+             * @description A row for each of their combinations
+             * @default []
+             */
+            dimensions: string[];
+            /**
+             * Filters
+             * @description The numbers pass all of them
+             * @default []
+             */
+            filters: components["schemas"]["MetricFilterIn"][];
+            /**
+             * First
+             * @description Only the periods that start on this day or later. Demand needs it, and `last`
+             */
+            first?: string | null;
+            /**
+             * Last
+             * @description Only the periods that start on this day or before; at most five years after `first`
+             */
+            last?: string | null;
+            /** @description Sum the dimension `period` into longer ones; without it, the data's own. A week counts in the month and the quarter it starts in */
+            bucket?: components["schemas"]["Bucket"] | null;
+            /**
+             * Run Id
+             * @description The forecast run that forecast and demand are read of; without it, the published run of the `default` scope. Demand is the history that the run was made from. Stock takes none
+             */
+            run_id?: string | null;
+            /**
+             * Order By
+             * @description One of `metrics`, the largest first; without it, by the dimensions
+             */
+            order_by?: string | null;
+            /**
+             * Limit
+             * @default 100
+             */
+            limit: number;
+        };
+        /** MetricRowOut */
+        MetricRowOut: {
+            /**
+             * Dimensions
+             * @description The code or the first day of the period, by dimension
+             */
+            dimensions: {
+                [key: string]: string;
+            };
+            /**
+             * Values
+             * @description By metric; null when the data does not say
+             */
+            values: {
+                [key: string]: number | null;
+            };
         };
         /**
          * Money
@@ -6324,7 +6497,7 @@ export interface components {
          * @description What happened. A kind is added with the event it comes from.
          * @enum {string}
          */
-        NoticeKind: "run_completed" | "run_failed" | "comment_mention" | "comment_reply";
+        NoticeKind: "run_completed" | "run_failed" | "comment_mention" | "comment_reply" | "sso_ending";
         /** NotificationOut */
         NotificationOut: {
             /**
@@ -6336,22 +6509,22 @@ export interface components {
             kind: components["schemas"]["NoticeKind"];
             /**
              * Run Id
-             * @description The forecast run it is about; null for a comment
+             * @description The forecast run it is about; null for the other kinds
              */
             run_id: string | null;
             /**
              * Plan Version Id
-             * @description The plan version that was commented on; null for a run
+             * @description The plan version that was commented on; null for the other kinds
              */
             plan_version_id: string | null;
             /**
              * Comment Id
-             * @description The comment, which may have been deleted since; null for a run
+             * @description The comment, which may have been deleted since; null for the other kinds
              */
             comment_id: string | null;
             /**
              * Scope
-             * @description The scope of the run or of the plan version
+             * @description The scope of the run or of the plan version. For `sso_ending`, the last day (ISO 8601)
              */
             scope: string;
             /**
@@ -7675,6 +7848,12 @@ export interface components {
              */
             seq: number;
         };
+        /**
+         * Source
+         * @description Where numbers come from. The metrics of a query are all of one, so that a row never mixes two sets of rows.
+         * @enum {string}
+         */
+        Source: "forecast" | "demand" | "stock";
         /** SourceGrainModel */
         SourceGrainModel: {
             /**
@@ -8140,6 +8319,11 @@ export interface components {
             /** Reason */
             reason: string;
         };
+        /**
+         * Unit
+         * @enum {string}
+         */
+        Unit: "item_units" | "currency";
         /** UnlockIn */
         UnlockIn: {
             /** Reason */
@@ -26142,6 +26326,138 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
                         code?: "identity_unavailable" | "workflows_unavailable";
+                    };
+                };
+            };
+        };
+    };
+    query_governed_metrics_v1_metrics_query_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MetricQueryIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MetricAnswerOut"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "unauthenticated";
+                    };
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "forbidden";
+                    };
+                };
+            };
+            /** @description Forecast run not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "run_not_found";
+                    };
+                };
+            };
+            /** @description No inventory balances to compare with; Forecast run is not projected */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "inventory_balances_missing" | "run_not_projected";
+                    };
+                };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "request_too_large";
+                    };
+                };
+            };
+            /** @description Invalid metric query; Metric query reads too much; Request validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "invalid_metric_query" | "metric_query_too_large" | "validation_failed";
+                    };
+                };
+            };
+            /** @description Too many requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "rate_limited";
+                    };
+                };
+            };
+            /** @description Tenant context missing */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "tenant_context_missing";
+                    };
+                };
+            };
+            /** @description Identity provider unavailable; Serving store busy; Serving store unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "identity_unavailable" | "serving_busy" | "serving_unavailable";
                     };
                 };
             };

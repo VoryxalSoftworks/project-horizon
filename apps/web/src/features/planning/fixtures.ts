@@ -3,6 +3,7 @@
 import type { components } from "@horizon/api-client-ts";
 
 import type { Plan } from "./api";
+import type { ValueAdded } from "./valueAdded";
 
 export const PLAN_ID = "01a2a8bc-0000-7000-8000-000000000001";
 
@@ -102,6 +103,29 @@ export function answer(query: GridQuery, pageSize = 200) {
   };
 }
 
+/** The value added of a plan that was not compared yet. */
+export const uncompared: ValueAdded = {
+  plan_version_id: PLAN_ID,
+  plan_status: "frozen",
+  hierarchy: null,
+  level: null,
+  demand_type: null,
+  measured_at: null,
+  awaits: null,
+  expected_from: null,
+  snapshot_version: null,
+  final: false,
+  periods: [],
+  sold: [],
+  compared: [],
+  missing: [],
+  censored: [],
+  forecast_error: null,
+  plan_error: null,
+  added: null,
+  adjusters: [],
+};
+
 /** The plan's own answers; undefined for a path that is not of a plan. */
 export function planApi(path: string, made = plan): Response | undefined {
   if (path === "/api/v1/plan-versions") return Response.json({ items: [made], next_cursor: null });
@@ -110,6 +134,7 @@ export function planApi(path: string, made = plan): Response | undefined {
     return Response.json({ items: [], next_cursor: null });
   if (path.endsWith("/demand-review"))
     return Response.json({ code: "demand_review_not_found" }, { status: 404 });
+  if (path.endsWith("/fva")) return Response.json(uncompared);
   if (path.endsWith("/grid:comments")) return Response.json({ periods: [], rows: [] });
   const hierarchy = /^\/api\/v1\/hierarchies\/(\w+)\/versions\/(\d+)$/.exec(path);
   if (hierarchy === null) return undefined;

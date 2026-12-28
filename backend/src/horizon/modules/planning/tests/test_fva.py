@@ -12,9 +12,11 @@ from horizon.modules.planning.domain.edits import Change, Edit, EditStatus, Oper
 from horizon.modules.planning.domain.fva import (
     LAST_LOOK,
     OLDEST,
+    Awaits,
     Counted,
     LevelResult,
     Turn,
+    awaited,
     begins_at,
     counted,
     is_due,
@@ -161,6 +163,22 @@ def test_no_plan_that_may_be_due_is_too_old_to_look_at() -> None:
     for bucket in (Bucket.DAY, Bucket.WEEK, Bucket.MONTH):
         for first in (MONDAY, date(2027, 7, 1)):
             assert settles_at(first, 400, bucket) + LAST_LOOK < at(first) + OLDEST
+
+
+def test_why_there_is_no_result() -> None:
+    def ask(now: date, published: date = MONDAY - timedelta(days=3), own: Bucket = Bucket.WEEK) -> object:
+        return awaited(MONDAY, 52, own, published=at(published), now=at(now))
+
+    week, day = timedelta(weeks=1), timedelta(days=1)
+    assert ask(MONDAY) == ask(MONDAY + 6 * day) == (Awaits.PERIOD, MONDAY + week)
+    assert ask(MONDAY + week) == (Awaits.DEMAND, None)
+    # published in the first week: the second one is the first that counts
+    assert ask(MONDAY + week, published=MONDAY + day) == (Awaits.PERIOD, MONDAY + 2 * week)
+    assert ask(MONDAY + 2 * week, published=MONDAY + day) == (Awaits.DEMAND, None)
+    assert ask(MONDAY + 20 * week, published=MONDAY + 12 * week + day) == (Awaits.PUBLISHED_LATE, None)
+    assert ask(MONDAY + 22 * week - day) == (Awaits.DEMAND, None)  # the last look is still to come
+    assert ask(MONDAY + 22 * week) == (Awaits.DEMAND_LATE, None)
+    assert ask(MONDAY, own=Bucket.MONTH) == (Awaits.PERIOD, date(2027, 2, 1))
 
 
 def test_nothing_sold_has_no_percentage() -> None:

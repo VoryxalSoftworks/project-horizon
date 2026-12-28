@@ -1,6 +1,14 @@
 """Typed errors of the inventory module. Raise them instead of returning error codes."""
 
+from __future__ import annotations
+
+from collections.abc import Sequence
+from typing import TYPE_CHECKING
+
 from horizon.core.errors import HorizonError
+
+if TYPE_CHECKING:
+    from horizon.modules.inventory.domain.recommendations import Recommendation
 
 
 class InventoryError(HorizonError):
@@ -110,6 +118,10 @@ class RecommendationChanged(InventoryError):
     code = "recommendation_changed"
     status = 409
     title = "Recommendation changed"
+
+    def __init__(self, message: str, *, changed: Sequence[Recommendation]) -> None:
+        super().__init__(message)
+        self.changed = tuple(changed)  # those that are not as the caller saw them, as they are now
 
 
 class NothingToRelease(InventoryError):

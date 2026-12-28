@@ -13,7 +13,7 @@ from datetime import date, datetime
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -25,6 +25,7 @@ from horizon.core.http.idempotency import IdempotentRequest, idempotency, not_id
 from horizon.core.http.identity import Identity
 from horizon.core.http.pagination import CursorPage, PageParams, page_params
 from horizon.core.http.permissions import require_permission
+from horizon.core.http.problems import problem
 from horizon.core.http.resources import Database, Workflows
 from horizon.core.permissions import Permission
 from horizon.core.tenancy import TenantContext
@@ -211,6 +212,20 @@ class ReleaseLine(_Model):
         )
 
 
+def changed_problem(refused: RecommendationChanged, request: Request) -> Response:
+    """Adds the suggestions that changed, as they are now: a caller shows them instead of overwriting them."""
+    now = [RecommendationOut.of(one).model_dump(mode="json") for one in refused.changed]
+    extra = {"recommendations": now}
+    return problem(RecommendationChanged, detail=str(refused), instance=request.url.path, extra=extra)
+
+
+async def _answer(decision: Awaitable[list[Recommendation]], request: Request) -> DecisionOut | Response:
+    try:
+        return DecisionOut.of(await decision)
+    except RecommendationChanged as refused:
+        return changed_problem(refused, request)
+
+
 def _seen(given: list[SeenIn]) -> list[Seen]:
     return [Seen(one.id, one.revision) for one in given]
 
@@ -299,49 +314,62 @@ async def list_recommendations(
     return CursorPage(items=[RecommendationOut.of(one) for one in found], next_cursor=cursor)
 
 
-@router.put("/recommendations/{recommendation_id}/quantity", dependencies=[MANAGE])
+@router.put("/recommendations/{recommendation_id}/quantity", response_model=RecommendationOut, dependencies=[MANAGE])
 @audited("recommendation.changed")
 @raises(RecommendationNotFound, RecommendationChanged, InvalidOrderQuantity)
 async def change_recommendation_quantity(
-    recommendation_id: UUID, body: QuantityIn, identity: Identity, actor: Caller, database: Database
-) -> RecommendationOut:
+    recommendation_id: UUID,
+    body: QuantityIn,
+    request: Request,
+    identity: Identity,
+    actor: Caller,
+    database: Database,
+) -> RecommendationOut | Response:
     """Take another quantity than the one proposed. It keeps the minimum order quantity and the lots. A transfer may
-    be lowered, and not raised above `suggested_quantity`: the rest is given to other locations."""
+    be lowered, and not raised above `suggested_quantity`: the rest is given to other locations. `409
+    recommendation_changed` adds `recommendations`, with the suggestion as it is now."""
     seen = Seen(recommendation_id, body.revision)
-    return RecommendationOut.of(
-        await service.change_quantity(database, identity.tenant, seen, body.quantity, actor=actor)
-    )
+    try:
+        changed = await service.change_quantity(database, identity.tenant, seen, body.quantity, actor=actor)
+    except RecommendationChanged as refused:
+        return changed_problem(refused, request)
+    return RecommendationOut.of(changed)
 
 
-@router.post("/recommendations:accept", dependencies=[MANAGE, AS_SEEN])
+@router.post("/recommendations:accept", response_model=DecisionOut, dependencies=[MANAGE, AS_SEEN])
 @audited("recommendation.accepted")
 @raises(RecommendationNotFound, RecommendationChanged)
 async def accept_recommendations(
-    body: DecisionIn, identity: Identity, actor: Caller, database: Database
-) -> DecisionOut:
-    """Accept proposals, all or none. They wait for a release."""
-    return DecisionOut.of(await service.accept(database, identity.tenant, _seen(body.recommendations), actor=actor))
+    body: DecisionIn, request: Request, identity: Identity, actor: Caller, database: Database
+) -> DecisionOut | Response:
+    """Accept proposals, all or none. They wait for a release. `409 recommendation_changed` adds `recommendations`,
+    those that changed since the caller read them, as they are now."""
+    chosen = _seen(body.recommendations)
+    return await _answer(service.accept(database, identity.tenant, chosen, actor=actor), request)
 
 
-@router.post("/recommendations:reject", dependencies=[MANAGE, AS_SEEN])
+@router.post("/recommendations:reject", response_model=DecisionOut, dependencies=[MANAGE, AS_SEEN])
 @audited("recommendation.rejected")
 @raises(RecommendationNotFound, RecommendationChanged)
 async def reject_recommendations(
-    body: RejectionIn, identity: Identity, actor: Caller, database: Database
-) -> DecisionOut:
-    """Reject proposals for one reason, all or none. The next calculation may propose the item-locations again."""
+    body: RejectionIn, request: Request, identity: Identity, actor: Caller, database: Database
+) -> DecisionOut | Response:
+    """Reject proposals for one reason, all or none. The next calculation may propose the item-locations again. A
+    refusal names what changed, as for `:accept`."""
     chosen = _seen(body.recommendations)
-    return DecisionOut.of(await service.reject(database, identity.tenant, chosen, body.reason, actor=actor))
+    return await _answer(service.reject(database, identity.tenant, chosen, body.reason, actor=actor), request)
 
 
-@router.post("/recommendations:reopen", dependencies=[MANAGE, AS_SEEN])
+@router.post("/recommendations:reopen", response_model=DecisionOut, dependencies=[MANAGE, AS_SEEN])
 @audited("recommendation.reopened")
 @raises(RecommendationNotFound, RecommendationChanged)
 async def reopen_recommendations(
-    body: DecisionIn, identity: Identity, actor: Caller, database: Database
-) -> DecisionOut:
-    """Take back acceptances and rejections, all or none, until they are released."""
-    return DecisionOut.of(await service.reopen(database, identity.tenant, _seen(body.recommendations), actor=actor))
+    body: DecisionIn, request: Request, identity: Identity, actor: Caller, database: Database
+) -> DecisionOut | Response:
+    """Take back acceptances and rejections, all or none, until they are released. A refusal names what changed, as
+    for `:accept`."""
+    chosen = _seen(body.recommendations)
+    return await _answer(service.reopen(database, identity.tenant, chosen, actor=actor), request)
 
 
 @router.post("/purchase-releases", status_code=201, response_model=ReleaseMade, dependencies=[MANAGE])
@@ -349,23 +377,28 @@ async def reopen_recommendations(
 @raises(NothingToRelease, RecommendationNotFound, RecommendationChanged)
 async def create_purchase_release(
     body: ReleaseIn,
+    request: Request,
     identity: Identity,
     actor: Caller,
     idempotent: Annotated[IdempotentRequest, Depends(idempotency)],
     database: Database,
 ) -> Response:
     """Hand accepted suggestions over to the ERP: they leave the list for good, in this release and in no other. Read
-    its lines, or make a file of it. Send an `Idempotency-Key`: a repeated request then gets the same release."""
-    async with database.transaction(identity.tenant) as connection:
+    its lines, or make a file of it. Send an `Idempotency-Key`: a repeated request then gets the same release. A
+    refusal names what changed, as for `:accept`."""
+    try:
+        async with database.transaction(identity.tenant) as connection:
 
-        async def create() -> Response:
-            chosen = None if body.recommendations is None else _seen(body.recommendations)
-            made, left = await service.release_in(connection, identity.tenant, chosen, actor=actor)
-            out = ReleaseMade(**ReleaseOut.of(made).model_dump(), left=left)
-            location = {"Location": f"/v1/purchase-releases/{made.id}"}
-            return JSONResponse(out.model_dump(mode="json"), 201, location)
+            async def create() -> Response:
+                chosen = None if body.recommendations is None else _seen(body.recommendations)
+                made, left = await service.release_in(connection, identity.tenant, chosen, actor=actor)
+                out = ReleaseMade(**ReleaseOut.of(made).model_dump(), left=left)
+                location = {"Location": f"/v1/purchase-releases/{made.id}"}
+                return JSONResponse(out.model_dump(mode="json"), 201, location)
 
-        return await idempotent.respond(connection, create)
+            return await idempotent.respond(connection, create)
+    except RecommendationChanged as refused:
+        return changed_problem(refused, request)
 
 
 @router.get("/purchase-releases", dependencies=[READ])

@@ -476,7 +476,7 @@ def test_a_downgrade_stops_while_there_is_a_transfer(migrated: str) -> None:
         finally:
             await admin.close()
 
-    before = "4e9a7c2d5b81"
+    before = "5f1c8e3a9d27-1"
     asyncio.run(suggested("purchase", None, None))
     command.downgrade(alembic_config(), before)
     command.upgrade(alembic_config(), "head")

@@ -48,7 +48,7 @@ from horizon.modules.tenancy.domain.members_sync import (
     loses_its_admins,
     too_many_losses,
 )
-from horizon.modules.tenancy.infrastructure import members_table
+from horizon.modules.tenancy.infrastructure import members_table, sso_table
 from horizon.modules.tenancy.infrastructure.member_lock import lock_user
 
 LIST_CORRECTED = "member.list_corrected"
@@ -89,9 +89,11 @@ async def sync_members(
         return Synced(members=0, closed=True)
     async with unit_of_work.transaction(context) as connection:
         listed = {each.user_id: each for each in await members_table.all_members(connection)}
+        # Nobody came through a provider that was never connected, and then nobody is asked about.
+        connected = await sso_table.get_connection(connection) is not None
     accounts = await _every_member(directory, organization)
-    there = {each.user_id: each for each in await _standings(directory, list(accounts.values()))}
-    there |= await _ask(directory, organization, listed.keys() - there.keys())
+    there = {each.user_id: each for each in await _standings(directory, list(accounts.values()), connected=connected)}
+    there |= await _ask(directory, organization, listed.keys() - there.keys(), connected=connected)
     found = _corrections(listed, there, listed.keys() | there.keys())
     _check(listed, found, in_parts=in_parts, accept_losses=accept_losses)
     made: list[Correction] = []
@@ -109,6 +111,7 @@ async def sync_members(
             actor,
             directory,
             accept_losses=accept_losses,
+            connected=connected,
         )
     return Synced(len(accounts), len(made), loses_its_admins(listed, made))
 
@@ -124,17 +127,22 @@ async def _every_member(directory: MembersDirectory, organization: Organization)
     return accounts
 
 
-async def _standings(directory: MembersDirectory, accounts: Sequence[Account]) -> list[Standing]:
+async def _standings(directory: MembersDirectory, accounts: Sequence[Account], *, connected: bool) -> list[Standing]:
     found: list[Standing] = []
     for some in batched(accounts, AT_ONCE):
-        roles = await asyncio.gather(*(directory.roles_of(each.id) for each in some))
-        found += [
-            Standing(str(each.id), each.email, each.enabled, held) for each, held in zip(some, roles, strict=True)
-        ]
+        found += await asyncio.gather(*(_standing(directory, each, connected=connected) for each in some))
     return found
 
 
-async def _ask(directory: MembersDirectory, organization: Organization, users: Collection[str]) -> dict[str, Standing]:
+async def _standing(directory: MembersDirectory, account: Account, *, connected: bool) -> Standing:
+    roles = await directory.roles_of(account.id)
+    federated = connected and await directory.is_federated(account.id)
+    return Standing(str(account.id), account.email, account.enabled, roles, federated)
+
+
+async def _ask(
+    directory: MembersDirectory, organization: Organization, users: Collection[str], *, connected: bool
+) -> dict[str, Standing]:
     """What each of these users is in the organization, asked one by one. Who is not a member is left out."""
 
     async def one(user_id: str) -> Standing | None:
@@ -145,7 +153,7 @@ async def _ask(directory: MembersDirectory, organization: Organization, users: C
             account = await directory.get_account(user)
         except UserNotFound:
             return None
-        return Standing(user_id, account.email, account.enabled, await directory.roles_of(user))
+        return await _standing(directory, account, connected=connected)
 
     found: dict[str, Standing] = {}
     for some in batched(sorted(users), AT_ONCE):
@@ -182,6 +190,7 @@ async def _correct(
     directory: MembersDirectory,
     *,
     accept_losses: bool,
+    connected: bool,
 ) -> list[Correction]:
     """Correct these users, in one transaction, from what they are once they are locked. `others` are the corrections of
     the other parts: the limit on losses is on all of them together."""
@@ -191,7 +200,7 @@ async def _correct(
                 await lock_user(connection, UUID(user_id), idle_seconds=IDLE_SECONDS)
             now = {each.user_id: each for each in await members_table.members_of_users(connection, users)}
             async with asyncio.timeout(AGAIN_SECONDS):
-                there = await _ask(directory, organization, users)
+                there = await _ask(directory, organization, users, connected=connected)
             corrections = _corrections(now, there, users)
             _check({**listed, **now}, [*others, *corrections], in_parts=True, accept_losses=accept_losses)
             await _write(connection, context, corrections, actor)
@@ -233,4 +242,5 @@ def _details(corrected: Correction) -> dict[str, str | int | None]:
         "state_before": None if before is None else before.state.value,
         "state_after": None if after is None else after.state.value,
         "address": "changed" if corrected.moves else "same",
+        "through_provider": None if after is None else int(after.federated),
     }

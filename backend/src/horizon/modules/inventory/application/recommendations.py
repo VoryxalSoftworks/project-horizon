@@ -180,13 +180,17 @@ async def _deciding(
 async def _checked(
     connection: AsyncConnection, seen: Sequence[Seen], states: Collection[State]
 ) -> Mapping[UUID, Recommendation]:
+    """Raises `RecommendationNotFound`, or `RecommendationChanged` with all that are not as the caller saw them."""
     found = await table.read_some(connection, _ids(seen))
-    for one in seen:
-        now = found.get(one.id)
-        if now is None:
-            raise RecommendationNotFound("no such suggestion; read the list again")
-        if now.revision != one.revision or now.state not in states:
-            raise RecommendationChanged("a suggestion changed or expired since you read it; read the list again")
+    if any(one.id not in found for one in seen):
+        raise RecommendationNotFound("no such suggestion; read the list again")
+    changed = {
+        one.id: found[one.id]
+        for one in seen
+        if found[one.id].revision != one.revision or found[one.id].state not in states
+    }
+    if changed:
+        raise RecommendationChanged("a suggestion changed or expired since you read it", changed=list(changed.values()))
     return found
 
 

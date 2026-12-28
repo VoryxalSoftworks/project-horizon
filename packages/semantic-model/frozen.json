@@ -1,0 +1,14 @@
+{
+  "v1.forecast_quantity": "664886bd33d874f1",
+  "v1.demand_quantity": "4416914de05f24a9",
+  "v1.demand_value": "84c53dc08f3674a0",
+  "v1.stock_on_hand": "37ba510a5ec8e9b4",
+  "v1.stock_in_transit": "14f3508b20909eb9",
+  "v1.stock_on_order": "7883a468eeeddd71",
+  "v1.item": "754a6889c00a0a4a",
+  "v1.location": "41ad744ddd598851",
+  "v1.customer": "5d12634bd4ef21a4",
+  "v1.channel": "7523cbb301990c06",
+  "v1.demand_type": "9daa2f20a4461a0b",
+  "v1.period": "e06b11a6ea0443bf"
+}

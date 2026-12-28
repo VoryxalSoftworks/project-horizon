@@ -34,6 +34,7 @@ import { PeopleHere } from "./PeopleHere";
 import { useGrid, type RowsPage } from "./useGrid";
 import { useLocks } from "./useLocks";
 import { useRanges } from "./useRanges";
+import { ValueAddedCard } from "./ValueAddedCard";
 import { ViewControls } from "./ViewControls";
 import {
   addressOf,
@@ -371,6 +372,13 @@ function PlanGrid({ plan: loaded, levels, search, onSearch, isNew, onCopied }: P
         }
         onStale={edits.look}
         onMoved={onMoved}
+      />
+      <ValueAddedCard
+        plan={plan}
+        levels={levels}
+        types={types}
+        typesAwaited={types === null && untypedAt !== shown && (grid.state !== "failed" || asking)}
+        type={types === null ? (view.type ?? grid.demand ?? undefined) : view.type}
       />
       {basedOn !== null && <MadeFrom plan={plan} basedOn={basedOn} takesFocus={isNew} />}
       {basedOn !== null && (

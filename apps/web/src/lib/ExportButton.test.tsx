@@ -2,11 +2,20 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { StrictMode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { ptBR, withIntl } from "../../test/intl";
-import type { Export } from "./api";
+import { requestExport } from "../features/forecasting/api";
+import { RUN_ID } from "../features/forecasting/fixtures";
+import { errorMessage } from "../features/forecasting/messages";
+import { ptBR, withIntl } from "../test/intl";
 import { ExportButton, POLL_LIMIT, POLL_MS } from "./ExportButton";
-import { RUN_ID } from "./fixtures";
+import type { Export } from "./exports";
 
+const button = (
+  <ExportButton
+    request={(format) => requestExport(RUN_ID, format)}
+    action={ptBR["review.export.action"]}
+    message={errorMessage}
+  />
+);
 const EXPORT_ID = "9a1b2c3d-0000-4000-8000-000000000151";
 
 function exported(status: string, error_code: string | null = null): Export {
@@ -72,7 +81,7 @@ describe("ExportButton", () => {
       polls += 1;
       return Response.json(exported(polls < 2 ? "queued" : "ready"));
     });
-    render(withIntl(<ExportButton runId={RUN_ID} />));
+    render(withIntl(button));
 
     fireEvent.change(screen.getByRole("combobox", { name: ptBR["review.export.format"] }), {
       target: { value: "xlsx" },
@@ -99,7 +108,7 @@ describe("ExportButton", () => {
         ? Response.json(exported("queued"), { status: 202 })
         : Response.json(exported("failed", "export_too_large")),
     );
-    render(withIntl(<ExportButton runId={RUN_ID} />));
+    render(withIntl(button));
 
     fireEvent.click(screen.getByRole("button", { name: ptBR["review.export.action"] }));
     await vi.advanceTimersByTimeAsync(POLL_MS * 2);
@@ -114,7 +123,7 @@ describe("ExportButton", () => {
         status: request.method === "POST" ? 202 : 200,
       }),
     );
-    render(<StrictMode>{withIntl(<ExportButton runId={RUN_ID} />)}</StrictMode>);
+    render(<StrictMode>{withIntl(button)}</StrictMode>);
 
     fireEvent.click(screen.getByRole("button", { name: ptBR["review.export.action"] }));
     await vi.advanceTimersByTimeAsync(POLL_MS * 2);
@@ -131,7 +140,7 @@ describe("ExportButton", () => {
         ? Promise.reject(new TypeError("fetch failed"))
         : Promise.resolve(Response.json(exported("ready"))),
     );
-    render(withIntl(<ExportButton runId={RUN_ID} />));
+    render(withIntl(button));
     fireEvent.click(screen.getByRole("button", { name: ptBR["review.export.action"] }));
     expect(await screen.findByText(ptBR["review.error.unreachable"])).toBeInTheDocument();
     expect(saved).toEqual([]);
@@ -141,7 +150,7 @@ describe("ExportButton", () => {
     const fetch = stubApi((request) =>
       Response.json(exported("queued"), { status: request.method === "POST" ? 202 : 200 }),
     );
-    const { unmount } = render(withIntl(<ExportButton runId={RUN_ID} />));
+    const { unmount } = render(withIntl(button));
 
     fireEvent.click(screen.getByRole("button", { name: ptBR["review.export.action"] }));
     await vi.advanceTimersByTimeAsync(POLL_MS);
@@ -157,7 +166,7 @@ describe("ExportButton", () => {
     stubApi((request) =>
       Response.json(exported("queued"), { status: request.method === "POST" ? 202 : 200 }),
     );
-    render(withIntl(<ExportButton runId={RUN_ID} />));
+    render(withIntl(button));
 
     fireEvent.click(screen.getByRole("button", { name: ptBR["review.export.action"] }));
     await vi.advanceTimersByTimeAsync(POLL_MS * (POLL_LIMIT + 1));

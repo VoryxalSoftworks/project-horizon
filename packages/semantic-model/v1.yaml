@@ -1,0 +1,67 @@
+# Version 1 of the semantic model. README.md says what may change in a released version.
+version: 1
+
+metrics:
+  - name: forecast_quantity
+    source: forecast
+    column: forecast
+    aggregate: sum
+    unit: item_units
+    permission: data.read
+    description: What a forecast run expects to be sold, as its point forecast. Each item counts in its own unit.
+  - name: demand_quantity
+    source: demand
+    column: quantity
+    aggregate: sum
+    unit: item_units
+    permission: data.read
+    description: The recorded demand. A period whose quantity is missing adds nothing; each item counts in its own unit.
+  - name: demand_value
+    source: demand
+    column: value
+    aggregate: sum
+    unit: currency
+    permission: data.read
+    description: The recorded value of the demand, in the tenant's currency. A period without a value adds nothing.
+  - name: stock_on_hand
+    source: stock
+    column: on_hand
+    aggregate: sum
+    unit: item_units
+    permission: data.read
+    description: Physical stock on the day of the newest balances. Each item counts in its own unit.
+  - name: stock_in_transit
+    source: stock
+    column: in_transit
+    aggregate: sum
+    unit: item_units
+    permission: data.read
+    description: Stock on its way, on the day of the newest balances. Null when no balance says it.
+  - name: stock_on_order
+    source: stock
+    column: on_order
+    aggregate: sum
+    unit: item_units
+    permission: data.read
+    description: Ordered from suppliers, neither received nor in transit, on the day of the newest balances. Null when no balance says it.
+
+# A dimension groups or filters the metrics of every source that has its column.
+dimensions:
+  - name: item
+    column: item_code
+    description: The item's code.
+  - name: location
+    column: location_code
+    description: The location's code.
+  - name: customer
+    column: customer_code
+    description: The customer's code.
+  - name: channel
+    column: channel_code
+    description: The channel's code.
+  - name: demand_type
+    column: demand_type
+    description: Which signal the demand is (order, shipment, invoice or pos). Two types never add up.
+  - name: period
+    column: period_start
+    description: The first day of the period. A week belongs to the month and the quarter it starts in.
