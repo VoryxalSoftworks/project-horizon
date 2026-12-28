@@ -421,3 +421,21 @@ def test_lgtm_receives_otlp() -> None:
     finally:
         if not was_running:
             subprocess.run([*compose_cmd, "rm", "-sf", "lgtm"], cwd=ROOT, capture_output=True, text=True, timeout=120)
+
+
+@pytest.mark.skipif(shutil.which("make") is None, reason="make not installed")
+@pytest.mark.parametrize(
+    ("services", "set_up"),
+    [
+        ("", ["db_roles", "lake_local", "keycloak_local"]),
+        ("postgres clickhouse", ["db_roles"]),
+        ("minio keycloak", ["lake_local", "keycloak_local"]),
+        ("valkey", []),
+    ],
+)
+def test_up_starts_only_the_services_named(services: str, set_up: list[str]) -> None:
+    said = subprocess.run(["make", "-n", "up", f"SERVICES={services}"], cwd=ROOT, capture_output=True, text=True,
+                          check=True).stdout
+    first, *rest = [line for line in said.splitlines() if line.strip()]
+    assert first.split("--wait")[1].split() == services.split()
+    assert re.findall(r"db_roles|lake_local|keycloak_local", "\n".join(rest)) == set_up

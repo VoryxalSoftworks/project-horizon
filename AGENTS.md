@@ -25,6 +25,8 @@ How AI contributes here: [docs/03-engineering/ai-workflow.md](docs/03-engineerin
 | Install | `uv sync --project backend --all-groups` |
 | Before a push: what the branch changes; `ci` runs the rest | `uv run --project backend tools/check.py --changed` |
 | All checks, failures only: for a wide change, or a private repository's paid minutes | `uv run --project backend tools/check.py [backend\|tools\|web\|infra\|docs\|agent]` |
+| Only the services a test needs | `docker compose -f infra/docker/compose.yaml up -d --wait postgres clickhouse minio temporal` |
+| Remove the worktrees of merged PRs | `uv run --no-project tools/worktrees.py` lists them; `--remove` once nobody works in them |
 | One test file first | `uv run --project backend pytest -q -x backend/tests/<file>` |
 | Run the API | `uv run --project backend uvicorn horizon.entrypoints.api:app --reload --app-dir backend/src` |
 

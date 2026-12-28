@@ -173,9 +173,54 @@ def test_the_option_narrows_the_unit_tests_and_nothing_else(ran: list, monkeypat
     monkeypatch.setattr(check, "without_own_version", lambda changed: changed)
     monkeypatch.setattr(check, "touched_tests", lambda changed: ["tests/test_api.py"])
     assert check.main(["--changed"]) == 0
-    assert {name for name, _ in ran} == {"ruff", "format", "mypy", "import-linter", "touched tests", "tools"}
+    assert {name for name, _ in ran} == {
+        "ruff", "format", "mypy", "import-linter", "touched tests", check.WHOLE, check.WHOLE_STACK, "tools"}
     assert dict(ran)["touched tests"][-3:] == ["-m", "not integration and not slow", "tests/test_api.py"]
     assert "1 file(s) touched, 0 of them changed here; `ci` runs the rest" in capsys.readouterr().out
+
+
+def test_a_backend_change_runs_the_tests_of_the_whole_project(ran: list, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(check, "without_own_version", lambda changed: changed)
+    monkeypatch.setattr(check, "touched_tests", lambda changed: [])
+    monkeypatch.setattr(check, "changed_files", lambda: [f"{SRC}/unused.py"])
+    assert check.main(["--changed", "backend"]) == 0
+    commands = dict(ran)
+    assert "whole and not integration" in commands[check.WHOLE] and "-x" not in commands[check.WHOLE]
+    assert "tests/entrypoints/test_worker.py" in commands[check.WHOLE]
+    assert "tests/migrations/test_run_retention.py" in commands[check.WHOLE_STACK]
+    ran.clear()
+    monkeypatch.setattr(check, "changed_files", lambda: ["docs/README.md"])
+    assert check.main(["--changed"]) == 0
+    assert not {check.WHOLE, check.WHOLE_STACK} & {name for name, _ in ran}
+
+
+def test_the_tests_that_compare_with_a_list_have_the_mark() -> None:
+    """Those that failed first in `ci` for want of an entry, and a whole run of either kind selects them."""
+    unit, stack = check.whole_tests()
+    assert {"tests/entrypoints/test_worker.py", "tests/synthetic/test_golden.py"} <= set(unit)
+    assert {f"tests/migrations/test_{name}.py" for name in (
+        "run_retention", "snapshot_retention", "retention_declared", "personal_data", "cross_tenant_storage",
+        "tenant_isolation", "data_subjects")} <= set(stack)
+    assert not set(unit) & set(stack)
+    for name in unit:  # or the check without the stack would leave its marked integration tests out unsaid
+        assert "mark.integration" not in (ROOT / "backend" / name).read_text(encoding="utf-8"), name
+    marks = (ROOT / "backend/pyproject.toml").read_text(encoding="utf-8")
+    assert '"whole: ' in marks
+
+
+def test_without_the_stack_it_says_what_to_start(monkeypatch: pytest.MonkeyPatch, capsys) -> None:
+    monkeypatch.setattr(check, "answers", lambda port: port != check.STACK["minio"])
+    monkeypatch.setattr(check.subprocess, "run", lambda *_, **__: pytest.fail("it ran without the stack"))
+    assert check.run(check.WHOLE_STACK, ["uv"], ROOT, check.stack_is_up) == "skipped"
+    said = capsys.readouterr().out
+    assert "up -d --wait postgres clickhouse minio temporal" in said and "CI runs it" in said
+
+
+def test_the_ports_are_those_of_the_stack() -> None:
+    compose = (ROOT / "infra/docker/compose.yaml").read_text(encoding="utf-8")
+    for name, port in check.STACK.items():
+        block = re.search(rf"^  {name}:\n(?:    .*\n|\s*\n|  +#.*\n)+", compose, re.M)
+        assert block and f"127.0.0.1:{port}:" in block[0], name
 
 
 def test_a_changed_slow_test_file_runs_whole(ran: list, monkeypatch: pytest.MonkeyPatch, capsys) -> None:
