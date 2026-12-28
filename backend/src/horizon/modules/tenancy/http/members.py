@@ -75,9 +75,13 @@ class MemberOut(_Model):
     roles: list[str] = Field(description="In order. An invited member holds them only once they accept")
     state: str = Field(description="invited, active, or disabled by an operator")
     expires_at: datetime | None = Field(description="Until when an invitation can be accepted; null for the others")
+    through_provider: bool = Field(
+        description="Signs in through the organization's own identity provider, as of the last daily comparison"
+    )
+    roles_from_provider: bool = Field(description="The provider's groups decide the roles: they cannot be changed here")
 
     @classmethod
-    def of(cls, member: Member) -> MemberOut:
+    def of(cls, member: Member, *, groups_decide: bool) -> MemberOut:
         return cls(
             id=member.id,
             user_id=member.user_id,
@@ -85,6 +89,8 @@ class MemberOut(_Model):
             roles=sorted(member.roles),
             state=member.state.value,
             expires_at=member.expires_at,
+            through_provider=member.federated,
+            roles_from_provider=member.federated and groups_decide,
         )
 
 
@@ -185,7 +191,8 @@ async def list_members(
 ) -> CursorPage[MemberOut]:
     """The tenant's members and the people invited, in the order they were."""
     found, cursor = await service.list_members(database, identity.tenant, page)
-    return CursorPage(items=[MemberOut.of(member) for member in found], next_cursor=cursor)
+    decide = await service.groups_decide(database, identity.tenant, found)
+    return CursorPage(items=[MemberOut.of(member, groups_decide=decide) for member in found], next_cursor=cursor)
 
 
 @router.get("/members/{member_id}", responses={200: {"headers": ETAG}}, dependencies=[MANAGE])
@@ -193,7 +200,7 @@ async def list_members(
 async def read_member(member_id: UUID, identity: Identity, database: Database, response: Response) -> MemberOut:
     member = await service.get_member(database, identity.tenant, member_id)
     response.headers["ETag"] = quoted(member.tag)
-    return MemberOut.of(member)
+    return MemberOut.of(member, groups_decide=await service.groups_decide(database, identity.tenant, [member]))
 
 
 @router.put("/members/{member_id}/roles", status_code=202, response_model=MemberChangeOut, dependencies=[MANAGE])

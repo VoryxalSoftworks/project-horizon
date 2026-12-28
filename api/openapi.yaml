@@ -2,7 +2,7 @@
 openapi: 3.1.0
 info:
   title: Horizon API
-  version: 0.37.0
+  version: 0.38.0
 paths:
   /v1/agents:
     post:
@@ -22307,7 +22307,9 @@ paths:
       summary: List Notifications
       description: 'The signed-in user''s notifications in their active tenant, the newest first: the forecast runs they started or
 
-        scheduled that finished or failed, and the comments on plans that mention or answer them. Kept for 90 days.'
+        scheduled that finished or failed, the comments on plans that mention or answer them and, for tenant admins,
+
+        a certificate or client secret of the organization''s sign-in that ends. Kept for 90 days.'
       operationId: list_notifications_v1_notifications_get
       parameters:
       - name: unread
@@ -29234,6 +29236,14 @@ components:
           - type: 'null'
           title: Expires At
           description: Until when an invitation can be accepted; null for the others
+        through_provider:
+          type: boolean
+          title: Through Provider
+          description: Signs in through the organization's own identity provider, as of the last daily comparison
+        roles_from_provider:
+          type: boolean
+          title: Roles From Provider
+          description: 'The provider''s groups decide the roles: they cannot be changed here'
       additionalProperties: false
       type: object
       required:
@@ -29243,6 +29253,8 @@ components:
       - roles
       - state
       - expires_at
+      - through_provider
+      - roles_from_provider
       title: MemberOut
     MentionOut:
       properties:
@@ -29704,6 +29716,7 @@ components:
       - run_failed
       - comment_mention
       - comment_reply
+      - sso_ending
       title: NoticeKind
       description: What happened. A kind is added with the event it comes from.
     NotificationOut:
@@ -29721,25 +29734,25 @@ components:
             format: uuid
           - type: 'null'
           title: Run Id
-          description: The forecast run it is about; null for a comment
+          description: The forecast run it is about; null for the other kinds
         plan_version_id:
           anyOf:
           - type: string
             format: uuid
           - type: 'null'
           title: Plan Version Id
-          description: The plan version that was commented on; null for a run
+          description: The plan version that was commented on; null for the other kinds
         comment_id:
           anyOf:
           - type: string
             format: uuid
           - type: 'null'
           title: Comment Id
-          description: The comment, which may have been deleted since; null for a run
+          description: The comment, which may have been deleted since; null for the other kinds
         scope:
           type: string
           title: Scope
-          description: The scope of the run or of the plan version
+          description: The scope of the run or of the plan version. For `sso_ending`, the last day (ISO 8601)
         created_at:
           type: string
           format: date-time
@@ -30258,7 +30271,7 @@ components:
           items:
             $ref: '#/components/schemas/Preference'
           type: array
-          maxItems: 4
+          maxItems: 5
           minItems: 1
           title: Preferences
       additionalProperties: false

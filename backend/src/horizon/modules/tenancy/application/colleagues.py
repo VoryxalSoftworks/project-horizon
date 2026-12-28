@@ -29,6 +29,11 @@ async def who_can(connection: AsyncConnection, user_ids: Collection[str], permis
     return frozenset(user_id for user_id, state, roles in found if _holds(state, roles, permission))
 
 
+async def active_tenant_admins(connection: AsyncConnection) -> list[str]:
+    """The users who are tenant admins today, for the worker that tells them something."""
+    return await members_table.users_of_admins(connection)
+
+
 async def read_colleagues(connection: AsyncConnection, user_ids: Collection[str]) -> dict[str, Member]:
     """The members of the tenant that `connection` is bound to, by user id. Whoever is not one, or is no more, is not
     in it."""

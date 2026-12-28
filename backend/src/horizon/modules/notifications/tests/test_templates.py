@@ -7,7 +7,7 @@ import string
 import pytest
 
 from horizon.modules.notifications.domain.notices import NoticeKind
-from horizon.modules.notifications.domain.templates import TEMPLATES, mail_language
+from horizon.modules.notifications.domain.templates import TEMPLATES, mail_language, shown
 from horizon.modules.notifications.infrastructure.mailer import Mail, SmtpMailer
 
 MAILER = SmtpMailer("127.0.0.1", 1025, "no-reply@horizon.localhost")
@@ -36,6 +36,12 @@ def test_every_kind_has_a_mail_in_both_languages_with_the_same_fields(kind: Noti
         assert {name for _, name, _, _ in string.Formatter().parse(text.body) if name} == fields
         assert text.subject and "{" not in text.subject
     assert texts["pt-BR"].subject != texts["en"].subject
+
+
+def test_a_day_is_written_as_the_language_does() -> None:
+    assert shown(NoticeKind.SSO_ENDING, "2027-03-01", "pt-BR") == "01/03/2027"
+    assert shown(NoticeKind.SSO_ENDING, "2027-03-01", "en") == "March 1, 2027"
+    assert shown(NoticeKind.RUN_FAILED, "2027-03-01", "en") == "2027-03-01"  # a run's scope is what somebody named it
 
 
 @pytest.mark.parametrize(
