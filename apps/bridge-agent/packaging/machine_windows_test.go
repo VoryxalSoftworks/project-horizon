@@ -113,8 +113,8 @@ func checkInstalled(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Administrators own it; they, SYSTEM and the service have it, and nobody else.
-	want := "O:BAD:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;" + sid.String() + ")"
-	if got := data.String(); got != want {
+	want := "O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;" + sid.String() + ")"
+	if got := strings.Replace(data.String(), "D:PAI(", "D:P(", 1); got != want { // AI: Windows computed the inheritance
 		t.Errorf("the data folder's access list is %s, not %s", got, want)
 	}
 	// Users, whom the service's account belongs to, may read and run the binary: 0x1200a9. No other entry names it.

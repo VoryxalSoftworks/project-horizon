@@ -21,7 +21,7 @@ Each release has an MSI for Windows (x64) and a `.deb` and `.rpm` for Linux (amd
 
 - **Run every command as an administrator or with `sudo`.** On Windows the access list lets the service read what the command wrote. On Linux the command switches to the service's account first, so a file that it is given (`--ca-bundle`, `--password-file`, an upload) must be one that this account can read. Keep files that stay in use out of `/tmp`, which the service does not see.
 - **Restart the service** after you change `agent.json` or enrol again.
-- **Upgrade** by installing the newer package. To go back, install the older one, and set `update.pin` to its version first.
+- **Upgrade** by installing the newer package. To go back, install the older one (`dnf downgrade` on RHEL), and set `update.pin` to its version first.
 - **Check a file** before you install it: `cosign verify-blob --insecure-ignore-tlog --key cosign.pub --signature <file>.sig <file>`. `rpm -K` and the MSI's digital signature work too, for a release that was signed with those keys.
 
 **Uninstalling keeps the data folder**: it holds the agent's private key, the databases' passwords and the extracts that were not sent. Nothing brings it back, so it goes only when you ask:
