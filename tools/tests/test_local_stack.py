@@ -316,7 +316,15 @@ def test_ci_integration_runs_the_local_command() -> None:
     # An assignment (`HORIZON_X: …` in env, `HORIZON_X=…` in a run line) is an override; reading the
     # `vars.HORIZON_*` repository variables in runs-on, or comparing one with `==` (issues #199 and #331), is not.
     assert not re.search(r"HORIZON_\w+\s*(?::|=(?!=))", job), "no HORIZON_* override: CI uses the same local defaults as `make up`"
-    assert int(scalar(job, "timeout-minutes", 4) or 0) <= 10, "testing-strategy §2: integration < 10 min"
+
+
+def test_a_part_has_room_over_its_usual_time() -> None:
+    """The limit is there for a hang. At 10 minutes it cut off parts that were only on a slow runner (issue #560)."""
+    times = json.loads(read("backend/tests/integration_times.json"))
+    parts = int(re.search(r"--part \$\{\{ matrix\.part \}\}/(\d+)", ci_job())[1])
+    limit = int((scalar(ci_job(), "timeout-minutes", 4) or "0").split()[0]) * 60
+    assert max(times.values()) < sum(times.values()) / parts / 3, "one file alone would decide how long its part takes"
+    assert limit >= 2.5 * (max(times.values()) + 120), "two minutes are the services and the setup"
 
 
 def test_ci_integration_reports_coverage() -> None:

@@ -1,6 +1,6 @@
 [project]
 name = "horizon"
-version = "0.35.0"
+dynamic = ["version"]  # `__version__` of src/horizon/__init__.py, the one place it is written
 description = "Horizon demand forecasting & planning platform (backend)"
 requires-python = ">=3.12"
 dependencies = [
@@ -71,6 +71,9 @@ synthetic = [
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
+
+[tool.hatch.version]
+path = "src/horizon/__init__.py"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/horizon", "src/horizon_gateway", "src/horizon_console"]

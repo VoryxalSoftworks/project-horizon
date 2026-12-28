@@ -56,3 +56,21 @@ def test_every_time_is_of_a_file_that_exists(request: pytest.FixtureRequest) -> 
     conftest = the_conftest(request)
     known = {file.name for file in conftest.TIMES.parent.rglob("test_*.py")}
     assert set(json.loads(conftest.TIMES.read_text(encoding="utf-8"))) <= known
+
+
+def test_an_old_table_is_said(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
+    conftest = the_conftest(request)
+    times = {"test_same.py": 200, "test_twice.py": 100, "test_slow_runner.py": 300}
+    taken = {"test_same.py": 210.0, "test_twice.py": 200.0, "test_slow_runner.py": 420.0, "test_new.py": 90.0}
+    assert conftest.slower_than_known(taken, times) == {"test_twice.py": (200.0, 100), "test_new.py": (90.0, 10.0)}
+
+    said: list[str] = []
+    report = pytest.TestReport("tests/a/test_new.py::test_b", ("", 0, ""), {}, "passed", None, "call", duration=90)
+    terminal = SimpleNamespace(stats={"passed": [report], "warnings": ["other"]}, write_line=said.append)
+    config = SimpleNamespace(getoption=lambda _: "1/5")
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    conftest.pytest_terminal_summary(terminal, config)
+    assert said == []
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    conftest.pytest_terminal_summary(terminal, config)
+    assert len(said) == 1 and said[0].startswith("::warning ") and "test_new.py took 90 s" in said[0]

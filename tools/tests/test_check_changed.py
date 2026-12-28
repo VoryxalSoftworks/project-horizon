@@ -120,34 +120,30 @@ def test_committed_uncommitted_and_new_files_count_and_mains_own_do_not(tmp_path
     assert check.changed_files(tmp_path) == ["a", "b", "new é"]
 
 
-PYPROJECT = '[project]\nname = "horizon"\nversion = "{0}"\ndependencies = ["{1}"]\n'
-LOCK = 'version = 1\n\n[[package]]\nname = "{1}"\nversion = "{0}"\n\n[[package]]\nname = "horizon"\nversion = "{0}"\nsource = {{ editable = "." }}\n'
+OWN = '"""Horizon backend."""\n\n__version__ = "{0}"\n{1}'
 
 
-def versioned(root: Path, version: str, dependency: str) -> None:
-    (root / "backend").mkdir(exist_ok=True)
-    (root / "backend/pyproject.toml").write_text(PYPROJECT.format(version, dependency), encoding="utf-8")
-    lock = LOCK.format(version, dependency).replace(f'name = "{dependency}"\nversion = "{version}"',
-                                                    f'name = "{dependency}"\nversion = "1"')
-    (root / "backend/uv.lock").write_text(lock, encoding="utf-8")
-
-
-@pytest.mark.parametrize(("dependency", "left"), [("alembic", []), ("asyncpg", ["backend/pyproject.toml", "backend/uv.lock"])])
-def test_a_version_bump_alone_chooses_no_test(tmp_path: Path, dependency: str, left: list[str]) -> None:
-    """With another dependency, the same bump still counts, and then every test runs."""
+@pytest.mark.parametrize(("more", "left"), [("", []), ("FLAG = 1\n", ["backend/src/horizon/__init__.py"])])
+def test_a_version_bump_alone_chooses_no_test(tmp_path: Path, more: str, left: list[str]) -> None:
+    """With anything else in that file, it counts, and the tests that import it run."""
+    version = tmp_path / "backend/src/horizon/__init__.py"
+    version.parent.mkdir(parents=True)
+    test = tmp_path / "backend/tests/test_api.py"
+    test.parent.mkdir()
+    test.write_text("from horizon import __version__\n", encoding="utf-8")
     git(tmp_path, "init", "-q", "-b", "main")
-    versioned(tmp_path, "0.6.0", "alembic")
+    version.write_text(OWN.format("0.6.0", ""), encoding="utf-8")
     git(tmp_path, "add", "."), git(tmp_path, "commit", "-qm", "base")
     git(tmp_path, "update-ref", "refs/remotes/origin/main", "main")
-    versioned(tmp_path, "0.7.0", dependency)
+    version.write_text(OWN.format("0.7.0", more), encoding="utf-8")
 
     changed = check.changed_files(tmp_path)
-    assert changed == ["backend/pyproject.toml", "backend/uv.lock"]
+    assert changed == ["backend/src/horizon/__init__.py"]
     assert check.without_own_version(changed, tmp_path) == left
-    assert check.touched_tests(left, tmp_path) == (None if left else [])
+    assert check.touched_tests(left, tmp_path) == (["tests/test_api.py"] if left else [])
 
 
-def test_the_versions_are_where_the_check_looks() -> None:
+def test_the_version_is_where_the_check_looks() -> None:
     for name, pattern in check.OWN_VERSION.items():
         assert len(pattern.findall((ROOT / name).read_text(encoding="utf-8"))) == 1, name
 

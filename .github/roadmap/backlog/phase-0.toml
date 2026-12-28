@@ -2119,3 +2119,20 @@ acceptance = [
 ]
 prereqs = []
 evidence = "merged-pr"
+
+# #560
+[[issue]]
+key = "p0-ci-first-time"
+milestone = "m0-local"
+area = "infra"
+title = "infra: a good pull request passes ci the first time, and versions do not conflict"
+outcome = "A pull request that is fine passes `ci` the first time, and two open pull requests do not conflict only on the API's version."
+acceptance = [
+  "The three tests that failed by chance no longer depend on another test's clean-up, on Keycloak's health, or on how fast Temporal answers a busy runner. The limits of the product stay as they are",
+  "The five integration parts take about the same time, and `ci` says so when the timing table is out of date",
+  "A slow runner does not cut a part off: the limit leaves room over the usual time",
+  "The backend's version is written by hand in one place, and `api/openapi.yaml` gets it when it is generated",
+  "The docs say to move the version only when `ci` finds a breaking change, and `ci` still fails a breaking change without it",
+]
+prereqs = []
+evidence = "merged-pr"
