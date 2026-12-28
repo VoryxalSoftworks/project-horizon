@@ -3,7 +3,7 @@ import { render } from "@testing-library/react";
 import type { ComponentType } from "react";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { axeViolations } from "../test/axe";
+import { axeViolations } from "../testing/axe";
 
 const modules = import.meta.glob<Parameters<typeof composeStories>[0]>(
   "./components/*.stories.tsx",

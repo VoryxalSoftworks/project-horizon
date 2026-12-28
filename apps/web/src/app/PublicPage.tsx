@@ -1,10 +1,10 @@
 import type { ReactNode } from "react";
 import { useIntl } from "react-intl";
+import { cx, focusRing, ThemeToggle } from "@horizon/web-kit/design-system";
+import { useTheme } from "@horizon/web-kit/lib";
 
-import { ThemeToggle, cx, focusRing } from "../design-system";
 import { useLocale } from "../i18n/I18nProvider";
 import { LanguageSelect } from "./LanguageSelect";
-import { useTheme } from "./theme";
 
 /** The developer portal's address: the one page of the app that needs no sign-in. */
 export const DEVELOPERS_PATH = "/developers";

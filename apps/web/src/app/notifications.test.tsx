@@ -2,14 +2,13 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import type { components } from "@horizon/api-client-ts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { Session } from "@horizon/web-kit/session";
+import { axeViolations, fakeProvider, type FakeProvider } from "@horizon/web-kit/testing";
 
-import { Session } from "../auth/session";
 import { catalogues, LOCALE_STORAGE_KEY, LOCALES } from "../i18n/locales";
 import { openApp } from "../test/app";
-import { axeViolations } from "../test/axe";
 import { ptBR } from "../test/intl";
 import { apiFor, meFixture } from "../test/me";
-import { fakeProvider, type FakeProvider } from "../test/provider";
 
 type Notification = components["schemas"]["NotificationOut"];
 type Preference = components["schemas"]["Preference"];

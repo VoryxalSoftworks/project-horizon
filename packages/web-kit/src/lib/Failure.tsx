@@ -1,7 +1,7 @@
 import { useIntl } from "react-intl";
 
 import { Button } from "../design-system";
-import type { MessageId } from "../i18n/locales";
+import type { MessageId } from "./messageId";
 
 export interface FailureProps {
   code: string;

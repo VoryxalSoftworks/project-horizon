@@ -11,6 +11,7 @@ import {
 } from "@tanstack/react-router";
 import { createContext, use } from "react";
 import { useIntl } from "react-intl";
+import { useTheme } from "@horizon/web-kit/lib";
 
 import { useAccount, useCan } from "../auth/AuthProvider";
 import type { Permission } from "../auth/me";
@@ -37,7 +38,6 @@ import type { MessageId } from "../i18n/locales";
 import { AccessDenied } from "./AccessDenied";
 import { AppShell, type NavItem } from "./AppShell";
 import { HomePage } from "./HomePage";
-import { useTheme } from "./theme";
 import { useProfileLocale } from "./useProfileLocale";
 
 /** Who may open a route: the holders of a permission, or everyone who is signed in. */

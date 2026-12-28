@@ -7,7 +7,7 @@ import {
   fakeProvider,
   organizationsIn,
   type FakeProvider,
-} from "../test/provider";
+} from "../testing/provider";
 import { Session, SignInError, signInAt, type SessionEnd } from "./session";
 
 const PAGE = "/forecast-runs?status=published#top";

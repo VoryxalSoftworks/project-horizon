@@ -1,9 +1,9 @@
 /** To delete a comment: who is offered it, and the dialog that asks first. */
 import { useRef, useState, type ReactNode } from "react";
 import { useIntl } from "react-intl";
+import { Button, Dialog } from "@horizon/web-kit/design-system";
 
 import { useAccount, useCan } from "../../auth/AuthProvider";
-import { Button, Dialog } from "../../design-system";
 import { deleteComment, readComment, type Comment } from "./comments";
 import { maybeMade } from "./edits";
 import { deleteError } from "./messages";

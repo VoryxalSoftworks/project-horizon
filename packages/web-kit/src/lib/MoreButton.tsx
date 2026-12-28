@@ -4,7 +4,7 @@ import { useIntl } from "react-intl";
 import { Button } from "../design-system";
 import { useFormat } from "./format";
 import type { Pages } from "./usePages";
-import type { MessageId } from "../i18n/locales";
+import type { MessageId } from "./messageId";
 
 export interface MoreButtonProps {
   pages: Pages<unknown>;

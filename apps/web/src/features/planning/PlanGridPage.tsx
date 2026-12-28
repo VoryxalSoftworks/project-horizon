@@ -1,10 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useIntl, type IntlShape } from "react-intl";
+import { Failure, useLoad } from "@horizon/web-kit/lib";
+import { cx } from "@horizon/web-kit/design-system";
 
 import { useCan } from "../../auth/AuthProvider";
-import { cx } from "../../design-system";
-import { Failure } from "../../lib/Failure";
-import { useLoad } from "../../lib/useLoad";
 import { getPlan, readDemandTypes, typesOf, type Plan } from "./api";
 import { CarriedCard, CarriedStatus, MadeFrom } from "./CarriedEdits";
 import type { Drafts } from "./CommentForm";

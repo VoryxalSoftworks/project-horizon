@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useIntl } from "react-intl";
 
 import { Button } from "../design-system";
-import type { MessageId } from "../i18n/locales";
+import type { MessageId } from "./messageId";
 
 export interface ActionFormProps {
   /** Names the form. */

@@ -1,8 +1,9 @@
 /** The inventory health screen inside the app, against a synthetic API. */
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { Session } from "@horizon/web-kit/session";
+import { axeViolations, fakeProvider, type FakeProvider } from "@horizon/web-kit/testing";
 
-import { Session } from "../auth/session";
 import type {
   Balances,
   Counts,
@@ -13,10 +14,8 @@ import type {
 } from "../features/inventory/api";
 import { LOCALE_STORAGE_KEY } from "../i18n/locales";
 import { openApp } from "../test/app";
-import { axeViolations } from "../test/axe";
 import { ptBR } from "../test/intl";
 import { apiFor, meFixture } from "../test/me";
-import { fakeProvider, type FakeProvider } from "../test/provider";
 
 const RUN = "0197f2f4-0000-7000-8000-000000000001";
 const NORTH = "0197f2f4-0000-7000-8000-000000000002";

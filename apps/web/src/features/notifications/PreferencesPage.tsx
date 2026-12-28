@@ -1,11 +1,9 @@
 import { Link } from "@tanstack/react-router";
 import { useId, useState, type SubmitEvent } from "react";
 import { useIntl } from "react-intl";
+import { ApiError, Failure, useLoad } from "@horizon/web-kit/lib";
+import { Button, cx, focusRing } from "@horizon/web-kit/design-system";
 
-import { Button, cx, focusRing } from "../../design-system";
-import { ApiError } from "../../lib/apiError";
-import { Failure } from "../../lib/Failure";
-import { useLoad } from "../../lib/useLoad";
 import { readPreferences, savePreferences, type Preference } from "./api";
 import { errorMessage, kindName } from "./messages";
 

@@ -1,12 +1,9 @@
 import { Fragment, useEffect, useRef, useState } from "react";
 import { useIntl, type IntlShape } from "react-intl";
+import { Badge, Button, Card } from "@horizon/web-kit/design-system";
+import { Failure, type Formatters, MoreButton, useFormat, usePages } from "@horizon/web-kit/lib";
 
-import { Badge, Button, Card } from "../../design-system";
 import type { MessageId } from "../../i18n/locales";
-import { Failure } from "../../lib/Failure";
-import { useFormat, type Formatters } from "../../lib/format";
-import { MoreButton } from "../../lib/MoreButton";
-import { usePages } from "../../lib/usePages";
 import { listItemLocations, type Balances, type ItemLocation } from "./api";
 import { daysOf, errorMessage, reasonMessage, stateName, stateTone } from "./messages";
 import { ReadAgain } from "./ReadAgain";

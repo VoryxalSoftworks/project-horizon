@@ -1,11 +1,9 @@
 import { Link } from "@tanstack/react-router";
 import { useEffect, useRef, type ReactNode, type Ref } from "react";
 import { useIntl } from "react-intl";
+import { Badge, Button, Card, focusRing } from "@horizon/web-kit/design-system";
+import { Failure, MoreButton, useLoad } from "@horizon/web-kit/lib";
 
-import { Badge, Button, Card, focusRing } from "../../design-system";
-import { Failure } from "../../lib/Failure";
-import { MoreButton } from "../../lib/MoreButton";
-import { useLoad } from "../../lib/useLoad";
 import type { Plan } from "./api";
 import { undone, type CarriedEdit, type Edit } from "./edits";
 import { useEditWords } from "./EditLines";

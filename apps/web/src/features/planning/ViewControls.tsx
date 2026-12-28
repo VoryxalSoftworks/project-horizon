@@ -1,9 +1,8 @@
 import { useId, useRef, useState, type RefObject } from "react";
 import { useIntl } from "react-intl";
+import { Button, cx, focusRing, TextField } from "@horizon/web-kit/design-system";
+import { SelectField, useLoad } from "@horizon/web-kit/lib";
 
-import { Button, cx, focusRing, TextField } from "../../design-system";
-import { SelectField } from "../../lib/SelectField";
-import { useLoad } from "../../lib/useLoad";
 import { readChoices } from "./api";
 import { levelLabel } from "./messages";
 import {

@@ -9,12 +9,13 @@ WORKDIR /repo
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY apps/web/package.json apps/web/package.json
 COPY packages/api-client-ts/package.json packages/api-client-ts/package.json
+COPY packages/web-kit/package.json packages/web-kit/package.json
 RUN pnpm install --frozen-lockfile --filter @horizon/web...
 # Published next to the developer portal (apps/web/contract.ts).
 COPY api/openapi.yaml api/openapi.yaml
 COPY apps/web apps/web
 COPY packages/api-client-ts packages/api-client-ts
-# The app alone: Storybook is built by CI, not shipped.
+COPY packages/web-kit packages/web-kit
 RUN pnpm --filter @horizon/web exec vite build \
  && printf '{"commit":"%s"}\n' "$HORIZON_COMMIT" > apps/web/dist/version.json
 

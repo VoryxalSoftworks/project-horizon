@@ -1,8 +1,8 @@
 /** The calls of the members screen and of an invitee. Each returns the body or throws an `ApiError`. */
 import type { components } from "@horizon/api-client-ts";
+import { body, type Page } from "@horizon/web-kit/lib";
 
 import { api } from "../../api/client";
-import { body, type Page } from "../../lib/apiError";
 
 export type Member = components["schemas"]["MemberOut"];
 export type MemberChange = components["schemas"]["MemberChangeOut"];

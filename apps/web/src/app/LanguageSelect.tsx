@@ -1,7 +1,7 @@
 import { useId, type ChangeEvent } from "react";
 import { useIntl } from "react-intl";
+import { cx, focusRing } from "@horizon/web-kit/design-system";
 
-import { cx, focusRing } from "../design-system";
 import { LOCALES, isLocale, type Locale } from "../i18n/locales";
 
 /** Each language in its own name ("Português (Brasil)", "English"), so anyone can find theirs. */

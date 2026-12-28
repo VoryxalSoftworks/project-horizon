@@ -9,18 +9,18 @@ import {
   useState,
 } from "react";
 import type { ReactNode } from "react";
-
-import { AuthPage, type AuthPageKind } from "./AuthPage";
-import { currentPage } from "./currentPage";
-import { readMe, type Me, type MeAnswer, type Permission } from "./me";
 import {
   CALLBACK_PATH,
-  SIGNED_OUT_PATH,
-  SignInError,
-  signInAt,
-  session as appSession,
+  currentPage,
   type Session,
-} from "./session";
+  SIGNED_OUT_PATH,
+  signInAt,
+  SignInError,
+} from "@horizon/web-kit/session";
+
+import { AuthPage, type AuthPageKind } from "./AuthPage";
+import { readMe, type Me, type MeAnswer, type Permission } from "./me";
+import { session as appSession } from "./session";
 
 export interface Account {
   me: Me;

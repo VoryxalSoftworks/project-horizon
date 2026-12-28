@@ -1,9 +1,9 @@
 import { Link } from "@tanstack/react-router";
 import { useCallback, useState } from "react";
 import { useIntl } from "react-intl";
+import { ApiError } from "@horizon/web-kit/lib";
+import { Badge, Button, Card } from "@horizon/web-kit/design-system";
 
-import { Badge, Button, Card } from "../../design-system";
-import { ApiError } from "../../lib/apiError";
 import { completeUpload, getBatch, ingestAgain, getUpload, type Batch, type Upload } from "./api";
 import { DqReport } from "./DqReport";
 import { MappingForm } from "./MappingForm";

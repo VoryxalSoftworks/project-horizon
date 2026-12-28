@@ -1,14 +1,13 @@
 /** The plan screens inside the app: the list, and the grid of one plan with its view in the address. */
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { Session } from "@horizon/web-kit/session";
+import { axeViolations, fakeProvider, type FakeProvider } from "@horizon/web-kit/testing";
 
-import { Session } from "../../auth/session";
 import { LOCALE_STORAGE_KEY } from "../../i18n/locales";
 import { openApp } from "../../test/app";
-import { axeViolations } from "../../test/axe";
 import { ptBR } from "../../test/intl";
 import { apiFor, meFixture } from "../../test/me";
-import { fakeProvider, type FakeProvider } from "../../test/provider";
 import type { Plan } from "./api";
 import { answer, plan, planApi, PLAN_ID, STATUS, type GridQuery } from "./fixtures";
 import { PREPARING_MS } from "./useGrid";

@@ -1,17 +1,27 @@
 import { Fragment, useEffect, useId, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { useIntl } from "react-intl";
+import {
+  ActionForm,
+  ApiError,
+  Failure,
+  MoreButton,
+  useFormat,
+  useLoad,
+  usePages,
+} from "@horizon/web-kit/lib";
+import {
+  Badge,
+  type BadgeTone,
+  Button,
+  Card,
+  cx,
+  focusRing,
+  TextField,
+} from "@horizon/web-kit/design-system";
 
 import { useAccount } from "../../auth/AuthProvider";
 import type { Permission } from "../../auth/me";
-import { Badge, Button, Card, cx, focusRing, TextField, type BadgeTone } from "../../design-system";
-import { ActionForm } from "../../lib/ActionForm";
-import { ApiError } from "../../lib/apiError";
-import { Failure } from "../../lib/Failure";
-import { useFormat } from "../../lib/format";
-import { MoreButton } from "../../lib/MoreButton";
-import { useLoad } from "../../lib/useLoad";
-import { usePages } from "../../lib/usePages";
 import { listMembers } from "./api";
 import {
   createKey,

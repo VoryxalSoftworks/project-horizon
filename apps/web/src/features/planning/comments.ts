@@ -1,8 +1,8 @@
 /** The comments on a plan (05-planning-engine §5.7): the calls behind the panel and the marks of the grid. */
 import type { components } from "@horizon/api-client-ts";
+import { body, type Page } from "@horizon/web-kit/lib";
 
 import { api } from "../../api/client";
-import { body, type Page } from "../../lib/apiError";
 import { pageOf } from "./api";
 import type { Cell } from "./edits";
 import type { Path, View } from "./view";

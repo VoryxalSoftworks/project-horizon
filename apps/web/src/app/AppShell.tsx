@@ -1,10 +1,17 @@
 import { Link } from "@tanstack/react-router";
 import type { MouseEvent, ReactNode } from "react";
 import { useIntl } from "react-intl";
+import {
+  Badge,
+  Button,
+  cx,
+  focusRing,
+  type ThemeChoice,
+  ThemeToggle,
+} from "@horizon/web-kit/design-system";
+import { useFormat } from "@horizon/web-kit/lib";
 
-import { Badge, Button, ThemeToggle, cx, focusRing, type ThemeChoice } from "../design-system";
 import type { Locale } from "../i18n/locales";
-import { useFormat } from "../lib/format";
 import { ApiVersion } from "./ApiVersion";
 import { LanguageSelect } from "./LanguageSelect";
 import { DEVELOPERS_PATH } from "./PublicPage";

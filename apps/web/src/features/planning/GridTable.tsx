@@ -11,10 +11,10 @@ import {
   type Ref,
 } from "react";
 import { useIntl } from "react-intl";
+import { Button, cx, focusRing } from "@horizon/web-kit/design-system";
+import { useFormat } from "@horizon/web-kit/lib";
 
-import { Button, cx, focusRing } from "../../design-system";
 import type { MessageId } from "../../i18n/locales";
-import { useFormat } from "../../lib/format";
 import { CommentMark } from "./CommentMark";
 import { readNumber } from "./edits";
 import { LockMark } from "./LockMark";

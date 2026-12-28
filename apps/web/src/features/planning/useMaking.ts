@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
+import { ApiError } from "@horizon/web-kit/lib";
 
-import { ApiError } from "../../lib/apiError";
 import type { Plan } from "./api";
 
 /** The run is not its scope's published one any more. */

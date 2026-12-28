@@ -1,5 +1,7 @@
 /** Sending a file from the browser straight to the object store, with the link of an upload's ticket. */
-import { ApiError } from "../../lib/apiError";
+
+import { ApiError } from "@horizon/web-kit/lib";
+
 import type { Ticket } from "./api";
 
 const CONTENT_TYPES: Record<string, string> = {

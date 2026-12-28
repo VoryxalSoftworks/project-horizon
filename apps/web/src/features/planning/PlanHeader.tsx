@@ -1,11 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { useIntl } from "react-intl";
+import { ActionForm, ApiError, useFormat } from "@horizon/web-kit/lib";
+import { Badge, Button, Card } from "@horizon/web-kit/design-system";
 
 import { useAccount, useCan } from "../../auth/AuthProvider";
-import { Badge, Button, Card } from "../../design-system";
-import { ActionForm } from "../../lib/ActionForm";
-import { ApiError } from "../../lib/apiError";
-import { useFormat } from "../../lib/format";
 import type { Plan } from "./api";
 import {
   movePlan,

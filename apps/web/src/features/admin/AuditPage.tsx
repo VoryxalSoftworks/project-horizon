@@ -1,14 +1,10 @@
 import { Link } from "@tanstack/react-router";
 import { Fragment, useEffect, useRef, useState } from "react";
 import { useIntl, type IntlShape } from "react-intl";
+import { Badge, Button, Card, TextField } from "@horizon/web-kit/design-system";
+import { Failure, MoreButton, SelectField, useLoad, usePages } from "@horizon/web-kit/lib";
 
-import { Badge, Button, Card, TextField } from "../../design-system";
 import type { MessageId } from "../../i18n/locales";
-import { Failure } from "../../lib/Failure";
-import { MoreButton } from "../../lib/MoreButton";
-import { SelectField } from "../../lib/SelectField";
-import { useLoad } from "../../lib/useLoad";
-import { usePages } from "../../lib/usePages";
 import { listMembers, type Member } from "./api";
 import { filterOf, listEvents, type AuditEvent, type AuditFilter } from "./audit";
 import { ACTIONS, actionName, actorName, errorMessage } from "./messages";

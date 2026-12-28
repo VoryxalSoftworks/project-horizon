@@ -3,14 +3,14 @@ import { render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { AuthProvider } from "../auth/AuthProvider";
-import { Session } from "../auth/session";
 import type { Me } from "../auth/me";
 import { I18nProvider } from "../i18n/I18nProvider";
 import { LOCALE_STORAGE_KEY } from "../i18n/locales";
 import { ptBR } from "../test/intl";
 import { apiFor, meFixture } from "../test/me";
-import { fakeProvider, type FakeProvider } from "../test/provider";
 import { RouterProvider } from "@tanstack/react-router";
+import { Session } from "@horizon/web-kit/session";
+import { fakeProvider, type FakeProvider } from "@horizon/web-kit/testing";
 import { createAppRouter } from "./router";
 
 let provider: FakeProvider;

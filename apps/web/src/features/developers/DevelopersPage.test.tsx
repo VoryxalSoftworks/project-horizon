@@ -1,10 +1,10 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import contract from "virtual:api-contract";
+import { axeViolations } from "@horizon/web-kit/testing";
 
 import { App } from "../../app/App";
 import { LOCALES, LOCALE_STORAGE_KEY, catalogues } from "../../i18n/locales";
-import { axeViolations } from "../../test/axe";
 import { en, ptBR } from "../../test/intl";
 
 const asked = vi.fn(() => Promise.reject(new Error("the portal asks nothing")));

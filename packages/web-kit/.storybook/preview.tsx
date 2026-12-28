@@ -1,13 +1,13 @@
 import { withThemeByDataAttribute } from "@storybook/addon-themes";
 import type { Preview, ReactRenderer } from "@storybook/react-vite";
 
-import "../src/index.css";
+import "../src/styles.css";
 
 const preview: Preview = {
   // A docs page with the props table for every component.
   tags: ["autodocs"],
   decorators: [
-    // The toolbar switches data-theme on <html>, as app/theme.ts does in the app.
+    // The toolbar switches data-theme on <html>, as lib/theme.ts does in the apps.
     withThemeByDataAttribute<ReactRenderer>({
       themes: { light: "light", dark: "dark" },
       defaultTheme: "light",
