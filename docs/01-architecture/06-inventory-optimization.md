@@ -109,7 +109,7 @@ Planners **accept, edit or reject** recommendations. Accepted ones are exported 
 - **Two people at once.** A decision names the revision it saw of each suggestion, up to 500, and changes all or none (`recommendation_changed`). Decisions, releases and the end of a calculation follow one another, by a lock of the tenant.
 - **Release.** `POST /v1/purchase-releases` gives accepted suggestions to a release, up to 50,000, for good: a suggestion has one release, and the database refuses to change it afterwards. The ERP's own process imports its lines, from the API or as a file ([integrations §4](03-integrations.md#4-outbound-integrations)).
 - **Audit.** Each calculation, change, decision and release is an event. The log keeps no quantity; the suggestion has the calculated one and the planner's.
-- **Kept.** Proposals nobody decided on go with the second calculation after theirs. The others stay until the tenant is erased.
+- **Kept.** Proposals nobody decided on go with the second calculation after theirs. The others stay until the tenant is erased. A calculation names its plan, run and balances, and does not hold them: a suggestion has the numbers it came from, so it stays whole when retention deletes those.
 - **Not yet:** the screen, calculations that start by themselves, value and expected service impact, orders beyond the next review, suppliers, shelf life and capacity.
 
 Measured on 2026-12-28 (UTC) on a shared PC, on 52 weeks of one series per item-location, half of which needed a purchase. The memory is the worker's, idle included:

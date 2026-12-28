@@ -365,6 +365,8 @@ def test_a_new_reference_to_a_snapshot_must_be_known_to_the_retention(migrated: 
             "ingestion.demand_snapshot_files.snapshot_id",
             "ingestion.dq_readiness.snapshot_id",
             "ingestion.inventory_snapshot_files.snapshot_id",  # inventory: its own snapshots
+            # Says which balances were used, and holds nothing: the suggestions have the numbers they came from.
+            "inventory.replenishment_calculations.balance_snapshot_id",
         }
         assert {row["t"] for row in references} == {
             "forecasting.runs",  # kept while referenced

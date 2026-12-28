@@ -44,7 +44,7 @@ CREATE TABLE inventory.replenishment_calculations (
     attempt uuid,                       -- the worker's attempt that may write: a new one takes over from a lost one
     finished_at timestamptz,
     order_date date,
-    balance_snapshot_id uuid,
+    balance_snapshot_id uuid,           -- nor here: a suggestion has the numbers that it came from
     balance_day date,
     proposed integer CHECK (proposed >= 0),
     skipped jsonb,

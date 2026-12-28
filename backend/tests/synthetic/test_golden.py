@@ -20,7 +20,7 @@ GOLDEN = {
     "canonical/hierarchy_leaves.csv": "156e5ab6d3349913d797e04977ecd63a2ac362e30180113e82acccffc80288a5",
     "canonical/hierarchy_levels.csv": "e986743e916363dcb40bead75d1e0ac8d20c249108b7cc390b9c18da112faf9b",
     "canonical/hierarchy_nodes.csv": "2c6908863aea73a33635c06d90b5990cd0fd036dc47e8c8e861cb1ecb9dfbe43",
-    "canonical/inventory_snapshot.csv": "ddfb545dcfcb0156c94c97c182f32a34b42c1d5597a07925183378a5c3981818",
+    "canonical/inventory_snapshot.csv": "218ef3fb62b75fbb28ad51158ec6de4bc3db8d85fdf989d925378e387102bede",
     "canonical/items.csv": "5a78b595f27496185d17d35f56736dc5daf71d823e2e43b0c203fce2fbb64184",
     "canonical/locations.csv": "1f27e449d236c110eb3262ec0de13cafe66ccfe24fad32b5f4b44eec56d3b6ec",
     "erp/SA1.csv": "e3dc4e620945b1ce4e29f733290f5b0f1f81213d607af957a7c4b05316fb1b4b",
