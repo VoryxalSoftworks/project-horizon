@@ -57,6 +57,8 @@ export interface TotalDialogProps extends FormProps {
   seq: number;
   /** Every edit up to this one has ended. */
   settled: number;
+  /** The plan's newest edit, whoever made it. */
+  newest: number;
   /** The view has filters, or dates that cut the period. */
   narrowed: boolean;
   /** Which demand the numbers are of, where the plan has several. */
@@ -92,6 +94,7 @@ export function TotalDialog({
   cell,
   seq,
   settled,
+  newest,
   narrowed,
   demand,
   stopped,
@@ -125,6 +128,12 @@ export function TotalDialog({
   /** The API refused the total for an edit that came after the preview. */
   const [stale, setStale] = useState(false);
   const warning = useRef<HTMLParagraphElement>(null);
+  /** The newest edit when the preview came: one after it is not in what is on screen. */
+  const [shownAt, setShownAt] = useState(newest);
+  const latest = useRef(newest);
+  useEffect(() => {
+    latest.current = newest;
+  });
 
   const preview = asked.kind === "ready" ? asked.preview : undefined;
   /** An earlier edit of these numbers that still waits: until it ends, no total can be set over it. */
@@ -168,6 +177,7 @@ export function TotalDialog({
             locks: meetsLocks(found),
             others: found.others,
           });
+          setShownAt(Math.max(latest.current, ...found.others.map((one) => one.seq)));
           // Each preview is a decision of its own; trying again from the same one repeats its key.
           setAsked({ kind: "ready", preview: found, key: crypto.randomUUID() });
           seen(Math.max(found.seq, ...found.others.map((one) => one.seq)));
@@ -326,6 +336,7 @@ export function TotalDialog({
               {intl.formatMessage({ id: stale ? "planning.edit.stale" : "planning.edit.behind" })}
             </p>
           )}
+          <ChangedMeanwhile when={preview !== undefined && newest > shownAt} />
           <RuleChoice
             value={share}
             onChange={(next) => {
@@ -476,6 +487,17 @@ export interface ReasonDialogProps extends Pick<FormProps, "onClose" | "onReturn
   explain?: (code: string) => string | undefined;
   /** `fixed`: what is confirmed cannot change, for it is being sent or may have been. */
   children: ReactNode | ((fixed: boolean) => ReactNode);
+}
+
+/** That somebody edited the plan while a dialog is open. What it confirms stays what the person saw, so the API refuses it
+ * when these are the numbers that changed. In the page from the start, for screen readers. */
+export function ChangedMeanwhile({ when }: { when: boolean }) {
+  const intl = useIntl();
+  return (
+    <p role="status" className="text-sm empty:sr-only">
+      {when && intl.formatMessage({ id: "planning.live.meanwhile" })}
+    </p>
+  );
 }
 
 /** A dialog that asks why, and sends once at a time. */
