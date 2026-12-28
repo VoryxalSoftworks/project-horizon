@@ -12,4 +12,6 @@ These files are the one definition of who reaches which lake prefixes, and how l
 
 **Before a certificate of erasure on OCI:** check on a real bucket that a delete marker goes once its versions are gone. AWS and MinIO have a rule for it (`expired_object_delete_marker`), the OCI lifecycle has none here, and `tenant-certify` refuses while one is left.
 
+**Keys on AWS.** `modules/aws-environment/lake.tf` also reads from these files where each runtime may use tenants' KMS keys: to write where it has `s3:PutObject` under `tenant=*/`, and to read where it has `s3:GetObject`. A prefix added here is added there with it.
+
 The layout and the data classes are in [02-data-platform §3](../../docs/01-architecture/02-data-platform.md#3-lake-layout), and the access matrix is in [08-multi-tenancy-and-security §4.3](../../docs/01-architecture/08-multi-tenancy-and-security.md).

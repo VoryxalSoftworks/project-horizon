@@ -6,15 +6,17 @@ import time
 from collections.abc import Sequence
 from datetime import timedelta
 from pathlib import Path
-from typing import IO
+from typing import IO, Any
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from boto3.exceptions import S3TransferFailedError
+from botocore.awsrequest import AWSPreparedRequest, AWSResponse
+from botocore.compat import HTTPHeaders
 from botocore.exceptions import ClientError, EndpointConnectionError, ReadTimeoutError
 from s3transfer.exceptions import RetriesExceededError, S3DownloadFailedError
 
-from horizon.core.db_roles import API
+from horizon.core.db_roles import API, INGEST, WORKER
 from horizon.core.platform import object_storage
 from horizon.core.platform.object_storage import (
     ObjectAccessDenied,
@@ -22,7 +24,10 @@ from horizon.core.platform.object_storage import (
     ObjectStorage,
     ObjectStorageError,
 )
-from horizon.core.settings import load_settings
+from horizon.core.settings import Settings, SettingsError, load_settings, require_lake_keys
+from horizon.core.workflows.conventions import DEFAULT_TASK_QUEUE
+from horizon.entrypoints import api, worker
+from horizon_gateway import app as gateway
 
 
 def test_the_s3_adapter_is_built_from_settings() -> None:
@@ -423,3 +428,163 @@ def test_aborting_an_upload_that_is_not_open_is_no_error() -> None:
     asyncio.run(ObjectStorage(MultipartClient("NoSuchUpload"), "lake").abort_multipart("k", "m-1"))  # type: ignore[arg-type]
     with pytest.raises(ObjectAccessDenied):
         asyncio.run(ObjectStorage(MultipartClient("AccessDenied"), "lake").abort_multipart("k", "m-1"))  # type: ignore[arg-type]
+
+
+# Each tenant's objects under the tenant's own KMS key (08 §6; issue #396).
+
+TENANT = "0197a000-0000-7000-8000-00000000000a"
+KEY_HEADERS = {
+    "x-amz-server-side-encryption": "aws:kms",
+    "x-amz-server-side-encryption-aws-kms-key-id": f"alias/horizon-dev-tenant-{TENANT}",
+    "x-amz-server-side-encryption-bucket-key-enabled": "false",  # KMS is told the object, never only the bucket
+}
+
+
+class Answer:
+    """The body of an answer, as urllib3 hands it to botocore."""
+
+    def __init__(self, body: bytes) -> None:
+        self.body = body
+
+    def stream(self, *_: object, **__: object) -> list[bytes]:
+        return [self.body]
+
+
+class Wire:
+    """A real client whose requests stop here: what S3 would be sent, and `refusal` as its answer when one is set."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch, *, keys: bool = True, refusal: str | None = None) -> None:
+        if keys:
+            monkeypatch.setenv("HORIZON_KEY_SERVICE", "aws-kms")
+            monkeypatch.setenv("HORIZON_TENANT_KEY_PATTERN", "alias/horizon-dev-tenant-{tenant_id}")
+        self.sent: list[tuple[str, str, dict[str, str]]] = []
+        self.refusal = refusal
+        self.storage = ObjectStorage.from_settings(load_settings(local_database_role=API))
+        events: Any = self.storage._client.meta.events
+        events.register("before-send.s3", self.answer)
+
+    def answer(self, request: AWSPreparedRequest, **_: object) -> AWSResponse:
+        headers = {
+            name.lower(): value.decode() if isinstance(value, bytes) else str(value)
+            for name, value in request.headers.items()
+        }
+        chosen = {name: value for name, value in headers.items() if name.startswith("x-amz-server-side-encryption")}
+        self.sent.append((str(request.method), str(request.url), chosen))
+        if self.refusal is not None:
+            body = f"<Error><Code>{self.refusal}</Code><Message>arn:aws:kms</Message></Error>".encode()
+            return AWSResponse(request.url, 400, HTTPHeaders.from_dict({}), Answer(body))
+        body = b"<InitiateMultipartUploadResult><UploadId>m-1</UploadId></InitiateMultipartUploadResult>"
+        starts = str(request.url).endswith("?uploads")
+        return AWSResponse(request.url, 200, HTTPHeaders.from_dict({"ETag": '"e"'}), Answer(body if starts else b""))
+
+    def put(self, key: str, size: int = 1) -> None:
+        asyncio.run(self.storage.put(key, io.BytesIO(b"x" * size), tags={}, content_type="text/csv"))
+
+
+def test_every_write_under_a_tenants_prefix_names_the_tenants_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    key = f"tenant={TENANT}/uploads/u/sales.csv"
+    wire = Wire(monkeypatch)
+
+    wire.put(key)
+    asyncio.run(wire.storage.create_multipart(key, content_type="text/csv", tags={}))
+    link = wire.storage.presign_put(
+        key, content_type="text/csv", content_length=1, tags={}, expires=timedelta(minutes=15)
+    )
+
+    assert [(method, encryption) for method, _, encryption in wire.sent] == [
+        ("PUT", KEY_HEADERS),
+        ("POST", KEY_HEADERS),
+    ]
+    assert KEY_HEADERS.items() <= link.headers.items()  # what the ticket tells its holder to send
+    signed = parse_qs(urlsplit(link.url).query)["X-Amz-SignedHeaders"][0].split(";")
+    assert set(KEY_HEADERS) <= set(signed)  # and the store refuses the request without them
+
+
+def test_a_large_object_names_the_key_once_and_its_parts_carry_none(monkeypatch: pytest.MonkeyPatch) -> None:
+    wire = Wire(monkeypatch)
+
+    wire.put(f"tenant={TENANT}/uploads/u/big.csv", 16 * 1024 * 1024 + 1)
+
+    start, *others = wire.sent
+    assert start[0] == "POST" and start[2] == KEY_HEADERS
+    assert [method for method, _, _ in others] == ["PUT", "PUT", "POST"]  # two parts and the join
+    assert not any(encryption for _, _, encryption in others)
+
+
+def test_a_part_url_carries_no_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    part = Wire(monkeypatch).storage.presign_part(
+        f"tenant={TENANT}/uploads/u/sales.csv", "m-1", 1, content_length=42, expires=timedelta(minutes=15)
+    )
+
+    assert part.headers == {"Content-Length": "42"}
+    assert "encryption" not in part.url
+
+
+@pytest.mark.parametrize("key", ["models/m/1/weights.bin", f"audit/tenant={TENANT}/2026-12-28.json"])
+def test_other_prefixes_name_no_key(monkeypatch: pytest.MonkeyPatch, key: str) -> None:
+    wire = Wire(monkeypatch)
+    wire.put(key)
+    assert [encryption for _, _, encryption in wire.sent] == [{}]
+
+
+@pytest.mark.parametrize("key", ["tenant=x/raw/a", f"tenant={TENANT}", f"tenant={TENANT.upper()}/raw/a"])
+def test_a_tenant_prefix_without_an_id_is_not_written(monkeypatch: pytest.MonkeyPatch, key: str) -> None:
+    wire = Wire(monkeypatch)
+    with pytest.raises(ValueError, match="by its id"):
+        wire.put(key)
+    assert wire.sent == []
+
+
+def test_without_a_key_per_tenant_nothing_is_sent(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The local stack has a key pattern, for payloads, and no key at its object store."""
+    key = f"tenant={TENANT}/uploads/u/sales.csv"
+    wire = Wire(monkeypatch, keys=False)
+
+    wire.put(key)
+    link = wire.storage.presign_put(
+        key, content_type="text/csv", content_length=1, tags={}, expires=timedelta(minutes=15)
+    )
+
+    assert [encryption for _, _, encryption in wire.sent] == [{}]
+    assert not KEY_HEADERS.keys() & link.headers.keys()
+
+
+@pytest.mark.parametrize("code", ["KMS.DisabledException", "KMS.NotFoundException", "KMS.KMSInvalidStateException"])
+def test_a_key_that_does_not_work_is_a_storage_error_and_nothing_falls_back(
+    monkeypatch: pytest.MonkeyPatch, code: str
+) -> None:
+    key = f"tenant={TENANT}/raw/sales/part-00000.parquet"
+    wire = Wire(monkeypatch, refusal=code)
+
+    with pytest.raises(ObjectStorageError, match=code) as refused:
+        wire.put(key)
+    assert "arn:" not in str(refused.value) and TENANT not in str(refused.value)
+    with pytest.raises(ObjectStorageError, match=code):
+        asyncio.run(wire.storage.create_multipart(key, content_type="text/csv", tags={}))
+    with pytest.raises(ObjectStorageError):
+        asyncio.run(wire.storage.get(key))
+    writes = [encryption for method, _, encryption in wire.sent if method in {"PUT", "POST"}]
+    assert writes and all(encryption == KEY_HEADERS for encryption in writes)
+
+
+def test_a_runtime_does_not_start_without_the_name_of_the_keys(monkeypatch: pytest.MonkeyPatch) -> None:
+    require_lake_keys(load_settings())
+    monkeypatch.setenv("HORIZON_KEY_SERVICE", "aws-kms")
+    monkeypatch.setenv("HORIZON_TENANT_KEY_PATTERN", "alias/horizon-dev-tenant-{tenant_id}")
+    named = load_settings()
+    require_lake_keys(named)
+    with pytest.raises(SettingsError, match="HORIZON_TENANT_KEY_PATTERN"):
+        require_lake_keys(named.model_copy(update={"tenant_key_pattern": None}))
+
+
+def test_each_runtime_that_writes_objects_makes_that_check() -> None:
+    def unnamed(role: str) -> Settings:
+        changed = {"key_service": "aws-kms", "tenant_key_pattern": None}
+        return load_settings(local_database_role=role).model_copy(update=changed)
+
+    with pytest.raises(SettingsError, match="objects are encrypted under its key"):
+        api.create_app(unnamed(API))
+    with pytest.raises(SettingsError, match="objects are encrypted under its key"):
+        gateway.create_app(unnamed(INGEST))
+    with pytest.raises(SettingsError, match="objects are encrypted under its key"):
+        worker.refuse_other_credentials(unnamed(WORKER), DEFAULT_TASK_QUEUE)

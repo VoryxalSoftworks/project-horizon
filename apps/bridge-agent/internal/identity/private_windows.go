@@ -43,8 +43,8 @@ func PrepareDir(dir string) error {
 	return protect(dir)
 }
 
-// writePrivate writes the file inside the private folder, then sets the private list on the file itself too.
-func writePrivate(path string, data []byte) error {
+// WritePrivate writes the file inside the private folder, then sets the private list on the file itself too.
+func WritePrivate(path string, data []byte) error {
 	if err := config.WriteAtomic(path, data, 0o600); err != nil {
 		return err
 	}

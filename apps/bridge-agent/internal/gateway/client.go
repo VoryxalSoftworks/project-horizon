@@ -142,9 +142,23 @@ func (c *Client) Rotate(ctx context.Context, csr string) (string, error) {
 	return out.Certificate, err
 }
 
-// Heartbeat says the agent is alive, at this version.
-func (c *Client) Heartbeat(ctx context.Context, version string) error {
-	return c.call(ctx, http.MethodPost, "/agent/v1/heartbeat", map[string]string{"version": version}, nil)
+// JobReport is how the last run of a job went: a code and dates, never a value or a message of the database.
+type JobReport struct {
+	MappingID    string    `json:"mapping_id"`
+	Version      int       `json:"version"`
+	Code         string    `json:"code"`
+	DatabaseCode string    `json:"database_code,omitempty"`
+	At           time.Time `json:"at"`
+	ReadThrough  string    `json:"read_through,omitempty"`
+}
+
+// Heartbeat says the agent is alive, at this version, and how the last runs of its jobs went, when there is news of them.
+func (c *Client) Heartbeat(ctx context.Context, version string, jobs []JobReport) error {
+	body := map[string]any{"version": version}
+	if len(jobs) > 0 {
+		body["jobs"] = jobs
+	}
+	return c.call(ctx, http.MethodPost, "/agent/v1/heartbeat", body, nil)
 }
 
 // Plan is the agent's job plan as Horizon signed it, not checked yet. Nil when it is the version the agent has (0: none),

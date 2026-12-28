@@ -8,9 +8,11 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/VoryxalSoftworks/project-horizon/apps/bridge-agent/internal/config"
+	"github.com/VoryxalSoftworks/project-horizon/apps/bridge-agent/internal/extract"
 	"github.com/VoryxalSoftworks/project-horizon/apps/bridge-agent/internal/gateway"
 	"github.com/VoryxalSoftworks/project-horizon/apps/bridge-agent/internal/identity"
 	"github.com/VoryxalSoftworks/project-horizon/apps/bridge-agent/internal/plan"
@@ -70,6 +72,9 @@ func Enrol(ctx context.Context, dir string, settings config.Config, code string)
 	if err := queue.Forget(dir); err != nil { // read for the agent before, maybe of another tenant
 		return nil, fmt.Errorf("remove the waiting extracts of the agent before: %w", err)
 	}
+	if err := extract.Forget(dir); err != nil {
+		return nil, fmt.Errorf("remove what the agent before had read: %w", err)
+	}
 	if err := id.Save(dir); err != nil {
 		return nil, fmt.Errorf("save the identity: %w", err)
 	}
@@ -106,6 +111,8 @@ type Agent struct {
 	Queue *queue.Queue
 	// owner is the tenant and the agent of the certificate: what waits for another one is not this agent's to send.
 	owner string
+	// Reports are how the last runs of the jobs went, until a heartbeat says it.
+	Reports Reports
 	// Releases reads the release channel and downloads binaries.
 	Releases *http.Client
 }
@@ -136,19 +143,17 @@ func Open(dir, version string, log *slog.Logger) (*Agent, error) {
 	}, nil
 }
 
-// Run works until ctx ends: heartbeat, rotation and updates, and beside them the extracts that wait to be sent, so that
-// a large one holds up no heartbeat. A failed step is logged and tried again later; a refused certificate (a revoked
+// Run works until ctx ends: heartbeat, rotation and updates, and beside them the extracts that wait to be sent and the jobs
+// of the plan, so that a large one holds up no heartbeat. A failed step is logged and tried again later; a refused certificate (a revoked
 // agent) ends the run.
 func (a *Agent) Run(ctx context.Context) error {
 	ctx, cancel := context.WithCancel(ctx)
-	sending := make(chan struct{})
-	go func() {
-		defer close(sending)
-		a.sendQueued(ctx)
-	}()
+	var beside sync.WaitGroup
+	beside.Go(func() { a.sendQueued(ctx) })
+	beside.Go(func() { a.runJobs(ctx) })
 	defer func() {
 		cancel()
-		<-sending
+		beside.Wait()
 	}()
 	heartbeat := time.NewTicker(HeartbeatEvery)
 	defer heartbeat.Stop()
@@ -175,7 +180,9 @@ func (a *Agent) Tick(ctx context.Context, nextUpdate *time.Time) error {
 			a.Log.Warn("certificate rotation failed; trying again next round", "error", err)
 		}
 	}
-	if err := a.Client.Heartbeat(ctx, a.Version); err != nil {
+	reports := a.Reports.take()
+	if err := a.Client.Heartbeat(ctx, a.Version, reports); err != nil {
+		a.Reports.back(reports)
 		if gateway.Refused(err) {
 			return fmt.Errorf("the gateway refuses this agent (revoked?): %w", err)
 		}

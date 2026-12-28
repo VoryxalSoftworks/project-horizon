@@ -55,6 +55,7 @@ The contract is the full list of what Horizon's code and charts may assume about
 | Analytics | ClickHouse 24+, managed by the Altinity operator | 3 replicas + Keeper | 1 replica |
 | Cache | Redis protocol | ElastiCache (Valkey) | Valkey, one pod, no persistence |
 | Object storage | S3 API (lake, artifacts, exports, backups) | S3 | OCI Object Storage, S3-compatible endpoint |
+| Encryption of the lake | Chosen by `HORIZON_KEY_SERVICE`, with no setting of its own: `aws-kms` names the tenant's key on every write under `tenant={id}/`; any other value names none, and the store encrypts as its bucket does by default ([08 §6](08-multi-tenancy-and-security.md#6-encryption-and-key-management)) | SSE-KMS, per-tenant keys | The bucket's encryption, no key per tenant. The local stack (MinIO) is the same |
 | Workflows | Temporal gRPC API, one namespace per environment, `TenantId` search attribute (Keyword) registered on each; `HORIZON_TEMPORAL_*` settings | Temporal Cloud, `<namespace>.<account>.tmprl.cloud:7233`, mTLS (certificate and key from External Secrets) | Temporal (Helm chart) on the CloudNativePG instance, `temporal-frontend.temporal.svc:7233`, namespace `horizon-sandbox`, in-cluster without TLS |
 | ML compute | KubeRay: one `RayJob` cluster per forecast run, one tenant per cluster ([ADR-0015](../02-adr/0015-isolated-forecast-compute-per-run.md)) | Karpenter spot pool, many concurrent runs | One run at a time |
 | Identity | OIDC (Keycloak) | Keycloak, 2 replicas | Keycloak, 1 replica |
