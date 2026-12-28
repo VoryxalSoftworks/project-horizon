@@ -160,8 +160,6 @@ Before changing a policy, the planner can **simulate** it over history and over 
 | 90 | none | 70 | 30 | 89.3 % | 0 of 3 | 28.57 | 57.14 |
 | 90 | 50, 24 | 72 | 24 | 91.4 % | 0 of 3 | 30.71 | 61.43 |
 
-MEASURED
-
 ## 8. Multi-echelon (P3)
 
 For networks with central and regional stock, single-echelon policies double-buffer. MEIO allocates safety stock across echelons using the guaranteed-service model for tree networks, solved by dynamic programming over the network, and validated by simulation. Scope and algorithm choices will be refined in a dedicated design document before Phase 3.
