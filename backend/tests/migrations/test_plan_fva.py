@@ -40,6 +40,8 @@ from horizon.modules.ingestion import api as ingestion
 from horizon.modules.planning import api as planning
 from horizon.modules.planning.application import fva_measure
 from horizon.modules.planning.application.fva_measure import Stores, measure_plan, measure_plans
+from horizon.modules.planning.domain.fva import awaited
+from horizon.modules.planning.domain.grid import Bucket
 from horizon.modules.planning.infrastructure import fva_reads, fva_table
 
 pytestmark = [pytest.mark.integration, pytest.mark.slow]
@@ -264,10 +266,14 @@ def test_the_worked_example_through_the_api(grid: Run) -> None:
         await plan.apply()
         assert (await plan.post("set_total", 40, ("product", 1, ["I1"]), **week)).status_code == 202
         await plan.apply()
+        assert (await ask(plan))["awaits"] == "freeze"
         await freeze(plan, {1: "p1", 2: "p2"})
         waiting = await ask(plan)
         assert (waiting["measured_at"], waiting["periods"], waiting["adjusters"]) == (None, [], [])
+        why = awaited(WEEKS[0], len(WEEKS), Bucket.WEEK, published=BEFORE, now=datetime.now(UTC))
+        assert (waiting["awaits"], waiting["expected_from"]) == (why[0].value, why[1] and why[1].isoformat())
         assert await measure(plan)
+        assert (await ask(plan))["awaits"] is None
 
         for level, forecast, after, parts in (
             (None, 26.67, 13.33, (6.67, 6.67)),
