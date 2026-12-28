@@ -70,6 +70,7 @@ One API serves our own web app, customer integrations and partners. **The web ap
 ├── /recommendations             (GET; :accept, :reject, :reopen), /recommendations/{id}/quantity
 ├── /purchase-releases, /purchase-releases/{id}, /{id}/lines, /{id}/exports
 ├── /accuracy:query
+├── /metrics:query                  (POST, read-only query of the semantic layer)
 ├── /exports, /imports
 ├── /webhooks, /webhooks/{id}          (POST, GET list; GET, DELETE; /{id}:rotate-secret, /{id}:enable)
 ├── /webhook-deliveries              (GET list)
@@ -236,6 +237,9 @@ The contract declares them (`horizon.core.http.contract`). Each `/v1` operation 
 | `grid_not_ready` | 409 | The grid is being prepared | `modules.planning.domain.errors` |
 | `invalid_adjustment` | 422 | Invalid adjustment | `modules.planning.domain.errors` |
 | `invalid_grid_query` | 422 | Invalid grid query | `modules.planning.domain.errors` |
+| `copilot_error` | 400 | Copilot request rejected | `modules.copilot.domain.errors` |
+| `invalid_metric_query` | 422 | Invalid metric query | `modules.copilot.domain.errors` |
+| `metric_query_too_large` | 422 | Metric query reads too much | `modules.copilot.domain.errors` |
 | `locks_exceed_total` | 409 | The locked cells have more than this total | `modules.planning.domain.errors` |
 | `nothing_to_spread` | 422 | Nothing to spread the edit over | `modules.planning.domain.errors` |
 | `periods_gone` | 422 | The plan no longer has these periods | `modules.planning.domain.errors` |
@@ -461,6 +465,16 @@ It answers `409 grid_not_ready`, with `Retry-After`, while the version is loaded
 - `rows`: `low` and `high` by period, at the quantiles in `levels`; `null` for a row of several series with too few errors, such as new items. A row of one series has the series' own calibrated range, also when `measured_series` is 0. `measured_series` beside `series` says how many of the row's series the backtest measured: the others add to the forecast and not to the range.
 - `measured_periods`: how many of `periods`, from the first, are as near as those the run's backtest tested. Later ones have a range of the same width, which is probably too narrow.
 - `unavailable`: `weeks_only` for months, quarters and days, and for any plan on a run that is not weekly; `run_without_errors` for a plan on a run made before #401 or with the choice rule before #28. Neither is an error: `rows` is empty, and the numbers of `grid:query` stand.
+
+Metric queries ([AI copilot §2.2](07-ai-copilot.md#22-semantic-layer-the-key-safety-and-quality-control), #135) answer the governed metrics by their dimensions, for dashboards and the copilot. `POST /v1/metrics:query` needs `data.read`, and the permission that each metric names (`403 forbidden`). It costs 5 rate-limit tokens:
+
+- `version`: of the semantic model, which says what the names mean. Retiring a version is a breaking change (§6).
+- `metrics` (1 to 5, of one source), `dimensions` (up to 4) and `filters` (`dimension` and `codes`; the numbers pass all of them).
+- `first`, `last` and `bucket`: the periods, as in the grid. Demand needs both days, at most five years apart. Stock has no periods.
+- `run_id`: the run whose forecast and demand are read; without it, the published run of the `default` scope. Stock is of the newest balances.
+- `order_by`, a metric, the largest first, and `limit` (100, at most 1,000). There is no cursor: `truncated` says that rows were left out.
+
+The answer names the `run_id`, the `snapshot_id` and the day of the balances that it was read from, and the unit of each metric. A name or a combination that the version or the data does not have is `422 invalid_metric_query`, and so are demand types that would add up. A query that would read too much is `422 metric_query_too_large`. The rest is as for the reads of a run: `404 run_not_found`, `409 run_not_projected`, `409 inventory_balances_missing`, `503 serving_busy`.
 
 The edits of a plan version ([planning engine §3](05-planning-engine.md#3-event-sourced-adjustments), #431, #31) need `consensus.edit` and a draft; any role lists them:
 

@@ -19,11 +19,14 @@ ARG HORIZON_COMMIT=unknown
 ENV PATH=/opt/venv/bin:$PATH \
     PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    HORIZON_COMMIT=${HORIZON_COMMIT}
+    HORIZON_COMMIT=${HORIZON_COMMIT} \
+    HORIZON_SEMANTIC_MODEL_DIR=/app/semantic-model
 RUN useradd --uid 10001 --create-home horizon
 COPY --from=build /opt/venv /opt/venv
 COPY backend/pyproject.toml /app/pyproject.toml
 COPY backend/migrations /app/migrations
+# The definitions of the semantic layer: the API does not start without them.
+COPY packages/semantic-model /app/semantic-model
 USER 10001
 EXPOSE 8000
 # The largest message of a WebSocket, as horizon.core.http.live says: a larger one is never held in memory.

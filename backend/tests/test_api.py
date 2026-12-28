@@ -1,9 +1,12 @@
+from pathlib import Path
+
 import pytest
 from fastapi.testclient import TestClient
 
 from horizon import __version__
 from horizon.core.settings import load_settings
 from horizon.entrypoints.api import create_app
+from horizon.modules.copilot.api import InvalidDefinitions
 
 
 def test_liveness() -> None:
@@ -50,3 +53,10 @@ def test_ranges_above_the_series_come_only_from_the_ranges_routes() -> None:
         "/v1/forecast-runs/{run_id}/ranges",
         "/v1/plan-versions/{plan_version_id}/grid:ranges",
     }
+
+
+def test_the_api_does_not_start_without_its_definitions(tmp_path: Path) -> None:
+    """The semantic layer's, `packages/semantic-model` (issue #135): the image has them where the setting says."""
+    settings = load_settings().model_copy(update={"semantic_model_dir": tmp_path})
+    with pytest.raises(InvalidDefinitions, match="HORIZON_SEMANTIC_MODEL_DIR"):
+        create_app(settings, readiness_checks={})

@@ -192,13 +192,40 @@ acceptance = ["Definitions in `packages/semantic-model`, versioned", "Query API 
 prereqs = ["p0-clickhouse", "p1-publish-fva"]
 
 [[issue]]
+key = "p2-data-scopes"
+milestone = "m2-copilot"
+area = "security"
+title = "security: data scopes (which hierarchy nodes a role reaches)"
+outcome = "A tenant admin limits what a member may see and edit to nodes of the hierarchies, such as one region or channel, and every read and edit keeps to it (ADR-0013, 08-multi-tenancy-and-security §3)."
+acceptance = [
+  "A tenant admin sets and removes a member's data scope, and the change is audited",
+  "The grid, the forecast, inventory and export reads and the metric queries answer only what is inside the caller's scope",
+  "An edit outside the caller's scope is refused",
+  "A test fails for a new route of planning data that ignores the scope",
+]
+prereqs = ["p0-rbac", "p1-grid", "p2-semantic-layer"]
+
+[[issue]]
+key = "p2-semantic-plan"
+milestone = "m2-copilot"
+area = "copilot"
+title = "copilot: plan quantities and hierarchy levels in the semantic layer"
+outcome = "Metric queries answer the plan's numbers next to the forecast's, by any level of the hierarchies, such as region or category."
+acceptance = [
+  "Plan quantities as a governed metric, equal to those of the grid for the same plan version",
+  "Hierarchy levels as dimensions and filters, by the hierarchy versions of the plan",
+  "A question over a whole run of 2 M series is answered: the query reads one row per series",
+]
+prereqs = ["p2-semantic-layer", "p1-grid"]
+
+[[issue]]
 key = "p2-copilot"
 milestone = "m2-copilot"
 area = "copilot"
 title = "copilot: web copilot question answering"
 outcome = "Users ask questions in PT-BR or EN and get answers computed through the semantic layer, with citations."
 acceptance = ["Answers cite the data they used", "Tenant isolation covered by the cross-tenant suite"]
-prereqs = ["p2-semantic-layer", "p1-exit-partners"]
+prereqs = ["p2-semantic-layer", "p2-data-scopes", "p2-semantic-plan", "p1-exit-partners"]
 
 [[issue]]
 key = "p2-copilot-guardrails"

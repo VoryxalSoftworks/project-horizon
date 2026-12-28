@@ -219,6 +219,9 @@ class Settings(BaseSettings):
     # directory of its user id inside it. None: `horizon-models` in the system's temporary directory. Every file is
     # checked before use.
     model_cache_dir: Path | None = None
+    # The definitions of the semantic layer (packages/semantic-model), which the API reads once, when it starts. None:
+    # those of the checkout. The API's image sets it.
+    semantic_model_dir: Path | None = None
     # How long a sealed audit day's digest stays locked. None: as long as the audit log keeps the day's month
     # (02-data-platform §6). Only the local environments shorten it.
     audit_lock_days: int | None = Field(default=None, gt=0)

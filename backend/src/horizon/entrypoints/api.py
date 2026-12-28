@@ -54,8 +54,10 @@ from horizon.core.workflows.runs import StartedRuns
 from horizon.modules.audit import api as audit
 from horizon.modules.billing import api as billing
 from horizon.modules.catalog import api as catalog
+from horizon.modules.copilot import api as copilot
 from horizon.modules.forecasting.application.completed_run import completed_run  # no ml
 from horizon.modules.forecasting.application.pins import run_pinner  # no ml either
+from horizon.modules.forecasting.application.query_sources import query_sources  # nor here
 from horizon.modules.forecasting.application.tested_periods import run_tested_periods  # nor here
 from horizon.modules.forecasting.http.router import plan_exports_router, release_exports_router  # no ml: see the router
 from horizon.modules.forecasting.http.router import router as forecasting_router
@@ -264,6 +266,7 @@ def create_app(
     require_lake_keys(settings)
     development = dev_identity(settings)  # raises outside the local environment
     settings.limits  # noqa: B018 - the API enforces the workload caps: refuse to start without them
+    semantic_models = copilot.load_models(settings.semantic_model_dir)  # raises when a definition is invalid
     telemetry = configure_telemetry(settings, role="api")
     log_handlers = [telemetry.log_handler] if telemetry.log_handler is not None else []
     configure_logging(level=settings.log_level, environment=settings.environment, extra_handlers=log_handlers)
@@ -313,6 +316,7 @@ def create_app(
 
     app = FastAPI(title="Horizon API", version=__version__, docs_url=None, redoc_url=None, lifespan=lifespan)
     app.state.settings = settings
+    app.state.semantic_models = semantic_models
     app.state.readiness_checks = None  # set by the lifespan; None means the app was not started
     app.state.unit_of_work = None  # set by the lifespan when the database is configured
     app.state.rate_limiter = None  # set by the lifespan when the cache is configured
@@ -355,6 +359,7 @@ def create_app(
     app.include_router(planning.fva_router)
     app.include_router(planning.ranges_router(run_tested_periods))
     app.include_router(plan_exports_router(planning.exported_plan))
+    app.include_router(copilot.metrics_router(query_sources))
     app.include_router(tenancy.router)
     app.include_router(tenancy.members_router)
     app.include_router(tenancy.sso_router)

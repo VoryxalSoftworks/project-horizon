@@ -161,6 +161,7 @@ BODIES: dict[str, dict[str, Any]] = {
         "nodes": [{"node_code": "ACME", "name": "Acme", "level": 2}],
         "leaves": [],
     },
+    "POST /v1/metrics:query": {"version": 1, "metrics": ["forecast_quantity"], "run_id": "{run_id}"},
     "POST /v1/plan-versions": {"run_id": "{run_id}", "name": "Plan"},
     "POST /v1/plan-versions/{plan_version_id}:copy": {"run_id": "{run_id}", "name": "Copy"},
     "POST /v1/plan-versions/{plan_version_id}/grid:query": {"rows": [{"hierarchy": "product", "level": 1}]},
