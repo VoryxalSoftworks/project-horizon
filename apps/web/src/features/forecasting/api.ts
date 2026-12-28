@@ -6,6 +6,7 @@ import type { components } from "@horizon/api-client-ts";
 
 import { api } from "../../api/client";
 import { body, type Page } from "../../lib/apiError";
+import type { Export, ExportFormat } from "../../lib/exports";
 import type { RunRequest } from "./newRun";
 
 export type Data = components["schemas"]["GrainReadinessOut"];
@@ -14,8 +15,6 @@ export type Run = components["schemas"]["RunOut"];
 export type RunReview = components["schemas"]["RunReviewOut"];
 export type Series = components["schemas"]["RunSeriesOut"];
 export type Chart = components["schemas"]["ChartOut"];
-export type Export = components["schemas"]["ExportOut"];
-export type ExportFormat = "csv" | "xlsx";
 
 export function listRuns(cursor?: string): Promise<Page<Run>> {
   return body(api.GET("/v1/forecast-runs", { params: { query: { limit: 50, cursor } } }));
@@ -74,30 +73,4 @@ export function requestExport(runId: string, format: ExportFormat): Promise<Expo
       body: { kind: "forecast", format },
     }),
   );
-}
-
-export function getExport(exportId: string): Promise<Export> {
-  return body(api.GET("/v1/exports/{export_id}", { params: { path: { export_id: exportId } } }));
-}
-
-/**
- * Saves a ready export's file. Fetched, not opened as a link, which could not carry the caller's token: the API
- * answers 307 to a link that lasts 60 seconds, and the browser drops the token on the way to the object store.
- */
-export async function downloadExport(made: Export): Promise<void> {
-  const file = await body<Blob>(
-    api.GET("/v1/exports/{export_id}/download", {
-      params: { path: { export_id: made.id } },
-      parseAs: "blob",
-    }),
-  );
-  const url = URL.createObjectURL(file);
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = `${made.kind}-${made.release_id ?? made.run_id ?? made.id}.${made.format}`; // the file's name in the lake
-  link.click();
-  // Later: the browser may not have started reading it when `click` returns.
-  setTimeout(() => {
-    URL.revokeObjectURL(url);
-  }, 60_000);
 }
