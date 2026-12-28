@@ -1,7 +1,8 @@
-# The lake (02-data-platform §3): one private bucket per environment, encrypted with the environment's KMS key,
-# versioned, TLS only, with the lifecycle and the per-runtime access of infra/lake (one definition for every
-# substrate). The runtimes' workload roles arrive with their deployment; they attach the policies below. The
-# `benchmark` identity reads only benchmarks/public/ (the benchmark harness), never a tenant prefix.
+# The lake (02-data-platform §3): one private bucket per environment, each tenant's objects encrypted under the tenant's
+# KMS key (tenant_keys.tf) and the rest under the environment's, versioned, TLS only, with the lifecycle and the
+# per-runtime access of infra/lake (one definition for every substrate). The runtimes' workload roles arrive with their
+# deployment; they attach the policies below. The `benchmark` identity reads only benchmarks/public/ (the benchmark
+# harness), never a tenant prefix.
 
 data "aws_region" "current" {}
 
@@ -9,11 +10,20 @@ locals {
   lake_bucket    = "horizon-lake-${var.environment}-${data.aws_region.current.name}"
   lake_retention = jsondecode(file("${path.module}/../../../lake/retention.json"))
   lake_runtimes  = toset(["api", "worker", "benchmark", "offboard"])
-  # An identity that never writes may only decrypt with the lake key.
-  lake_writes = { for runtime in local.lake_runtimes : runtime => anytrue([
-    for statement in jsondecode(file("${path.module}/../../../lake/policies/${runtime}.json")).Statement :
-    contains(statement.Action, "s3:PutObject")
-  ]) }
+  lake_s3        = "s3.${data.aws_region.current.name}.amazonaws.com"
+  # Where each runtime writes and reads tenants' objects: there, and nowhere else, S3 uses tenants' keys for it.
+  lake_tenant_paths = { for runtime in local.lake_runtimes : runtime => {
+    for action in ["s3:PutObject", "s3:GetObject"] : action => distinct(flatten([
+      for statement in jsondecode(templatefile("${path.module}/../../../lake/policies/${runtime}.json", { bucket = local.lake_bucket })).Statement :
+      [for resource in statement.Resource : resource if startswith(resource, "arn:aws:s3:::${local.lake_bucket}/tenant=*/")]
+      if statement.Effect == "Allow" && contains(statement.Action, action)
+    ]))
+  } }
+}
+
+# The account's own key for S3 (`aws/s3`). Anyone who may write to S3 may use it, so the bucket has to refuse it.
+data "aws_kms_key" "s3_managed" {
+  key_id = "alias/aws/s3"
 }
 
 resource "aws_kms_key" "lake" {
@@ -60,11 +70,13 @@ resource "aws_s3_bucket_server_side_encryption_configuration" "lake" {
       sse_algorithm     = "aws:kms"
       kms_master_key_id = aws_kms_key.lake.arn
     }
-    bucket_key_enabled = true # one data key per object prefix burst, not one KMS call per object
+    # Few KMS calls for the objects of no tenant (models/, benchmarks/). A tenant's object turns it off for itself
+    # (horizon.core.platform.object_storage), so that KMS is told the object.
+    bucket_key_enabled = true
   }
 }
 
-data "aws_iam_policy_document" "lake_tls_only" {
+data "aws_iam_policy_document" "lake_bucket" {
   statement {
     sid       = "DenyInsecureTransport"
     effect    = "Deny"
@@ -80,11 +92,78 @@ data "aws_iam_policy_document" "lake_tls_only" {
       values   = ["false"]
     }
   }
+
+  # Under tenants' prefixes, what KMS does not refuse by itself. That the key is the right tenant's is in the key's own
+  # policy: no condition here can compare the tenant in the path with the one in the key. A write that names no
+  # encryption passes here, since the parts of an upload name none either; it would take the environment's key, which no
+  # runtime may encrypt with.
+  statement {
+    sid       = "DenyTenantObjectsWithoutKms"
+    effect    = "Deny"
+    actions   = ["s3:PutObject"]
+    resources = ["${aws_s3_bucket.lake.arn}/tenant=*"]
+    principals {
+      type        = "*"
+      identifiers = ["*"]
+    }
+    condition {
+      test     = "StringNotEquals"
+      variable = "s3:x-amz-server-side-encryption"
+      values   = ["aws:kms"]
+    }
+    condition {
+      test     = "Null"
+      variable = "s3:x-amz-server-side-encryption"
+      values   = ["false"]
+    }
+  }
+
+  # `aws:kms` with no key named means the account's own key.
+  statement {
+    sid       = "DenyTenantObjectsUnderAnUnnamedKey"
+    effect    = "Deny"
+    actions   = ["s3:PutObject"]
+    resources = ["${aws_s3_bucket.lake.arn}/tenant=*"]
+    principals {
+      type        = "*"
+      identifiers = ["*"]
+    }
+    condition {
+      test     = "StringEquals"
+      variable = "s3:x-amz-server-side-encryption"
+      values   = ["aws:kms"]
+    }
+    condition {
+      test     = "Null"
+      variable = "s3:x-amz-server-side-encryption-aws-kms-key-id"
+      values   = ["true"]
+    }
+  }
+
+  # By every name a request may give them: S3 documents the condition for key ARNs only.
+  statement {
+    sid       = "DenyTenantObjectsUnderASharedKey"
+    effect    = "Deny"
+    actions   = ["s3:PutObject"]
+    resources = ["${aws_s3_bucket.lake.arn}/tenant=*"]
+    principals {
+      type        = "*"
+      identifiers = ["*"]
+    }
+    condition {
+      test     = "StringLike"
+      variable = "s3:x-amz-server-side-encryption-aws-kms-key-id"
+      values = [
+        "*alias/aws/*", "*${data.aws_kms_key.s3_managed.id}",
+        "*${aws_kms_alias.lake.name}", "*${aws_kms_key.lake.key_id}",
+      ]
+    }
+  }
 }
 
 resource "aws_s3_bucket_policy" "lake" {
   bucket     = aws_s3_bucket.lake.id
-  policy     = data.aws_iam_policy_document.lake_tls_only.json
+  policy     = data.aws_iam_policy_document.lake_bucket.json
   depends_on = [aws_s3_bucket_public_access_block.lake]
 }
 
@@ -132,7 +211,8 @@ resource "aws_s3_bucket_lifecycle_configuration" "lake" {
   }
 }
 
-# Each runtime's access: its prefixes (infra/lake/policies) and the key that encrypts them.
+# Each runtime's access: its prefixes (infra/lake/policies) and, through S3 only, the keys that encrypt them. A key's own
+# policy says which tenant's prefix it works for (tenant_keys.tf); here is which part of it the runtime reaches.
 data "aws_iam_policy_document" "lake_runtime" {
   for_each = local.lake_runtimes
 
@@ -140,15 +220,77 @@ data "aws_iam_policy_document" "lake_runtime" {
     bucket = aws_s3_bucket.lake.id
   })]
 
+  # Objects of no tenant, and tenants' objects written before each had a key. None encrypts under it.
   statement {
-    sid       = "UseTheLakeKey"
+    sid       = "ReadUnderTheLakeKey"
     effect    = "Allow"
-    actions   = local.lake_writes[each.key] ? ["kms:GenerateDataKey", "kms:Decrypt"] : ["kms:Decrypt"]
+    actions   = ["kms:Decrypt"]
     resources = [aws_kms_key.lake.arn]
     condition {
       test     = "StringEquals"
       variable = "kms:ViaService"
-      values   = ["s3.${data.aws_region.current.name}.amazonaws.com"]
+      values   = [local.lake_s3]
+    }
+  }
+
+  # Decrypt too: S3 needs it for the parts of an upload.
+  dynamic "statement" {
+    for_each = length(local.lake_tenant_paths[each.key]["s3:PutObject"]) > 0 ? [local.lake_tenant_paths[each.key]["s3:PutObject"]] : []
+    content {
+      sid       = "WriteUnderTenantKeys"
+      effect    = "Allow"
+      actions   = ["kms:GenerateDataKey", "kms:Decrypt"]
+      resources = [local.kms_keys]
+      condition {
+        test     = "StringEquals"
+        variable = "kms:ViaService"
+        values   = [local.lake_s3]
+      }
+      condition {
+        test     = "StringLike"
+        variable = "kms:EncryptionContext:aws:s3:arn"
+        values   = statement.value
+      }
+      condition {
+        test     = "StringEqualsIfExists"
+        variable = "aws:ResourceTag/horizon:environment"
+        values   = [var.environment]
+      }
+      condition {
+        test     = "Null"
+        variable = "aws:ResourceTag/managed_by"
+        values   = ["true"]
+      }
+    }
+  }
+
+  dynamic "statement" {
+    for_each = length(local.lake_tenant_paths[each.key]["s3:GetObject"]) > 0 ? [local.lake_tenant_paths[each.key]["s3:GetObject"]] : []
+    content {
+      sid       = "ReadUnderTenantKeys"
+      effect    = "Allow"
+      actions   = ["kms:Decrypt"]
+      resources = [local.kms_keys]
+      condition {
+        test     = "StringEquals"
+        variable = "kms:ViaService"
+        values   = [local.lake_s3]
+      }
+      condition {
+        test     = "StringLike"
+        variable = "kms:EncryptionContext:aws:s3:arn"
+        values   = statement.value
+      }
+      condition {
+        test     = "StringEqualsIfExists"
+        variable = "aws:ResourceTag/horizon:environment"
+        values   = [var.environment]
+      }
+      condition {
+        test     = "Null"
+        variable = "aws:ResourceTag/managed_by"
+        values   = ["true"]
+      }
     }
   }
 }

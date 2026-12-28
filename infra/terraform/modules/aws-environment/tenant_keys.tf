@@ -1,8 +1,9 @@
 # Tenant keys (08-multi-tenancy-and-security §6): one symmetric KMS key per tenant, which wraps the data keys of its
-# workflow payloads. The operator job creates each key with its tenant (horizon.core.platform.aws_kms), so none is a
-# resource here: this file holds what every one of them gets, and who may create and use them.
+# workflow payloads and encrypts its objects in the lake. The operator job creates each key with its tenant
+# (horizon.core.platform.aws_kms), so none is a resource here: this file holds what every one of them gets, and who may
+# create and use them.
 #
-# Five hands, each with no more than its own work needs:
+# Five hands use the keys directly, each with no more than its own work needs:
 # - the api, worker and audit worker roles make and unwrap data keys, each only for the tenant its encryption context
 #   names;
 # - the ingestion gateway makes data keys, to seal what it starts workflows with, and unwraps none: it can read no
@@ -11,6 +12,10 @@
 #   starts (backend/tests/migrations/test_projection_retention.py);
 # - the operator job creates them. It can neither use them nor change a policy once set;
 # - the account administers them (deletion at offboarding is a person's) and cannot use them.
+#
+# S3 uses the keys too: a tenant's, for the api, worker and gateway roles, and only for an object under that
+# tenant's prefix. What each of them may do there is in its lake policy (lake.tf). The gateway needs kms:Decrypt for the
+# parts of an upload; it gets it through S3 only, so it still opens no payload.
 #
 # No condition here waits for a new tag to be seen: KMS may take minutes to apply one to authorization, and the job
 # finishes a key within seconds. A condition on a key's tag is written so that a missing tag passes.
@@ -23,7 +28,9 @@ locals {
   # Who opens and seals payloads, and who only seals them. Both are empty until the roles are named.
   tenant_key_users   = var.tenant_key_roles == null ? [] : concat([var.tenant_key_roles.api, var.tenant_key_roles.audit_worker], var.tenant_key_roles.workers)
   tenant_key_sealers = var.tenant_key_roles == null ? [] : [var.tenant_key_roles.gateway, var.tenant_key_roles.redrive]
-  kms_keys           = "arn:aws:kms:${data.aws_region.current.name}:${data.aws_caller_identity.current.account_id}:key/*"
+  # Who writes and reads tenants' objects: every one of these through S3 alone.
+  tenant_key_lake = var.tenant_key_roles == null ? [] : concat([var.tenant_key_roles.api, var.tenant_key_roles.gateway], var.tenant_key_roles.workers)
+  kms_keys        = "arn:aws:kms:${data.aws_region.current.name}:${data.aws_caller_identity.current.account_id}:key/*"
 }
 
 # The policy of each key, with `{tenant_id}` where the operator job puts the tenant's id.
@@ -85,6 +92,34 @@ data "aws_iam_policy_document" "tenant_key" {
       test     = "StringEquals"
       variable = "kms:EncryptionContext:horizon:key_ref"
       values   = [local.tenant_key_pattern]
+    }
+  }
+
+  # S3 names the object in the encryption context, unless the object uses an S3 Bucket Key: then it names the bucket,
+  # which matches no tenant's prefix, and KMS refuses.
+  statement {
+    sid       = "S3UsesTheKeyUnderItsTenantsPrefix"
+    effect    = "Allow"
+    resources = ["*"]
+    actions   = ["kms:GenerateDataKey", "kms:Decrypt"]
+    principals {
+      type        = "AWS"
+      identifiers = ["arn:aws:iam::${data.aws_caller_identity.current.account_id}:root"]
+    }
+    condition {
+      test     = "ArnEquals"
+      variable = "aws:PrincipalArn"
+      values   = local.tenant_key_lake
+    }
+    condition {
+      test     = "StringEquals"
+      variable = "kms:ViaService"
+      values   = [local.lake_s3]
+    }
+    condition {
+      test     = "StringLike"
+      variable = "kms:EncryptionContext:aws:s3:arn"
+      values   = ["${aws_s3_bucket.lake.arn}/tenant={tenant_id}/*"]
     }
   }
 }
