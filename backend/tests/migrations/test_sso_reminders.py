@@ -9,7 +9,7 @@ import asyncio
 import json
 from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta
-from typing import Any
+from typing import Any, cast
 from uuid import UUID, uuid4
 
 import pytest
@@ -24,6 +24,7 @@ from horizon.core.http.pagination import PageParams
 from horizon.core.schedules import put_due, run_due
 from horizon.core.tenancy import TenantContext
 from horizon.core.workflows.outbox_dispatch import deliver_event
+from horizon.entrypoints.scheduler import starters
 from horizon.modules.notifications import api as notifications
 from horizon.modules.notifications.application import notices
 from horizon.modules.tenancy import api as tenancy
@@ -69,10 +70,9 @@ async def connect_provider(w: World, tenant: TenantContext, last: date | None = 
 
 
 async def tick(w: World, now: datetime) -> None:
-    async def remind(context: TenantContext, item: str, _due: datetime, at: datetime) -> datetime | None:
-        return await tenancy.remind_of_sso(w.api, context, item, at)
-
-    assert (await run_due(w.api.engine, {tenancy.REMINDER_KIND: remind}, now=now)).failed == 0
+    kinds = starters(w.api, cast(Any, None), cast(Any, None))  # as the scheduler registers it: it starts no workflow
+    only = {tenancy.REMINDER_KIND: kinds[tenancy.REMINDER_KIND]}
+    assert (await run_due(w.api.engine, only, now=now)).failed == 0
 
 
 async def deliver(w: World, tenant: TenantContext) -> list[dict[str, Any]]:

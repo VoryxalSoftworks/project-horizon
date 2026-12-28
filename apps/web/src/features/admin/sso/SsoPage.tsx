@@ -48,6 +48,7 @@ export function SsoPage() {
     setAttempt((before) => before + 1);
   };
   const said = useRef<HTMLDivElement>(null);
+  /** Aborted once the page is left. Reading again does not end it: a change that is followed goes on. */
   const left = useRef(new AbortController());
 
   /** Reads the settings until nothing is under way, for about a minute. The last ones read, or undefined. */
@@ -70,8 +71,15 @@ export function SsoPage() {
 
   useEffect(() => {
     const controller = new AbortController();
-    const { signal } = controller;
     left.current = controller;
+    return () => {
+      controller.abort();
+    };
+  }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
     readSso()
       .then(async (now) => {
         if (signal.aborted) return;

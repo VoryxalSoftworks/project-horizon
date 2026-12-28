@@ -35,7 +35,8 @@ def last_days(connection: Connection) -> list[date]:
 
 def look(connection: Connection, told: Collection[str], now: datetime) -> Look:
     """Tell of each last day once at 30 and once at 7 days before it. A time that passed untold is told now; when both
-    did, once. A connection that is off reminds nobody, and is looked at again when it is switched on."""
+    did, once; an end that is past is not told, as there is no before any more. A connection that is off reminds nobody,
+    and is looked at again when it is switched on."""
     if not connection.enabled:
         return Look((), tuple(sorted(told)), None)
     tell: list[date] = []
@@ -43,7 +44,7 @@ def look(connection: Connection, told: Collection[str], now: datetime) -> Look:
     later: list[datetime] = []
     for day in last_days(connection):
         reached = [f"{day.isoformat()}:{days}" for days in DAYS_BEFORE if _at(day, days) <= now]
-        if not set(reached) <= set(told):
+        if day >= now.date() and not set(reached) <= set(told):
             tell.append(day)
         kept += reached
         later += [_at(day, days) for days in DAYS_BEFORE if _at(day, days) > now]

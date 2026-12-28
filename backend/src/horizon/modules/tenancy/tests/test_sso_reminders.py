@@ -45,6 +45,12 @@ def test_a_missed_day_is_told_late_and_once() -> None:
     assert look(oidc(), (MARK_30,), WEEK + timedelta(days=2)).tell == (LAST,)
 
 
+def test_an_end_that_is_past_is_not_told() -> None:
+    on_the_day = datetime(2027, 3, 31, 12, tzinfo=UTC)
+    assert look(oidc(), (), on_the_day).tell == (LAST,)
+    assert look(oidc(), (), on_the_day + timedelta(days=1)) == Look((), (MARK_30, MARK_7), None)
+
+
 def test_a_new_certificate_starts_again() -> None:
     old, new = datetime(2027, 3, 31, 9, tzinfo=UTC), datetime(2028, 3, 31, 9, tzinfo=UTC)
     told = look(saml(old), (), WEEK).told

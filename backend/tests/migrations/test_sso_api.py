@@ -125,6 +125,8 @@ def test_a_connection_is_asked_for_made_and_read_back(
         database = await connect(ADMIN, migrated)
         sealed = await database.fetchval("SELECT secret FROM tenancy.sso_connections")
         assert sealed and SECRET.encode() not in sealed
+        due = "SELECT due_at <= now() FROM core.due_work WHERE kind = $1 AND tenant_id = $2"
+        assert await database.fetchval(due, tenancy.REMINDER_KIND, acme.context.tenant_id)  # its end is looked at
         await acme.work()
 
         answer = await acme.ask("GET", "")

@@ -195,6 +195,33 @@ describe("the company sign-in screen", () => {
     expect(screen.queryByText("horizon-verification=0123")).not.toBeInTheDocument();
   });
 
+  it("adds a domain while a change is followed, and still says how that ended", async () => {
+    sso = { ...sso, domains: [domain({ state: "pending" })] };
+    ended = (now) => now; // the check goes on
+    open();
+    fireEvent.click(await screen.findByRole("button", { name: ptBR["admin.sso.domain.add"] }));
+    const form = within(screen.getByRole("form", { name: ptBR["admin.sso.domain.add"] }));
+    click(onDomain("verify"));
+    await screen.findByText(ptBR["admin.change.working"]);
+    fireEvent.change(form.getByLabelText(ptBR["admin.sso.domain.name"]), {
+      target: { value: "novo.com" },
+    });
+    fireEvent.click(form.getByRole("button", { name: ptBR["admin.sso.domain.add"] }));
+    expect(await screen.findByText("novo.com")).toBeInTheDocument();
+    sso = { ...sso, domains: sso.domains.map((each) => ({ ...each, state: "proven" })) };
+    await wait(READ_MS * 3);
+    expect(await screen.findByText(ptBR["admin.change.done"])).toBeInTheDocument();
+    expect(button(onDomain("remove"))).toBeEnabled();
+  });
+
+  it("asks for the last day of a new secret again", async () => {
+    open();
+    await edit();
+    expect(field("secretEndsOn")).toHaveValue("2027-03-31");
+    write("clientSecret", SECRET);
+    expect(field("secretEndsOn")).toHaveValue("");
+  });
+
   it("says why a domain was not proven and why a change failed", async () => {
     sso = {
       ...sso,

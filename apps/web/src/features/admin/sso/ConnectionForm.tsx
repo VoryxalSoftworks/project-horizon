@@ -47,7 +47,16 @@ export function ConnectionForm({ now, provenDomain, onSend, onClose }: Connectio
 
   const change = (part: Partial<Draft>) => {
     setAsking(false);
-    setDraft((before) => ({ ...before, ...part }));
+    setDraft((before) => {
+      const after = { ...before, ...part };
+      // The day belongs to the secret there is: another secret or provider has its own.
+      const other =
+        after.provider !== before.provider ||
+        (before.clientSecret === "" && after.clientSecret !== "");
+      return other && after.secretEndsOn === now?.client_secret_ends_on
+        ? { ...after, secretEndsOn: "" }
+        : after;
+    });
   };
   const flaw = (field: Field) => {
     const found = flaws[field];
