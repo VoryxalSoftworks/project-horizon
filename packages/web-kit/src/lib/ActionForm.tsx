@@ -9,6 +9,8 @@ export interface ActionFormProps {
   label: string;
   action: string;
   danger?: boolean;
+  /** The words of the button that closes it without sending; `common.close` without them. */
+  closeLabel?: string;
   /** Why the API refused what was sent. */
   code?: string;
   /** The words for a problem code. */
@@ -25,6 +27,7 @@ export function ActionForm({
   label,
   action,
   danger = false,
+  closeLabel,
   code,
   message,
   children,
@@ -64,7 +67,7 @@ export function ActionForm({
           {action}
         </Button>
         <Button variant="secondary" disabled={sending} onClick={onClose}>
-          {intl.formatMessage({ id: "common.close" })}
+          {closeLabel ?? intl.formatMessage({ id: "common.close" })}
         </Button>
       </div>
     </form>

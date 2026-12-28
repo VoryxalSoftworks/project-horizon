@@ -2,8 +2,8 @@
  * `onAsk` answers that reason, or undefined once the change is accepted. */
 import { useRef, useState } from "react";
 import { useIntl } from "react-intl";
-import { ActionForm, ApiError, Failure, SelectField, useLoad } from "@horizon/web-kit/lib";
-import { TextField } from "@horizon/web-kit/design-system";
+import { ActionForm, ApiError, Failure, useLoad } from "@horizon/web-kit/lib";
+import { SelectField, TextField } from "@horizon/web-kit/design-system";
 
 import {
   changeRoles,

@@ -2,28 +2,30 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { LOCALE_STORAGE_KEY, formattingLocale, initialLocale, negotiateLocale } from "./locales";
 
+const LOCALES = ["pt-BR", "en", "es-419"] as const;
+
 describe("negotiateLocale", () => {
   it("a stored choice wins over the browser language", () => {
-    expect(negotiateLocale("en", ["pt-BR"])).toBe("en");
-    expect(negotiateLocale("pt-BR", ["en-US", "en"])).toBe("pt-BR");
+    expect(negotiateLocale(LOCALES, "en", ["pt-BR"])).toBe("en");
+    expect(negotiateLocale(LOCALES, "pt-BR", ["en-US", "en"])).toBe("pt-BR");
   });
 
   it("without a stored choice, follows the first supported browser language", () => {
-    expect(negotiateLocale(null, ["en-US", "pt-BR"])).toBe("en");
-    expect(negotiateLocale(null, ["fr-FR", "pt-PT"])).toBe("pt-BR");
+    expect(negotiateLocale(LOCALES, null, ["en-US", "pt-BR"])).toBe("en");
+    expect(negotiateLocale(LOCALES, null, ["fr-FR", "pt-PT"])).toBe("pt-BR");
   });
 
   it("maps any Spanish tag to es-419", () => {
-    expect(negotiateLocale(null, ["es"])).toBe("es-419");
-    expect(negotiateLocale(null, ["es-MX"])).toBe("es-419");
-    expect(negotiateLocale(null, ["es-AR", "en"])).toBe("es-419");
-    expect(negotiateLocale("es-419", ["pt-BR"])).toBe("es-419");
+    expect(negotiateLocale(LOCALES, null, ["es"])).toBe("es-419");
+    expect(negotiateLocale(LOCALES, null, ["es-MX"])).toBe("es-419");
+    expect(negotiateLocale(LOCALES, null, ["es-AR", "en"])).toBe("es-419");
+    expect(negotiateLocale(LOCALES, "es-419", ["pt-BR"])).toBe("es-419");
   });
 
   it("falls back to pt-BR for an unsupported language or a stored value it doesn't know", () => {
-    expect(negotiateLocale(null, ["fr-FR", "de"])).toBe("pt-BR");
-    expect(negotiateLocale(null, [])).toBe("pt-BR");
-    expect(negotiateLocale("xx", ["fr"])).toBe("pt-BR");
+    expect(negotiateLocale(LOCALES, null, ["fr-FR", "de"])).toBe("pt-BR");
+    expect(negotiateLocale(LOCALES, null, [])).toBe("pt-BR");
+    expect(negotiateLocale(LOCALES, "xx", ["fr"])).toBe("pt-BR");
   });
 });
 
@@ -52,8 +54,8 @@ describe("initialLocale", () => {
 
   it("reads the choice stored in local storage", () => {
     localStorage.setItem(LOCALE_STORAGE_KEY, "en");
-    expect(initialLocale()).toBe("en");
+    expect(initialLocale(LOCALES)).toBe("en");
     localStorage.setItem(LOCALE_STORAGE_KEY, "pt-BR");
-    expect(initialLocale()).toBe("pt-BR");
+    expect(initialLocale(LOCALES)).toBe("pt-BR");
   });
 });

@@ -1,8 +1,8 @@
 import { Link } from "@tanstack/react-router";
 import { Fragment, useEffect, useRef, useState } from "react";
 import { useIntl, type IntlShape } from "react-intl";
-import { Badge, Button, Card, TextField } from "@horizon/web-kit/design-system";
-import { Failure, MoreButton, SelectField, useLoad, usePages } from "@horizon/web-kit/lib";
+import { Badge, Button, Card, SelectField, TextField } from "@horizon/web-kit/design-system";
+import { Failure, MoreButton, useLoad, usePages } from "@horizon/web-kit/lib";
 
 import type { MessageId } from "../../i18n/locales";
 import { listMembers, type Member } from "./api";

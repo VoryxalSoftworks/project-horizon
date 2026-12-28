@@ -9,11 +9,11 @@ import {
   type ThemeChoice,
   ThemeToggle,
 } from "@horizon/web-kit/design-system";
+import { LanguageSelect } from "@horizon/web-kit/i18n";
 import { useFormat } from "@horizon/web-kit/lib";
 
-import type { Locale } from "../i18n/locales";
+import { LOCALES, type Locale } from "../i18n/locales";
 import { ApiVersion } from "./ApiVersion";
-import { LanguageSelect } from "./LanguageSelect";
 import { DEVELOPERS_PATH } from "./PublicPage";
 
 export interface NavItem {
@@ -113,7 +113,12 @@ export function AppShell({
               {intl.formatMessage({ id: "shell.switchOrganization" })}
             </Button>
           )}
-          <LanguageSelect locale={locale} onLocaleChange={onLocaleChange} />
+          <LanguageSelect
+            label={intl.formatMessage({ id: "shell.language" })}
+            locales={LOCALES}
+            locale={locale}
+            onLocaleChange={onLocaleChange}
+          />
           <ThemeToggle
             value={themeChoice}
             onValueChange={onThemeChange}

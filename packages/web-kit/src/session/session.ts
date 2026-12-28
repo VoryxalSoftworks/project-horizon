@@ -18,7 +18,18 @@ import { SignInError } from "./errors";
 
 export { SignInError, type SignInFailure } from "./errors";
 
-const CLIENT: oauth.Client = { client_id: "horizon-web" };
+/** The client of the realm that an app signs in as. */
+export interface SignInClient {
+  id: string;
+  /**
+   * Whether its users belong to organizations, one of which a session is for, as the customers' realm has them. Without,
+   * the sign-in asks for no more than `openid`.
+   */
+  organizations: boolean;
+}
+
+const CUSTOMERS: SignInClient = { id: "horizon-web", organizations: true };
+
 export const CALLBACK_PATH = "/callback";
 export const SIGNED_OUT_PATH = "/signed-out";
 /**
@@ -63,6 +74,8 @@ interface Pending {
 export type SessionEnd = "expired" | "signed-out";
 
 export interface SessionOptions {
+  /** The customers' app, unless it says otherwise. */
+  client?: SignInClient;
   config?: () => Promise<SignInConfig>;
   /** Leaves the app for this address. */
   open?: (url: string) => void;
@@ -161,11 +174,20 @@ export class Session {
   #provider: { server: oauth.AuthorizationServer; insecure: boolean } | undefined;
   readonly #listeners = new Set<(end: SessionEnd) => void>();
   readonly #channel = new BroadcastChannel(CHANNEL);
+  readonly #client: oauth.Client;
+  readonly #organizations: boolean;
   readonly #config: () => Promise<SignInConfig>;
   readonly #open: (url: string) => void;
   readonly #post: (url: string, fields: Record<string, string>) => void;
 
-  constructor({ config = loadConfig, open = openPage, post = postForm }: SessionOptions = {}) {
+  constructor({
+    client = CUSTOMERS,
+    config = loadConfig,
+    open = openPage,
+    post = postForm,
+  }: SessionOptions = {}) {
+    this.#client = { client_id: client.id };
+    this.#organizations = client.organizations;
     this.#config = config;
     this.#open = open;
     this.#post = post;
@@ -238,13 +260,16 @@ export class Session {
       };
       const lastUsed = ask === "last-used" ? sessionStorage.getItem(ORGANIZATION_KEY) : null;
       const organization = ask === "every" ? "*" : lastUsed;
+      // `profile` puts the user's name in the token, for GET /v1/me.
+      const scope = this.#organizations
+        ? `openid profile organization${organization === null ? "" : `:${organization}`}`
+        : "openid";
       const url = new URL(server.authorization_endpoint ?? "");
       url.search = new URLSearchParams({
-        client_id: CLIENT.client_id,
+        client_id: this.#client.client_id,
         response_type: "code",
         redirect_uri: window.location.origin + CALLBACK_PATH,
-        // `profile` puts the user's name in the token, for GET /v1/me.
-        scope: `openid profile organization${organization === null ? "" : `:${organization}`}`,
+        scope,
         state: pending.state,
         nonce: pending.nonce,
         code_challenge: await oauth.calculatePKCECodeChallenge(pending.verifier),
@@ -270,17 +295,17 @@ export class Session {
     const pending = JSON.parse(stored) as Pending;
     try {
       const { server, insecure } = await this.#discover();
-      const parameters = oauth.validateAuthResponse(server, CLIENT, url, pending.state);
+      const parameters = oauth.validateAuthResponse(server, this.#client, url, pending.state);
       const response = await oauth.authorizationCodeGrantRequest(
         server,
-        CLIENT,
+        this.#client,
         oauth.None(),
         parameters,
         window.location.origin + CALLBACK_PATH,
         pending.verifier,
         http(insecure),
       );
-      const answer = await oauth.processAuthorizationCodeResponse(server, CLIENT, response, {
+      const answer = await oauth.processAuthorizationCodeResponse(server, this.#client, response, {
         expectedNonce: pending.nonce,
         requireIdToken: true,
       });
@@ -356,7 +381,7 @@ export class Session {
     if (server.end_session_endpoint === undefined) throw new SignInError("not_configured");
     // Posted: the ID token must not end up in the browser's history or a server's log.
     this.#post(server.end_session_endpoint, {
-      client_id: CLIENT.client_id,
+      client_id: this.#client.client_id,
       ...(id === undefined ? {} : { id_token_hint: id }),
       post_logout_redirect_uri: window.location.origin + SIGNED_OUT_PATH,
     });
@@ -395,12 +420,12 @@ export class Session {
       const { server, insecure } = await this.#discover();
       const response = await oauth.refreshTokenGrantRequest(
         server,
-        CLIENT,
+        this.#client,
         oauth.None(),
         before.refresh,
         http(insecure),
       );
-      answer = await oauth.processRefreshTokenResponse(server, CLIENT, response);
+      answer = await oauth.processRefreshTokenResponse(server, this.#client, response);
     } catch (error) {
       const failed = failure(error);
       if (failed.reason !== "refused") throw failed;

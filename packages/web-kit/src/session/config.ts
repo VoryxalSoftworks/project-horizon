@@ -1,7 +1,7 @@
 /**
  * Where the environment's Keycloak is. The web image is built once and promoted by digest, so this can't be built
  * in: a deployed app reads `/config.json`, which the `web` chart renders (`web.signIn.issuer`). The dev server uses
- * the local stack's Keycloak.
+ * the local stack's Keycloak: its customers' realm, unless the app names another.
  */
 import { SignInError } from "./errors";
 
@@ -12,8 +12,11 @@ export interface SignInConfig {
 
 export const LOCAL_ISSUER = "http://127.0.0.1:8080/realms/horizon";
 
-export async function loadConfig(devServer = import.meta.env.DEV): Promise<SignInConfig> {
-  if (devServer) return { issuer: LOCAL_ISSUER };
+export async function loadConfig(
+  devServer = import.meta.env.DEV,
+  localIssuer = LOCAL_ISSUER,
+): Promise<SignInConfig> {
+  if (devServer) return { issuer: localIssuer };
   let response: Response;
   try {
     response = await fetch("/config.json", { cache: "no-store" });

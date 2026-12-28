@@ -59,8 +59,8 @@ export interface FakeProvider {
   follow: (authorizationUrl: string) => URL;
 }
 
-/** Stubs `fetch` with the provider, and with the API for every other address. */
-export function fakeProvider(): FakeProvider {
+/** Stubs `fetch` with the provider, and with the API for every other address. `client` is whom its ID tokens are for. */
+export function fakeProvider(client = "horizon-web"): FakeProvider {
   let serial = 0;
   let named: string[] = []; // what the tokens of this sign-in name; a refresh keeps it
 
@@ -115,7 +115,7 @@ export function fakeProvider(): FakeProvider {
     const refresh = `refresh-${String(serial)}`;
     const id = jwt({
       iss: ISSUER,
-      aud: "horizon-web",
+      aud: client,
       sub: "user-1",
       iat: now,
       exp: now + 270,

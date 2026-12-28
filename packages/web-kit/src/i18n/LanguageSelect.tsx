@@ -1,39 +1,39 @@
 import { useId, type ChangeEvent } from "react";
-import { useIntl } from "react-intl";
-import { cx, focusRing } from "@horizon/web-kit/design-system";
 
-import { LOCALES, isLocale, type Locale } from "../i18n/locales";
+import { cx, focusRing } from "../design-system";
+import { isOneOf, type Locales } from "./locales";
 
 /** Each language in its own name ("Português (Brasil)", "English"), so anyone can find theirs. */
-function nameOf(locale: Locale): string {
+function nameOf(locale: string): string {
   const name = new Intl.DisplayNames([locale], { type: "language" }).of(locale) ?? locale;
   return name.charAt(0).toLocaleUpperCase(locale) + name.slice(1);
 }
 
-/** Computed once: the names don't change with the UI language. */
-const languageNames = Object.fromEntries(
-  LOCALES.map((locale) => [locale, nameOf(locale)]),
-) as Record<Locale, string>;
+export interface LanguageSelectProps<L extends string> {
+  /** Its accessible name. */
+  label: string;
+  locales: Locales<L>;
+  locale: L;
+  onLocaleChange: (locale: L) => void;
+}
 
 /** The choice of the UI's language. */
-export function LanguageSelect({
+export function LanguageSelect<L extends string>({
+  label,
+  locales,
   locale,
   onLocaleChange,
-}: {
-  locale: Locale;
-  onLocaleChange: (locale: Locale) => void;
-}) {
-  const intl = useIntl();
+}: LanguageSelectProps<L>) {
   const id = useId();
 
   function change(event: ChangeEvent<HTMLSelectElement>) {
-    if (isLocale(event.target.value)) onLocaleChange(event.target.value);
+    if (isOneOf(locales, event.target.value)) onLocaleChange(event.target.value);
   }
 
   return (
     <>
       <label htmlFor={id} className="sr-only">
-        {intl.formatMessage({ id: "shell.language" })}
+        {label}
       </label>
       <select
         id={id}
@@ -44,9 +44,9 @@ export function LanguageSelect({
           focusRing,
         )}
       >
-        {LOCALES.map((option) => (
+        {locales.map((option) => (
           <option key={option} value={option} lang={option}>
-            {languageNames[option]}
+            {nameOf(option)}
           </option>
         ))}
       </select>

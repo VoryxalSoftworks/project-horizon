@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 import { useIntl } from "react-intl";
-import { ApiError, SelectField, useLoad } from "@horizon/web-kit/lib";
-import { Button, Card, TextField } from "@horizon/web-kit/design-system";
+import { ApiError, useLoad } from "@horizon/web-kit/lib";
+import { Button, Card, SelectField, TextField } from "@horizon/web-kit/design-system";
 
 import { findMapping, ingest, listDatasets, type Dataset, type DatasetColumn } from "./api";
 import {

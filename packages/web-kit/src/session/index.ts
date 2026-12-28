@@ -9,5 +9,6 @@ export {
   signInAt,
   type SessionEnd,
   type SessionOptions,
+  type SignInClient,
   type SignInFailure,
 } from "./session";

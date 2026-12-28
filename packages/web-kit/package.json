@@ -6,6 +6,8 @@
   "type": "module",
   "exports": {
     "./design-system": "./src/design-system/index.ts",
+    "./eslint": "./eslint.base.js",
+    "./i18n": "./src/i18n/index.ts",
     "./lib": "./src/lib/index.ts",
     "./session": "./src/session/index.ts",
     "./styles.css": "./src/styles.css",
