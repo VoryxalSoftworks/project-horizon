@@ -1,6 +1,6 @@
 import { useIntl } from "react-intl";
+import { cx } from "@horizon/web-kit/design-system";
 
-import { cx } from "../../design-system";
 import type { PersonHere } from "./useLivePlan";
 
 /** Named one by one; the others are a number. */

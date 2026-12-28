@@ -69,7 +69,10 @@ _LOCAL_DEFAULTS: dict[str, str] = {
     "temporal_address": "127.0.0.1:7233",  # the Compose dev server
     "temporal_namespace": "default",
     "oidc_issuer": "http://127.0.0.1:8080/realms/horizon",  # the Compose Keycloak, realm infra/keycloak
-    "platform_oidc_issuer": "http://127.0.0.1:8080/realms/horizon-platform",  # the platform admins' realm (ADR-0031)
+    # The platform admins' realm (ADR-0031), by a name: a browser takes no security key from a page at an IP address.
+    # tools/keycloak_local.py gives the realm this address. Its keys are read from 127.0.0.1, like everything else.
+    "platform_oidc_issuer": "http://localhost:8080/realms/horizon-platform",
+    "platform_oidc_jwks_url": "http://127.0.0.1:8080/realms/horizon-platform/protocol/openid-connect/certs",
     # The provisioner's client secret in the Compose Keycloak; `make up` sets it (tools/keycloak_local.py).
     "keycloak_provisioner_secret": "horizon-provisioner-local-not-a-secret",
     "keycloak_members_secret": "horizon-members-local-not-a-secret",  # the identity worker's client, set the same way

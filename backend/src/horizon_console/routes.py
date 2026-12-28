@@ -1,4 +1,4 @@
-"""The console's routes, `/console/v1` (09-api-design §2): the tenants, and each one's plan and limits.
+"""The console's routes, `/console/v1` (09-api-design §2): the plans, the tenants, and each one's plan and limits.
 
 They show who a tenant is, its plan and how much it uses, as counts. No route reads what a tenant has: the database
 role could not (`console_rt`).
@@ -22,7 +22,8 @@ from horizon.modules.billing import api as billing
 from horizon.modules.tenancy import api as tenancy
 from horizon_console.identity import Caller, Tenant, platform_admin
 
-router = APIRouter(prefix="/console/v1", dependencies=[Depends(platform_admin)])
+PREFIX = "/console/v1"
+router = APIRouter(prefix=PREFIX, dependencies=[Depends(platform_admin)])
 
 MAX_LIMIT = 2_147_483_647  # the column's integer
 
@@ -51,6 +52,16 @@ class TenantOut(_Model):
     @classmethod
     def of(cls, tenant: tenancy.Tenant) -> TenantOut:
         return cls(id=tenant.id, slug=tenant.slug, name=tenant.name, status=tenant.status, created_at=tenant.created_at)
+
+
+class PlanLimitsOut(_Model):
+    plan: str
+    active_series_limit: int
+    planner_seats_limit: int
+
+
+class PlansOut(_Model):
+    plans: list[PlanLimitsOut] = Field(description="From the smallest to the largest")
 
 
 class PlanIn(_Model):
@@ -93,6 +104,22 @@ class TenantDetailOut(TenantOut):
 Prefix = Annotated[
     str, Query(pattern=r"^[a-z][a-z0-9-]{0,39}$", description="Only tenants whose slug starts with this")
 ]
+
+
+@router.get("/plans")
+@raises()
+async def list_plans() -> PlansOut:
+    """The plans a tenant can be on, with the limits that hold where it has none of its own."""
+    return PlansOut(
+        plans=[
+            PlanLimitsOut(
+                plan=plan.name,
+                active_series_limit=plan.limits[billing.Meter.ACTIVE_SERIES],
+                planner_seats_limit=plan.limits[billing.Meter.PLANNER_SEATS],
+            )
+            for plan in billing.PLANS.values()
+        ]
+    )
 
 
 @router.get("/tenants")

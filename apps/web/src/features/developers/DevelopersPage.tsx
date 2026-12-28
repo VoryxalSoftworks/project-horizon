@@ -1,8 +1,8 @@
 import { useEffect, useId, type ReactNode } from "react";
 import { useIntl } from "react-intl";
 import contract from "virtual:api-contract";
+import { cx, focusRing } from "@horizon/web-kit/design-system";
 
-import { cx, focusRing } from "../../design-system";
 import type { MessageId } from "../../i18n/locales";
 import type { Operation } from "./contract";
 

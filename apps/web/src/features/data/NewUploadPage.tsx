@@ -1,8 +1,8 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { useIntl } from "react-intl";
+import { ApiError } from "@horizon/web-kit/lib";
+import { Button, Card, cx, focusRing } from "@horizon/web-kit/design-system";
 
-import { Button, Card, cx, focusRing } from "../../design-system";
-import { ApiError } from "../../lib/apiError";
 import { completeUpload, requestUpload } from "./api";
 import { errorMessage } from "./messages";
 import { contentTypeOf, sendFile } from "./upload";

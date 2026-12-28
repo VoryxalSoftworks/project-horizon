@@ -1,9 +1,9 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
+import { applyTheme, storedThemeChoice } from "@horizon/web-kit/lib";
 
 import "./index.css";
 import { App } from "./app/App";
-import { applyTheme, storedThemeChoice } from "./app/theme";
 
 const root = document.getElementById("root");
 if (root === null) throw new Error("index.html has no #root element");

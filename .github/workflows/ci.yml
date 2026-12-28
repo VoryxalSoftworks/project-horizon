@@ -576,7 +576,7 @@ jobs:
           start cluster bash infra/scripts/preview-workflow.sh cluster
           start services bash infra/scripts/preview-workflow.sh services
           # The browser that the pinned Playwright drives, without a window. A hosted runner has the libraries it needs.
-          start browser sh -c "pnpm install --frozen-lockfile --filter @horizon/web... &&
+          start browser sh -c "pnpm install --frozen-lockfile --filter @horizon/web... --filter @horizon/console... &&
             pnpm --filter @horizon/web exec playwright install --only-shell ${{ runner.environment == 'self-hosted' && '--with-deps' || '' }} chromium"
           failed=0
           for name in "${!running[@]}"; do
@@ -618,6 +618,8 @@ jobs:
         run: bash infra/scripts/preview-workflow.sh schedule horizon horizon-api
       - name: The Phase 0 path in a browser
         run: bash infra/scripts/preview-workflow.sh browser horizon
+      - name: The internal admin console in a browser, with a virtual security key (#548)
+        run: bash infra/scripts/preview-workflow.sh console
       - name: The scheduler started the run at its time
         run: bash infra/scripts/preview-workflow.sh scheduled horizon horizon-api
       - name: A workflow of each queue with a worker of its own has ended (#510)
@@ -628,7 +630,9 @@ jobs:
         if: failure()  # synthetic data and users, gone with the job
         with:
           name: browser-test
-          path: apps/web/test-results
+          path: |
+            apps/web/test-results
+            apps/console/test-results
           if-no-files-found: ignore  # it failed before the browser started
           overwrite: true
           retention-days: 7

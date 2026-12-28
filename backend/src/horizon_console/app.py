@@ -18,10 +18,10 @@ import httpx
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
-from horizon import __version__
 from horizon.core.database import create_database_engine
 from horizon.core.db_roles import CONSOLE
 from horizon.core.http.body_limit import BodyLimitMiddleware
+from horizon.core.http.contract import install_contract
 from horizon.core.http.problems import install_problem_handlers
 from horizon.core.logging import RequestContextMiddleware, configure_logging
 from horizon.core.readiness import OK, CheckOutcome, ReadinessCheck, database_check, not_configured, run_checks
@@ -29,7 +29,7 @@ from horizon.core.settings import ENV_PREFIX, Settings, SettingsError, load_sett
 from horizon.core.telemetry import configure_telemetry, instrument_app
 from horizon.core.unit_of_work import UnitOfWork
 from horizon_console.identity import PlatformTokenVerifier
-from horizon_console.routes import router
+from horizon_console.routes import PREFIX, router
 
 # Settings that would let this process reach what it has no business with. `refuse_job_credentials` has the others.
 _NOT_ITS_OWN = (
@@ -103,7 +103,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app = FastAPI(
         title="Horizon admin console",
-        version=__version__,
+        version="1",  # not the API's: the console and its app ship from the same commit, so nothing compares it
         docs_url=None,
         redoc_url=None,
         openapi_url=None,
@@ -114,6 +114,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.unit_of_work = None
     app.state.token_verifier = None  # until then no token is accepted
     install_problem_handlers(app)
+    install_contract(
+        app, prefix=PREFIX, credential="A platform admin's access token (a JWT of the realm `horizon-platform`)"
+    )
     app.add_middleware(BodyLimitMiddleware)
     app.add_middleware(RequestContextMiddleware)
     instrument_app(app, telemetry)

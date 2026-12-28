@@ -9,6 +9,8 @@ from typing import Any
 import httpx
 import pytest
 
+from horizon.core.settings import load_settings
+
 pytestmark = pytest.mark.integration
 
 KEYCLOAK = "http://127.0.0.1:8080"
@@ -121,7 +123,8 @@ def test_a_token_carries_what_the_console_checks(admin: httpx.Client, person: di
         .json()
     )
 
-    assert claims["iss"] == REALM
+    # By a name, not by the IP address the other realm has: a browser takes no security key there (issue #548).
+    assert claims["iss"] == load_settings().platform_oidc_issuer == "http://localhost:8080/realms/horizon-platform"
     assert claims["azp"] == "horizon-console-web"
     assert "horizon-console" in ([claims["aud"]] if isinstance(claims["aud"], str) else claims["aud"])
     assert claims["resource_access"]["horizon-console"]["roles"] == ["platform-admin"]

@@ -1,8 +1,6 @@
 /** Who is signed in and what they may do, from `GET /v1/me` (08-multi-tenancy-and-security §3). */
 import { createApiClient, type components } from "@horizon/api-client-ts";
-
-import { SignInError } from "./errors";
-import type { Session } from "./session";
+import { type Session, SignInError } from "@horizon/web-kit/session";
 
 export type Me = components["schemas"]["MeOut"];
 export type Permission = components["schemas"]["Permission"];

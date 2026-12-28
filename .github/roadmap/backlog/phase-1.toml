@@ -1256,14 +1256,28 @@ key = "p1-admin-console-web"
 milestone = "m1-customer-platform"
 area = "platform"
 title = "platform: the web app of the internal admin console"
-outcome = "The Horizon team manages tenants, plans and limits on screens, reached only from the private network."
+outcome = "The Horizon team manages tenants, plans and limits on screens."
 acceptance = [
   "A platform admin signs in with their security key, finds a tenant, and sees its plan, limits and usage",
   "Changing a plan or a limit shows what it replaces and asks for confirmation; a change made meanwhile by someone else is shown, not overwritten",
-  "The console and its app have an image and a deployment of their own, with no public address, and only the console's database role and the platform realm's address in their settings",
   "The app shares the design system and passes the accessibility checks of the customers' app",
 ]
 prereqs = ["p1-admin-console"]
+
+[[issue]]
+key = "p1-admin-console-deploy"
+milestone = "m1-customer-platform"
+area = "platform"
+title = "platform: the image and the private deployment of the admin console"
+outcome = "The Horizon team reaches the admin console of a deployed environment, and nobody reaches it from the internet."
+acceptance = [
+  "The console's service and its app have images and a deployment of their own; no other image contains the console, and an environment turns it on",
+  "Every environment renders it without a public address: no Ingress, gateway route, NodePort or load balancer, and the public entry leads to no path of it",
+  "Its settings hold the credential of the console's database role and the platform realm's address, and no other credential; its network policy lets it reach the database, the identity provider and the collector only",
+  "Its pages carry the security headers of the customers' app, with requests allowed to its own origin and the identity provider only",
+  "CI starts the images and signs in to them with a virtual security key",
+]
+prereqs = ["p1-admin-console-web"]
 
 [[issue]]
 key = "p1-admin-console-flags"

@@ -1,0 +1,10 @@
+@import "tailwindcss";
+@import "./design-system/tokens.css";
+/* Tailwind reads the app's own source by itself, but nothing under node_modules, where the apps find this package. */
+@source ".";
+
+@layer base {
+  html {
+    @apply bg-surface font-sans text-fg antialiased;
+  }
+}

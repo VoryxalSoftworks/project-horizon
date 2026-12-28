@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-
-import { ApiError } from "../../lib/apiError";
+import { ApiError } from "@horizon/web-kit/lib";
 
 /** How often what is not settled is read again, and for how many times in a row. */
 export const POLL_MS = 2000;

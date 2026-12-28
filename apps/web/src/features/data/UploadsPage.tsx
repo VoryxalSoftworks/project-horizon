@@ -1,11 +1,9 @@
 import { Link } from "@tanstack/react-router";
 import { useIntl } from "react-intl";
+import { Badge, Button, Card } from "@horizon/web-kit/design-system";
+import { MoreButton, useFormat, usePages } from "@horizon/web-kit/lib";
 
-import { Badge, Button, Card } from "../../design-system";
-import { useFormat } from "../../lib/format";
-import { usePages } from "../../lib/usePages";
 import { listUploads } from "./api";
-import { MoreButton } from "../../lib/MoreButton";
 import { datasetName, errorMessage, statusName, statusOf, statusTone } from "./messages";
 
 /** The tenant's uploads, newest first; each opens at the step it is at. */

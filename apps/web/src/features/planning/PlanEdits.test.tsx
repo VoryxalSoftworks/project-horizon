@@ -2,15 +2,14 @@
  * backend does (`planning/http/edits.py`). Every edit here changes the same numbers as every other. */
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { Session } from "@horizon/web-kit/session";
+import { axeViolations, fakeProvider, type FakeProvider } from "@horizon/web-kit/testing";
 
 import type { Me } from "../../auth/me";
-import { Session } from "../../auth/session";
 import { LOCALE_STORAGE_KEY } from "../../i18n/locales";
 import { openApp } from "../../test/app";
-import { axeViolations } from "../../test/axe";
 import { ptBR } from "../../test/intl";
 import { apiFor, meFixture } from "../../test/me";
-import { fakeProvider, type FakeProvider } from "../../test/provider";
 import type { Plan } from "./api";
 import type { Edit, Preview } from "./edits";
 import { answer, plan, planApi, PLAN_ID, type GridQuery } from "./fixtures";

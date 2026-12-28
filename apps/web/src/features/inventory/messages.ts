@@ -1,6 +1,6 @@
 import type { IntlShape } from "react-intl";
+import type { BadgeTone } from "@horizon/web-kit/design-system";
 
-import type { BadgeTone } from "../../design-system";
 import { catalogues, DEFAULT_LOCALE, type MessageId } from "../../i18n/locales";
 import type { Formatters } from "../../lib/format";
 import type { StockState } from "./api";

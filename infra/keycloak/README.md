@@ -96,6 +96,8 @@ A federated user is refused (`federated_user`): their second factor is their ide
 | `horizon-console-web` | Public client, Authorization Code + PKCE S256. The console refuses a token of any other client |
 | Tokens and sessions | As the customers' realm: 270 s, 30 minutes idle, 10 hours at most |
 
+**Its address has a host name.** Browsers accept a security key only on a page with one, never on an IP address. Deployed, Keycloak has a name anyway. The local stack's Keycloak is at `http://127.0.0.1:8080`, so `tools/keycloak_local.py` (`make up`) gives this realm alone the address `http://localhost:8080` (its `frontendUrl`), which its tokens then name as their issuer.
+
 **A new platform admin.** A Keycloak administrator creates the user in this realm with a temporary password, maps the role `platform-admin` of `horizon-console`, and hands the password over in person or by a call. Until the first sign-in the password alone registers a key, so it is done at once, and the administrator checks then that the account has the person's key (Users → Credentials).
 
 **One who leaves, or whose key or session may be stolen.** Disable the user and sign out their sessions: their access ends within 5 minutes. Their changes are in the log of each tenant, as `platform_admin` with their user id. The event names what a change of plan replaced.
