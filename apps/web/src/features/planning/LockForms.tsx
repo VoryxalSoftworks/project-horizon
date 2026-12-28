@@ -5,7 +5,7 @@ import { useIntl } from "react-intl";
 import { Button } from "../../design-system";
 import type { MessageId } from "../../i18n/locales";
 import { useFormat } from "../../lib/format";
-import { ReasonDialog, type FormProps } from "./EditForms";
+import { ChangedMeanwhile, ReasonDialog, type FormProps } from "./EditForms";
 import { EditLines } from "./EditLines";
 import type { Cell, Edit } from "./edits";
 import type { Target } from "./GridTable";
@@ -28,6 +28,8 @@ export interface LockDialogProps extends FormProps {
   seq: number;
   /** Every edit up to this one has ended. */
   settled: number;
+  /** The plan's newest edit, whoever made it. */
+  newest: number;
   /** The view has filters, or dates that cut the periods. */
   narrowed: boolean;
   demand?: string;
@@ -53,6 +55,7 @@ export function LockDialog({
   cell,
   seq,
   settled,
+  newest,
   narrowed,
   demand,
   stopped,
@@ -62,6 +65,7 @@ export function LockDialog({
   ...dialog
 }: LockDialogProps) {
   const intl = useIntl();
+  const [openedAt] = useState(newest);
   const explain = useOwnWords(LOCKING);
   const { number } = useFormat();
   /** The number to keep. `seen`: the one before it, when it changed. A lock over another number is another request. */
@@ -115,6 +119,7 @@ export function LockDialog({
     >
       {demand !== undefined && <p>{demand}</p>}
       {narrowed && <p>{intl.formatMessage({ id: "planning.lock.narrowed" })}</p>}
+      <ChangedMeanwhile when={newest > Math.max(openedAt, base.now.seq)} />
       {changed && (
         <p
           ref={warning}

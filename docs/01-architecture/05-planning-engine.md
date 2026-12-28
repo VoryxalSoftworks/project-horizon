@@ -180,14 +180,15 @@ Three products have 60, 40 and 0 in the plan, and sold 100, 100 and 200:
 - **Idempotency:** a request carries an `Idempotency-Key`; retries cannot apply twice.
 - **Submission** waits for the edits: `409 adjustments_pending`.
 - **Many edits** are folded into one row per series, so reads stay fast, also between edits that are applied one after the other, as those of a copy (§5.4), and the log can make every row again ([data platform §4.3](02-data-platform.md#43-grid-query-pattern)).
-- **Later:** `plan_version.updated` over WebSocket (#109).
+- **Live** (#109, [API §5](09-api-design.md#5-events-websocket-and-webhooks)): whoever has the version open is told when it has a new edit, when edits were applied, and when its state or its demand review changed.
 
 ### 5.3 Concurrency and conflicts
 
 - Plans are **collaborative, not locked by user**. Data-scope permissions prevent most conflicts by design (sales regions edit their own regions).
 - Every edit carries `base_seq`, the version sequence the planner's grid showed. If a later edit overlaps the scope of an **absolute** one (`set_total`, `set_each`, `lock`), it is rejected with `409 Conflict`, the current values and who changed them; the planner refreshes and re-applies. **Relative** edits (`delta`, `scale`) apply on top of the current values and report the later edits. Two edits overlap when their periods meet and, in each hierarchy, the nodes of one hold or are under those of the other. The check runs in the transaction that assigns `seq`. See [ADR-0018](../02-adr/0018-reject-stale-plan-edits.md).
 - Every edit, accepted or rejected, is visible in the cell history.
-- **Presence**: the grid shows who else is viewing or editing the same scope (Redis presence keys with TTL).
+- **Live, and still by `seq`** (#109). What arrives live is the version's `seq`, never a number to overwrite. A dialog that is open keeps the `base_seq` of the numbers its planner saw, and says that the plan changed, so the refresh behind it cannot hide a conflict.
+- **Presence** (#109): the grid shows who else of the tenant has the version open, the cell they are on, and whether they are editing it. It is told to people with the same version open and to nobody else, and is neither stored in PostgreSQL nor audited ([API §5](09-api-design.md#5-events-websocket-and-webhooks)).
 
 ### 5.4 Replay on a new base
 

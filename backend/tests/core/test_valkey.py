@@ -290,15 +290,18 @@ def test_a_warm_up_without_valkey_lets_the_process_start(monkeypatch: pytest.Mon
 
 
 @pytest.mark.integration
-def test_the_api_warms_the_cache_and_the_limits_before_it_serves(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_api_warms_the_cache_the_limits_and_the_live_rows_before_it_serves(monkeypatch: pytest.MonkeyPatch) -> None:
     warmed: list[CommandBatcher] = []
 
     async def noted(self: CommandBatcher) -> None:
         warmed.append(self)
 
     monkeypatch.setattr(CommandBatcher, "warm_up", noted)
-    with TestClient(create_app(load_settings())):
-        assert len(warmed) == 2
+    app = create_app(load_settings())
+    with TestClient(app):
+        # The tenant cache, the rate limits, and the live hub (#109): who is here, over a client of its own.
+        assert len(warmed) == 3
+        assert app.state.live._commands in warmed
 
 
 def test_slow_commands_get_smaller_pipelines_until_they_fit() -> None:

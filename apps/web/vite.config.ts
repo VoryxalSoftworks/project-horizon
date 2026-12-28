@@ -21,6 +21,7 @@ export default defineConfig({
       "/api": {
         target: apiTarget(process.env),
         changeOrigin: true,
+        ws: true, // `/api/v1/events`
         rewrite: (path) => path.replace(/^\/api/, ""),
       },
     },

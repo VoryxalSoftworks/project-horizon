@@ -41,6 +41,7 @@ from horizon.modules.planning.domain.errors import (
 )
 from horizon.modules.planning.http.edits import AdjustmentOut, Reason, ScopeIn, stale_problem
 from horizon.modules.planning.http.grid import starter
+from horizon.modules.planning.http.live import TELL
 from horizon.modules.planning.workflows.grid_load_starter import start_edits
 
 router = api_router(tags=["planning"])
@@ -86,7 +87,7 @@ class UnlockIn(BaseModel):
     "/plan-versions/{plan_version_id}/locks",
     status_code=202,
     response_model=AdjustmentOut,
-    dependencies=[_EDIT],
+    dependencies=[_EDIT, TELL],
     openapi_extra=cost(5),
 )
 @audited("plan_version.adjusted")
@@ -144,7 +145,7 @@ async def lock_plan_cells(
     "/plan-versions/{plan_version_id}/locks/{lock_id}:unlock",
     status_code=202,
     response_model=AdjustmentOut,
-    dependencies=[_EDIT],
+    dependencies=[_EDIT, TELL],
 )
 @audited("plan_version.adjusted")
 @raises(PlanVersionNotFound, AdjustmentNotFound, PlanVersionWrongState, InvalidAdjustment, WorkflowsUnavailable)
