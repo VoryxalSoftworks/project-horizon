@@ -1,4 +1,4 @@
-"""What a user is told, where, and how often its mail is tried (issues #115 and #108)."""
+"""What a user is told, where, and how often its mail is tried (issues #115, #108 and #546)."""
 
 from __future__ import annotations
 
@@ -15,6 +15,7 @@ class NoticeKind(StrEnum):
     RUN_FAILED = "run_failed"
     COMMENT_MENTION = "comment_mention"  # somebody named the user in a comment on a plan
     COMMENT_REPLY = "comment_reply"  # or wrote where the user did, or on an edit of theirs
+    SSO_ENDING = "sso_ending"  # a certificate or the client secret of the company's sign-in ends: for tenant admins
 
 
 # The outbox topics of the forecasting module, whose `api` needs the `ml` group (a test keeps the names equal).
@@ -35,7 +36,7 @@ class Channels:
 
 @dataclass(frozen=True, slots=True)
 class About:
-    """What a notice is of: a forecast run, or a comment on a plan version. Ids only."""
+    """What a notice is of: a forecast run, or a comment on a plan version. Ids only. None: the company's sign-in."""
 
     run_id: UUID | None = None
     plan_version_id: UUID | None = None
@@ -46,6 +47,8 @@ class About:
         """Where the web app shows it."""
         if self.run_id is not None:
             return f"/forecast-runs/{self.run_id}"
+        if self.comment_id is None:
+            return "/admin/sso"
         return f"/plans/{self.plan_version_id}?comment={self.comment_id}"
 
 

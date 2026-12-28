@@ -59,9 +59,6 @@ export function surprisesOf(preview: Preview, { rule }: Share): Surprise[] {
   return found;
 }
 
-/** The most that the API takes: above it, a number no longer tells one unit from the next. */
-const LARGEST = 1e15;
-
 const DAYS: Record<Bucket, (start: Date) => Date> = {
   week: (start) => new Date(start.getTime() + 6 * 86_400_000),
   month: (start) => new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth() + 1, 0)),
@@ -109,21 +106,6 @@ export function cellOf(view: View, path: Path, start: string): Cell {
     last: view.last !== undefined && view.last < end ? view.last : end,
     demand_type: view.type,
   };
-}
-
-/** The number in a text, as the locale of `sample` writes them; undefined for what is none. `sample`: the parts of
- * 12345.6. A separator in the wrong place is never guessed: "1.5" is no number where the point parts thousands. */
-export function readNumber(text: string, sample: Intl.NumberFormatPart[]): number | undefined {
-  const mark = (type: string) =>
-    `\\${sample.find((part) => part.type === type)?.value ?? (type === "group" ? "," : ".")}`;
-  const written = new RegExp(
-    `^(\\d+|[1-9]\\d{0,2}(?:${mark("group")}\\d{3})+)(?:${mark("decimal")}(\\d+))?$`,
-  );
-  const found = written.exec(text.trim());
-  if (found === null) return undefined;
-  const [, whole = "", decimals = "0"] = found;
-  const value = Number(`${whole.replace(/\D/g, "")}.${decimals}`);
-  return value <= LARGEST ? value : undefined;
 }
 
 /** Whether an event of the log can change a number: a lock and an unlock never do, and are not undone. */

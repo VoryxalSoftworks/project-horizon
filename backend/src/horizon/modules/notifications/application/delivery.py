@@ -18,7 +18,7 @@ from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
 from horizon.modules.identity import api as identity
 from horizon.modules.notifications.domain.notices import MAX_AGE, MAX_ATTEMPTS, RETENTION, DeliveryStatus, wait_after
-from horizon.modules.notifications.domain.templates import TEMPLATES, MailLanguage, mail_language
+from horizon.modules.notifications.domain.templates import TEMPLATES, MailLanguage, mail_language, shown
 from horizon.modules.notifications.infrastructure import tables
 from horizon.modules.notifications.infrastructure.mailer import Mail, MailError, MailRefused, MailServerDown
 from horizon.modules.tenancy import api as tenancy
@@ -95,7 +95,7 @@ async def send_mail(
 def _mail(delivery: tables.Delivery, email: str, language: MailLanguage, web_url: str) -> Mail:
     template = TEMPLATES[delivery.kind][language]
     link = f"{web_url}{delivery.about.path}"
-    body = template.body.format(scope=delivery.scope, link=link)
+    body = template.body.format(scope=shown(delivery.kind, delivery.scope, language), link=link)
     return Mail(str(delivery.notice_id), email, language, template.subject, body)
 
 

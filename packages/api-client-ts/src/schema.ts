@@ -1331,7 +1331,8 @@ export interface paths {
         get?: never;
         /**
          * Change Recommendation Quantity
-         * @description Buy another quantity than the one proposed. It keeps the minimum order quantity and the lots.
+         * @description Buy another quantity than the one proposed. It keeps the minimum order quantity and the lots. `409
+         *     recommendation_changed` adds `recommendations`, with the suggestion as it is now.
          */
         put: operations["change_recommendation_quantity_v1_recommendations__recommendation_id__quantity_put"];
         post?: never;
@@ -1352,7 +1353,8 @@ export interface paths {
         put?: never;
         /**
          * Accept Recommendations
-         * @description Accept proposals, all or none. They wait for a release.
+         * @description Accept proposals, all or none. They wait for a release. `409 recommendation_changed` adds `recommendations`,
+         *     those that changed since the caller read them, as they are now.
          */
         post: operations["accept_recommendations_v1_recommendations_accept_post"];
         delete?: never;
@@ -1372,7 +1374,8 @@ export interface paths {
         put?: never;
         /**
          * Reject Recommendations
-         * @description Reject proposals for one reason, all or none. The next calculation may propose the item-locations again.
+         * @description Reject proposals for one reason, all or none. The next calculation may propose the item-locations again. A
+         *     refusal names what changed, as for `:accept`.
          */
         post: operations["reject_recommendations_v1_recommendations_reject_post"];
         delete?: never;
@@ -1392,7 +1395,8 @@ export interface paths {
         put?: never;
         /**
          * Reopen Recommendations
-         * @description Take back acceptances and rejections, all or none, until they are released.
+         * @description Take back acceptances and rejections, all or none, until they are released. A refusal names what changed, as
+         *     for `:accept`.
          */
         post: operations["reopen_recommendations_v1_recommendations_reopen_post"];
         delete?: never;
@@ -1417,7 +1421,8 @@ export interface paths {
         /**
          * Create Purchase Release
          * @description Hand accepted suggestions over to the ERP: they leave the list for good, in this release and in no other. Read
-         *     its lines, or make a file of it. Send an `Idempotency-Key`: a repeated request then gets the same release.
+         *     its lines, or make a file of it. Send an `Idempotency-Key`: a repeated request then gets the same release. A
+         *     refusal names what changed, as for `:accept`.
          */
         post: operations["create_purchase_release_v1_purchase_releases_post"];
         delete?: never;
@@ -2468,7 +2473,8 @@ export interface paths {
         /**
          * List Notifications
          * @description The signed-in user's notifications in their active tenant, the newest first: the forecast runs they started or
-         *     scheduled that finished or failed, and the comments on plans that mention or answer them. Kept for 90 days.
+         *     scheduled that finished or failed, the comments on plans that mention or answer them and, for tenant admins,
+         *     a certificate or client secret of the organization's sign-in that ends. Kept for 90 days.
          */
         get: operations["list_notifications_v1_notifications_get"];
         put?: never;
@@ -5969,6 +5975,16 @@ export interface components {
              * @description Until when an invitation can be accepted; null for the others
              */
             expires_at: string | null;
+            /**
+             * Through Provider
+             * @description Signs in through the organization's own identity provider, as of the last daily comparison
+             */
+            through_provider: boolean;
+            /**
+             * Roles From Provider
+             * @description The provider's groups decide the roles: they cannot be changed here
+             */
+            roles_from_provider: boolean;
         };
         /** MentionOut */
         MentionOut: {
@@ -6267,7 +6283,7 @@ export interface components {
          * @description What happened. A kind is added with the event it comes from.
          * @enum {string}
          */
-        NoticeKind: "run_completed" | "run_failed" | "comment_mention" | "comment_reply";
+        NoticeKind: "run_completed" | "run_failed" | "comment_mention" | "comment_reply" | "sso_ending";
         /** NotificationOut */
         NotificationOut: {
             /**
@@ -6279,22 +6295,22 @@ export interface components {
             kind: components["schemas"]["NoticeKind"];
             /**
              * Run Id
-             * @description The forecast run it is about; null for a comment
+             * @description The forecast run it is about; null for the other kinds
              */
             run_id: string | null;
             /**
              * Plan Version Id
-             * @description The plan version that was commented on; null for a run
+             * @description The plan version that was commented on; null for the other kinds
              */
             plan_version_id: string | null;
             /**
              * Comment Id
-             * @description The comment, which may have been deleted since; null for a run
+             * @description The comment, which may have been deleted since; null for the other kinds
              */
             comment_id: string | null;
             /**
              * Scope
-             * @description The scope of the run or of the plan version
+             * @description The scope of the run or of the plan version. For `sso_ending`, the last day (ISO 8601)
              */
             scope: string;
             /**
