@@ -15,7 +15,8 @@ A module supplies a `LiveTopic`, such as the plan versions of planning. The sock
   sign. It holds user ids and the codes of a cell, never an address: those are read from the tenant's members. Without
   Valkey nobody is shown.
 - **Bounds.** A viewer has no queue: of each kind of message only the newest waits, so a slow client costs one message.
-  Tenants are read at the same time, `READERS` at most, and one never waits for another's reads.
+  A tenant has one read at a time and the process `READERS`, each of `READ_WITHIN` at most, so requests keep the rest
+  of the pool.
 """
 
 from __future__ import annotations
@@ -33,7 +34,6 @@ from typing import Any, Protocol
 from uuid import UUID
 
 from redis.asyncio import Redis
-from redis.exceptions import RedisError
 
 from horizon.core.permissions import Permission
 from horizon.core.tenancy import TenantContext
@@ -156,7 +156,8 @@ class _Room:
     viewers: dict[Viewer, _Entry] = field(default_factory=dict)
     state: TopicState | None = None
     dirty: bool = False
-    next_read: float = 0.0
+    next_read: float = 0.0  # while it is moving
+    not_before: float = 0.0  # for a hint
     moving_since: float | None = None
     people_dirty: bool = True
     next_people: float = 0.0
@@ -234,12 +235,12 @@ class LiveHub:
             async with asyncio.timeout(READ_WITHIN):
                 found = await topic.read(self._unit_of_work, viewer.context, [row])
         except BaseException:
-            self._forget(viewer, key)
+            self.leave(viewer, topic.kind, row)  # with a goodbye: the others may have been told of them
             raise
         if viewer not in room.viewers:  # it left while this was read
             return True
         if row not in found:
-            self._forget(viewer, key)
+            self.leave(viewer, topic.kind, row)
             return False
         self._show(room, found[row])
         self._tell_state(viewer, room)
@@ -317,7 +318,7 @@ class LiveHub:
         """Start what is due for a tenant, unless the last of it still runs."""
         if tenant.at_work is None or tenant.at_work.done():
             sweep = now >= tenant.next_sweep
-            due = [room for room in tenant.rooms.values() if sweep or (_is_due(room) and now >= room.next_read)]
+            due = [room for room in tenant.rooms.values() if sweep or _is_due(room, now)]
             if sweep:
                 tenant.next_sweep = now + SWEEP
             if due:
@@ -331,7 +332,7 @@ class LiveHub:
         by_kind: dict[str, list[_Room]] = {}
         for room in rooms:
             room.dirty = False  # before the read: a hint that comes meanwhile asks for another one
-            room.next_read = time.monotonic() + SOON
+            room.not_before = time.monotonic() + SOON
             by_kind.setdefault(room.topic.kind, []).append(room)
         for kind, all_of_it in by_kind.items():
             for start in range(0, len(all_of_it), ROWS_AT_ONCE):
@@ -344,7 +345,8 @@ class LiveHub:
                 except Exception as error:  # noqa: BLE001 - whatever it is, the rows are read again later
                     self._warn("open rows were not read", error)
                     for room in part:
-                        room.dirty, room.next_read = True, time.monotonic() + SELDOM
+                        room.dirty = True
+                        room.not_before = room.next_read = time.monotonic() + SELDOM
                     continue
                 for room in part:
                     self._arrived(room, found.get(room.id))
@@ -364,7 +366,8 @@ class LiveHub:
         if before is not None and any(new < old for new, old in zip(state.order, before.order, strict=True)):
             return False
         now = time.monotonic()
-        room.moving_since = (room.moving_since or now) if state.moving else None
+        goes_on = before is not None and before.order == state.order  # and not a step further
+        room.moving_since = (room.moving_since if goes_on and room.moving_since else now) if state.moving else None
         if room.moving_since is not None:
             room.next_read = now + (OFTEN if now - room.moving_since < OFTEN_FOR else SELDOM)
         room.state = state
@@ -483,7 +486,7 @@ class LiveHub:
                         message = await channel.get_message(timeout=TICK)
                         if message is not None:
                             self._heard(message)
-            except (RedisError, OSError, TimeoutError) as error:
+            except Exception as error:  # noqa: BLE001 - whatever it is, this process listens again
                 self._warn("changes made in other processes arrive late", error)
                 await asyncio.sleep(SELDOM)
 
@@ -505,8 +508,8 @@ class LiveHub:
             logger.warning(words, extra={"error": type(error).__name__})
 
 
-def _is_due(room: _Room) -> bool:
-    return room.dirty or room.moving_since is not None
+def _is_due(room: _Room, now: float) -> bool:
+    return (room.dirty and now >= room.not_before) or (room.moving_since is not None and now >= room.next_read)
 
 
 def _beating(room: _Room, now: float) -> list[tuple[Viewer, _Entry]]:

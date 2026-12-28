@@ -168,6 +168,8 @@ async def _authenticated(socket: WebSocket, message: dict[str, Any]) -> tuple[Re
     token = message.get("token")
     if message.get("type") != "authenticate" or not isinstance(token, str | None):
         raise _Closed(Close.INVALID)
+    if token is not None and not token.isascii():  # JSON allows what no header can carry
+        raise _Closed(Close.EXPIRED)
     try:
         return await socket_identity(socket, token)
     except Unauthenticated:
@@ -177,7 +179,7 @@ async def _authenticated(socket: WebSocket, message: dict[str, Any]) -> tuple[Re
 
 
 async def _allowed(socket: WebSocket, identity: RequestIdentity) -> None:
-    """Opening a socket costs what a request does."""
+    """Opening a socket and subscribing cost what a request does: each reads for the caller."""
     limiter = getattr(socket.app.state, "rate_limiter", None)
     if isinstance(limiter, RateLimiter):
         decision = await limiter.check(identity)
@@ -249,6 +251,7 @@ class _Connection:
         elif name not in self.topics and len(self.topics) >= TOPICS:
             self._refuse("too_many_topics", name)
         else:
+            await _allowed(self.socket, self.identity)
             try:
                 found = await self.hub.join(self.viewer, topic, row)
             except Exception as error:  # the store did not answer: the client asks again

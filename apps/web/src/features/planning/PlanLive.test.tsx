@@ -145,17 +145,17 @@ const goTo = () => {
 };
 const press = (key: string) => fireEvent.keyDown(grid(), { key });
 
-async function open() {
+async function open(first: Record<string, unknown> = {}) {
   provider.api = api;
   openApp(`/plans/${PLAN_ID}`, session);
   await screen.findByRole("row", { name: /Bebidas/ });
   await waitFor(() => {
     expect(FakeSocket.all).not.toHaveLength(0);
   });
-  await connect();
+  await connect(first);
 }
 
-async function connect() {
+async function connect(first: Record<string, unknown> = {}) {
   act(() => {
     FakeSocket.last.open();
   });
@@ -166,7 +166,7 @@ async function connect() {
     FakeSocket.last.say({ type: "ready", ends_in: 300 });
   });
   expect(FakeSocket.last.of("subscribe")).toEqual([{ type: "subscribe", topic: TOPIC }]);
-  tell();
+  tell(first);
 }
 
 beforeEach(() => {
@@ -262,6 +262,13 @@ describe("the changes of others", () => {
     tell({ reviewed_at: "2026-12-28T12:00:00Z" });
     await waitFor(() => {
       expect(reviews).toBe(before + 1);
+    });
+  });
+
+  it("to the demand review before the first word of the socket are read too", async () => {
+    await open({ reviewed_at: "2026-12-28T12:00:00Z" });
+    await waitFor(() => {
+      expect(reviews).toBe(2);
     });
   });
 

@@ -27,7 +27,7 @@ import { useCarried } from "./useCarried";
 import { useCellLocks, type CellAsked } from "./useCellLocks";
 import { useCommentCounts } from "./useCommentCounts";
 import { useDemandReview } from "./useDemandReview";
-import { useEdits } from "./useEdits";
+import { AGAIN_MS, useEdits } from "./useEdits";
 import { byPlace, placeOf, useLivePlan, type Place } from "./useLivePlan";
 import { LiveStatus } from "./LiveStatus";
 import { PeopleHere } from "./PeopleHere";
@@ -299,7 +299,14 @@ function PlanGrid({ plan: loaded, levels, search, onSearch, isNew, onCopied }: P
     moved.current = onMoved;
   });
   useEffect(() => {
-    if (statusNow !== undefined && statusNow !== plan.status) moved.current();
+    if (statusNow === undefined || statusNow === plan.status) return;
+    moved.current();
+    const again = setInterval(() => {
+      if (!document.hidden) moved.current(); // the read before failed
+    }, AGAIN_MS);
+    return () => {
+      clearInterval(again);
+    };
   }, [statusNow, plan.status]);
 
   /** Where the person is, for the others; an open dialog is an edit of the cell that it was opened from. */
@@ -318,14 +325,12 @@ function PlanGrid({ plan: loaded, levels, search, onSearch, isNew, onCopied }: P
   const review = useDemandReview(plan.id, plan.status, newestEdit, onMoved);
   /** Somebody set the demand review or signed: what is on screen was read before that. */
   const reviewedAt = livePlan.now?.reviewed_at;
-  const knownReview = useRef(reviewedAt);
+  const knownReview = useRef<string | null>(null);
   const { read: readReview } = review;
   useEffect(() => {
     if (reviewedAt === undefined || reviewedAt === knownReview.current) return;
-    // The first one is of about when the page read the review itself.
-    const isFirst = knownReview.current === undefined;
-    knownReview.current = reviewedAt;
-    if (!isFirst) readReview().catch(() => {}); // the card says why
+    knownReview.current = reviewedAt; // also the first one: it can be of after the page read the review itself
+    readReview().catch(() => {}); // the card says why
   }, [reviewedAt, readReview]);
   /** Whether every number on screen includes the plan's newest edit: only then they can be signed off. */
   const isCurrent =

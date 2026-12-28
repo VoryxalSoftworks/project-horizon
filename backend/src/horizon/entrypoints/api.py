@@ -136,7 +136,11 @@ async def _live(settings: Settings, unit_of_work: UnitOfWork | None) -> AsyncIte
     cache = None
     if settings.cache_url is not None:
         cache = Redis.from_url(
-            settings.cache_url.get_secret_value(), socket_connect_timeout=0.2, socket_timeout=0.2, max_connections=8
+            settings.cache_url.get_secret_value(),
+            socket_connect_timeout=0.2,
+            socket_timeout=0.2,
+            max_connections=8,
+            health_check_interval=15,  # the hints' connection only listens: a lost one would look like silence
         )
     try:
         async with LiveHub(unit_of_work, cache, [planning.PlanTopic()]).running() as hub:

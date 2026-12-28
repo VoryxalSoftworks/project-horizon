@@ -124,7 +124,9 @@ export function useEdits(
     !carrying &&
     isLive &&
     (Math.max(live.seq, seen.seq) > newest || (waiting !== undefined && waiting.seq <= told));
-  const waitsForMine = waiting !== undefined && mine.includes(waiting.seq);
+  const minePending = edits.filter((edit) => edit.status === "pending" && mine.includes(edit.seq));
+  /** An edit made here has ended, whoever made those before it. */
+  const mineEnded = minePending.some((edit) => edit.seq <= told);
   useEffect(() => {
     if (!isBehind) return;
     let current = true;
@@ -139,7 +141,7 @@ export function useEdits(
       }, wait);
     };
     const spread = () =>
-      waitsForMine ? 0 : Math.max(Math.random() * pace, readAt.current + pace - Date.now());
+      mineEnded ? 0 : Math.max(Math.random() * pace, readAt.current + pace - Date.now());
     const seenAgain = () => {
       if (document.hidden) return;
       clearTimeout(timer);
@@ -152,7 +154,20 @@ export function useEdits(
       clearTimeout(timer);
       document.removeEventListener("visibilitychange", seenAgain);
     };
-  }, [isBehind, waitsForMine, pace, readNewest]);
+  }, [isBehind, mineEnded, pace, readNewest]);
+
+  /** An edit made here is looked at now and then all the same: a connection can be lost without a word. */
+  const mineWaits = known && !carrying && isLive && minePending.length > 0 && !mineEnded;
+  useEffect(() => {
+    if (!mineWaits) return;
+    const since = Date.now();
+    const timer = setInterval(() => {
+      if (!document.hidden && Date.now() - since < FOLLOW_MS) void readNewest();
+    }, SELDOM_MS);
+    return () => {
+      clearInterval(timer);
+    };
+  }, [mineWaits, readNewest]);
   useEffect(() => {
     if (!following) return;
     const since = Date.now();

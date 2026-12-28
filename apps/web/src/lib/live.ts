@@ -13,6 +13,8 @@ import { session } from "../auth/session";
 export const AWAY_MS = 5 * 60_000;
 /** The token is renewed this long before the server lets the socket go: the session has a newer one by then. */
 export const RENEW_BEFORE_MS = 45_000;
+/** The server ends a socket with its token. One that is still here this long after was lost without a word. */
+export const LOST_AFTER_MS = 5000;
 const FIRST_WAIT_MS = 1000;
 const MAX_WAIT_MS = 30_000;
 /** A page that goes from one plan to another keeps the socket. */
@@ -68,6 +70,7 @@ export class Live {
   #seenAt = Date.now();
   #retry: ReturnType<typeof setTimeout> | undefined;
   #renew: ReturnType<typeof setTimeout> | undefined;
+  #lost: ReturnType<typeof setTimeout> | undefined;
   #linger: ReturnType<typeof setTimeout> | undefined;
   #say: ReturnType<typeof setTimeout> | undefined;
   readonly #toSay = new Set<string>();
@@ -163,7 +166,8 @@ export class Live {
     const topic = message.topic as string;
     const followed = this.#topics.get(topic);
     if (followed === undefined) return;
-    this.#failures = 0;
+    // Not a presence: it can come before the state that then fails.
+    if (message.type !== "presence") this.#failures = 0;
     if (message.type === "state") this.#show(followed, { connected: true, state: message });
     if (message.type === "presence")
       this.#show(followed, {
@@ -175,13 +179,16 @@ export class Live {
 
   #ready(endsIn: number | null): void {
     clearTimeout(this.#renew);
-    if (endsIn !== null)
+    clearTimeout(this.#lost);
+    if (endsIn !== null) {
+      this.#lost = setTimeout(this.#drop, endsIn * 1000 + LOST_AFTER_MS);
       this.#renew = setTimeout(
         () => {
           if (this.#isHere() && this.#socket !== undefined) void this.#authenticate(this.#socket);
         },
         Math.max(1000, endsIn * 1000 - RENEW_BEFORE_MS),
       );
+    }
     if (this.#isReady) return;
     this.#isReady = true;
     for (const [topic, { place }] of this.#topics) {
@@ -205,11 +212,20 @@ export class Live {
     );
   }
 
+  /** Gives up a socket that says nothing, without waiting for the browser to notice. */
+  readonly #drop = () => {
+    const socket = this.#socket;
+    if (socket === undefined) return;
+    this.#closed(0);
+    socket.close();
+  };
+
   #forget(): void {
     this.#socket = undefined;
     this.#isReady = false;
     this.#sent = undefined;
     clearTimeout(this.#renew);
+    clearTimeout(this.#lost);
     for (const followed of this.#topics.values()) this.#show(followed, NOT_LIVE);
   }
 
@@ -253,6 +269,7 @@ export class Live {
     if (on) this.#seenAt = Date.now();
     const change = on ? "addEventListener" : "removeEventListener";
     document[change]("visibilitychange", this.#seen);
+    window[change]("offline", this.#drop);
     for (const sign of SIGNS) window[change](sign, this.#seen, { passive: true });
   }
 }

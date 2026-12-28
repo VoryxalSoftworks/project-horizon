@@ -123,6 +123,7 @@ def test_a_socket_says_nothing_before_a_valid_token(server: Live) -> None:
     wrong = [
         {"type": "authenticate"},
         {"type": "authenticate", "token": "nonsense"},
+        {"type": "authenticate", "token": "\ud800"},  # no header can carry it
         {"type": "authenticate", "token": f"hzk_{TENANT.hex}_{ROW.hex}_secret"},  # an API key
         {"type": "authenticate", "token": server.provider.token(exp=int(time.time()) - 60)},
         {"type": "authenticate", "token": server.provider.token(aud="another")},

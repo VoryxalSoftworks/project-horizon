@@ -1,7 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { FakeSocket } from "../test/socket";
-import { AWAY_MS, Live, RENEW_BEFORE_MS, SAY_EVERY_MS, type LiveTopic } from "./live";
+import {
+  AWAY_MS,
+  Live,
+  LOST_AFTER_MS,
+  RENEW_BEFORE_MS,
+  SAY_EVERY_MS,
+  type LiveTopic,
+} from "./live";
 
 const ENDS_IN = 300;
 let tokens: number;
@@ -89,6 +96,32 @@ describe("the socket of the tab", () => {
     expect(socket.of("subscribe")).toHaveLength(1);
     socket.say(state(7));
     expect(heard.at(-1)?.state).toMatchObject({ seq: 7 });
+  });
+
+  it("gives up one that was lost without a word", async () => {
+    const socket = await welcome();
+    socket.say(state(3));
+    socket.close = () => undefined; // nobody is there to answer
+    await vi.advanceTimersByTimeAsync(ENDS_IN * 1000 + LOST_AFTER_MS);
+    expect(heard.at(-1)?.connected).toBe(false);
+    window.dispatchEvent(new Event("keydown"));
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(FakeSocket.all).toHaveLength(2);
+    await welcome();
+    window.dispatchEvent(new Event("offline"));
+    expect(FakeSocket.last.readyState).toBe(3);
+  });
+
+  it("waits longer each time also when people are told before a state that fails", async () => {
+    for (const wait of [1000, 2000, 4000]) {
+      const socket = await welcome();
+      socket.say({ type: "presence", topic: "row:1", people: null, count: 0 });
+      socket.end(1013);
+      const before = FakeSocket.all.length;
+      await vi.advanceTimersByTimeAsync(wait - 1);
+      expect(FakeSocket.all).toHaveLength(before);
+      await vi.advanceTimersByTimeAsync(1);
+    }
   });
 
   it("does not come back when the server never takes what it says", async () => {

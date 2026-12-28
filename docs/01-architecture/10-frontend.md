@@ -202,7 +202,7 @@ Requirements and design of the whole grid, edits included:
 **Implemented** for plan versions (#109, `lib/live.ts`, `features/planning/useLivePlan.ts`), on the socket of [API §5](09-api-design.md#5-events-websocket-and-webhooks). Later: the topics `job:{id}` and `notifications`, and comments.
 
 - **One WebSocket per tab**, for every topic that its page follows. It opens with the first and closes 2 s after the last.
-- **After a gap** the client follows its topics again, and the server answers each with its state now. A state that is behind or the same as the page changes nothing. Reconnections wait 1 s, then twice as long each time up to 30 s, with jitter.
+- **After a gap** the client follows its topics again, and the server answers each with its state now. A state that is behind or the same as the page changes nothing. Reconnections wait 1 s, then twice as long each time up to 30 s, with jitter. A socket that outlives its token was lost without a word, and is given up.
 - **An idle session goes idle.** The socket gets a newer token only when the person gave a sign in the last 5 minutes. Otherwise it ends with its token, and opens again with the next sign (§2.1).
 - **Reading again.** The list of edits is read when it is behind the `seq` or the `settled` of the state, and the numbers after it, once for however many edits came. An edit made on the page is read at once, one of somebody else after a wait that grows with the number of viewers (`pace`) and with the open rows. A hidden tab waits until it is looked at.
 - **Without the socket** the page works as before it existed: it follows the edits it knows of, and shows nobody.
