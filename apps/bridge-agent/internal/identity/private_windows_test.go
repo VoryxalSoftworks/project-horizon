@@ -3,6 +3,7 @@
 package identity
 
 import (
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -81,5 +82,37 @@ func TestALinkInPlaceOfTheFolderIsRefused(t *testing.T) {
 	}
 	if err := Become(target); err != nil {
 		t.Error(err)
+	}
+}
+
+func TestAnAdministratorsFolderBelongsToTheGroup(t *testing.T) {
+	token := windows.GetCurrentProcessToken()
+	user, err := token.GetTokenUser()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := user.User.Sid.String()
+	if token.IsElevated() {
+		want = "S-1-5-32-544"
+	}
+	dir := filepath.Join(t.TempDir(), "data")
+	for range 2 { // made, and found there
+		if err := PrepareDir(dir); err != nil {
+			t.Fatal(err)
+		}
+		descriptor, err := windows.GetNamedSecurityInfo(dir, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if owner, _, err := descriptor.Owner(); err != nil || owner.String() != want {
+			t.Fatalf("the owner is %v, not %s (%v)", owner, want, err)
+		}
+	}
+	file := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if PrepareDir(file) == nil {
+		t.Fatal("a file was taken for the folder")
 	}
 }

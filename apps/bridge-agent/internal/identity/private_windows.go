@@ -93,10 +93,49 @@ func protect(dir, path string) error {
 
 // PrepareDir makes the data folder and gives it the private access list, which its files inherit.
 func PrepareDir(dir string) error {
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	if err := os.MkdirAll(filepath.Dir(dir), 0o700); err != nil {
 		return err
 	}
-	return protect(dir, dir)
+	err := os.Mkdir(dir, 0o700)
+	made := err == nil
+	if errors.Is(err, fs.ErrExist) {
+		err = os.MkdirAll(dir, 0o700) // an error unless it is a folder
+	}
+	if err != nil {
+		return err
+	}
+	if err := protect(dir, dir); err != nil {
+		return err
+	}
+	return ownAsAdministrator(dir, made)
+}
+
+// ownAsAdministrator gives a folder that an administrator's command made to the Administrators group. Windows may make the
+// person its owner, and the installer of the service trusts no folder of a single account (PrepareServiceDir). One that
+// was there before is given only if it is the person's own: another account's keeps its owner, and the installer refuses it.
+func ownAsAdministrator(dir string, made bool) error {
+	token := windows.GetCurrentProcessToken()
+	if !token.IsElevated() {
+		return nil
+	}
+	if !made {
+		user, err := token.GetTokenUser()
+		if err != nil {
+			return err
+		}
+		descriptor, err := windows.GetNamedSecurityInfo(dir, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION)
+		if err != nil {
+			return err
+		}
+		if owner, _, err := descriptor.Owner(); err != nil || !owner.Equals(user.User.Sid) {
+			return err
+		}
+	}
+	administrators, err := windows.CreateWellKnownSid(windows.WinBuiltinAdministratorsSid)
+	if err != nil {
+		return err
+	}
+	return windows.SetNamedSecurityInfo(dir, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION, administrators, nil, nil, nil)
 }
 
 // PrepareServiceDir makes the data folder of the installed service, owned by Administrators. Any user may create a folder or
