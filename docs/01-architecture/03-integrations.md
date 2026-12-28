@@ -94,12 +94,12 @@ A small program the customer installs inside their network to read their databas
 | Requirement | Decision |
 |---|---|
 | No inbound firewall rules | The agent only makes **outbound HTTPS (443)** connections to Horizon |
-| Easy to install on Windows Server (most Protheus installations) and Linux | Single static **Go** binary; Windows service / systemd unit; MSI and `.deb` / `.rpm` installers |
+| Easy to install on Windows Server (most Protheus installations) and Linux | Single static **Go** binary; Windows service / systemd unit; MSI and `.deb` / `.rpm` installers. **Implemented** (#327): the service runs under its own account, which cannot write its own binary ([ADR-0030](../02-adr/0030-agent-service-accounts-and-updater.md)) |
 | Least privilege | Uses a read-only database user the customer creates; the agent never writes to customer systems |
 | Strong identity | Enrolled with a one-time code a tenant admin creates (valid 24 h), then authenticates with a **client certificate** (mTLS, ECDSA P-256 key made on the agent's machine) rotated every 30 days ([ADR-0022](../02-adr/0022-agent-enrolment-and-agent-ca.md)). **Implemented** (#34): `horizon-agent enrol` and `run` in [`apps/bridge-agent`](../../apps/bridge-agent/README.md) |
 | Remote manageability without remote code execution | The agent pulls a **job plan** from Horizon: a signed list of source mappings that a tenant admin approved ([§3.4](#34-source-mappings-and-job-plans)). A mapping names tables and columns and holds no SQL: the agent builds the `SELECT`. |
 | Visibility | Heartbeat every 60 s; last-run status, version and logs visible in the Horizon admin console |
-| Updates | Auto-update from signed releases (cosign `sign-blob` with the release key, checked against the public key built into the agent), with a customer-controlled update window or a pinned version. **Implemented** (#34): the `agent-release` workflow publishes Windows and Linux binaries and the signed manifest on an `agent-v*` tag |
+| Updates | Auto-update from signed releases (cosign `sign-blob` with the release key, checked against the public key built into the agent), with a customer-controlled update window or a pinned version. **Implemented** (#34): the `agent-release` workflow publishes Windows and Linux binaries, their packages and the signed manifest on an `agent-v*` tag. An installed agent is updated by a separate part with the rights to do it (#327) |
 | Network constraints | Supports HTTP(S) proxies and custom CA bundles. **Implemented** (#328): large files go in parts that can be resumed, and what cannot be sent waits on local disk ([§3.2](#32-flow)) |
 
 ### 3.2 Flow

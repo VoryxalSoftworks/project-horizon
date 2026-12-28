@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The MSI of the Bridge Agent (package.ps1). It uses no extension of WiX: what MSI has no table for, the agent does itself. -->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="Horizon Bridge Agent" Manufacturer="Voryxal Softworks" Version="$(Version)"
+           UpgradeCode="97CB9C8B-C671-44B6-9E57-0418CED6BD8C" Scope="perMachine" InstallerVersion="500" Language="1033">
+    <!-- An older package may be installed over a newer one: that is how to go back. -->
+    <MajorUpgrade AllowDowngrades="yes" Schedule="afterInstallInitialize" />
+    <MediaTemplate EmbedCab="yes" />
+    <Property Id="ARPCOMMENTS" Value="Uninstalling keeps the folder %ProgramData%\Horizon Agent, which holds the agent's key, passwords and customer data. See DELETEDATA in the README." />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/VoryxalSoftworks/project-horizon" />
+    <Property Id="ARPNOMODIFY" Value="1" />
+    <!-- msiexec /x horizon-agent.msi DELETEDATA=1 removes the data folder too. -->
+    <Property Id="DELETEDATA" Secure="yes" />
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="Horizon Agent" />
+    </StandardDirectory>
+
+    <ComponentGroup Id="Agent" Directory="INSTALLFOLDER">
+      <Component Id="Binary" Guid="2761DC0B-3B29-4519-9B02-580F2CD11B8C">
+        <File Id="AgentExe" Source="$(Binary)" Name="horizon-agent.exe" KeyPath="yes" />
+        <!-- What an update leaves beside the binary. -->
+        <RemoveFile Id="Leftovers" Name="horizon-agent.exe.*" On="both" />
+        <!-- The virtual account NT SERVICE\HorizonAgent: Windows makes it with the service, and it has no password. -->
+        <ServiceInstall Id="AgentService" Name="HorizonAgent" DisplayName="Horizon Bridge Agent"
+                        Description="Reads the databases listed on this machine and sends the data to Horizon, over outbound HTTPS only."
+                        Type="ownProcess" Start="auto" ErrorControl="normal" Account="NT SERVICE\HorizonAgent" Arguments="run --service" />
+        <!-- LocalSystem, because the agent's own account must not be able to write the binary that administrators run. -->
+        <ServiceInstall Id="UpdaterService" Name="HorizonAgentUpdater" DisplayName="Horizon Bridge Agent Updater"
+                        Description="Replaces the Horizon Bridge Agent with newer signed releases, within the update window."
+                        Type="ownProcess" Start="auto" ErrorControl="normal" Account="LocalSystem" Arguments="update --service" />
+        <ServiceControl Id="StopUpdater" Name="HorizonAgentUpdater" Stop="both" Remove="uninstall" Wait="yes" />
+        <ServiceControl Id="StopAgent" Name="HorizonAgent" Stop="both" Remove="uninstall" Wait="yes" />
+        <!-- Without waiting: an agent that was revoked stops at once, and that must not undo the installation. -->
+        <ServiceControl Id="StartUpdater" Name="HorizonAgentUpdater" Start="install" Wait="no" />
+        <ServiceControl Id="StartAgent" Name="HorizonAgent" Start="install" Wait="no" />
+        <Environment Id="Path" Name="PATH" Value="[INSTALLFOLDER]" Part="last" Action="set" System="yes" />
+        <RegistryKey Root="HKLM" Key="SYSTEM\CurrentControlSet\Services\EventLog\Application\HorizonAgent">
+          <RegistryValue Name="EventMessageFile" Type="expandable" Value="%SystemRoot%\System32\EventCreate.exe" />
+          <RegistryValue Name="TypesSupported" Type="integer" Value="7" />
+        </RegistryKey>
+      </Component>
+      <Component Id="Notices" Guid="BFFFE27A-09B4-4D4D-A445-9AD416BE1E95">
+        <File Id="NoticesFile" Source="$(Notices)" Name="THIRD_PARTY_NOTICES.txt" KeyPath="yes" />
+      </Component>
+    </ComponentGroup>
+    <Feature Id="Main" Title="Horizon Bridge Agent">
+      <ComponentGroupRef Id="Agent" />
+    </Feature>
+
+    <CustomAction Id="PrepareService" FileRef="AgentExe" ExeCommand="prepare-service" Execute="deferred" Impersonate="no" Return="check" />
+    <CustomAction Id="RemoveData" FileRef="AgentExe" ExeCommand="remove-data --yes" Execute="deferred" Impersonate="no" Return="check" />
+    <InstallExecuteSequence>
+      <Custom Action="PrepareService" After="InstallServices" Condition="NOT REMOVE~=&quot;ALL&quot;" />
+      <!-- Never in an upgrade, which removes the older product. -->
+      <Custom Action="RemoveData" After="StopServices" Condition="REMOVE~=&quot;ALL&quot; AND DELETEDATA=1 AND NOT UPGRADINGPRODUCTCODE" />
+    </InstallExecuteSequence>
+  </Package>
+</Wix>
