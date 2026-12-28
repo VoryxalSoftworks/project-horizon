@@ -16,7 +16,7 @@ from botocore.compat import HTTPHeaders
 from botocore.exceptions import ClientError, EndpointConnectionError, ReadTimeoutError
 from s3transfer.exceptions import RetriesExceededError, S3DownloadFailedError
 
-from horizon.core.db_roles import API
+from horizon.core.db_roles import API, INGEST, WORKER
 from horizon.core.platform import object_storage
 from horizon.core.platform.object_storage import (
     ObjectAccessDenied,
@@ -24,7 +24,10 @@ from horizon.core.platform.object_storage import (
     ObjectStorage,
     ObjectStorageError,
 )
-from horizon.core.settings import SettingsError, load_settings, require_lake_keys
+from horizon.core.settings import Settings, SettingsError, load_settings, require_lake_keys
+from horizon.core.workflows.conventions import DEFAULT_TASK_QUEUE
+from horizon.entrypoints import api, worker
+from horizon_gateway import app as gateway
 
 
 def test_the_s3_adapter_is_built_from_settings() -> None:
@@ -572,3 +575,16 @@ def test_a_runtime_does_not_start_without_the_name_of_the_keys(monkeypatch: pyte
     require_lake_keys(named)
     with pytest.raises(SettingsError, match="HORIZON_TENANT_KEY_PATTERN"):
         require_lake_keys(named.model_copy(update={"tenant_key_pattern": None}))
+
+
+def test_each_runtime_that_writes_objects_makes_that_check() -> None:
+    def unnamed(role: str) -> Settings:
+        changed = {"key_service": "aws-kms", "tenant_key_pattern": None}
+        return load_settings(local_database_role=role).model_copy(update=changed)
+
+    with pytest.raises(SettingsError, match="objects are encrypted under its key"):
+        api.create_app(unnamed(API))
+    with pytest.raises(SettingsError, match="objects are encrypted under its key"):
+        gateway.create_app(unnamed(INGEST))
+    with pytest.raises(SettingsError, match="objects are encrypted under its key"):
+        worker.refuse_other_credentials(unnamed(WORKER), DEFAULT_TASK_QUEUE)

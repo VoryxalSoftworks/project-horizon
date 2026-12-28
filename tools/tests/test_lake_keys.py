@@ -168,7 +168,8 @@ def through_s3(path: str, **more: str) -> dict[str, str]:
 
 
 def may_use(runtime: str, action: str, key_of: str, context: Context) -> bool:
-    """Whether `runtime` may use the key of tenant `key_of`: the key's policy and the role's both have to allow it."""
+    """Whether `runtime` may use the key of tenant `key_of`: the key's policy and the role's both have to allow it. The
+    gateway's role policy is the one `lake_runtimes` gives it once its deployment names it there."""
     key = f"arn:aws:kms:{REGION}:{ACCOUNT}:key/{key_of}"
     asked = {
         **context,
@@ -255,10 +256,22 @@ def test_the_runtimes_still_decrypt_under_the_environments_key(runtime: str) -> 
     assert not any(one.matches(READ, key, {}) for one in role_policy(runtime))  # through S3 only
 
 
+@pytest.mark.parametrize("runtime", ["api", "worker", "gateway"])
+def test_a_key_that_is_no_tenants_is_refused(runtime: str) -> None:
+    """A key made by hand may let every role of the account use it: only the operator job's tag opens one."""
+    key = f"arn:aws:kms:{REGION}:{ACCOUNT}:key/by-hand"
+    context = through_s3(f"tenant={A}/uploads/u/f.csv")
+    tag = "aws:ResourceTag/horizon:environment"
+
+    assert any(one.matches(WRITE, key, {**context, tag: ENVIRONMENT}) for one in role_policy(runtime))
+    for tags in ({}, {tag: "production"}, {"aws:ResourceTag/managed_by": "terraform"}):
+        assert not any(one.matches(WRITE, key, {**context, **tags}) for one in role_policy(runtime))
+
+
 def test_each_runtime_uses_keys_only_where_its_lake_policy_reaches() -> None:
     allowed = {
         (runtime, action, area)
-        for runtime in ("api", "worker")
+        for runtime in ("api", "worker", "gateway")
         for action in (WRITE, READ)
         for area in ("uploads", "raw", "curated", "features", "outputs", "exports", "other")
         if may_use(runtime, action, A, through_s3(f"tenant={A}/{area}/x"))
@@ -269,6 +282,8 @@ def test_each_runtime_uses_keys_only_where_its_lake_policy_reaches() -> None:
         ("api", WRITE, "uploads"),
         ("api", READ, "uploads"),  # the parts of an upload; its lake policy has no GetObject there
         ("api", READ, "exports"),
+        ("gateway", WRITE, "uploads"),
+        ("gateway", READ, "uploads"),
         *(("worker", action, area) for action in (WRITE, READ) for area in everywhere),
     }
     for runtime in ("benchmark", "offboard"):  # neither reads nor writes a tenant's object

@@ -15,7 +15,8 @@
 #
 # S3 uses the keys too: a tenant's, for the api, worker and gateway roles, and only for an object under that
 # tenant's prefix. What each of them may do there is in its lake policy (lake.tf). The gateway needs kms:Decrypt for the
-# parts of an upload; it gets it through S3 only, so it still opens no payload.
+# parts of an upload; it gets it through S3 only, so it still opens no payload. Its lake policy comes with its
+# deployment, when `lake_runtimes` names it; the keys name its role from the start, since they keep their policy.
 #
 # No condition here waits for a new tag to be seen: KMS may take minutes to apply one to authorization, and the job
 # finishes a key within seconds. A condition on a key's tag is written so that a missing tag passes.

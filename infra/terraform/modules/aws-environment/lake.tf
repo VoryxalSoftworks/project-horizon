@@ -233,7 +233,9 @@ data "aws_iam_policy_document" "lake_runtime" {
     }
   }
 
-  # Decrypt too: S3 needs it for the parts of an upload.
+  # Only under keys that the operator job made: another key of the account, whose policy may let any role use it, has no
+  # such tag. Unlike tenant_keys.tf this waits for KMS to see the tag, so a tenant's first writes may be refused for a few
+  # minutes after it is created. Decrypt too: S3 needs it for the parts of an upload.
   dynamic "statement" {
     for_each = length(local.lake_tenant_paths[each.key]["s3:PutObject"]) > 0 ? [local.lake_tenant_paths[each.key]["s3:PutObject"]] : []
     content {
@@ -252,14 +254,9 @@ data "aws_iam_policy_document" "lake_runtime" {
         values   = statement.value
       }
       condition {
-        test     = "StringEqualsIfExists"
+        test     = "StringEquals"
         variable = "aws:ResourceTag/horizon:environment"
         values   = [var.environment]
-      }
-      condition {
-        test     = "Null"
-        variable = "aws:ResourceTag/managed_by"
-        values   = ["true"]
       }
     }
   }
@@ -282,14 +279,9 @@ data "aws_iam_policy_document" "lake_runtime" {
         values   = statement.value
       }
       condition {
-        test     = "StringEqualsIfExists"
+        test     = "StringEquals"
         variable = "aws:ResourceTag/horizon:environment"
         values   = [var.environment]
-      }
-      condition {
-        test     = "Null"
-        variable = "aws:ResourceTag/managed_by"
-        values   = ["true"]
       }
     }
   }
