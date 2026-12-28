@@ -2,10 +2,8 @@ import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { useIntl } from "react-intl";
 
 import { Button, cx, focusRing } from "../../design-system";
-import { findPeople } from "./comments";
 import { maybeMade } from "./edits";
 import {
-  hasEmail,
   MAX_LENGTH,
   MAX_MENTIONS,
   typedAt,
@@ -17,9 +15,7 @@ import {
 } from "./mentions";
 import { commentError } from "./messages";
 import { codeOf } from "./patience";
-
-/** How long a start of an address waits for its next letter before it is looked for. */
-export const TYPING_MS = 300;
+import { optionId, PeopleList, useFoundPeople } from "./PeopleList";
 
 /** What was typed and not sent. */
 export interface Draft {
@@ -46,9 +42,6 @@ export interface CommentFormProps {
   onSend: (words: Written, key: string) => Promise<void>;
   onCancel?: () => void;
 }
-
-type Found =
-  { start: string; state: "ready"; people: Mentioned[] } | { start: string; state: "failed" };
 
 /** The field of a comment or a reply, with the people to mention under it. */
 export function CommentForm({
@@ -84,30 +77,9 @@ export function CommentForm({
   /** An address that was chosen before is not looked for again when the caret comes back to it. */
   const isChosen = draft.people.some(({ email }) => email === typed?.start);
   const start = isChosen ? undefined : typed?.start;
-  const [found, setFound] = useState<Found>();
+  const { found, choice, setChoice } = useFoundPeople(planId, start);
   /** The "@" whose list was closed, or whose person was chosen. */
   const [closedAt, setClosedAt] = useState<number>();
-  const [choice, setChoice] = useState(0);
-  useEffect(() => {
-    if (start === undefined) return;
-    let current = true;
-    const timer = setTimeout(() => {
-      findPeople(planId, start).then(
-        (people) => {
-          if (!current) return;
-          setFound({ start, state: "ready", people: people.filter(hasEmail) });
-          setChoice(0);
-        },
-        () => {
-          if (current) setFound({ start, state: "failed" });
-        },
-      );
-    }, TYPING_MS);
-    return () => {
-      current = false;
-      clearTimeout(timer);
-    };
-  }, [planId, start]);
   const asks = start !== undefined && typed?.from !== closedAt;
   const answer = asks && found?.start === start ? found : undefined;
   const people = answer?.state === "ready" ? answer.people : [];
@@ -203,7 +175,6 @@ export function CommentForm({
   };
 
   const listId = `${id}-people`;
-  const optionId = (place: number) => `${listId}-${String(place)}`;
   const errorId = `${id}-error`;
   const hintId = `${id}-hint`;
   const error =
@@ -236,7 +207,7 @@ export function CommentForm({
         aria-describedby={cx(error !== undefined && errorId, hintId)}
         aria-autocomplete="list"
         aria-controls={people.length > 0 ? listId : undefined}
-        aria-activedescendant={people.length > 0 ? optionId(active) : undefined}
+        aria-activedescendant={people.length > 0 ? optionId(listId, active) : undefined}
         className={cx(
           "rounded-control border bg-surface px-3 py-2 text-fg",
           error === undefined ? "border-line" : "border-danger",
@@ -256,35 +227,13 @@ export function CommentForm({
         onKeyDown={onKeyDown}
       />
       {people.length > 0 && (
-        <ul
+        <PeopleList
           id={listId}
-          role="listbox"
-          aria-label={intl.formatMessage({ id: "planning.comment.people" })}
-          className="rounded-control border border-line bg-surface py-1"
-        >
-          {people.map((person, place) => (
-            // The keys are the field's, which keeps the focus.
-            // eslint-disable-next-line jsx-a11y/click-events-have-key-events
-            <li
-              key={person.user_id}
-              id={optionId(place)}
-              role="option"
-              aria-selected={place === active}
-              className={cx(
-                "cursor-pointer truncate px-3 py-1.5",
-                place === active && "bg-accent text-on-accent",
-              )}
-              onMouseDown={(event) => {
-                event.preventDefault(); // the field keeps the focus
-              }}
-              onClick={() => {
-                choose(person);
-              }}
-            >
-              {person.email}
-            </li>
-          ))}
-        </ul>
+          label={intl.formatMessage({ id: "planning.comment.people" })}
+          people={people}
+          active={active}
+          onChoose={choose}
+        />
       )}
       <p role="status" className="text-fg-muted empty:sr-only">
         {sent

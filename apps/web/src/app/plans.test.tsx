@@ -397,10 +397,13 @@ describe("moving a plan", () => {
     keep({ status });
     open(PAGE, me);
     await screen.findByRole("heading", { name: "Janeiro" });
-    const offered = steps.filter(
-      (step) => screen.queryByRole("button", { name: ptBR[`planning.move.${step}`] }) !== null,
-    );
-    expect(offered).toEqual(may);
+    // The step to submit waits until the plan is known to have no demand review.
+    await waitFor(() => {
+      const offered = steps.filter(
+        (step) => screen.queryByRole("button", { name: ptBR[`planning.move.${step}`] }) !== null,
+      );
+      expect(offered).toEqual(may);
+    });
   });
 
   it("publishes, and names the version it replaces", async () => {
@@ -507,6 +510,28 @@ describe("moving a plan", () => {
       ptBR["planning.error.demand_review_open"],
     );
     expect(statusOf()).toBe("draft");
+  });
+
+  it("offers no submission with a demand review, nor while it is not known", async () => {
+    keep({ status: "draft" });
+    let reads: () => Response = () => new Response("bad gateway", { status: 502 });
+    open(PAGE, planner);
+    const next = provider.api;
+    provider.api = (request) =>
+      request.url.endsWith("/demand-review") ? Promise.resolve(reads()) : next(request);
+    const submit = () => screen.queryByRole("button", { name: ptBR["planning.move.submit"] });
+    expect(await screen.findByText(ptBR["planning.review.unread"])).toBeInTheDocument();
+    expect(submit()).not.toBeInTheDocument();
+    const person = { user_id: "user-2", email: "ana@acme.test" };
+    reads = () =>
+      Response.json({
+        ...{ plan_version_id: PLAN_ID, plan_status: "draft", round: 1, seq: 0, overdue: false },
+        ...{ due_at: "2027-01-20T18:00:00Z", set_at: "2026-12-24T15:00:00Z", set_by: person },
+        owners: [{ ...person, signed_at: null }],
+      });
+    await click(ptBR["common.retry"]);
+    expect(await screen.findByText("ana@acme.test")).toBeInTheDocument();
+    expect(submit()).not.toBeInTheDocument();
   });
 
   it("never publishes a plan that was sent back and submitted again meanwhile", async () => {

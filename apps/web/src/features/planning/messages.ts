@@ -59,6 +59,15 @@ export function deleteError(code: string): MessageId {
   return maybeMade(code) ? "planning.comment.delete.unknown" : errorMessage(code);
 }
 
+const REVIEW_ERRORS = ["invalid_demand_review", "unknown_review_owner", "forbidden"] as const;
+
+/** The same, where a demand review is set and signed off. */
+export function reviewError(code: string): MessageId {
+  const known = REVIEW_ERRORS.find((one) => one === code);
+  if (known !== undefined) return `planning.review.error.${known}`;
+  return maybeMade(code) ? "planning.error.outcome_unknown" : errorMessage(code);
+}
+
 const STATUSES = ["draft", "in_review", "published", "superseded", "frozen"] as const;
 
 /** A plan version's status, in words; one this app does not know, as the API writes it. */

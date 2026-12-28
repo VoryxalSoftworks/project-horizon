@@ -13,6 +13,7 @@ import { useEditWords } from "./EditLines";
 import { EditList } from "./EditList";
 import { TotalDialog, UndoDialog } from "./EditForms";
 import { cellOf, rowOf, type Cell, type Edit } from "./edits";
+import { DemandReviewCard } from "./DemandReviewCard";
 import { EditStatus } from "./EditStatus";
 import { GridTable, type Target, type Typed } from "./GridTable";
 import { LockDialog, UnlockDialog } from "./LockForms";
@@ -25,6 +26,7 @@ import { RangeSwitch } from "./RangeSwitch";
 import { useCarried } from "./useCarried";
 import { useCellLocks, type CellAsked } from "./useCellLocks";
 import { useCommentCounts } from "./useCommentCounts";
+import { useDemandReview } from "./useDemandReview";
 import { useEdits } from "./useEdits";
 import { useGrid, type RowsPage } from "./useGrid";
 import { useLocks } from "./useLocks";
@@ -276,6 +278,15 @@ function PlanGrid({ plan: loaded, levels, search, onSearch, isNew, onCopied }: P
       () => {}, // the refusal is on screen
     );
   };
+  const newestEdit = Math.max(edits.pages.items[0]?.seq ?? 0, grid.newest);
+  const review = useDemandReview(plan.id, plan.status, newestEdit, onMoved);
+  /** Whether every number on screen includes the plan's newest edit: only then they can be signed off. */
+  const isCurrent =
+    grid.state === "ready" &&
+    grid.lines.length > 0 &&
+    grid.periods.length > 0 &&
+    !(grid.busy || grid.pending || edits.pending || carrying) &&
+    grid.seq === newestEdit;
   const form = {
     planId: plan.id,
     levels,
@@ -288,7 +299,27 @@ function PlanGrid({ plan: loaded, levels, search, onSearch, isNew, onCopied }: P
   };
   return (
     <div className={cx("flex flex-col gap-4", comments.panel !== undefined && "md:pr-96")}>
-      <PlanHeader plan={plan} onPlan={setPlan} onCopied={onCopied} />
+      <PlanHeader
+        plan={plan}
+        isDirect={review.found === null && review.code === undefined}
+        onReview={() => {
+          review.read().catch(() => {}); // the card says why
+        }}
+        onPlan={setPlan}
+        onCopied={onCopied}
+      />
+      <DemandReviewCard
+        plan={plan}
+        read={review}
+        seq={isCurrent ? grid.seq : undefined}
+        narrowed={
+          view.first !== undefined ||
+          view.last !== undefined ||
+          Object.keys(view.filters).length > 0
+        }
+        onStale={edits.look}
+        onMoved={onMoved}
+      />
       {basedOn !== null && <MadeFrom plan={plan} basedOn={basedOn} takesFocus={isNew} />}
       {basedOn !== null && (
         <CarriedStatus
