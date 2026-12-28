@@ -112,6 +112,11 @@ def recorded(monkeypatch: pytest.MonkeyPatch) -> list[tuple[UUID, str, dict[str,
     monkeypatch.setattr(revocation, "lock_user", lock)
     monkeypatch.setattr(revocation, "disable_member", listed)
     monkeypatch.setattr(revocation, "delete_member", listed)
+
+    async def unmark(connection: object, accounts: list[str]) -> None:
+        assert accounts == [str(USER)]
+
+    monkeypatch.setattr(revocation, "clear_marks", unmark)
     return events
 
 
@@ -129,9 +134,27 @@ def test_deactivation_revokes_first_then_audits_each_tenant_once(recorded: list[
         revocation.deactivate_user(unit_of_work, user_id=USER, actor=ACTOR, directory=directory, contexts=TenantContext)
     )
     assert done == revocation.Deactivation([TENANT_A, TENANT_B], without_admin=[], unchecked=[])
-    assert fake.tenants == done.tenants  # an organization with no tenant id has no audit log
+    # Before the account is disabled, SCIM's mark goes in each. An organization with no tenant id has no audit log.
+    assert fake.tenants == [*done.tenants, *done.tenants]
     assert directory.calls == ["organizations_of", "disable_user", "end_sessions"]
     assert recorded == [(TENANT_A, "user.deactivated", None), (TENANT_B, "user.deactivated", None)]
+
+
+def test_a_deactivation_waits_for_no_database(recorded: list[Any], monkeypatch: pytest.MonkeyPatch) -> None:
+    """What keeps SCIM from letting the user back in is tried again afterwards, and never stands in the way."""
+    directory, tried = Directory(Organization("kc-a", "a", TENANT_A)), []
+
+    async def down(connection: object, accounts: list[str]) -> None:
+        tried.append(list(directory.calls))
+        raise ConnectionRefusedError
+
+    monkeypatch.setattr(revocation, "clear_marks", down)
+    _, unit_of_work = work()
+    asyncio.run(
+        revocation.deactivate_user(unit_of_work, user_id=USER, actor=ACTOR, directory=directory, contexts=TenantContext)
+    )
+    assert tried == [["organizations_of"], ["organizations_of", "disable_user", "end_sessions"]]
+    assert recorded == [(TENANT_A, "user.deactivated", None)]
 
 
 @pytest.mark.parametrize("step", ["disable_user", "end_sessions"])

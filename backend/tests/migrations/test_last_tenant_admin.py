@@ -14,6 +14,7 @@ from uuid import UUID
 
 import pytest
 from members_support import InMemoryDirectory, User
+from scim_support import prove
 from test_member_changes import ADMIN, ANY, SYSTEM, Tenant, with_tenants
 
 from horizon.core.http.pagination import PageParams
@@ -21,8 +22,10 @@ from horizon.core.tenancy import TenantContext
 from horizon.modules.audit import api as audit
 from horizon.modules.tenancy import api as tenancy
 from horizon.modules.tenancy.application import member_requests as requests
-from horizon.modules.tenancy.application import tenant_admins
+from horizon.modules.tenancy.application import scim_requests, tenant_admins
+from horizon.modules.tenancy.application.scim_access import apply_changes, look_again
 from horizon.modules.tenancy.domain.members import ChangeStatus, MemberState
+from horizon.modules.tenancy.domain.scim import Person, ScimUser
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("local_lake")]
 
@@ -366,5 +369,74 @@ def test_changes_of_every_kind_at_once_all_end(migrated: str, tenants: list[Tena
         listed, _ = await requests.list_members(acme.api, acme.context, PageParams(50, None))
         held = {str(user.id) for user in admins(acme)}
         assert held <= {each.user_id for each in listed if each.state is MemberState.ACTIVE}
+
+    with_tenants(tenants, scenario)
+
+
+# ---- the company's directory, over SCIM (issue #134) ------------------------------------------------------------- #
+
+
+async def scim_out(tenant: Tenant, *users: User) -> list[ScimUser]:
+    """The company's directory provisions these people as inactive."""
+    await prove(tenant.api, tenant.context, "example.test")
+    return [
+        await scim_requests.create_user(tenant.api, tenant.context, Person(user.email, active=False), actor=SYSTEM)
+        for user in users
+    ]
+
+
+async def scim_work(tenant: Tenant) -> None:
+    while await apply_changes(tenant.work, tenant.context, actor=SYSTEM, directory=tenant.directory):
+        pass
+
+
+async def scim_reads(tenant: Tenant, user: ScimUser) -> bool:
+    """What `active` answers."""
+    return (await scim_requests.read_user(tenant.api, tenant.context, user.id)).has_access
+
+
+def test_scim_never_shuts_out_the_last_admin(migrated: str, tenants: list[TenantContext]) -> None:
+    async def scenario(acme: Tenant, globex: Tenant) -> None:
+        [last] = await people(acme, "last")
+        bruno = acme.directory.user("bruno@example.test", acme.context.tenant_id, roles={"tenant-admin"})
+        bruno.federated = True  # comes through the provider: no admin that counts
+        await people(globex, "theirs")
+        found = await scim_out(acme, last, bruno)
+
+        await scim_work(acme)
+
+        assert (last.enabled, last.sessions_ended, bruno.enabled) == (True, 0, False)
+        assert await actions(acme, last) == ["member.deactivation_refused"]
+        assert [await scim_reads(acme, each) for each in found] == [True, False]
+
+    with_tenants(tenants, scenario)
+
+
+def test_two_admins_deactivated_at_once_leave_one(migrated: str, tenants: list[TenantContext]) -> None:
+    async def scenario(acme: Tenant, _: Tenant) -> None:
+        users = await people(acme, "ana", "bruno")
+        found = await scim_out(acme, *users)
+        await scim_work(acme)
+        assert sorted(user.enabled for user in users) == [False, True]
+        assert [await scim_reads(acme, each) for each in found] == [user.enabled for user in users]
+
+    with_tenants(tenants, scenario)
+
+
+def test_it_happens_once_there_is_another_admin(migrated: str, tenants: list[TenantContext]) -> None:
+    async def scenario(acme: Tenant, _: Tenant) -> None:
+        [last] = await people(acme, "last")
+        [person] = await scim_out(acme, last)
+        await scim_work(acme)
+
+        async def next_day() -> None:
+            await look_again(acme.work, acme.context, actor=SYSTEM, directory=acme.directory)
+
+        await next_day()
+        assert last.enabled and await actions(acme, last) == ["member.deactivation_refused"]  # said once
+        await people(acme, "next")
+        await next_day()
+        assert not last.enabled and not await scim_reads(acme, person)
+        assert await actions(acme, last) == ["member.deactivated", "member.deactivation_refused"]
 
     with_tenants(tenants, scenario)

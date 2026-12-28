@@ -41,7 +41,7 @@ A tenant admin does it through the API (`sso.manage`), until there is a screen. 
 
 **The provider is down:** a tenant admin with a Horizon account signs in at `/sso` of the web app (without the slug), with password and second factor. That address always leads to the password form. **A certificate or a secret ends:** `GET /v1/sso` marks it 30 days before. Send the new certificate next to the old one, and leave the old one out once the provider signs with the new.
 
-**Somebody must lose access now:** `deactivate-user`. Removing them at the provider only stops the next sign-in, and a session lasts up to 10 hours.
+**Somebody must lose access now:** `deactivate-user`. Removing them at the provider only stops the next sign-in, and a session lasts up to 10 hours. With [provisioning over SCIM](customer-provisioning.md) the provider ends it too, at its next sync.
 
 ## Try a real provider
 

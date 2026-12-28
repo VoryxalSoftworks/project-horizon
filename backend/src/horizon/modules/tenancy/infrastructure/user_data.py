@@ -84,6 +84,15 @@ async def address_of_another(connection: AsyncConnection, email: str, user_id: s
 
 async def correct_email(connection: AsyncConnection, person: Person, email: str) -> int:
     """Write the new address where the tenant has the user's; how many rows."""
+    # The tenant's directory (SCIM) may know them by the old address only: from now on, by the account.
+    await connection.execute(
+        text(
+            "UPDATE tenancy.scim_users SET account_id = :user WHERE account_id IS NULL "
+            "AND address = (SELECT email FROM tenancy.members WHERE user_id = :user) "
+            "AND NOT EXISTS (SELECT FROM tenancy.scim_users other WHERE other.account_id = :user)"
+        ),
+        {"user": person.user_id},
+    )
     listed = await connection.execute(
         update(members).where(members.c.user_id == person.user_id).values(email=email, updated_at=func.now())
     )

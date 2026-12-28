@@ -14,6 +14,7 @@ Every day the identity worker reads each tenant's members and their roles from K
 
 - **When:** each tenant at its own time between 22:00 and 02:00 UTC, with up to 2 hours of retries. Seats are counted at 03:00.
 - **What is recorded:** one event in the tenant's audit log for each member corrected, `member.list_corrected`, with the roles and the state before and after. It never has the address. Who changed Keycloak is in the realm's admin events.
+- **Then:** whoever the tenant's directory calls inactive and has access all the same is shut out ([provisioning](customer-provisioning.md)). That does change Keycloak, and its failure leaves the comparison as it is.
 - **All or nothing:** a comparison that fails leaves the list as it was.
 - **Tenants:** creating a tenant enrols it. For one whose creation stopped halfway: `python -m horizon.entrypoints.admin members-sync-enroll --tenant <id>`, with the `api_rt` role.
 

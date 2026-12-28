@@ -51,8 +51,11 @@ async def lock_keys(connection: AsyncConnection, tenant_id: UUID) -> None:
     await connection.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"), {"key": key})
 
 
-async def count_active(connection: AsyncConnection) -> int:
+async def count_active(connection: AsyncConnection, *, holding: frozenset[Permission] = frozenset()) -> int:
+    """The working keys that hold at least these permissions."""
     active = (api_keys.c.revoked_at.is_(None)) & (api_keys.c.expires_at > func.now())
+    if holding:
+        active &= api_keys.c.permissions.contains(sorted(holding))
     return int((await connection.execute(select(func.count()).select_from(api_keys).where(active))).scalar_one())
 
 

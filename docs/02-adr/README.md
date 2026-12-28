@@ -29,7 +29,7 @@ Use [`template.md`](template.md). Number ADRs sequentially. Open them as pull re
 | [0021](0021-operator-tenant-context.md) | Let operator commands make the tenant context they act for | Accepted, amended by 0026, 0027 and 0031 | 2026-12-17 |
 | [0022](0022-agent-enrolment-and-agent-ca.md) | Enrol Bridge Agents with one-time codes and sign their certificates at the gateway | Accepted | 2026-12-20 |
 | [0023](0023-identity-worker.md) | Change tenants' members through a worker that alone holds a Keycloak credential | Accepted | 2026-12-23 |
-| [0024](0024-api-keys-as-a-second-credential.md) | Accept API keys as a second credential of the API | Accepted | 2026-12-23 |
+| [0024](0024-api-keys-as-a-second-credential.md) | Accept API keys as a second credential of the API | Accepted, amended by 0033 | 2026-12-23 |
 | [0025](0025-keep-plan-edits-per-series.md) | Keep what an edit of a plan adds, one row per series | Accepted | 2026-12-24 |
 | [0026](0026-close-a-tenant-before-erasing-it.md) | Close a tenant and wait before erasing it | Accepted, amended by 0028 | 2026-12-25 |
 | [0027](0027-answer-data-subjects-with-operator-commands.md) | Answer data subject requests with operator commands and one declaration of personal data | Accepted | 2026-12-25 |
@@ -37,4 +37,5 @@ Use [`template.md`](template.md). Number ADRs sequentially. Open them as pull re
 | [0029](0029-clear-addresses-in-a-sealed-log.md) | Clear addresses in a sealed audit log, and keep a proof of them | Accepted | 2026-12-27 |
 | [0030](0030-agent-service-accounts-and-updater.md) | Run the Bridge Agent with few rights, and update it from a separate privileged part | Accepted | 2026-12-28 |
 | [0031](0031-platform-admins-and-the-admin-console.md) | Give platform admins a realm and a console process of their own | Accepted | 2026-12-28 |
-| [0032](0032-sign-in-through-a-tenants-own-provider.md) | Sign in through a tenant's own identity provider, for proven domains only | Accepted | 2026-12-28 |
+| [0032](0032-sign-in-through-a-tenants-own-provider.md) | Sign in through a tenant's own identity provider, for proven domains only | Accepted, extended by 0033 | 2026-12-28 |
+| [0033](0033-provision-people-over-scim.md) | Provision people over SCIM with a key that can only end and restore access | Accepted | 2026-12-29 |

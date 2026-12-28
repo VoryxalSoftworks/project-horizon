@@ -36,6 +36,7 @@ class Permission(StrEnum):
     AUDIT_READ = "audit.read"
     USAGE_READ = "usage.read"
     FEATURE_FLAGS_MANAGE = "feature_flags.manage"
+    SCIM_PROVISION = "scim.provision"  # no role has it: only an API key made for it (ADR-0033)
     # Data
     DATA_READ = "data.read"
     DATA_INGEST = "data.ingest"

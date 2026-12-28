@@ -32,6 +32,8 @@ command `retention-hold` (issue #463).
 more than the bound tenant.
 A tenant's sign-in through its own identity provider (issue #37, ADR-0032) is asked for through `sso_router` and made by
 the same worker: `sso_activities` of an `SsoWorker`, with a `KeycloakSso`.
+A tenant's directory provisions its people over SCIM through `scim_router` (issue #134, ADR-0033). The same worker ends
+and gives back their access (`scim_activities`), started by the scheduler with `start_due_scim` for a `SCIM_KIND` row.
 Feature flags (issue #80) are defined in `tenancy.domain.flags`; routes and worker activities ask
 `flag_enabled(unit_of_work, context, key, environment, cache)`.
 """
@@ -124,9 +126,11 @@ from horizon.modules.tenancy.domain.errors import (
 from horizon.modules.tenancy.domain.flags import Flag
 from horizon.modules.tenancy.domain.members import MailContact, Member
 from horizon.modules.tenancy.domain.members_sync import SYNC_KIND
+from horizon.modules.tenancy.domain.scim import SCIM_KIND
 from horizon.modules.tenancy.domain.tenant import Tenant, TenantStatus
 from horizon.modules.tenancy.http.members import router as members_router
 from horizon.modules.tenancy.http.router import router
+from horizon.modules.tenancy.http.scim import router as scim_router
 from horizon.modules.tenancy.http.sso import router as sso_router
 from horizon.modules.tenancy.infrastructure.certificates import LOCKED_FOR, Certificates
 from horizon.modules.tenancy.infrastructure.dns_records import txt_records
@@ -138,10 +142,13 @@ from horizon.modules.tenancy.workflows.member_change import IDENTITY_TASK_QUEUE,
 from horizon.modules.tenancy.workflows.members_sync import MembersSyncWorkflow
 from horizon.modules.tenancy.workflows.members_sync_activities import members_sync_activities
 from horizon.modules.tenancy.workflows.members_sync_starter import enroll_members_sync, start_due_members_sync
+from horizon.modules.tenancy.workflows.scim_apply import ScimApplyWorkflow
+from horizon.modules.tenancy.workflows.scim_apply_activities import scim_activities
+from horizon.modules.tenancy.workflows.scim_apply_starter import start_due_scim
 from horizon.modules.tenancy.workflows.sso_activities import sso_activities
 from horizon.modules.tenancy.workflows.sso_change import SsoChangeWorkflow
 
-WORKFLOWS: list[type] = [MemberChangeWorkflow, MembersSyncWorkflow, SsoChangeWorkflow]
+WORKFLOWS: list[type] = [MemberChangeWorkflow, MembersSyncWorkflow, ScimApplyWorkflow, SsoChangeWorkflow]
 
 __all__: list[str] = [
     "Certificate",
@@ -199,6 +206,7 @@ __all__: list[str] = [
     "OrganizationExists",
     "RoleDirectory",
     "RolesShared",
+    "SCIM_KIND",
     "SYNC_KIND",
     "SecondFactorDirectory",
     "SecondFactorReset",
@@ -251,9 +259,12 @@ __all__: list[str] = [
     "router",
     "set_flag",
     "set_member_roles",
+    "scim_activities",
+    "scim_router",
     "sso_activities",
     "sso_router",
     "start_due_members_sync",
+    "start_due_scim",
     "sync_members",
     "txt_records",
     "who_can",

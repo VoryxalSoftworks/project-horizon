@@ -167,9 +167,52 @@ key = "p2-scim"
 milestone = "m2-integrations"
 area = "security"
 title = "security: SCIM user provisioning"
-outcome = "Customers provision and deprovision users and groups from their identity provider."
-acceptance = ["SCIM 2.0 users and groups", "Tested with Entra ID and Okta"]
+outcome = "Customers provision and deprovision their users from their identity provider: whoever leaves the company loses access to Horizon."
+acceptance = ["SCIM 2.0 users", "Tested with the requests that Entra ID and Okta document"]
 prereqs = ["p1-platform"]
+
+[[issue]]
+key = "p2-scim-groups"
+milestone = "m2-integrations"
+area = "security"
+title = "security: SCIM groups, and the roles they take away"
+outcome = "A change of somebody's groups at the customer's provider reaches their Horizon roles without waiting for the next sign-in. Users are provisioned already; the pairs of group and role of the SSO connection stay the only mapping, and SCIM never gives a role (ADR-0033)."
+acceptance = [
+  "SCIM 2.0 groups: created, renamed, given and taken members, and deleted, with the requests that Entra ID and Okta document",
+  "Somebody who left every group of a role loses the role and is signed out; when a pair of the role names a group that SCIM never sent, the role stays until the next sign-in",
+  "Somebody who joined a group is signed out, and the next sign-in gives the role",
+  "Members with a Horizon password keep their roles, and no request gives anybody a role",
+]
+prereqs = ["p2-scim"]
+
+[[issue]]
+key = "p2-scim-settings-screen"
+milestone = "m2-integrations"
+area = "frontend"
+title = "web: provisioning on the SSO settings screen, and a reminder before its key ends"
+outcome = "A tenant admin connects the company's directory without the API, sees whom it could not shut out, and is told before the key ends. When it ends nobody is shut out any more, and today nobody is told."
+acceptance = [
+  "A tenant admin makes, replaces and revokes the provisioning key, and sees the address to set at the provider, in Portuguese, English and Spanish",
+  "The screen shows how many people are provisioned, when the directory last called, and who is inactive there and still has access, with the reason",
+  "Tenant admins get a notice, in the app and by mail, 30 and 7 days before the key ends",
+]
+prereqs = ["p2-scim", "p1-sso-settings-screen"]
+
+[[issue]]
+key = "p2-scim-real-providers"
+milestone = "m2-integrations"
+area = "security"
+title = "security: try SCIM provisioning with a real Entra ID and a real Okta"
+outcome = "Provisioning is known to work with the two directories that most customers have. The tests send the requests they document; what the real services send, and how they retry, needs a directory of each, which a person owns."
+acceptance = [
+  "A person assigned in a real Entra ID is provisioned, signs in, loses the session when unassigned, and comes back when assigned again",
+  "The same with a real Okta",
+  "Each provider's connection test succeeds, and a revoked key shows as an error there",
+  "The names of the attributes that came are recorded, and docs/04-operations/customer-provisioning.md says what differed",
+]
+prereqs = ["p2-scim"]
+evidence = "acceptance"
+evidence_details = "A maintainer reviews the recorded results of each provider and comments /accept."
 
 # =========================================================================== M2.5 Copilot v1
 

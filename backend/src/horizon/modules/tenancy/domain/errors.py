@@ -345,3 +345,30 @@ class SsoUnavailable(TenancyError):
     code = "sso_unavailable"
     status = 503
     title = "Single sign-on cannot be set up now"
+
+
+class ScimInvalid(TenancyError):
+    """A SCIM request that cannot be done as sent. `scim_type` is the protocol's name for why (RFC 7644 §3.12)."""
+
+    code = "scim_invalid"
+    status = 400
+    title = "SCIM request not valid"
+
+    def __init__(self, detail: str, scim_type: str = "invalidValue") -> None:
+        super().__init__(detail)
+        self.scim_type = scim_type
+
+
+class ScimUserNotFound(TenancyError):
+    code = "scim_user_not_found"
+    status = 404
+    title = "No such user"
+
+
+class ScimUserExists(TenancyError):
+    """Another user of the tenant's directory has this user name or this address."""
+
+    code = "scim_user_exists"
+    status = 409
+    title = "User exists"
+    scim_type = "uniqueness"

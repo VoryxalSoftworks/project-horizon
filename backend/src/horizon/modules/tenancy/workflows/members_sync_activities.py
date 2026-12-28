@@ -15,7 +15,7 @@ import time
 from collections.abc import Callable, Sequence
 from datetime import timedelta
 from enum import StrEnum
-from typing import Any
+from typing import Any, Protocol
 
 from opentelemetry import metrics
 from sqlalchemy.exc import DBAPIError
@@ -29,6 +29,7 @@ from horizon.core.workflows.conventions import TenantScoped
 from horizon.modules.audit.api import Actor
 from horizon.modules.tenancy.application.members_sync import sync_members
 from horizon.modules.tenancy.application.organizations import IdentityProviderRefused
+from horizon.modules.tenancy.application.scim_access import DEACTIVATED, REACTIVATED, REFUSED, ScimDirectory, look_again
 from horizon.modules.tenancy.application.sso_outsiders import OutsiderDirectory, delete_outsiders, settle_domains
 from horizon.modules.tenancy.domain.errors import MembersSyncRefused, TenancyError
 from horizon.modules.tenancy.workflows.members_sync import COMPARE, FAIL
@@ -37,6 +38,10 @@ COMPARED_AT_ONCE = 2  # per process: the changes that people ask for run on the 
 BUSY = "busy"
 
 logger = logging.getLogger("horizon.tenancy")
+
+
+class DailyDirectory(OutsiderDirectory, ScimDirectory, Protocol):
+    """The identity provider, as the day's work on a tenant's members needs it."""
 
 
 class Outcome(StrEnum):
@@ -55,7 +60,7 @@ def _tenant() -> TenantContext:
 
 
 class MembersSyncActivities:
-    def __init__(self, unit_of_work: UnitOfWork, directory: OutsiderDirectory) -> None:
+    def __init__(self, unit_of_work: UnitOfWork, directory: DailyDirectory) -> None:
         self._unit_of_work = unit_of_work
         self._directory = directory
         self._running = 0
@@ -72,7 +77,7 @@ class MembersSyncActivities:
         self._admins_lost.add(0)
 
     @activity.defn(name=COMPARE)
-    @audited("member.list_corrected", "sso.account_deleted")
+    @audited("member.list_corrected", "sso.account_deleted", DEACTIVATED, REACTIVATED, REFUSED, "member.removed")
     async def compare(self, _arg: TenantScoped) -> str:
         """Compare the tenant's list and correct it. Without room, give the slot back and come again."""
         if self._running >= COMPARED_AT_ONCE:
@@ -110,6 +115,8 @@ class MembersSyncActivities:
         except DBAPIError as error:  # without the database's own message, which may show a row
             state = getattr(error.orig, "sqlstate", None)
             raise ApplicationError(f"the database failed ({state})", type="database") from None
+        if not synced.closed:
+            await self._shut_out_the_inactive(context, actor)
         if synced.lost_its_admins:
             logger.error("the tenant has no tenant admin now", extra=names)
             self._admins_lost.add(1)
@@ -117,6 +124,18 @@ class MembersSyncActivities:
         logger.info("members compared", extra={**names, "members": synced.members, "corrections": synced.corrections})
         self._ended(outcome)
         return outcome
+
+    async def _shut_out_the_inactive(self, context: TenantContext, actor: Actor) -> None:
+        """Whoever the tenant's directory says is out and has access all the same (SCIM). A failure never undoes the
+        comparison: the same people are looked at again tomorrow."""
+        names = {"tenant_id": str(context.tenant_id)}
+        try:
+            found = await look_again(self._unit_of_work, context, actor=actor, directory=self._directory)
+        except (TenancyError, IdentityProviderRefused, DBAPIError) as error:
+            logger.error("inactive people not all shut out", extra={**names, "error": type(error).__name__})
+            return
+        if found:
+            logger.warning("inactive people who had access", extra={**names, "count": found})
 
     def _ended(self, outcome: Outcome) -> None:
         self._runs.add(1, {"outcome": outcome.value})
@@ -129,6 +148,6 @@ class MembersSyncActivities:
         self._runs.add(1, {"outcome": Outcome.FAILED.value})
 
 
-def members_sync_activities(unit_of_work: UnitOfWork, directory: OutsiderDirectory) -> Sequence[Callable[..., Any]]:
+def members_sync_activities(unit_of_work: UnitOfWork, directory: DailyDirectory) -> Sequence[Callable[..., Any]]:
     activities = MembersSyncActivities(unit_of_work, directory)
     return [activities.compare, activities.fail]

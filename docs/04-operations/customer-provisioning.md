@@ -1,0 +1,59 @@
+# Customer provisioning (SCIM)
+
+How a customer's directory is connected so that whoever leaves the company loses access to Horizon, what to look at when somebody still has it, and how to try a real directory. The rules are in [security §2.2](../01-architecture/08-multi-tenancy-and-security.md#22-provisioning-by-a-tenants-own-directory-scim), the reasons in [ADR-0033](../02-adr/0033-provision-people-over-scim.md).
+
+## Connect a directory
+
+A tenant admin does it through the API, until there is a screen.
+
+1. Prove the company's domain and connect its provider: [Customer SSO](customer-sso.md). Only people at a proven domain are provisioned.
+2. Make the key: `POST /v1/api-keys` with `{"name": "directory", "permissions": ["scim.provision"]}`. It is shown once, and lasts at most 12 months.
+3. At the provider, set the address `https://<api>/v1/scim/v2` and the key as the bearer token.
+4. **Leave groups off.** Horizon answers `501` to them for now. Roles come from the groups of the sign-in, or from Horizon.
+5. **Let the provider admit only assigned people**, so that nobody it calls inactive can sign in for the first time.
+
+| Provider | Setting |
+|---|---|
+| Entra ID | An enterprise application of its own, not from the gallery. "Tenant URL" is the address, "Secret Token" the key. Turn off "Provision Microsoft Entra ID Groups". Keep `userName` as the matching attribute, or `externalId`. Under Properties, "Assignment required?" is Yes. The flag `aadOptscim062020` is not needed: its requests and the default ones are both read |
+| Okta | An application with SCIM 2.0 and "HTTP Header" authentication. The unique field is `userName`. Turn on "Create Users", "Update User Attributes" and "Deactivate Users". Leave "Push Groups" and "Import Groups" off |
+
+**The address must be the one of the sign-in.** Horizon finds the account by the work address that SCIM sends, then by the `userName`. One of the two must equal the `email` that the provider sends at a sign-in.
+
+**Change the key:** make a second one, set it at the provider, then revoke the first. Two work at a time. When a key ends, the provider's requests get `401` and nobody is shut out any more: note its date.
+
+## Somebody left
+
+| What | When it ends |
+|---|---|
+| Sign-ins, sessions and refresh tokens | About 30 seconds after the directory's request |
+| An access token already issued | At most 5 minutes later |
+
+Entra ID sends its changes about every 40 minutes. When it cannot wait, or the account was taken over: `deactivate-user`. SCIM does not undo it.
+
+API keys that the person made go on: they are the tenant's. A tenant admin sees who made each one.
+
+## When something is wrong
+
+| Symptom | Reason | What to do |
+|---|---|---|
+| `400`, the address is not in a domain that the company proved | A guest, or another domain | Prove the domain, or leave the person out of the assignment |
+| `409` on creating | Another user has the `userName` or the address | Look for them with a filter. Two people never share an address |
+| `401` | The key ended or was revoked | Make another |
+| Inactive at the provider, and still in | The audit log has no `member.deactivated`: the address differs from the sign-in's, or the account is not the tenant's | Compare the address with the members page. `deactivate-user` meanwhile |
+| Reads as `active: true` after being shut out | `member.deactivation_refused` in the audit log: the tenant's last admin with a Horizon account | Make somebody else one. The daily run does the rest, at most a day later |
+| Active again at the provider, and still out | An operator deactivated the account, or its domain was removed | A realm admin enables it, once it is known why |
+| Nobody is shut out | The worker or the scheduler | `SELECT * FROM core.due_work WHERE kind = 'scim-apply'`, then the log of `horizon-worker-identity` and [the scheduler](scheduler.md) |
+| A person deleted with `user-delete` is back on the directory's list | The directory still has them assigned, and sends them again | The customer removes them at the directory first |
+
+**The address changed at the provider.** SCIM keeps the new one and still finds the account. The account keeps its old address, as ADR-0032 says: only a realm admin changes that of somebody who comes through a provider.
+
+## Try a real directory
+
+The tests send the requests that Entra ID and Okta document (`test_scim_providers.py`). They prove this side only. A person who owns a test directory does the rest ([`p2-scim-real-providers`](../../.github/roadmap/backlog/phase-2.toml)), with synthetic people, in an environment that the internet reaches:
+
+1. Connect it as above. "Test connection" (Entra ID) or "Test API Credentials" (Okta) succeeds.
+2. Assign a person, wait for the sync, sign in as them.
+3. Unassign them: the session ends, and they cannot sign in. Assign them again: they can.
+4. Change their name and their address. Delete them at the directory.
+5. Revoke the key, and see how the provider says so. Replace it.
+6. Record in the issue: the provider, the date, the requests that came (attribute names only) and each result. No key, and no address of a real person.
