@@ -30,6 +30,7 @@ if "PYTEST_XDIST_WORKER" in os.environ:
 
 TIMES = Path(__file__).with_name("integration_times.json")  # seconds of the slow files, from tools/integration_times.py
 SHORT = 10.0  # seconds, about, of a file that is not there
+OLD = (60.0, 1.5)  # a file is slower than the table knows by over so many seconds, and by over so many times
 
 
 def pytest_addoption(parser: pytest.Parser) -> None:
@@ -62,6 +63,33 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
     place = {file: at for at, file in enumerate(share_files({item.path for item in items}, parts, times)[part - 1])}
     config.hook.pytest_deselected(items=[item for item in items if item.path not in place])
     items[:] = sorted((item for item in items if item.path in place), key=lambda item: place[item.path])
+
+
+def slower_than_known(taken: Mapping[str, float], times: Mapping[str, float]) -> dict[str, tuple[float, float]]:
+    """The files that make the shares uneven: what each took, and what the table says."""
+    known = {name: times.get(name, SHORT) for name in taken}
+    return {
+        name: (taken[name], known[name])
+        for name in sorted(taken, key=lambda name: known[name] - taken[name])
+        if taken[name] > known[name] + OLD[0] and taken[name] > known[name] * OLD[1]
+    }
+
+
+def pytest_terminal_summary(terminalreporter: pytest.TerminalReporter, config: pytest.Config) -> None:
+    """In `ci`, say when the table of times is out of date: the parts get uneven, and nothing else shows it."""
+    if not config.getoption("--part") or "GITHUB_ACTIONS" not in os.environ:
+        return
+    taken: dict[str, float] = {}
+    for reports in terminalreporter.stats.values():
+        for report in reports:
+            if isinstance(report, pytest.TestReport):
+                name = report.nodeid.split("::")[0].rsplit("/", 1)[-1]
+                taken[name] = taken.get(name, 0.0) + report.duration
+    for name, (seconds, known) in slower_than_known(taken, json.loads(TIMES.read_text(encoding="utf-8"))).items():
+        terminalreporter.write_line(
+            f"::warning title=integration_times.json is out of date::{name} took {seconds:.0f} s and the table says "
+            f"{known:.0f}. Write it again: uv run --project backend tools/integration_times.py <run ids>"
+        )
 
 
 # Another Keycloak than the local stack's, to test a realm file that the local realm does not have yet.
@@ -151,6 +179,8 @@ def _own_temporal_namespace(
     `HORIZON_TEST_KEYCLOAK` when it is set."""
     if request.node.get_closest_marker("integration") is not None:
         monkeypatch.setenv("HORIZON_TEMPORAL_NAMESPACE", request.getfixturevalue("temporal_namespace"))
+        # A request gives Temporal 2 seconds, and four processes of tests can keep its dev server busy for longer.
+        monkeypatch.setattr("horizon.modules.planning.workflows.grid_load_starter.START_SECONDS", 30)
         if TEST_KEYCLOAK is not None:
             monkeypatch.setenv("HORIZON_OIDC_ISSUER", f"{TEST_KEYCLOAK}/realms/horizon")
 

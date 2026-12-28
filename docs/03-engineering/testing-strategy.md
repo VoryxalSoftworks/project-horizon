@@ -20,7 +20,7 @@
 | Level | Scope | Tools | Runs |
 |---|---|---|---|
 | Unit | Domain logic, disaggregation maths, metric functions, DSL compiler | pytest, Hypothesis, Vitest, `go test` | Every pull request, < 3 min |
-| Integration | Module use cases against PostgreSQL, ClickHouse, S3 (MinIO), Temporal test server | pytest against the local stack (`make up`) and, in CI, service containers with the same images. Each run gets its own Temporal namespace, so two runs can share one stack | Every pull request, < 10 min |
+| Integration | Module use cases against PostgreSQL, ClickHouse, S3 (MinIO), Temporal test server | pytest against the local stack (`make up`) and, in CI, service containers with the same images. Each run gets its own Temporal namespace, so two runs can share one stack | Every pull request, < 10 min as a rule |
 | Contract | OpenAPI compatibility; connector contracts against recorded fixtures; webhook signatures | Schemathesis, VCR fixtures | Every pull request |
 | End-to-end | Critical user journeys in the browser | Playwright | Every pull request that can affect them; later also after each deploy ([#93](https://github.com/VoryxalSoftworks/project-horizon/issues/93)) |
 | Performance | Grid latency and propagation **under mixed load** (concurrent forecast loads, ingestion, exports), forecast run throughput | k6, Locust, synthetic tenants | Weekly + before release |

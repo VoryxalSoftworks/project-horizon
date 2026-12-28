@@ -99,7 +99,12 @@ jobs:
           cp api/openapi.yaml "$RUNNER_TEMP/openapi-head.yaml"
           docker run --rm -v "$RUNNER_TEMP:/specs:ro" \
             tufin/oasdiff:v1.43.0@sha256:ffd1d130c021f7bbde609ae96a2e037a2dba9ca765027aeb4b42a721f3ff4214 \
-            breaking /specs/openapi-base.yaml /specs/openapi-head.yaml --fail-on MISSING-VERSION-BUMP
+            breaking /specs/openapi-base.yaml /specs/openapi-head.yaml --fail-on MISSING-VERSION-BUMP || {
+              code=$?  # 1: it compared them; anything else is a fault of the tool
+              [ "$code" != 1 ] || echo "::error::This breaks the API, so its version has to move: raise the minor number of __version__ in" \
+                "backend/src/horizon/__init__.py, then run 'uv run --project backend python -m horizon.entrypoints.openapi'"
+              exit "$code"
+            }
 
   integration:
     # Integration tests against the services of the local stack. Every image, credential, command and host port
@@ -110,11 +115,11 @@ jobs:
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.integration != 'false' }}
     runs-on: ${{ github.event.repository.private && (vars.HORIZON_PR_RUNNERS != 'shared' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type != 'Bot' && github.event.sender.login == github.event.pull_request.user.login && format('horizon-ci-{0}', github.event.pull_request.user.login) || vars.HORIZON_RUNNER) || 'ubuntu-latest' }}
-    timeout-minutes: 10
+    timeout-minutes: 15  # for a hang: a part takes about 6 minutes, and up to 9 on a slow runner
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2, 3, 4, 5]  # the suite in five jobs, each under 10 minutes (testing-strategy §2)
+        part: [1, 2, 3, 4, 5]  # the suite in five jobs of about the same time (testing-strategy §2)
     services:
       postgres:
         image: postgres:16.16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a

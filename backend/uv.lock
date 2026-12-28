@@ -1146,7 +1146,6 @@ wheels = [
 
 [[package]]
 name = "horizon"
-version = "0.36.0"
 source = { editable = "." }
 dependencies = [
     { name = "alembic" },

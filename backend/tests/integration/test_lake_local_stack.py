@@ -123,9 +123,9 @@ def test_the_worker_stays_inside_tenant_prefixes(bucket: str, tenant: str) -> No
 
 def test_the_benchmark_identity_reads_only_public_benchmarks(bucket: str, tenant: str) -> None:
     benchmark, admin = client(ADMIN, lake_user=LOCAL_BENCHMARK_LAKE_USER), client(ADMIN)
-    public = f"benchmarks/public/test-{uuid.uuid4().hex}/"
+    public, private = f"benchmarks/public/test-{uuid.uuid4().hex}/", f"benchmarks/private-{uuid.uuid4().hex}/"
     admin.put_object(Bucket=bucket, Key=f"{public}canonical/items.csv", Body=b"a")
-    admin.put_object(Bucket=bucket, Key=f"benchmarks/private-{uuid.uuid4().hex}/items.csv", Body=b"a")
+    admin.put_object(Bucket=bucket, Key=f"{private}items.csv", Body=b"a")
     client(WORKER).put_object(Bucket=bucket, Key=f"{tenant}raw/x", Body=b"a")
     try:
         assert allowed(lambda: benchmark.get_object(Bucket=bucket, Key=f"{public}canonical/items.csv"))
@@ -138,9 +138,9 @@ def test_the_benchmark_identity_reads_only_public_benchmarks(bucket: str, tenant
         assert not allowed(lambda: benchmark.list_objects_v2(Bucket=bucket, Prefix="benchmarks/"))
         assert not allowed(lambda: benchmark.list_objects_v2(Bucket=bucket))
     finally:
-        for page in admin.get_paginator("list_object_versions").paginate(Bucket=bucket, Prefix="benchmarks/"):
-            for entry in [*page.get("Versions", []), *page.get("DeleteMarkers", [])]:
-                if "test-" in entry["Key"] or "private-" in entry["Key"]:
+        for made in (public, private):  # and nothing else: other tests read their own files beside these
+            for page in admin.get_paginator("list_object_versions").paginate(Bucket=bucket, Prefix=made):
+                for entry in [*page.get("Versions", []), *page.get("DeleteMarkers", [])]:
                     admin.delete_object(Bucket=bucket, Key=entry["Key"], VersionId=entry["VersionId"])
 
 

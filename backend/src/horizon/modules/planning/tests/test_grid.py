@@ -93,6 +93,7 @@ def test_a_start_that_does_not_answer_is_given_up(monkeypatch: pytest.MonkeyPatc
     async def never(*_: object, **__: object) -> None:
         await asyncio.sleep(60)
 
+    assert grid_load_starter.START_SECONDS == 2  # integration tests wait longer (tests/conftest.py), a request does not
     monkeypatch.setattr(grid_load_starter, "start_tenant_workflow", never)
     monkeypatch.setattr(grid_load_starter, "START_SECONDS", 0.01)
     with pytest.raises(WorkflowsUnavailable):

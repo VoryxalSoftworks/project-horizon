@@ -59,11 +59,8 @@ WHOLE, WHOLE_STACK = "whole-project tests", "whole-project tests of the stack"
 WHOLE_MARK = "pytest.mark.whole"
 # What the marked integration tests reach, by the port that infra/docker/compose.yaml gives it here.
 STACK = {"postgres": 5432, "clickhouse": 8123, "minio": 9900, "temporal": 7233}
-# Where the project's own version is written: moving it changes no dependency, so no test for it.
-OWN_VERSION = {
-    "backend/pyproject.toml": re.compile(r'(\A\[project\]\nname = "horizon"\nversion = )"[^"]*"'),
-    "backend/uv.lock": re.compile(r'(\nname = "horizon"\nversion = )"[^"]*"(?=\nsource = \{ editable)'),
-}
+# Where the project's own version is written: every module could import it, and moving it is no reason for their tests.
+OWN_VERSION = {"backend/src/horizon/__init__.py": re.compile(r'(\n__version__ = )"[^"]*"')}
 JOBS = {"backend": "backend", "web": "web", "infra": "infra", "agent": "bridge-agent"}  # area -> its `ci` job
 
 

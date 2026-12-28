@@ -15,7 +15,7 @@ One API serves our own web app, customer integrations and partners. **The web ap
 | Aspect | Decision |
 |---|---|
 | Protocol | HTTPS, REST, JSON (UTF-8). WebSocket for server-to-client events. |
-| Contract | **OpenAPI 3.1**, generated from FastAPI / Pydantic models, committed to the repo ([`api/openapi.yaml`](../../api/openapi.yaml)) and diffed in CI. Each operation names the permission it needs (`x-permission`). Breaking changes fail the build unless the API version changes. |
+| Contract | **OpenAPI 3.1**, generated from FastAPI / Pydantic models, committed to the repo ([`api/openapi.yaml`](../../api/openapi.yaml)) and diffed in CI. Each operation names the permission it needs (`x-permission`). Breaking changes fail the build unless the API version changes. Only then does a pull request move it: the minor number of `__version__` in `backend/src/horizon/__init__.py`, the one place it is written, and `api/openapi.yaml` is generated again. An API that only grows keeps its version, so that open pull requests do not conflict on it; `GET /version` also names the commit |
 | Base URL | `https://api.{region}.horizon.app/v1` (domain placeholder) |
 | Tenancy | Implicit from the token. **Tenant IDs never appear in public URLs.** |
 | Naming | Plural nouns, kebab-case paths, snake_case JSON fields |

@@ -1122,7 +1122,13 @@ def declared_resources() -> set[str]:
 def test_no_cached_value_reaches_another_tenant(world: Shared) -> None:
     w, runner = world
     api = w.surfaces[0]
-    reads = [route for route in api.routes() if route.startswith("GET ") and not w.names_a_row(route)]
+    # Answers are compared below, and `/readyz` changes when a dependency is slow. The route sweep covers it.
+    unsteady = {"GET /readyz"}
+    reads = [
+        route
+        for route in api.routes()
+        if route.startswith("GET ") and not w.names_a_row(route) and route not in unsteady
+    ]
 
     async def read(tenant: TenantContext) -> dict[str, Any]:
         return {route: (await w.request(api, route, tenant)).json() for route in reads}
