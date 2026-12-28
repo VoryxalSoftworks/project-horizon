@@ -217,12 +217,14 @@ async def list_replies(
 
 
 async def find_people(
-    unit_of_work: UnitOfWork, context: TenantContext, version_id: UUID, start: str
+    unit_of_work: UnitOfWork, context: TenantContext, version_id: UUID, start: str, *, may_approve: bool = False
 ) -> list[tenancy.Member]:
-    """Whom a comment on the plan version may mention, by the start of their address: the first `FOUND`."""
+    """Whom a comment on the plan version may mention, by the start of their address: the first `FOUND`. With
+    `may_approve`, whom its demand review may have as owners."""
+    permission = Permission.STAGES_APPROVE if may_approve else Permission.DATA_READ
     async with unit_of_work.transaction(context) as connection:
         await _version(connection, version_id)
-        return await tenancy.find_colleagues(connection, start, Permission.DATA_READ, limit=FOUND)
+        return await tenancy.find_colleagues(connection, start, permission, limit=FOUND)
 
 
 async def count_on_grid(

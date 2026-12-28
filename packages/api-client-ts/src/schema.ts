@@ -21099,6 +21099,8 @@ export interface operations {
             query: {
                 /** @description How their e-mail address starts */
                 q: string;
+                /** @description Only those who may approve stages: the owners that a demand review can have */
+                may_approve?: boolean;
             };
             header?: never;
             path: {
