@@ -41,7 +41,7 @@ from horizon.core.readiness import (
     dependency_checks,
     run_checks,
 )
-from horizon.core.settings import Settings, load_settings, refuse_job_credentials
+from horizon.core.settings import Settings, load_settings, refuse_job_credentials, require_lake_keys
 from horizon.core.telemetry import configure_telemetry, instrument_app
 from horizon.core.temporal import connect, tenant_keys
 from horizon.core.tenancy import TenantContext
@@ -232,6 +232,7 @@ def create_app(
     settings = settings or load_settings()
     check_runtime(settings, needs_projections=False)  # the ClickHouse administrator never runs in the API
     refuse_job_credentials(settings)  # the provisioner manages every organization
+    require_lake_keys(settings)
     development = dev_identity(settings)  # raises outside the local environment
     settings.limits  # noqa: B018 - the API enforces the workload caps: refuse to start without them
     telemetry = configure_telemetry(settings, role="api")
