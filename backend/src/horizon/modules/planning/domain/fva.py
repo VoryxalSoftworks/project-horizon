@@ -9,6 +9,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
+from enum import StrEnum
 from uuid import UUID
 
 from horizon.core.recurrence import Recurrence
@@ -63,6 +64,33 @@ def is_due(settles: datetime, measured: datetime | None, now: datetime) -> bool:
 
 def is_final(settles: datetime, measured: datetime, now: datetime) -> bool:
     return measured >= settles or now >= settles + LAST_LOOK
+
+
+class Awaits(StrEnum):
+    """What a plan without a result waits for, or why it gets none."""
+
+    FREEZE = "freeze"  # only a frozen plan is compared
+    PERIOD = "period"  # the first period that counts is not over
+    DEMAND = "demand"  # that of a period that is over, or the day's comparison
+    PUBLISHED_LATE = "published_late"  # after the last period that could count began: never compared
+    DEMAND_LATE = "demand_late"  # none came while the plan took any: never compared
+    LEVEL = "level"  # the plan was compared, and not at the level asked for
+
+
+def awaited(
+    first: date, periods: int, own: Bucket, *, published: datetime, now: datetime
+) -> tuple[Awaits, date | None]:
+    """Why a frozen plan was not compared yet, and for a period that is not over, the day after its last."""
+    starts = [step(first, place, own) for place in range(min(periods, WINDOW[own]))]
+    begun_after = next((start for start in starts if published <= begins_at(start)), None)
+    if begun_after is None:
+        return Awaits.PUBLISHED_LATE, None
+    over = step(begun_after, 1, own)
+    if now < begins_at(over):
+        return Awaits.PERIOD, over
+    if now >= settles_at(first, periods, own) + LAST_LOOK:
+        return Awaits.DEMAND_LATE, None
+    return Awaits.DEMAND, None
 
 
 @dataclass(frozen=True, slots=True)

@@ -257,7 +257,7 @@ A comment is on **cells** (a scope, periods and a demand type, as an edit has) o
 
 Every change is an attributed event, so once it is known what was sold, the plan can be scored edit by edit.
 
-**Implemented** (#32), through the API: `GET /v1/plan-versions/{id}/fva` ([API §4](09-api-design.md#4-bulk-data-endpoints)). It has the error of the forecast, that of the plan and what each adjuster added, at each level of each hierarchy or for each series on its own. The screen is a separate issue (`p1-fva-screen`).
+**Implemented** (#32), through the API: `GET /v1/plan-versions/{id}/fva` ([API §4](09-api-design.md#4-bulk-data-endpoints)). It has the error of the forecast, that of the plan and what each adjuster added, at each level of each hierarchy or for each series on its own. The page of a plan shows it (#543, [frontend §3](10-frontend.md#3-the-planning-grid)).
 
 A *cell* is one node of the level in one period. `A` is what was sold, `V0` the statistical forecast and `Vk` the plan after its k-th edit, each summed over the series of the node first.
 
@@ -289,6 +289,18 @@ The same edits help at one level and cancel out at the other, so each level has 
 - **An edit and its undo** count for nobody, nor does one that failed. A copied edit (§5.4) is of whoever made it. Locks change no number.
 - **Corrections** of the demand replace the whole result, until 8 weeks after those first periods. In the week after that there is one last look, for what arrived since, and then the result is `final`.
 - **Series outside a hierarchy** are one node at its levels from 2 up, as they are one row of the grid. Their errors cancel out there as those of any node do.
+
+**When there is no result**, the answer's `awaits` says why (#543):
+
+| `awaits` | The plan |
+|---|---|
+| `freeze` | is not frozen |
+| `period` | has no period that counts and is over. `expected_from` is the day on which the first one is |
+| `demand` | has such a period. Its demand has not arrived, or the comparison of the day has not run |
+| `published_late` | was published after the last of its first periods began, so none counts |
+| `demand_late` | got no demand until a week after its corrections ended, and is not looked at any more |
+| `level` | has a result, and not at the level asked for |
+| null | was not loaded since it froze: its periods are not known |
 
 **How it is worked out.** `PlanAccuracyWorkflow` runs once a day per tenant (03:30 UTC) on the projection queue. It compares the plans that have a newer snapshot, each at most once a week, one after the other. The worker reads the series in slices of about 100,000, and adds up the nodes that several slices share from its temporary disk ([data platform §4.3](02-data-platform.md#43-grid-query-pattern)). First it loads what the grid needs of the plan, where that is not there. The series and the members of the hierarchies have to be as many as were loaded, and in each slice the edits have to add up to what the grid reads. If not, the comparison fails and the earlier result stays. A plan that fails does not stop the others. The results are in PostgreSQL, `planning.plan_accuracy` and `planning.fva_results`, with a row per demand type, level and adjuster.
 

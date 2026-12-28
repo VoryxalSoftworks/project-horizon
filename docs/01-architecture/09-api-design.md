@@ -15,7 +15,7 @@ One API serves our own web app, customer integrations and partners. **The web ap
 | Aspect | Decision |
 |---|---|
 | Protocol | HTTPS, REST, JSON (UTF-8). WebSocket for server-to-client events. |
-| Contract | **OpenAPI 3.1**, generated from FastAPI / Pydantic models, committed to the repo ([`api/openapi.yaml`](../../api/openapi.yaml)) and diffed in CI. Each operation names the permission it needs (`x-permission`). Breaking changes fail the build unless the API version changes. Only then does a pull request move it: the minor number of `__version__` in `backend/src/horizon/__init__.py`, the one place it is written, and `api/openapi.yaml` is generated again. An API that only grows keeps its version, so that open pull requests do not conflict on it; `GET /version` also names the commit |
+| Contract | **OpenAPI 3.1**, generated from FastAPI / Pydantic models, committed to the repo ([`api/openapi.yaml`](../../api/openapi.yaml)) and diffed in CI. Each operation names the permission it needs (`x-permission`). Breaking changes fail the build unless the API version changes. Only then does a pull request move it: the minor number of `__version__` in `backend/src/horizon/__init__.py`, the one place it is written, and `api/openapi.yaml` is generated again. A new field in an answer counts as a breaking change, since the contract allows no field that it does not name. New routes and optional parameters do not, and keep the version, so that open pull requests do not conflict on it; `GET /version` also names the commit |
 | Base URL | `https://api.{region}.horizon.app/v1` (domain placeholder) |
 | Tenancy | Implicit from the token. **Tenant IDs never appear in public URLs.** |
 | Naming | Plural nouns, kebab-case paths, snake_case JSON fields |
@@ -69,6 +69,7 @@ One API serves our own web app, customer integrations and partners. **The web ap
 ├── /recommendations             (GET; :accept, :reject, :reopen), /recommendations/{id}/quantity
 ├── /purchase-releases, /purchase-releases/{id}, /{id}/lines, /{id}/exports
 ├── /accuracy:query
+├── /metrics:query                  (POST, read-only query of the semantic layer)
 ├── /exports, /imports
 ├── /webhooks, /webhooks/{id}          (POST, GET list; GET, DELETE; /{id}:rotate-secret, /{id}:enable)
 ├── /webhook-deliveries              (GET list)
@@ -236,6 +237,9 @@ The contract declares them (`horizon.core.http.contract`). Each `/v1` operation 
 | `grid_not_ready` | 409 | The grid is being prepared | `modules.planning.domain.errors` |
 | `invalid_adjustment` | 422 | Invalid adjustment | `modules.planning.domain.errors` |
 | `invalid_grid_query` | 422 | Invalid grid query | `modules.planning.domain.errors` |
+| `copilot_error` | 400 | Copilot request rejected | `modules.copilot.domain.errors` |
+| `invalid_metric_query` | 422 | Invalid metric query | `modules.copilot.domain.errors` |
+| `metric_query_too_large` | 422 | Metric query reads too much | `modules.copilot.domain.errors` |
 | `locks_exceed_total` | 409 | The locked cells have more than this total | `modules.planning.domain.errors` |
 | `nothing_to_spread` | 422 | Nothing to spread the edit over | `modules.planning.domain.errors` |
 | `periods_gone` | 422 | The plan no longer has these periods | `modules.planning.domain.errors` |
@@ -453,6 +457,16 @@ It answers `409 grid_not_ready`, with `Retry-After`, while the version is loaded
 - `measured_periods`: how many of `periods`, from the first, are as near as those the run's backtest tested. Later ones have a range of the same width, which is probably too narrow.
 - `unavailable`: `weeks_only` for months, quarters and days, and for any plan on a run that is not weekly; `run_without_errors` for a plan on a run made before #401 or with the choice rule before #28. Neither is an error: `rows` is empty, and the numbers of `grid:query` stand.
 
+Metric queries ([AI copilot §2.2](07-ai-copilot.md#22-semantic-layer-the-key-safety-and-quality-control), #135) answer the governed metrics by their dimensions, for dashboards and the copilot. `POST /v1/metrics:query` needs `data.read`, and the permission that each metric names (`403 forbidden`). It costs 5 rate-limit tokens:
+
+- `version`: of the semantic model, which says what the names mean. Retiring a version is a breaking change (§6).
+- `metrics` (1 to 5, of one source), `dimensions` (up to 4) and `filters` (`dimension` and `codes`; the numbers pass all of them).
+- `first`, `last` and `bucket`: the periods, as in the grid. Demand needs both days, at most five years apart. Stock has no periods.
+- `run_id`: the run whose forecast and demand are read; without it, the published run of the `default` scope. Stock is of the newest balances.
+- `order_by`, a metric, the largest first, and `limit` (100, at most 1,000). There is no cursor: `truncated` says that rows were left out.
+
+The answer names the `run_id`, the `snapshot_id` and the day of the balances that it was read from, and the unit of each metric. A name or a combination that the version or the data does not have is `422 invalid_metric_query`, and so are demand types that would add up. A query that would read too much is `422 metric_query_too_large`. The rest is as for the reads of a run: `404 run_not_found`, `409 run_not_projected`, `409 inventory_balances_missing`, `503 serving_busy`.
+
 The edits of a plan version ([planning engine §3](05-planning-engine.md#3-event-sourced-adjustments), #431, #31) need `consensus.edit` and a draft; any role lists them:
 
 1. `POST /v1/plan-versions/{plan_version_id}/adjustments:preview` says what an edit would do, and changes nothing: the scope's total `before` and `after`, what it is shared by (`basis`), how many series change, stay at zero, leave it (`series_from_zero`) and go to it (`series_to_zero`), the other edits of the same scope, and the `seq` that these numbers have.
@@ -474,7 +488,7 @@ The comments on a plan version ([planning engine §5.7](05-planning-engine.md#57
 4. `POST …/grid:comments` counts the comments on the cells of some rows of a `grid:query`, named by their `codes`.
 5. `GET …/people?q=` finds whom to mention by the start of their address, 10 at most. With `may_approve=true` it finds only those who may approve stages, the owners that a demand review can have (#525). It needs `comments.write`.
 
-`GET /v1/plan-versions/{id}/fva?hierarchy=product&level=2` answers the forecast value added of a frozen plan ([planning engine §6](05-planning-engine.md#6-forecast-value-added-fva), #32): the error of the forecast and of the plan, and what the edits of each adjuster took from it, in units and as a percentage of what was sold, in all and by period. Without `hierarchy`, each series counts on its own. A plan with several demand types needs `demand_type` (`422 demand_type_required`), and a level it does not have is `422 invalid_grid_query`. Until a plan is compared, `measured_at` is null and the lists are empty. Only a caller with `plans.publish` gets every adjuster by name; an API key gets `adjusters: null`.
+`GET /v1/plan-versions/{id}/fva?hierarchy=product&level=2` answers the forecast value added of a frozen plan ([planning engine §6](05-planning-engine.md#6-forecast-value-added-fva), #32): the error of the forecast and of the plan, and what the edits of each adjuster took from it, in units and as a percentage of what was sold, in all and by period. Without `hierarchy`, each series counts on its own. A plan with several demand types needs `demand_type` (`422 demand_type_required`), and a level it does not have is `422 invalid_grid_query`. Until a plan is compared, `measured_at` is null and the lists are empty; `awaits` says why, and `expected_from` from when on there can be a result (#543). Only a caller with `plans.publish` gets every adjuster by name; an API key gets `adjusters: null`.
 
 The demand review of a plan version ([planning engine §2.1](05-planning-engine.md#21-demand-review), #110):
 
