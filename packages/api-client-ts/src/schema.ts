@@ -6021,7 +6021,10 @@ export interface components {
             balances_on: string | null;
             /** @description The length of the periods; null for stock */
             bucket: components["schemas"]["Bucket"] | null;
-            /** Rows */
+            /**
+             * Rows
+             * @description None when no row of the data matches
+             */
             rows: components["schemas"]["MetricRowOut"][];
             /**
              * Truncated

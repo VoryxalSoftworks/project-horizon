@@ -96,6 +96,8 @@ def test_the_numbers_are_those_of_the_run_and_stock_routes(
             ("A", {"stock_on_hand": 16, "stock_on_order": None}),
             ("B", {"stock_on_hand": 7, "stock_on_order": None}),
         ]
+        for metric in ("forecast_quantity", "stock_on_hand"):  # nothing matches: no rows, and not a zero
+            assert await rows(r, r.acme, metric, filters=[{"dimension": "item", "codes": ["NONE"]}]) == []
         no_key = await ask(r, r.acme, "forecast_quantity", dimensions=["location"])
         assert (no_key.status_code, no_key.json()["code"]) == (422, "invalid_metric_query")
         sent_tenant = await ask(r, r.acme, "stock_on_hand", tenant_id=str(r.acme.tenant_id))

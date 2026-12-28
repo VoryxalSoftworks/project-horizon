@@ -41,6 +41,7 @@ OF_TENANT = "tenant_id = {tenant:UUID}"
 OF_SNAPSHOT = f"source IN (SELECT source FROM snapshot_files WHERE {OF_TENANT} AND snapshot_id = {{data:UUID}})"  # noqa: S608, E501
 DEMAND = f"FROM demand_history WHERE {OF_TENANT} AND {OF_SNAPSHOT} "
 IN_PERIOD = "AND period_start >= {first:Date} AND period_start <= {last:Date} "
+SOMETHING = "HAVING count() > 0 "
 FORECAST = f"FROM forecast WHERE {OF_TENANT} AND run_id = {{data:UUID}} "
 STOCK = f"FROM inventory_balances WHERE {OF_TENANT} AND snapshot_id = {{data:UUID}} "
 
@@ -52,14 +53,14 @@ def asked(*metrics: str, **rest: Any) -> MetricQuery:  # noqa: ANN401 - the quer
 @pytest.mark.parametrize(
     ("query", "expected"),
     [
-        (asked("forecast_quantity"), f"SELECT sum(forecast) AS m0 {FORECAST}"),
+        (asked("forecast_quantity"), f"SELECT sum(forecast) AS m0 {FORECAST}{SOMETHING}"),
         (
             asked("demand_quantity", "demand_value", first=JANUARY, last=JUNE),
-            f"SELECT sum(quantity) AS m0, sum(value) AS m1 {DEMAND}{IN_PERIOD}",
+            f"SELECT sum(quantity) AS m0, sum(value) AS m1 {DEMAND}{IN_PERIOD}{SOMETHING}",
         ),
         (
             asked("stock_on_hand", "stock_in_transit", "stock_on_order"),
-            f"SELECT sum(on_hand) AS m0, sum(in_transit) AS m1, sum(on_order) AS m2 {STOCK}",
+            f"SELECT sum(on_hand) AS m0, sum(in_transit) AS m1, sum(on_order) AS m2 {STOCK}{SOMETHING}",
         ),
         (
             asked(

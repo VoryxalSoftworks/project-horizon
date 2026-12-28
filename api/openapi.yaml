@@ -29319,6 +29319,7 @@ components:
             $ref: '#/components/schemas/MetricRowOut'
           type: array
           title: Rows
+          description: None when no row of the data matches
         truncated:
           type: boolean
           title: Truncated

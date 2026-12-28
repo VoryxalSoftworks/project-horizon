@@ -48,7 +48,8 @@ def compiled(context: TenantContext, chosen: Chosen, data: UUID, own: Bucket | N
         params["last"] = chosen.last
     order = ([] if chosen.order_by is None else [f"m{chosen.order_by} DESC NULLS LAST"]) + keys
     sql = f"SELECT {', '.join(shown)} FROM {where}"  # noqa: S608 - fixed pieces and checked columns
-    sql += f" GROUP BY {', '.join(keys)}" if keys else ""
+    # A sum over nothing is a row with 0, which reads as a number of the data: no rows then, as with dimensions.
+    sql += f" GROUP BY {', '.join(keys)}" if keys else " HAVING count() > 0"
     sql += f" ORDER BY {', '.join(order)}" if order else ""
     sql += f" LIMIT {{limit:UInt32}} SETTINGS max_rows_to_read = {MAX_ROWS_READ}, read_overflow_mode = 'throw'"
     return sql, params

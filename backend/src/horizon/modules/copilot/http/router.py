@@ -99,7 +99,7 @@ class MetricAnswerOut(_Model):
     snapshot_id: UUID = Field(description="Of the demand history that the run was made from, or of the stock balances")
     balances_on: date | None = Field(description="The day of the stock balances; null for the rest")
     bucket: Bucket | None = Field(description="The length of the periods; null for stock")
-    rows: list[MetricRowOut]
+    rows: list[MetricRowOut] = Field(description="None when no row of the data matches")
     truncated: bool = Field(description="Whether `limit` left rows out")
 
     @classmethod
