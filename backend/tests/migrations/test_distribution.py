@@ -1,0 +1,435 @@
+"""Transfers in a supply network (issue #127), through the API, the worker and the stores: the shop of
+`test_recommendations.py`, whose locations supply each other here. Run `make up` first, then `pytest -m integration`."""
+
+from __future__ import annotations
+
+import asyncio
+import io
+import uuid
+from datetime import date, timedelta
+from math import ceil
+from typing import Any
+
+import asyncpg
+import pyarrow.csv as pacsv
+import pytest
+from test_forecast_exports import downloaded
+from test_master_data_commit import committed as committed_master
+from test_recommendations import BALANCE, TODAY, Run, Shop, built, shop, working  # noqa: F401 - the fixtures
+from test_upload_routes import until
+
+from horizon.core.permissions import APPROVER, DEMAND_PLANNER, TENANT_ADMIN, VIEWER
+from horizon.modules.ingestion import api as ingestion
+from horizon.modules.inventory.infrastructure import recommendations_table
+
+pytestmark = [pytest.mark.integration, pytest.mark.slow]
+
+NETWORK = "/inventory/supply-network"
+STORES = ("L1", "L2")
+EMPTY = {("I1", place): "0,,,,0" for place in STORES}
+SOURCES = ingestion.ColumnMapping(
+    dataset="item_locations",
+    columns={"item_code": "sku", "location_code": "site", "lot_multiple": "lot", "source_location_code": "from"},
+)
+LEAD, REVIEW = 14, 7  # of the stores, as `levels` says
+HUB_LEAD = 10
+
+
+@pytest.fixture
+def linked(shop: Run) -> Run:  # noqa: F811 - the fixture
+    """The shop without a network, with a centre, HUB, that sells nothing and so is not in the run."""
+
+    async def empty(s: Shop) -> None:
+        await s.grid.admin.execute(
+            "TRUNCATE inventory.supply_networks, inventory.supply_network_locations, inventory.policies, "
+            "catalog.item_locations"
+        )
+        hub = {"location_code": "HUB", "name": "Centre", "location_type": "dc"}
+        assert (await s.ask("POST", "/locations", TENANT_ADMIN, json=hub)).status_code in (201, 409)
+        times = {"item_code": "I1", "location_code": "HUB", "lead_time_days": HUB_LEAD, "review_days": REVIEW}
+        assert (await s.ask("PUT", "/inventory/policies", json={"policies": [times]})).status_code == 200
+
+    shop(empty)
+    return shop
+
+
+async def save(s: Shop, *locations: dict[str, Any], base: int = 0) -> dict[str, Any]:
+    saved = await s.ask("PUT", NETWORK, json={"base_version": base, "locations": list(locations)})
+    assert saved.status_code == 200, saved.text
+    found: dict[str, Any] = saved.json()
+    return found
+
+
+def below(source: str, *stores: str, **more: Any) -> list[dict[str, Any]]:  # noqa: ANN401
+    return [
+        {"location_code": source, **more},
+        *({"location_code": store, "source_location_code": source} for store in stores),
+    ]
+
+
+async def transfers(s: Shop, state: str = "proposed", **params: Any) -> dict[str, dict[str, Any]]:  # noqa: ANN401
+    return {row["location_code"]: row for row in await s.listed(state, kind="transfer", **params)}
+
+
+def asks(s: Shop, place: str, days: int) -> int:
+    """What an empty store asks for until so many days from now, in whole units."""
+    over_both = s.demand("I1", place, TODAY, LEAD + REVIEW)
+    safety = 18 * min(over_both / 42, 3)  # as in `test_recommendations.py`
+    position = -s.demand("I1", place, BALANCE, 2)
+    return ceil(round(s.demand("I1", place, TODAY, days + LEAD + REVIEW) + safety - position, 6))
+
+
+# ---- the network ------------------------------------------------------------------------------------------- #
+
+
+def test_each_save_is_a_version(linked: Run) -> None:
+    async def scenario(s: Shop) -> None:
+        never = (await s.ask("GET", NETWORK, VIEWER)).json()
+        assert never == {"version": 0, "created_at": None, "created_by": None, "locations": []}
+        limit = {"quantity": 500.0, "days": 7}
+        first = await save(s, *below("HUB", *STORES, shipping_limit=limit))
+        assert first["version"] == 1
+        assert [one["location_code"] for one in first["locations"]] == ["HUB", "L1", "L2"]
+        assert first["locations"][0]["shipping_limit"] == limit
+        assert (await save(s, *reversed(first["locations"]), base=1))["version"] == 1  # it says the same
+        second = await save(s, *below("HUB", "L1", sells_directly=False), base=1)
+        assert second["version"] == 2
+        assert (await s.ask("GET", NETWORK, VIEWER)).json() == second
+        assert (await s.ask("GET", f"{NETWORK}/versions/1", VIEWER)).json() == first
+        listed = (await s.ask("GET", f"{NETWORK}/versions", VIEWER)).json()["items"]
+        assert [(one["version"], one["locations"]) for one in listed] == [(2, 2), (1, 3)]
+        gone = await s.ask("GET", f"{NETWORK}/versions/3", VIEWER)
+        assert (gone.status_code, gone.json()["code"]) == (404, "supply_network_not_found")
+        assert (await save(s, base=2))["locations"] == []  # and without a network again
+
+    linked(scenario)
+
+
+def test_a_save_from_an_old_version_is_refused(linked: Run) -> None:
+    async def scenario(s: Shop) -> None:
+        def ask(*stores: str) -> Any:  # noqa: ANN401
+            return s.ask("PUT", NETWORK, json={"base_version": 0, "locations": below("HUB", *stores)})
+
+        both = await asyncio.gather(ask("L1"), ask("L2"))
+        assert sorted(one.status_code for one in both) == [200, 409]
+        (refused,) = [one for one in both if one.status_code == 409]
+        assert refused.json()["code"] == "supply_network_conflict"
+        assert (await s.ask("GET", NETWORK, VIEWER)).json()["version"] == 1
+
+    linked(scenario)
+
+
+def test_unknown_locations_are_refused(linked: Run) -> None:
+    async def scenario(s: Shop) -> None:
+        for locations, code in (
+            (below("HUB", "NOWHERE"), "unknown_item_locations"),
+            ([{"location_code": "L1", "source_location_code": "L1"}], "invalid_supply_network"),
+            ([{"location_code": "L1", "source_location_code": "HUB"}], "invalid_supply_network"),
+        ):
+            refused = await s.ask("PUT", NETWORK, json={"base_version": 0, "locations": locations})
+            assert (refused.status_code, refused.json()["code"]) == (422, code)
+        assert (await s.ask("GET", NETWORK, VIEWER)).json()["version"] == 0
+
+    linked(scenario)
+
+
+def test_only_a_supply_planner_saves_it_and_it_is_audited(linked: Run) -> None:
+    async def scenario(s: Shop) -> None:
+        body = {"base_version": 0, "locations": below("HUB", "L1")}
+        for role in (VIEWER, DEMAND_PLANNER, APPROVER):
+            assert (await s.ask("PUT", NETWORK, role, json=body)).status_code == 403
+        before = len(await s.events("1"))
+        await save(s, *body["locations"])  # type: ignore[misc]
+        assert (await s.events("1"))[before:] == [("supply_network.changed", {"version": 1, "locations": 2})]
+        # The versions of one tenant are no other's.
+        assert (await s.ask("GET", NETWORK, tenant=s.grid.other)).json()["version"] == 0
+        assert (await s.ask("GET", f"{NETWORK}/versions/1", tenant=s.grid.other)).status_code == 404
+
+    linked(scenario)
+
+
+# ---- transfers --------------------------------------------------------------------------------------------- #
+
+
+def test_transfers_and_the_purchase_of_their_centre(linked: Run) -> None:
+    async def scenario(s: Shop) -> None:
+        stock = {**EMPTY, ("I1", "HUB"): "30,,,,0"}
+        await s.stock(stock)
+        alone = await s.calculated()
+        assert (alone["proposed"], alone["transfers"], alone["network_version"]) == (2, 0, None)
+
+        await save(s, *below("HUB", *STORES))
+        made = await s.calculated()
+        assert (made["proposed"], made["network_version"]) == (1, 1)
+        found = await transfers(s)
+        assert made["transfers"] == len(found) > 0
+        assert sum(row["quantity"] for row in found.values()) == 30
+        for place, row in found.items():
+            assert (row["kind"], row["source_location_code"], row["limited_by"]) == ("transfer", "HUB", "source_stock")
+            assert row["requested_quantity"] == asks(s, place, 0) > row["quantity"] == row["suggested_quantity"]
+            assert row["expected_receipt"] == str(TODAY + timedelta(days=LEAD))
+        (bought,) = await s.listed()  # purchases, without asking for a kind
+        assert (bought["kind"], bought["location_code"], bought["source_location_code"]) == ("purchase", "HUB", None)
+        until_next = HUB_LEAD + REVIEW
+        safety = sum((18 * min(s.demand("I1", place, TODAY, 21) / 42, 3)) ** 2 for place in STORES) * until_next / 21
+        lacks = sum(asks(s, place, until_next) for place in STORES) + safety**0.5 - 30
+        assert bought["need"] == pytest.approx(lacks, abs=1e-3)
+        assert bought["quantity"] == ceil(lacks)
+        assert await s.listed(kind="transfer", source_location_code="L0") == []
+        assert set(await transfers(s, source_location_code="HUB")) == set(found)
+
+    linked(scenario)
+
+
+def test_an_item_with_another_source(linked: Run) -> None:
+    async def scenario(s: Shop) -> None:
+        await save(s, *below("HUB", *STORES))
+        await s.stock({**EMPTY, ("I2", "L1"): "0,,,,0", ("I1", "HUB"): "100000,,,,0"})
+        body = "sku,site,lot,from\nI1,L1,,L1\nI1,L2,6,\nI2,L1,,ELSEWHERE\n"
+        await committed_master(s.grid.acme, body.encode(), SOURCES)
+        made = await s.calculated()
+        (moved,) = (await transfers(s)).values()
+        assert (moved["location_code"], moved["quantity"] % 6, moved["limited_by"]) == ("L2", 0, None)
+        (bought,) = await s.listed()  # at the store, and the centre has plenty
+        assert (bought["item_code"], bought["location_code"]) == ("I1", "L1")
+        assert made["skipped"]["source_not_in_network"] == 1
+
+    linked(scenario)
+
+
+def test_capacity_counts_what_was_accepted_before(linked: Run) -> None:
+    async def scenario(s: Shop) -> None:
+        limit = {"quantity": 50, "days": 7}
+        await save(s, *below("HUB", *STORES, shipping_limit=limit))
+        await s.stock({**EMPTY, ("I1", "HUB"): "100000,,,,0"})
+        first = await s.calculated()
+        found = await transfers(s)
+        assert sum(row["quantity"] for row in found.values()) == 50
+        assert first["transfers"] + first["skipped"].get("over_capacity", 0) == 2
+        assert "source_capacity" in {row["limited_by"] for row in found.values()}
+        row = next(iter(found.values()))
+        accepted = await s.decide("accept", row)
+        assert accepted.status_code == 200, accepted.text
+        await decided_on(s, TODAY)
+
+        await s.calculated()
+        assert sum(one["quantity"] for one in (await transfers(s)).values()) == 50 - row["quantity"]
+        await decided_on(s, TODAY - timedelta(days=7))  # no longer in the seven days
+        await s.calculated()
+        assert sum(one["quantity"] for one in (await transfers(s)).values()) == 50
+
+    linked(scenario)
+
+
+async def decided_on(s: Shop, day: date) -> None:
+    await s.grid.admin.execute(
+        "UPDATE inventory.recommendations SET decided_at = $1::date + interval '12 hours', revision = revision + 1 "
+        "WHERE state = 'accepted'",
+        day,
+    )
+
+
+def test_a_released_transfer_leaves_its_source(linked: Run) -> None:
+    async def scenario(s: Shop) -> None:
+        await save(s, *below("HUB", *STORES))
+        stock = {**EMPTY, ("I1", "L2"): "100000,,,,0", ("I1", "HUB"): "1000,,,,0"}
+        await s.stock(stock)
+        await s.calculated()
+        (row,) = (await transfers(s)).values()
+        needs = row["quantity"]
+        raised = {"revision": 1, "quantity": needs + 1}
+        refused = await s.ask("PUT", f"/recommendations/{row['id']}/quantity", json=raised)
+        assert (refused.status_code, refused.json()["code"]) == (422, "invalid_order_quantity")
+        lowered = await s.ask("PUT", f"/recommendations/{row['id']}/quantity", json={**raised, "quantity": needs - 1})
+        assert lowered.status_code == 200, lowered.text
+        assert (await s.decide("accept", lowered.json())).status_code == 200
+
+        # A release has one kind, and a purchase release leaves the transfer where it is.
+        assert (await s.release()).json()["code"] == "nothing_to_release"
+        named = {"recommendations": [{"id": row["id"], "revision": 3}]}
+        assert (await s.ask("POST", "/purchase-releases", json=named)).status_code == 404
+        made = await s.ask("POST", "/transfer-releases", json=named)
+        assert made.status_code == 201, made.text
+        id_ = made.json()["id"]
+        assert [action for action, _ in await s.events(id_)] == ["transfer_release.created"]
+        (line,) = (await s.ask("GET", f"/transfer-releases/{id_}/lines", VIEWER)).json()["items"]
+        assert (line["source_location_code"], line["location_code"], line["quantity"]) == ("HUB", "L1", needs - 1)
+        assert (await s.ask("GET", f"/transfer-releases/{id_}", VIEWER)).status_code == 200
+        assert [one["id"] for one in (await s.ask("GET", "/transfer-releases", VIEWER)).json()["items"]] == [id_]
+        for path in ("", "/lines"):
+            assert (await s.ask("GET", f"/purchase-releases/{id_}{path}", VIEWER)).status_code == 404
+        assert (await s.ask("GET", "/purchase-releases", VIEWER)).json()["items"] == []
+        assert (await s.ask("GET", f"/transfer-releases/{id_}", tenant=s.grid.other)).status_code == 404
+
+        # The centre's balance of that day still has it, and so it is not there for another store.
+        await s.stock({**stock, ("I1", "L2"): "0,,,,0"})
+        await released_on(s, TODAY)
+        await s.calculated()
+        (other,) = [one for one in (await transfers(s)).values() if one["location_code"] == "L2"]
+        assert other["quantity"] == min(asks(s, "L2", 0), 1000 - (needs - 1))
+        promised = await position_of_hub(s)
+        later = TODAY + timedelta(days=1)
+        await s.stock({**stock, ("I1", "HUB"): f"{1000 - (needs - 1)},,,,0"}, later)
+        await s.calculated(later)
+        assert await position_of_hub(s) == promised  # its own balance says so now
+
+    linked(scenario)
+
+
+async def released_on(s: Shop, day: date) -> None:
+    admin = s.grid.admin
+    await admin.execute("SET session_replication_role = replica")  # a released one never changes
+    await admin.execute(
+        "UPDATE inventory.recommendations SET released_on = $1, counts_until = $2 WHERE state = 'exported'",
+        *(day, day + timedelta(days=LEAD)),
+    )
+    await admin.execute("SET session_replication_role = origin")
+
+
+async def position_of_hub(s: Shop) -> float:
+    (row,) = await s.listed(location_code="HUB")
+    found: float = row["position"]
+    return found
+
+
+def test_a_transfer_accepted_meanwhile_is_not_promised_twice(linked: Run, monkeypatch: pytest.MonkeyPatch) -> None:
+    """One store's transfer is accepted from the calculation before, while the next one shares the same stock."""
+
+    async def scenario(s: Shop) -> None:
+        await save(s, *below("HUB", *STORES))
+        await s.stock({**EMPTY, ("I1", "HUB"): "30,,,,0"})
+        await s.calculated()
+        found = await transfers(s)
+        row = max(found.values(), key=lambda one: one["quantity"])
+        made = await meanwhile(s, monkeypatch, row)
+        assert (made["transfers"], await transfers(s)) == (0, {})
+        assert made["skipped"]["ordered_recently"] == 1
+        # The next one shares what is left.
+        await s.calculated()
+        assert sum(one["quantity"] for one in (await transfers(s)).values()) == 30 - row["quantity"]
+
+    linked(scenario)
+
+
+@pytest.mark.parametrize("of", ["centre", "route"])
+def test_a_limit_holds_for_what_is_accepted_meanwhile(linked: Run, monkeypatch: pytest.MonkeyPatch, of: str) -> None:
+    async def scenario(s: Shop) -> None:
+        limit = {"quantity": 60, "days": 7}
+        centre, store = below("HUB", "L1")
+        await save(
+            s,
+            *({**centre, "shipping_limit": limit}, store)
+            if of == "centre"
+            else (centre, {**store, "supply_limit": limit}),
+        )
+        # Another item, so the stock of the first one is not what is short.
+        times = {"item_code": "I2", "location_code": "HUB", "lead_time_days": HUB_LEAD}
+        assert (await s.ask("PUT", "/inventory/policies", json={"policies": [times]})).status_code == 200
+        plenty = {("I1", "HUB"): "100000,,,,0", ("I2", "HUB"): "100000,,,,0"}
+        await s.stock({("I1", "L1"): "0,,,,0", **plenty})
+        await s.calculated()
+        (row,) = (await transfers(s)).values()
+        await s.stock({("I2", "L1"): "0,,,,0", **plenty})
+        made = await meanwhile(s, monkeypatch, row)
+        assert (made["transfers"], made["skipped"]["over_capacity"]) == (0, 1)
+
+    linked(scenario)
+
+
+async def meanwhile(s: Shop, monkeypatch: pytest.MonkeyPatch, row: dict[str, Any]) -> dict[str, Any]:
+    """A calculation during which `row` is accepted, after what is ordered and promised was read."""
+    read = recommendations_table.promised
+
+    async def then_accepted(*args: Any) -> Any:  # noqa: ANN401
+        found = await read(*args)
+        if row["id"] in {one["id"] for one in (await transfers(s)).values()}:
+            assert (await s.decide("accept", row)).status_code == 200
+        return found
+
+    with monkeypatch.context() as patched:
+        patched.setattr(recommendations_table, "promised", then_accepted)
+        return await s.calculated()
+
+
+def test_a_cut_transfer_is_proposed_again(linked: Run) -> None:
+    """A store above its reorder point waits a review period after a whole transfer, and not after one that was cut."""
+
+    async def scenario(s: Shop) -> None:
+        await save(s, *below("HUB", *STORES))
+        over_both = s.demand("I1", "L1", TODAY, LEAD + REVIEW)
+        safety = 18 * min(over_both / 42, 3)
+        above = ceil(s.demand("I1", "L1", TODAY, LEAD) + safety + s.demand("I1", "L1", BALANCE, 2)) + 1
+        for held, again in ((2, 1), (100_000, 0)):
+            await s.stock({("I1", "L1"): f"{above},,,,0", ("I1", "HUB"): f"{held},,,,0"})
+            await s.calculated()
+            (row,) = (await transfers(s)).values()
+            assert not row["below_reorder_point"]
+            assert row["limited_by"] == ("source_stock" if again else None)
+            taken = await s.ask("PUT", f"/recommendations/{row['id']}/quantity", json={"revision": 1, "quantity": 1})
+            assert (await s.decide("accept", taken.json())).status_code == 200
+            await decided_on(s, TODAY)
+            await s.stock({("I1", "L1"): f"{above},,,,0", ("I1", "HUB"): "100000,,,,0"})
+            made = await s.calculated()
+            assert made["transfers"] == again
+            assert made["skipped"].get("ordered_recently", 0) == 1 - again
+            await s.grid.admin.execute("DELETE FROM inventory.recommendations")
+
+    linked(scenario)
+
+
+def test_the_file_of_a_transfer_release_says_where_each_leaves(linked: Run) -> None:
+    async def scenario(s: Shop) -> None:
+        await save(s, *below("HUB", *STORES))
+        await s.stock({**EMPTY, ("I1", "HUB"): "1000,,,,0"})
+        await s.calculated()
+        rows = await transfers(s)
+        assert (await s.decide("accept", *rows.values())).status_code == 200
+        made = (await s.ask("POST", "/transfer-releases", json={})).json()
+        assert (made["lines"], made["left"]) == (len(rows), 0)
+        async with working(s):
+            asked = await s.ask("POST", f"/transfer-releases/{made['id']}/exports", VIEWER, json={"format": "csv"})
+            assert asked.status_code == 202, asked.text
+            export = asked.json()["id"]
+
+            async def read() -> dict[str, Any]:
+                found: dict[str, Any] = (await s.ask("GET", f"/exports/{export}")).json()
+                return found
+
+            ended = await until(read, lambda body: body["status"] != "queued")
+        assert (ended["status"], ended["kind"], ended["rows"]) == ("ready", "release", len(rows)), ended
+        told = pacsv.read_csv(io.BytesIO(await downloaded(s.grid.api, s.grid.acme, export))).to_pylist()
+        assert {(line["location_code"], line["source_location_code"], line["quantity"]) for line in told} == {
+            (place, "HUB", row["quantity"]) for place, row in rows.items()
+        }
+        purchase = await s.ask("POST", f"/purchase-releases/{made['id']}/exports", json={"format": "csv"})
+        assert purchase.status_code == 404
+
+    linked(scenario)
+
+
+def test_the_database_keeps_kinds_apart(linked: Run) -> None:
+    """A transfer has a source, is never raised, and is in no release of purchases, whatever the code does."""
+
+    async def scenario(s: Shop) -> None:
+        await save(s, *below("HUB", *STORES))
+        await s.stock({**EMPTY, ("I1", "HUB"): "1000,,,,0"})
+        await s.calculated()
+        row = next(iter((await transfers(s)).values()))
+        release = uuid.uuid4()
+        await s.grid.admin.execute(
+            "INSERT INTO inventory.purchase_releases (tenant_id, id, created_by, lines) VALUES ($1, $2, 'x', 1)",
+            *(s.grid.acme.tenant_id, release),
+        )
+        exported = (
+            "state = 'exported', decided_at = now(), decided_by = 'x', released_on = now(), counts_until = now(), "
+            f"release_id = '{release}'"
+        )
+        update = "UPDATE inventory.recommendations SET revision = revision + 1, {} WHERE id = $1"
+        await s.grid.admin.execute(
+            update.format("state = 'accepted', decided_at = now(), decided_by = 'x'"), uuid.UUID(row["id"])
+        )
+        for change in ("source_location_code = NULL", "quantity = quantity + 1", "kind = 'purchase'", exported):
+            with pytest.raises(asyncpg.IntegrityConstraintViolationError):
+                await s.grid.admin.execute(update.format(change), uuid.UUID(row["id"]))
+
+    linked(scenario)

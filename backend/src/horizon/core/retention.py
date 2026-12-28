@@ -142,6 +142,8 @@ POSTGRESQL: Mapping[str, Retention] = {
     "inventory.recommendations": _BUSINESS,  # a proposal nobody decided on goes with the second calculation after it
     "inventory.replenishment_calculations": _BUSINESS,
     "inventory.segmentation_settings": _CONFIGURATION,
+    "inventory.supply_network_locations": _CONFIGURATION,
+    "inventory.supply_networks": _CONFIGURATION,
     "notifications.deliveries": Retention(
         RecordClass.PERSONAL, "With its notice", EnforcedBy.CASCADE, "notifications.notices"
     ),

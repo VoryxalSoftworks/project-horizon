@@ -390,20 +390,22 @@ def plan_exports_router(exported_plan: Callable[..., FindPlan]) -> APIRouter:
 FindRelease = Callable[[TenantContext, UUID], Awaitable[None]]
 
 
-def release_exports_router(exported_release: Callable[..., FindRelease]) -> APIRouter:
-    """The route that exports a purchase release. `exported_release` is the inventory module's dependency, which finds
-    it."""
+def release_exports_router(
+    exported_release: Callable[..., FindRelease], exported_transfer_release: Callable[..., FindRelease]
+) -> APIRouter:
+    """The routes that export a release of purchases or of transfers. The arguments are the inventory module's
+    dependencies, which find it."""
     releases = api_router(tags=["inventory"])
-
-    @releases.post(
-        "/purchase-releases/{release_id}/exports",
-        status_code=202,
-        response_model=ExportOut,
-        dependencies=[
+    options: dict[str, Any] = {
+        "status_code": 202,
+        "response_model": ExportOut,
+        "dependencies": [
             Depends(require_permission(Permission.DATA_READ)),
             Depends(not_idempotent("safe to repeat: asking again returns the release's export of that format")),
         ],
-    )
+    }
+
+    @releases.post("/purchase-releases/{release_id}/exports", **options)
     @audited("export.requested")
     @raises(ExportTooLarge)
     async def request_release_export(
@@ -417,6 +419,25 @@ def release_exports_router(exported_release: Callable[..., FindRelease]) -> APIR
     ) -> JSONResponse:
         """Make a file of a release in the background, for the ERP to import: every purchase with its item, location,
         quantity, order date and expected receipt. Its lines never change, so a file made again has the same ones."""
+        await find_release(identity.tenant, release_id)
+        export = await service.request_release_export(
+            database, starter, identity.tenant, release_id, body.format, actor=actor
+        )
+        return _accepted(export)
+
+    @releases.post("/transfer-releases/{release_id}/exports", **options)
+    @audited("export.requested")
+    @raises(ExportTooLarge)
+    async def request_transfer_release_export(
+        release_id: UUID,
+        body: PlanExportRequest,
+        identity: Identity,
+        actor: Caller,
+        database: Database,
+        starter: Starter,
+        find_release: FindRelease = Depends(exported_transfer_release),  # noqa: B008 - as above
+    ) -> JSONResponse:
+        """The same for a release of transfers, whose lines also have the location that each leaves."""
         await find_release(identity.tenant, release_id)
         export = await service.request_release_export(
             database, starter, identity.tenant, release_id, body.format, actor=actor

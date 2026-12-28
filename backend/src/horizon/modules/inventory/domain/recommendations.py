@@ -1,7 +1,8 @@
-"""Purchase suggestions and their life (06-inventory-optimization §6, issue #46).
+"""Purchase and transfer suggestions and their life (06-inventory-optimization §6, issues #46 and #127).
 
-A calculation proposes purchases. A planner changes, accepts or rejects each, and a release takes the accepted ones to
-the customer's ERP, once. Pure: no I/O, and no numpy, since the API imports it.
+A calculation proposes purchases, and transfers between the locations of a supply network. A planner changes, accepts
+or rejects each, and a release takes the accepted ones to the customer's ERP, once. Pure: no I/O, and no numpy, since
+the API imports it.
 """
 
 from __future__ import annotations
@@ -28,6 +29,19 @@ class State(StrEnum):
     REJECTED = "rejected"
     EXPORTED = "exported"
     EXPIRED = "expired"
+
+
+class Kind(StrEnum):
+    PURCHASE = "purchase"  # from a supplier
+    TRANSFER = "transfer"  # from the location that supplies this one
+
+
+class LimitedBy(StrEnum):
+    """Why a transfer is less than what was asked for."""
+
+    SOURCE_STOCK = "source_stock"
+    SOURCE_CAPACITY = "source_capacity"
+    ROUTE_CAPACITY = "route_capacity"
 
 
 class RejectionReason(StrEnum):
@@ -79,7 +93,9 @@ class Calculation:
     finished_at: datetime | None
     order_date: date | None  # the day it counts from
     balance_day: date | None
-    proposed: int | None
+    proposed: int | None  # purchases
+    transfers: int
+    network_version: int | None  # None: without a supply network
     skipped: dict[str, int] | None  # the item-locations without a proposal, by reason
 
 
@@ -87,15 +103,19 @@ class Calculation:
 class Recommendation:
     id: UUID
     calculation_id: UUID
+    kind: Kind
     state: State
     revision: int
     item_code: str
     location_code: str
+    source_location_code: str | None  # of a transfer
     order_date: date
     lead_time_days: float
     expected_receipt: date
     quantity: float
     suggested_quantity: float
+    requested_quantity: float | None  # of a transfer: before its source's stock and the limits
+    limited_by: LimitedBy | None
     need: float
     minimum_order_quantity: float | None
     lot_multiple: float | None
@@ -121,6 +141,7 @@ class Seen:
 @dataclass(frozen=True, slots=True)
 class Release:
     id: UUID
+    kind: Kind  # of all its lines
     created_at: datetime
     created_by: str
     lines: int

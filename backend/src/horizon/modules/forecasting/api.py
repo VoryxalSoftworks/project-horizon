@@ -105,7 +105,7 @@ from horizon.modules.forecasting.domain.runs import (
     RunRecord,
     RunStatus,
 )
-from horizon.modules.forecasting.infrastructure.health_reads import levels_and_stock
+from horizon.modules.forecasting.infrastructure.health_reads import balances_outside_run, levels_and_stock
 from horizon.modules.forecasting.infrastructure.serving_reads import has_policies
 from horizon.modules.forecasting.workflows.export import EXPORT_TASK_QUEUE, ForecastExportWorkflow
 from horizon.modules.forecasting.workflows.export_activities import ExportActivities
@@ -194,6 +194,7 @@ __all__ = [
     "NoInventoryBalances",
     "RunWithoutPolicies",
     "balances_are_there",
+    "balances_outside_run",
     "has_policies",
     "levels_and_stock",
     "newest_balances",

@@ -35,8 +35,31 @@ class UnknownItemLocations(InventoryError):
     title = "Unknown items or locations"
 
 
+class InvalidSupplyNetwork(InventoryError):
+    """A location given twice, a source that is not in the network, a cycle, or more levels than a network may have."""
+
+    code = "invalid_supply_network"
+    status = 422
+    title = "Invalid supply network"
+
+
+class SupplyNetworkConflict(InventoryError):
+    """The network was made from a version that is no longer the newest."""
+
+    code = "supply_network_conflict"
+    status = 409
+    title = "Supply network changed meanwhile"
+
+
+class SupplyNetworkNotFound(InventoryError):
+    code = "supply_network_not_found"
+    status = 404
+    title = "Supply network version not found"
+
+
 class InvalidOrderQuantity(InventoryError):
-    """Not above zero, below the minimum order quantity, or not a whole number of lots."""
+    """Not above zero, below the minimum order quantity, not a whole number of lots, or a transfer above what was
+    suggested."""
 
     code = "invalid_order_quantity"
     status = 422
