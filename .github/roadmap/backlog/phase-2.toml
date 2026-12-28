@@ -60,6 +60,24 @@ acceptance = ["Suggestions exportable to the ERP", "Approval workflow with audit
 prereqs = ["p1-inventory"]
 
 [[issue]]
+key = "p2-replenishment-screen"
+milestone = "m2-supply"
+area = "frontend"
+title = "web: approve and release purchase suggestions"
+outcome = "Supply planners review, change, accept, reject and release purchase suggestions without leaving the web app."
+acceptance = ["Suggestions listed by urgency with the numbers behind each quantity", "Many accepted or rejected at once, and what another person changed shown and not overwritten", "A release made and downloaded, and earlier ones listed", "Keyboard and screen reader use covered by tests"]
+prereqs = ["p2-replenishment"]
+
+[[issue]]
+key = "p2-replenishment-automatic"
+milestone = "m2-supply"
+area = "inventory"
+title = "inventory: calculate purchases after a publication and new stock balances"
+outcome = "Purchase suggestions are up to date without anybody asking for a calculation."
+acceptance = ["A plan's publication and newer stock balances each start one calculation", "Events that come close together start one, and never two at once", "A tenant can turn it off", "Supply planners are notified of new urgent suggestions"]
+prereqs = ["p2-replenishment"]
+
+[[issue]]
 key = "p2-drp"
 milestone = "m2-supply"
 area = "inventory"

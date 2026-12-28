@@ -263,29 +263,36 @@ async def drop_accepted_meanwhile(connection: AsyncConnection, calculation_id: U
 
 async def delete_proposals_of(connection: AsyncConnection, calculation_id: UUID, limit: int) -> int:
     """Up to `limit` of a calculation that starts again."""
-    return await _delete(connection, "calculation_id = :calculation", {"calculation": calculation_id, "limit": limit})
+    return await _delete(connection, [calculation_id], limit)
 
 
 async def delete_old_proposals(connection: AsyncConnection, limit: int) -> int:
-    """Up to `limit` proposals of calculations before the last `KEPT_CALCULATIONS` that completed. One that runs is
-    newer than those."""
+    """Up to `limit` proposals of the calculations before the last `KEPT_CALCULATIONS` that completed."""
     kept = select(calculations.c.created_at).where(calculations.c.id.in_(_newest(KEPT_CALCULATIONS)))
-    first: datetime | None = (await connection.execute(kept.order_by(calculations.c.created_at).limit(1))).scalar()
-    if first is None:
-        return 0
-    old = (
-        "calculation_id IN (SELECT id FROM inventory.replenishment_calculations "
-        "WHERE created_at < :first AND status <> 'running')"
+    first = kept.order_by(calculations.c.created_at).limit(1).scalar_subquery()
+    old = select(calculations.c.id).where(calculations.c.created_at < first, calculations.c.status != "running")
+    return await _delete(connection, list((await connection.execute(old)).scalars()), limit)
+
+
+async def _plan_with_the_ids(connection: AsyncConnection) -> None:
+    """For a statement with thousands of ids, until this transaction ends. After five of a kind the database keeps one
+    plan for any ids, which compares each row with every one of them: seconds for 10,000 instead of 0.1 s."""
+    await connection.execute(text("SET LOCAL plan_cache_mode = force_custom_plan"))
+
+
+async def _delete(connection: AsyncConnection, of: Sequence[UUID], limit: int) -> int:
+    """In two statements: as one, the database may plan a join before it has counted the rows just added, and take
+    minutes."""
+    found = text(
+        "SELECT id FROM inventory.recommendations WHERE state = 'proposed' "
+        "AND calculation_id = ANY(CAST(:of AS uuid[])) LIMIT :limit"
     )
-    return await _delete(connection, old, {"first": first, "limit": limit})
-
-
-async def _delete(connection: AsyncConnection, which: str, params: dict[str, object]) -> int:
+    ids = list((await connection.execute(found, {"of": list(of), "limit": limit})).scalars())
+    await _plan_with_the_ids(connection)
     statement = text(
-        "DELETE FROM inventory.recommendations WHERE state = 'proposed' AND id IN ("  # noqa: S608 - constants
-        f"SELECT id FROM inventory.recommendations WHERE state = 'proposed' AND {which} LIMIT :limit)"
+        "DELETE FROM inventory.recommendations WHERE state = 'proposed' AND id = ANY(CAST(:ids AS uuid[]))"
     )
-    return (await connection.execute(statement, params)).rowcount
+    return (await connection.execute(statement, {"ids": ids})).rowcount
 
 
 # ---- decisions, by the API --------------------------------------------------------------------------------- #
@@ -363,6 +370,7 @@ async def insert_release(connection: AsyncConnection, tenant_id: UUID, id_: UUID
 
 async def release(connection: AsyncConnection, release_id: UUID, ids: Sequence[UUID], day: date) -> int:
     """Under the lock. One array and not a parameter each: a release may have 50,000."""
+    await _plan_with_the_ids(connection)
     statement = text(
         "UPDATE inventory.recommendations SET state = 'exported', revision = revision + 1, release_id = :release, "
         "released_on = :day WHERE id = ANY(CAST(:ids AS uuid[])) AND state = 'accepted'"

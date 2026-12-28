@@ -65,7 +65,9 @@ One API serves our own web app, customer integrations and partners. **The web ap
 │   └── /{id}/scenarios
 ├── /sop-cycles, /sop-cycles/{id}/stages, /tasks, /decisions
 ├── /inventory/segmentation-settings, /inventory/policy-defaults, /inventory/policies
-├── /inventory-policies, /recommendations, /recommendations:bulk-accept
+├── /replenishment-calculations, /replenishment-calculations/{id}
+├── /recommendations             (GET; :accept, :reject, :reopen), /recommendations/{id}/quantity
+├── /purchase-releases, /purchase-releases/{id}, /{id}/lines, /{id}/exports
 ├── /accuracy:query
 ├── /exports, /imports
 ├── /webhooks, /webhooks/{id}          (POST, GET list; GET, DELETE; /{id}:rotate-secret, /{id}:enable)
@@ -388,6 +390,14 @@ Exports leave the same way, without passing through the API ([data platform §7]
 A `forecast` export has one row per series and period: the history the run used (the recorded quantity, its state, and the quantity after the run's cleansing), then the forecast (the point and its quantiles), with the series' chosen models (`ets+lgbm+tsb`) and classes. A `holdout` export has one row per segment and lag range of the holdout window: WAPE, bias and MASE of the chosen models next to seasonal naive's. Cells are data, never formulas: XLSX text cells are strings, and a CSV text cell that starts with `=`, `+`, `-`, `@`, a tab or a carriage return gets a leading `'`. A Parquet file keeps each column's type (text, date, number, boolean) and each value as written, with nulls for empty cells: its readers are BI tools and data lakes, which never evaluate a cell. Any role of the tenant may export, as any role reads forecasts.
 
 `POST /v1/plan-versions/{id}/exports` with `format` exports a plan version (#314), in any state, and any role may. The export's `kind` is `plan`, and it has the `plan_version_id` and `edits_seq`, the last of the plan's edits that the file has. The rest is as above: status, download, expiry, audit and the limit of a worksheet. It may also fail with `projection_mismatch`, when ClickHouse does not hold every series of the plan. The file has one row per series and period: the item, location, customer and channel codes, the demand type, `period_start`, `statistical` (the run's forecast) and `consensus` (the plan's number, with its edits). Nothing is added up, so a plan with several demand types has the rows of each. While edits are being applied, the request is `409 adjustments_pending`; before the plan is loaded for the grid, `409 grid_not_ready`, and the load starts. Asking again returns the same export for the same edits and format; after an edit, a new one.
+
+Purchase suggestions (#46, [inventory §6](06-inventory-optimization.md#6-replenishment-suggestions-p2)) need `recommendations.manage`, which supply planners have; any role reads them:
+
+1. `POST /v1/replenishment-calculations` with a `plan_version_id` → `202` with the calculation and its `Location`. The plan is published or frozen (`409 plan_version_wrong_state`). One runs at a time per tenant (`409 calculation_running`). `GET …/{id}` says `running`, `completed`, with how many purchases it proposes and why the others need none, or `failed` with an `error_code`.
+2. `GET /v1/recommendations?state=proposed` lists the suggestions of the newest calculation, the most urgent first, narrowed by `item_code` and `location_code`. The other states are `accepted`, `rejected`, `exported` and `expired`.
+3. `PUT /v1/recommendations/{id}/quantity` changes a proposal; the new quantity keeps the MOQ and the lots (`422 invalid_order_quantity`). `POST /v1/recommendations:accept`, `:reject` (with a `reason`) and `:reopen` take up to 500 suggestions, each with the `revision` the caller saw: all change, or none (`409 recommendation_changed`).
+4. `POST /v1/purchase-releases` hands the accepted suggestions over, or those it names, up to 50,000, and says how many are `left` (`409 nothing_to_release` when there are none). Send an `Idempotency-Key`. A suggestion is in one release only.
+5. An ERP reads `GET /v1/purchase-releases/{id}/lines`, by cursor, also with an API key that has `data.read`. Or `POST /v1/purchase-releases/{id}/exports` with a `format` makes a file, as the exports above; its `kind` is `release`, it has the `release_id`, and its `run_id` is null. Each line has `suggestion_id`, item, location, quantity, order date and expected receipt.
 
 The forecast review reads a run without a file ([forecasting §12.1](04-forecasting-engine.md#121-run-identity-and-publication-contract)). Any role reads it:
 
