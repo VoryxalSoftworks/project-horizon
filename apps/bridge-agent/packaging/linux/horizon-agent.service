@@ -1,0 +1,43 @@
+[Unit]
+Description=Horizon Bridge Agent
+Documentation=https://github.com/VoryxalSoftworks/project-horizon/blob/main/apps/bridge-agent/README.md
+Wants=network-online.target
+After=network-online.target
+# Try again for ever: a server may be cut off for days.
+StartLimitIntervalSec=0
+
+[Service]
+User=horizon-agent
+Group=horizon-agent
+# Before the enrolment it waits for it.
+ExecStart=/usr/libexec/horizon-agent/horizon-agent run --service
+# Optional, for both units: HTTPS_PROXY, SSL_CERT_FILE.
+EnvironmentFile=-/etc/horizon-agent/environment
+Restart=on-failure
+RestartSec=10
+# The gateway refuses it: it was revoked, and stays stopped.
+RestartPreventExitStatus=3
+StateDirectory=horizon-agent
+StateDirectoryMode=0700
+UMask=0077
+CapabilityBoundingSet=
+NoNewPrivileges=yes
+ProtectSystem=strict
+# Not closed: a password file or CA bundle may be there.
+ProtectHome=read-only
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+
+[Install]
+WantedBy=multi-user.target

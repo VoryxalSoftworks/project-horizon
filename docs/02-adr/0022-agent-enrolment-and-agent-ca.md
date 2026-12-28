@@ -58,5 +58,5 @@ A Bridge Agent authenticates with a client certificate whose URI SAN names its t
   - The agent hostname now has one path without a client certificate. The edge must apply the per-path rule exactly.
 - **Follow-ups:**
   - The agent CA key in the cloud secret store, and the edge's per-path rule, with the gateway's deployment.
-  - Agent installers and the service units.
+  - Agent installers and the service units. Done in #327 ([ADR-0030](0030-agent-service-accounts-and-updater.md)).
   - Listing and revoking agents in the admin console. The API does both (#329); the screen is still to come.

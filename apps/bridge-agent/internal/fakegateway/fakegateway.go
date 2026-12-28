@@ -94,6 +94,26 @@ func (g *Gateway) Current() string {
 	return g.current
 }
 
+// Said counts the heartbeats that named this version.
+func (g *Gateway) Said(version string) int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	count := 0
+	for _, v := range g.Versions {
+		if v == version {
+			count++
+		}
+	}
+	return count
+}
+
+// Revoke makes the gateway refuse the agent from now on.
+func (g *Gateway) Revoke() {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.Revoked = true
+}
+
 func (g *Gateway) serve(w http.ResponseWriter, r *http.Request) {
 	var fields map[string]any
 	_ = json.NewDecoder(r.Body).Decode(&fields)

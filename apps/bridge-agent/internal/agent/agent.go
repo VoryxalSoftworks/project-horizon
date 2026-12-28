@@ -139,7 +139,7 @@ func Open(dir, version string, log *slog.Logger) (*Agent, error) {
 		owner: tenant + ":" + agent,
 		Dir:   dir, Settings: settings, Version: version, Client: client, Identity: id, Log: log, Now: time.Now,
 		Queue:    queue.New(dir, settings.Buffer.Bytes(), settings.Buffer.Age(), log),
-		Releases: &http.Client{Transport: &http.Transport{Proxy: http.ProxyFromEnvironment}, Timeout: 30 * time.Minute},
+		Releases: update.Client(),
 	}, nil
 }
 
@@ -283,7 +283,7 @@ func (a *Agent) CheckUpdate(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if err := update.Apply(ctx, a.Releases, release, exe); err != nil {
+	if err := update.Apply(ctx, a.Releases, release, exe, update.Runs); err != nil {
 		return err
 	}
 	a.Log.Info("updated", "from", a.Version, "to", release.Version)
