@@ -721,6 +721,11 @@ async def fill(world: World) -> None:
         {"base_version": 0, "locations": [{"location_code": "L1", "sells_directly": False}]},
     )
     world.ids["GET /v1/inventory/supply-network/versions/{version} version"] = str(saved["version"])
+    # Globex has a first version too, without locations: both can then save the sweep's network, made from it.
+    await world.admin.execute(
+        "INSERT INTO inventory.supply_networks (tenant_id, version, created_by, locations) VALUES ($1, 1, 'user-1', 0)",
+        world.globex.tenant_id,
+    )
     member = await ask("POST /v1/invitations", 202, {**INVITATION, "email": "bia@example.test"})
     world.inputs["change_id"] = member["id"]
     assert await run("tenancy.member_change.apply") == "done"

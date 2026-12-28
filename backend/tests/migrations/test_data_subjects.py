@@ -198,7 +198,7 @@ async def seed(root: asyncpg.Connection, tenant: UUID, user: User, other: User, 
         **{"below_reorder_point": True, "decided_at": datetime.now(UTC), "decided_by": me},
     )
     await put("inventory.purchase_releases", id=uuid4(), created_by=me, lines=1)
-    await put("inventory.supply_networks", version=1, created_by=me, locations=0)
+    await put("inventory.supply_networks", version=uuid4().int % 2**30 + 1, created_by=me, locations=0)
     review = {"plan_version_id": version, "round": 1}
     await put("planning.demand_reviews", **review, due_at=datetime.now(UTC), set_by=me)
     await put("planning.demand_review_owners", **review, user_id=me)
