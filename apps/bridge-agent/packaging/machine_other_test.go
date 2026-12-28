@@ -103,7 +103,10 @@ func checkInstalled(t *testing.T) {
 	}
 }
 
-func checkEnrolled(t *testing.T) {
+// startRevoked starts a service that ends at once.
+func startRevoked(t *testing.T) { t.Helper(); start(t) }
+
+func checkReadable(t *testing.T, _ ...string) {
 	t.Helper()
 	if other := command(t, "find", config.DefaultDir(), "!", "-user", "horizon-agent"); other != "" {
 		t.Errorf("not the service's: %s", strings.ReplaceAll(other, "\n", ", "))

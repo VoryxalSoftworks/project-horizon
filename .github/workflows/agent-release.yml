@@ -131,8 +131,12 @@ jobs:
           key=
           if [ -n "$PACKAGE_KEY" ]; then
             key=$RUNNER_TEMP/package.key
-            trap 'rm -f "$key"' EXIT
+            trap 'rm -rf "$key" "$RUNNER_TEMP/gnupg"' EXIT
             (umask 077; printf '%s\n' "$PACKAGE_KEY" > "$key")
+            export GNUPGHOME=$RUNNER_TEMP/gnupg
+            mkdir -m 700 "$GNUPGHOME"
+            gpg --batch --quiet --import "$key"
+            gpg --batch --armor --export > dist/horizon-agent-packages.asc  # the public half, for `rpm --import`
           else
             echo "::warning::secret AGENT_PACKAGE_KEY is not set: the .deb and .rpm have no OpenPGP signature"
           fi

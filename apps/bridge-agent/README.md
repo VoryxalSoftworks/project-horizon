@@ -22,7 +22,7 @@ Each release has an MSI for Windows (x64) and a `.deb` and `.rpm` for Linux (amd
 - **Run every command as an administrator or with `sudo`.** On Windows the access list lets the service read what the command wrote. On Linux the command switches to the service's account first, so a file that it is given (`--ca-bundle`, `--password-file`, an upload) must be one that this account can read. Keep files that stay in use out of `/tmp`, which the service does not see.
 - **Restart the service** after you change `agent.json` or enrol again.
 - **Upgrade** by installing the newer package. To go back, install the older one (`dnf downgrade` on RHEL), and set `update.pin` to its version first.
-- **Check a file** before you install it: `cosign verify-blob --insecure-ignore-tlog --key cosign.pub --signature <file>.sig <file>`. `rpm -K` and the MSI's digital signature work too, for a release that was signed with those keys.
+- **Check a file** before you install it: `cosign verify-blob --insecure-ignore-tlog --key cosign.pub --signature <file>.sig <file>`. A release that was signed with the package key has `horizon-agent-packages.asc`: after `rpm --import` of it, `rpm -K` works too. So does the MSI's digital signature, for one that was signed with a certificate.
 
 **Uninstalling keeps the data folder**: it holds the agent's private key, the databases' passwords and the extracts that were not sent. Nothing brings it back, so it goes only when you ask:
 

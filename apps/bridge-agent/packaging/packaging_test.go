@@ -18,6 +18,7 @@ import (
 
 	"github.com/VoryxalSoftworks/project-horizon/apps/bridge-agent/internal/config"
 	"github.com/VoryxalSoftworks/project-horizon/apps/bridge-agent/internal/fakegateway"
+	"github.com/VoryxalSoftworks/project-horizon/apps/bridge-agent/internal/identity"
 )
 
 // channel is where the test's releases say their files are.
@@ -64,14 +65,26 @@ func TestTheInstalledAgent(t *testing.T) {
 	defer server.Close()
 	bundle := trust(t, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw}))
 
+	// What an administrator wrote with the plain binary, before the installation, becomes the service's.
+	const early = "sources.json"
+	if err := identity.PrepareDir(config.DefaultDir()); err != nil {
+		t.Fatal(err)
+	}
+	if err := identity.WritePrivate(filepath.Join(config.DefaultDir(), early), []byte("{}")); err != nil {
+		t.Fatal(err)
+	}
 	install(t, first)
+	checkReadable(t, early)
+	if err := os.Remove(filepath.Join(config.DefaultDir(), early)); err != nil {
+		t.Fatal(err)
+	}
 	eventually(t, "the service waits for the enrolment", running)
 	checkInstalled(t)
 
 	t.Setenv("HORIZON_AGENT_CODE", gateway.Code)
 	command(t, binary, "enrol", "--gateway", gateway.Server.URL, "--ca-bundle", bundle)
 	eventually(t, "a heartbeat after the enrolment", func() bool { return gateway.Said("1.0.0") > 0 })
-	checkEnrolled(t)
+	checkReadable(t, config.File, "identity.pem")
 
 	stop(t)
 	if running() {
@@ -95,7 +108,7 @@ func TestTheInstalledAgent(t *testing.T) {
 	install(t, second)
 	eventually(t, "a heartbeat after the upgrade", func() bool { return gateway.Said("1.1.0") > before })
 	checkInstalled(t)
-	checkEnrolled(t)
+	checkReadable(t, config.File, "identity.pem")
 
 	if out, err := exec.Command(binary, "remove-data", "--yes").CombinedOutput(); err == nil { //nolint:gosec // G204: the installed agent
 		t.Fatalf("the data went while the service runs: %s", out)
@@ -104,7 +117,7 @@ func TestTheInstalledAgent(t *testing.T) {
 	// A revoked agent stops, and nothing starts it again.
 	gateway.Revoke()
 	stop(t)
-	start(t)
+	startRevoked(t)
 	eventually(t, "a revoked agent stops", func() bool { return !running() })
 	time.Sleep(15 * time.Second) // longer than the wait before a new start
 	if running() {

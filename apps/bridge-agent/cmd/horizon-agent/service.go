@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/VoryxalSoftworks/project-horizon/apps/bridge-agent/internal/config"
+	"github.com/VoryxalSoftworks/project-horizon/apps/bridge-agent/internal/identity"
 	"github.com/VoryxalSoftworks/project-horizon/apps/bridge-agent/internal/update"
 )
 
@@ -100,21 +101,32 @@ func removeData(args []string, stdout io.Writer) error {
 			return errors.New("the agent's service is running: stop it first")
 		}
 	}
-	for _, name := range kept {
-		paths, err := filepath.Glob(filepath.Join(*dir, name))
+	root, err := identity.OpenDir(*dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	for _, pattern := range kept { // through root: no link leads out of the folder
+		names, err := fs.Glob(root.FS(), pattern)
 		if err != nil {
 			return err
 		}
-		for _, path := range paths {
-			if err := os.RemoveAll(path); err != nil {
+		for _, name := range names {
+			if err := root.RemoveAll(name); err != nil {
 				return err
 			}
 		}
+	}
+	if err := root.Close(); err != nil { // Windows keeps an open folder
+		return err
 	}
 	if err := os.Remove(*dir); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		_, err = fmt.Fprintf(stdout, "the agent's data is gone; %s stays: %v\n", *dir, err)
 		return err
 	}
-	_, err := fmt.Fprintf(stdout, "removed %s\n", *dir)
+	_, err = fmt.Fprintf(stdout, "removed %s\n", *dir)
 	return err
 }

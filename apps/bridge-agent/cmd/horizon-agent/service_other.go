@@ -9,6 +9,7 @@ import (
 	"io"
 	"log/slog"
 	"os/exec"
+	"time"
 )
 
 const unit = "horizon-agent.service" // packaging/linux
@@ -28,10 +29,22 @@ func updateService(ctx context.Context, dir, exe string, log *slog.Logger) error
 	if err != nil || next == "" {
 		return err
 	}
-	if out, err := exec.CommandContext(ctx, "systemctl", "try-restart", unit).CombinedOutput(); err != nil {
-		return fmt.Errorf("version %s is in place, but the agent was not restarted: %w: %s", next, err, out)
+	for try := 1; ; try++ { // now, because the next run finds nothing to update
+		out, err := exec.CommandContext(ctx, "systemctl", "try-restart", unit).CombinedOutput()
+		if err == nil {
+			return nil
+		}
+		err = fmt.Errorf("version %s is in place, but the agent was not restarted: %w: %s", next, err, out)
+		if try == 5 {
+			return err
+		}
+		log.Warn("trying again", "error", err)
+		select {
+		case <-ctx.Done():
+			return err
+		case <-time.After(30 * time.Second):
+		}
 	}
-	return nil
 }
 
 func serviceRuns() (bool, error) {

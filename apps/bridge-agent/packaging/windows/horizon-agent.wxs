@@ -29,8 +29,11 @@
         <ServiceInstall Id="UpdaterService" Name="HorizonAgentUpdater" DisplayName="Horizon Bridge Agent Updater"
                         Description="Replaces the Horizon Bridge Agent with newer signed releases, within the update window."
                         Type="ownProcess" Start="auto" ErrorControl="normal" Account="LocalSystem" Arguments="update --service" />
-        <ServiceControl Id="ControlUpdater" Name="HorizonAgentUpdater" Start="install" Stop="both" Remove="uninstall" Wait="yes" />
-        <ServiceControl Id="ControlAgent" Name="HorizonAgent" Start="install" Stop="both" Remove="uninstall" Wait="yes" />
+        <ServiceControl Id="StopUpdater" Name="HorizonAgentUpdater" Stop="both" Remove="uninstall" Wait="yes" />
+        <ServiceControl Id="StopAgent" Name="HorizonAgent" Stop="both" Remove="uninstall" Wait="yes" />
+        <!-- Without waiting: an agent that was revoked stops at once, and that must not undo the installation. -->
+        <ServiceControl Id="StartUpdater" Name="HorizonAgentUpdater" Start="install" Wait="no" />
+        <ServiceControl Id="StartAgent" Name="HorizonAgent" Start="install" Wait="no" />
         <Environment Id="Path" Name="PATH" Value="[INSTALLFOLDER]" Part="last" Action="set" System="yes" />
         <RegistryKey Root="HKLM" Key="SYSTEM\CurrentControlSet\Services\EventLog\Application\HorizonAgent">
           <RegistryValue Name="EventMessageFile" Type="expandable" Value="%SystemRoot%\System32\EventCreate.exe" />

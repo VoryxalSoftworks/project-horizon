@@ -3,6 +3,7 @@
 package identity
 
 import (
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -50,17 +51,35 @@ func TestTheServiceMayReadWhatAnAdministratorWrote(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	list := func(dir string) string {
-		descriptor, err := privateACL(dir)
+	for dir, sid := range map[string]string{config.DefaultDir(): service.String(), t.TempDir(): user.User.Sid.String()} {
+		got, err := privateACL(dir)
 		if err != nil {
 			t.Fatal(err)
 		}
-		return descriptor.String()
+		// Through a descriptor too, since Windows prints some accounts by a short name.
+		want, err := windows.SecurityDescriptorFromString("D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;" + sid + ")")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.String() != want.String() {
+			t.Errorf("%s: %s, not %s", dir, got, want)
+		}
 	}
-	if acl := list(config.DefaultDir()); !strings.Contains(acl, service.String()) || strings.Contains(acl, user.User.Sid.String()) {
-		t.Errorf("the service's folder is not the service's alone: %s", acl)
+}
+
+func TestALinkInPlaceOfTheFolderIsRefused(t *testing.T) {
+	target, link := t.TempDir(), filepath.Join(t.TempDir(), "agent")
+	if out, err := exec.Command("cmd", "/c", "mklink", "/J", link, target).CombinedOutput(); err != nil { //nolint:gosec // G204: the test's own folders
+		t.Fatalf("%v: %s", err, out)
 	}
-	if acl := list(t.TempDir()); strings.Contains(acl, service.String()) || !strings.Contains(acl, user.User.Sid.String()) {
-		t.Errorf("another folder is not of the account that runs the command: %s", acl)
+	if root, err := OpenDir(link); err == nil {
+		_ = root.Close()
+		t.Error("the link was opened")
+	}
+	if Become(link) == nil {
+		t.Error("a command would work through the link")
+	}
+	if err := Become(target); err != nil {
+		t.Error(err)
 	}
 }

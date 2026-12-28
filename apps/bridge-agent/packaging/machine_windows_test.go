@@ -127,13 +127,16 @@ func checkInstalled(t *testing.T) {
 	}
 }
 
-func checkEnrolled(t *testing.T) {
+// startRevoked starts a service that ends at once: Start-Service would call that a failure.
+func startRevoked(t *testing.T) { t.Helper(); command(t, "sc.exe", "start", config.ServiceName) }
+
+func checkReadable(t *testing.T, names ...string) {
 	t.Helper()
 	sid, _, _, err := windows.LookupSID("", `NT SERVICE\`+config.ServiceName)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{config.File, "identity.pem"} {
+	for _, name := range names {
 		descriptor, err := windows.GetNamedSecurityInfo(filepath.Join(config.DefaultDir(), name), windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
 		if err != nil {
 			t.Fatal(err)

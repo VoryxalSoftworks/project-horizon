@@ -15,8 +15,38 @@ import (
 	"github.com/VoryxalSoftworks/project-horizon/apps/bridge-agent/internal/config"
 )
 
-// Become does nothing on Windows: the access list names the service, whoever writes the file.
-func Become(string) error { return nil }
+// Become only refuses a link in place of the data folder. No account is left on Windows: the access list names the service,
+// whoever writes the file.
+func Become(dir string) error {
+	root, err := OpenDir(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return root.Close()
+}
+
+// OpenDir opens the data folder, and refuses a link. The service's account may replace the folder with one, and an
+// administrator's command would then write or delete wherever it leads.
+func OpenDir(dir string) (*os.Root, error) {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, err
+	}
+	opened, err := root.Stat(".")
+	if err == nil {
+		var named os.FileInfo
+		if named, err = os.Lstat(dir); err == nil && !os.SameFile(opened, named) {
+			err = fmt.Errorf("%s is a link, not a folder: remove it first", dir)
+		}
+	}
+	if err != nil {
+		return nil, errors.Join(err, root.Close())
+	}
+	return root, nil
+}
 
 // serviceAccount is the account that the installed agent runs as. Windows makes it with the service.
 var serviceAccount = `NT SERVICE\` + config.ServiceName
@@ -76,11 +106,14 @@ func PrepareServiceDir(dir string) error {
 	if err != nil {
 		return err
 	}
-	if info, err := os.Lstat(dir); err == nil {
-		if !info.IsDir() || info.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0 {
-			return fmt.Errorf("%s is not a plain folder: remove it first", dir)
-		}
-		descriptor, err := windows.GetNamedSecurityInfo(dir, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION)
+	service, err := agentSID(dir)
+	if err != nil {
+		return err
+	}
+	var before []string // files that an administrator's commands wrote before there was a service
+	if root, err := OpenDir(dir); err == nil {
+		defer root.Close()
+		descriptor, err := windows.GetNamedSecurityInfo(dir, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
 		if err != nil {
 			return err
 		}
@@ -91,11 +124,27 @@ func PrepareServiceDir(dir string) error {
 		if !owner.Equals(administrators) && !owner.IsWellKnown(windows.WinLocalSystemSid) {
 			return fmt.Errorf("%s belongs to %s, not to Administrators: remove it, or make them its owner", dir, owner)
 		}
+		if !strings.Contains(descriptor.String(), service) { // else the service could have put a hard link here
+			entries, err := fs.ReadDir(root.FS(), ".")
+			if err != nil {
+				return err
+			}
+			for _, entry := range entries {
+				if entry.Type().IsRegular() {
+					before = append(before, filepath.Join(dir, entry.Name()))
+				}
+			}
+		}
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
 	if err := PrepareDir(dir); err != nil {
 		return err
+	}
+	for _, path := range before { // WritePrivate gave them a list of their own, without the service
+		if err := protect(dir, path); err != nil {
+			return err
+		}
 	}
 	return windows.SetNamedSecurityInfo(dir, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION, administrators, nil, nil, nil)
 }

@@ -112,21 +112,28 @@ var errReplaced = errors.New("updated: starting the new version")
 
 func updateService(ctx context.Context, dir, exe string, log *slog.Logger) error {
 	return asService(ctx, config.UpdaterName, func(ctx context.Context) error {
+		replaced, stopped := false, false
 		for {
-			next, err := upgrade(ctx, dir, exe, log)
-			switch {
-			case err != nil:
-				log.Warn("update failed; trying again later", "error", err)
-			case next != "":
-				if err := restartAgent(ctx); err != nil {
-					return fmt.Errorf("version %s is in place, but the agent was not restarted: %w", next, err)
+			wait := updateEvery
+			if !replaced {
+				next, err := upgrade(ctx, dir, exe, log)
+				if err != nil {
+					log.Warn("update failed; trying again later", "error", err)
 				}
-				return errReplaced
+				replaced = next != ""
+			}
+			if replaced { // until it works: the new version of this updater would find nothing to do
+				err := restartAgent(ctx, &stopped)
+				if err == nil {
+					return errReplaced
+				}
+				log.Warn("the new version is in place, but the agent was not restarted; trying again", "error", err)
+				wait = time.Minute
 			}
 			select {
 			case <-ctx.Done():
 				return nil
-			case <-time.After(updateEvery):
+			case <-time.After(wait):
 			}
 		}
 	})
@@ -152,16 +159,20 @@ func withAgent(name string, access uint32, use func(*mgr.Service) error) error {
 	return use(service)
 }
 
-// restartAgent stops and starts the agent's service. One that an administrator stopped stays stopped.
-func restartAgent(ctx context.Context) error {
+// restartAgent stops and starts the agent's service. One that an administrator stopped stays stopped; stopped says that an
+// earlier try did it.
+func restartAgent(ctx context.Context, stopped *bool) error {
 	return withAgent(config.ServiceName, windows.SERVICE_QUERY_STATUS|windows.SERVICE_START|windows.SERVICE_STOP, func(s *mgr.Service) error {
 		status, err := s.Query()
-		if err != nil || status.State == svc.Stopped {
+		if err != nil || status.State == svc.Stopped && !*stopped {
 			return err
 		}
-		if _, err := s.Control(svc.Stop); err != nil && !errors.Is(err, windows.ERROR_SERVICE_NOT_ACTIVE) {
-			return err
+		if status.State != svc.Stopped && status.State != svc.StopPending {
+			if _, err := s.Control(svc.Stop); err != nil && !errors.Is(err, windows.ERROR_SERVICE_NOT_ACTIVE) {
+				return err
+			}
 		}
+		*stopped = true
 		for deadline := time.Now().Add(2 * stopWait); ; {
 			status, err := s.Query()
 			if err != nil {

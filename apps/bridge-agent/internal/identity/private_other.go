@@ -37,6 +37,9 @@ func Become(dir string) error {
 	return nil
 }
 
+// OpenDir opens the data folder. Its parent is root's, so nobody else can put a link in its place.
+func OpenDir(dir string) (*os.Root, error) { return os.OpenRoot(dir) }
+
 // PrepareDir makes the data folder, open to its owner only.
 func PrepareDir(dir string) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
