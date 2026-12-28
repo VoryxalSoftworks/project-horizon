@@ -77,12 +77,10 @@ class KeycloakSso(KeycloakOrganizations):
         if wanted.alias not in {each.get("alias") for each in self._list(linked)}:
             await self._request("POST", f"/organizations/{organization_id}/identity-providers", json=wanted.alias)
         await self._put_mappers(wanted)
-        now = await self._instance(wanted.alias)  # with what linking it to the organization added
-        kept = {} if now is None else {name: value for name, value in _config(now).items() if name.startswith("kc.org")}
         body = _representation(wanted, enabled=wanted.enabled)
-        body["config"] = {**kept, **wanted.config}
-        if now is not None:
-            body |= {name: now[name] for name in ("internalId", "organizationId") if name in now}
+        now = await self._instance(wanted.alias)
+        if now is not None:  # Keycloak's own id, and the link to the organization, go back as they are
+            body |= {name: now[name] for name in ("internalId", "organizationLinks") if name in now}
         await self._request("PUT", f"{_INSTANCES}/{wanted.alias}", json=body)
 
     async def limit_to(self, alias: str, names: frozenset[str]) -> None:
