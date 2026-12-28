@@ -68,6 +68,23 @@ The LLM **never writes SQL**. It produces a structured query in a small JSON DSL
 - Result sizes are capped. Large results are summarised by the tool (top-N plus totals) before reaching the model, which keeps bulk data out of prompts.
 - Every answer stores the DSL queries it used, so the UI can show "how this number was computed" and open the same view in the grid.
 
+**Implemented** (#135): the definitions and the query API, `POST /v1/metrics:query` ([API design §4](09-api-design.md#4-bulk-data-endpoints)), in the `copilot` module. The JSON above is the target; today's request is flatter.
+
+- **Definitions.** [`packages/semantic-model/v1.yaml`](../../packages/semantic-model/README.md) names the source, the column, how it adds up, the unit and the permission of each metric, and the column of each dimension. They hold no SQL text: the module has the sources and puts the SQL together from fixed pieces. The API reads the files when it starts, and does not start when one is invalid.
+- **Versions.** A query names the version it was written for. A released name keeps its meaning, which a test checks against `frozen.json`; any change but a new name is a new version, served next to the old one.
+- **Version 1** has what the projections held when it was made:
+
+  | Source | Metrics | Dimensions | Data |
+  |---|---|---|---|
+  | Forecast | `forecast_quantity` | item, location, customer, channel, demand type, period | The published run of the `default` scope, or the run named |
+  | Demand | `demand_quantity`, `demand_value` | the same | The snapshot that run was made from |
+  | Stock | `stock_on_hand`, `stock_in_transit`, `stock_on_order` | item, location | The newest balances |
+
+- **Tenant.** The query runs as the tenant's reader, whose row policy ClickHouse enforces, and the compiler adds the tenant of the caller's context to every table. A request has no field for a tenant.
+- **Permissions.** The route needs `data.read`, and each metric the permission that its definition names.
+- **Limits.** One source, 5 metrics, 4 dimensions and 1,000 rows a query, five years of periods, 50 million rows read, and the limits of the reader's profile. More rows to read than that is `422 metric_query_too_large`, before anything is read. The forecast of a whole run fits up to about 300,000 series × 104 weeks, and not at 2 million series × 52 weeks (#563).
+- **Not yet:** the user's data scope, which no read has so far (#562); plan quantities and the levels of the hierarchies (#563); accuracy metrics, since ClickHouse holds errors without what was sold; the copilot's own ClickHouse user ([data platform §4.5](02-data-platform.md#45-workload-isolation)), so these queries share the reader's 20 at once with the grid.
+
 ### 2.3 Tools (initial catalogue)
 
 | Tool | Kind | Notes |

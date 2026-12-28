@@ -19634,6 +19634,154 @@ paths:
       security:
       - bearerAuth: []
       x-permission: data.read
+  /v1/metrics:query:
+    post:
+      tags:
+      - copilot
+      summary: Query Governed Metrics
+      description: 'The metrics of the semantic model (`packages/semantic-model`) by its dimensions, for the caller''s tenant.
+
+        Each metric needs its own permission too. The answer names the run, the snapshot or the day it read.'
+      operationId: query_governed_metrics_v1_metrics_query_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MetricQueryIn'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MetricAnswerOut'
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '404':
+          description: Forecast run not found
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - run_not_found
+        '409':
+          description: No inventory balances to compare with; Forecast run is not projected
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - inventory_balances_missing
+                      - run_not_projected
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Invalid metric query; Metric query reads too much; Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - invalid_metric_query
+                      - metric_query_too_large
+                      - validation_failed
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable; Serving store busy; Serving store unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+                      - serving_busy
+                      - serving_unavailable
+      x-rate-cost: 5
+      security:
+      - bearerAuth: []
+      x-permission: data.read
   /v1/feature-flags:
     get:
       tags:
@@ -29153,6 +29301,205 @@ components:
       - days
       - warnings
       title: MeterOut
+    MetricAnswerOut:
+      properties:
+        version:
+          type: integer
+          title: Version
+        source:
+          $ref: '#/components/schemas/Source'
+        metrics:
+          items:
+            $ref: '#/components/schemas/MetricOut'
+          type: array
+          title: Metrics
+        run_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Run Id
+          description: Null for stock
+        snapshot_id:
+          type: string
+          format: uuid
+          title: Snapshot Id
+          description: Of the demand history that the run was made from, or of the stock balances
+        balances_on:
+          anyOf:
+          - type: string
+            format: date
+          - type: 'null'
+          title: Balances On
+          description: The day of the stock balances; null for the rest
+        bucket:
+          anyOf:
+          - $ref: '#/components/schemas/Bucket'
+          - type: 'null'
+          description: The length of the periods; null for stock
+        rows:
+          items:
+            $ref: '#/components/schemas/MetricRowOut'
+          type: array
+          title: Rows
+          description: None when no row of the data matches
+        truncated:
+          type: boolean
+          title: Truncated
+          description: Whether `limit` left rows out
+      additionalProperties: false
+      type: object
+      required:
+      - version
+      - source
+      - metrics
+      - run_id
+      - snapshot_id
+      - balances_on
+      - bucket
+      - rows
+      - truncated
+      title: MetricAnswerOut
+    MetricFilterIn:
+      properties:
+        dimension:
+          type: string
+          maxLength: 63
+          minLength: 1
+          title: Dimension
+        codes:
+          items:
+            type: string
+            maxLength: 64
+            minLength: 1
+            pattern: ^[^\x00]*$
+          type: array
+          maxItems: 200
+          minItems: 1
+          title: Codes
+          description: Any of them. The codes of all filters together have a limit of about 30,000 characters
+      additionalProperties: false
+      type: object
+      required:
+      - dimension
+      - codes
+      title: MetricFilterIn
+    MetricOut:
+      properties:
+        name:
+          type: string
+          title: Name
+        unit:
+          $ref: '#/components/schemas/Unit'
+          description: '`item_units`: each item in its own unit. `currency`: the tenant''s'
+      additionalProperties: false
+      type: object
+      required:
+      - name
+      - unit
+      title: MetricOut
+    MetricQueryIn:
+      properties:
+        version:
+          type: integer
+          title: Version
+          description: Of the semantic model. In a version a name never changes its meaning
+        metrics:
+          items:
+            type: string
+            maxLength: 63
+            minLength: 1
+          type: array
+          maxItems: 5
+          minItems: 1
+          title: Metrics
+          description: 'All of one source: forecast, demand or stock'
+        dimensions:
+          items:
+            type: string
+            maxLength: 63
+            minLength: 1
+          type: array
+          maxItems: 4
+          title: Dimensions
+          description: A row for each of their combinations
+          default: []
+        filters:
+          items:
+            $ref: '#/components/schemas/MetricFilterIn'
+          type: array
+          maxItems: 8
+          title: Filters
+          description: The numbers pass all of them
+          default: []
+        first:
+          anyOf:
+          - type: string
+            format: date
+          - type: 'null'
+          title: First
+          description: Only the periods that start on this day or later. Demand needs it, and `last`
+        last:
+          anyOf:
+          - type: string
+            format: date
+          - type: 'null'
+          title: Last
+          description: Only the periods that start on this day or before; at most five years after `first`
+        bucket:
+          anyOf:
+          - $ref: '#/components/schemas/Bucket'
+          - type: 'null'
+          description: Sum the dimension `period` into longer ones; without it, the data's own. A week counts in the month and the quarter it starts in
+        run_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Run Id
+          description: The forecast run that forecast and demand are read of; without it, the published run of the `default` scope. Demand is the history that the run was made from. Stock takes none
+        order_by:
+          anyOf:
+          - type: string
+            maxLength: 63
+            minLength: 1
+          - type: 'null'
+          title: Order By
+          description: One of `metrics`, the largest first; without it, by the dimensions
+        limit:
+          type: integer
+          maximum: 1000.0
+          minimum: 1.0
+          title: Limit
+          default: 100
+      additionalProperties: false
+      type: object
+      required:
+      - version
+      - metrics
+      title: MetricQueryIn
+    MetricRowOut:
+      properties:
+        dimensions:
+          additionalProperties:
+            type: string
+          type: object
+          title: Dimensions
+          description: The code or the first day of the period, by dimension
+        values:
+          additionalProperties:
+            anyOf:
+            - type: number
+            - type: 'null'
+          type: object
+          title: Values
+          description: By metric; null when the data does not say
+      additionalProperties: false
+      type: object
+      required:
+      - dimensions
+      - values
+      title: MetricRowOut
     Money:
       properties:
         amount:
@@ -31460,6 +31807,14 @@ components:
       required:
       - seq
       title: SignOffIn
+    Source:
+      type: string
+      enum:
+      - forecast
+      - demand
+      - stock
+      title: Source
+      description: Where numbers come from. The metrics of a query are all of one, so that a row never mixes two sets of rows.
     SourceGrainModel:
       properties:
         keys:
@@ -32092,6 +32447,12 @@ components:
       required:
       - reason
       title: UndoIn
+    Unit:
+      type: string
+      enum:
+      - item_units
+      - currency
+      title: Unit
     UnlockIn:
       properties:
         reason:

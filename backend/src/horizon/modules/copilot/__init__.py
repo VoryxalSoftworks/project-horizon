@@ -1,1 +1,1 @@
-"""The copilot module. Its template (api, domain, application, ...) arrives with the backend skeleton."""
+"""The copilot module: the semantic layer (ADR-0013). The copilot itself comes with issue #47."""
