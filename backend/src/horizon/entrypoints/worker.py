@@ -23,6 +23,7 @@ from datetime import date, timedelta
 from functools import partial
 from pathlib import Path
 from typing import Any, Protocol
+from uuid import UUID
 
 import httpx
 from sqlalchemy import text
@@ -35,7 +36,14 @@ from horizon.core.db_roles import AUDITOR, IDENTITY, WORKER
 from horizon.core.grants import tenant_grants_from_settings
 from horizon.core.logging import configure_logging
 from horizon.core.platform.object_storage import ObjectStorage
-from horizon.core.settings import ENV_PREFIX, Settings, SettingsError, load_settings, refuse_job_credentials
+from horizon.core.settings import (
+    ENV_PREFIX,
+    Settings,
+    SettingsError,
+    load_settings,
+    refuse_job_credentials,
+    require_lake_keys,
+)
 from horizon.core.telemetry import configure_telemetry
 from horizon.core.temporal import build_runtime, connect, tenant_keys
 from horizon.core.tenancy import TenantContext
@@ -294,6 +302,10 @@ def _grid_activities(resources: Resources) -> Sequence[Callable[..., Any]]:
 
     if resources.clickhouse is None or resources.identities is None:
         raise RuntimeError("the projection queue needs ClickHouse: set HORIZON_CH_URL and HORIZON_CH_KEY")
+
+    async def snapshot_of_run(unit_of_work: UnitOfWork, context: TenantContext, run_id: UUID) -> UUID:
+        return (await forecasting.get_run(unit_of_work, context, run_id)).snapshot_id
+
     made = planning.GridActivities(
         resources.unit_of_work,
         resources.storage,
@@ -301,8 +313,9 @@ def _grid_activities(resources: Resources) -> Sequence[Callable[..., Any]]:
         resources.identities,
         forecasting.load_grid_series,
         forecasting.load_grid_history,
+        snapshot_of_run,
     )
-    return (made.load, made.apply_edits, made.expire)
+    return (made.load, made.apply_edits, made.expire, made.freeze, made.measure)
 
 
 def _projection() -> Registration:
@@ -337,6 +350,7 @@ def refuse_other_credentials(settings: Settings, task_queue: str) -> None:
     refuse_job_credentials(  # secrets of other runtimes
         settings, manages_members=registration.manages_members, sends_mail=registration.sends_mail
     )
+    require_lake_keys(settings)
     if settings.is_local:
         return
     foreign = [*_NEVER_A_WORKERS]

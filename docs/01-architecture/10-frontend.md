@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Accepted |
-| **Last reviewed** | 2026-12-25 |
+| **Last reviewed** | 2026-12-28 |
 | **Related** | [Planning engine](05-planning-engine.md) · [API design](09-api-design.md) · [ADR-0003](../02-adr/0003-python-backend-typescript-frontend.md) |
 
 ---
@@ -71,7 +71,7 @@ The plans (`features/planning`, #30) are at `/plans`, and one plan's grid at `/p
 A plan's life is on the same pages (#415), with the steps of [planning engine §2](05-planning-engine.md#2-plan-version-lifecycle):
 
 - **New plan** (`consensus.edit`) takes a scope and a name. The run is the scope's published one, which the screen shows with the unfinished plans already on it. The request carries an `Idempotency-Key`, so trying again makes no second plan.
-- **Submit** (`consensus.edit`), and **send back, publish and freeze** (`plans.publish`), show only in the state each one starts from. Each asks for a confirmation that says what cannot be undone. Publishing names the version it replaces, warns when that one is newer, and says when the reader submitted the plan: the same person may do both.
+- **Submit** (`consensus.edit`), only for a plan known to have no demand review (§3), and **send back, publish and freeze** (`plans.publish`), show only in the state each one starts from. Each asks for a confirmation that says what cannot be undone. Publishing names the version it replaces, warns when that one is newer, and says when the reader submitted the plan: the same person may do both.
 - **Two people at once.** The confirmation reads the plan again as it opens, and the step names that revision (`If-Match`). When someone else moved the plan, the screen shows its state now. The revision does not cover the version that a publication replaces: the screen reads it again just before it sends, and when it changed it sends nothing and the publication starts again. In the instant that is left, the later publication supersedes the other.
 - **A lost answer:** the screen reads the plan to know whether the step was taken.
 - Each step shows its date, and "you" when the reader took it: the API has no names for the others.
@@ -162,6 +162,14 @@ The grid is the most important screen.
 - **Mentions.** "@" and two letters of an address look for people (`GET …/people`), 300 ms after the last key. Arrows choose, Enter or Tab takes, Esc closes the list and not the panel. The field shows the address, and what is sent has the place, `@[1]` (`mentions.ts`). Only people chosen from the list are mentioned.
 - **The marks.** A speech bubble in the cells that have comments, with their number for a screen reader and in the bar. `grid:comments` is asked after the numbers, for the pages in sight, 2 at a time, and again after a comment is written or deleted here. Those that other people write meanwhile show in another view, or when the page is loaded again (#109).
 - **From a notice.** `/plans/{id}?comment={comment_id}`, which the mail has too, opens the panel on what the comment is on, with its thread first and open, and the focus on the comment. `comment` is not part of the view: it leaves the address when the panel closes, or opens for something else.
+
+**Demand review** (#525, [planning engine §2.1](05-planning-engine.md#21-demand-review)): a card above the grid, for everyone who sees the plan. It has the deadline, whether it has passed, and each owner with when they signed.
+
+- **Setting it.** Whoever has `consensus.edit`, on a draft, chooses 1 to 10 owners and a deadline in the browser's time zone. The owners are looked for by address, among those who may approve (`GET …/people?may_approve=true`). The form says when other owners make everybody sign again. A deadline that was not touched stays, also one that has passed.
+- **Signing off.** An owner with `stages.approve` signs, after a confirmation, the `seq` that the numbers on screen have. The button waits until they include the newest edit. The sign-off is of the whole plan, and the confirmation says so when filters or dates narrow the view.
+- **When the plan changed** (`409 demand_review_stale`, or a newer edit seen before) nothing is signed: the confirmation closes, the numbers are read again, and the owner has to ask again. After a lost answer the review itself says whether it was signed.
+- **No direct submission.** "Submit" is offered only once the plan is known to have no demand review.
+- **Reading it again:** as a form opens, after each step here, when the plan moves, and when the page knows of a newer edit. What others sign meanwhile shows then, or when the page is loaded again (#109).
 
 **Ranges** (#426): a switch above the table, off at each new visit, shows the low and the high value of `grid:ranges` ([API §4](09-api-design.md#4-bulk-data-endpoints)) in a second line under each number. While it is off, nothing is asked. Rows and columns are larger while it is on.
 

@@ -7,7 +7,7 @@ from collections.abc import Collection
 
 from sqlalchemy.ext.asyncio import AsyncConnection
 
-from horizon.core.permissions import Permission, permissions_for
+from horizon.core.permissions import ROLES, Permission, permissions_for
 from horizon.modules.tenancy.domain.members import Member, MemberState
 from horizon.modules.tenancy.infrastructure import members_table
 
@@ -43,5 +43,6 @@ async def find_colleagues(
     start = start.strip().lower()
     if len(start) < MIN_SEARCH:
         return []
-    found = await members_table.members_by_address(connection, start)
-    return [one for one in found if can(one, permission)][:limit]
+    roles = [role for role in ROLES if permission in permissions_for([role])]
+    found = await members_table.members_by_address(connection, start, roles, limit)
+    return [one for one in found if can(one, permission)]

@@ -28,7 +28,7 @@ from horizon.core.http.problems import install_problem_handlers
 from horizon.core.logging import RequestContextMiddleware, configure_logging
 from horizon.core.platform.object_storage import ObjectStorage
 from horizon.core.readiness import ReadinessCheck, database_check, not_configured, run_checks
-from horizon.core.settings import Settings, SettingsError, load_settings, refuse_job_credentials
+from horizon.core.settings import Settings, SettingsError, load_settings, refuse_job_credentials, require_lake_keys
 from horizon.core.telemetry import configure_telemetry, instrument_app
 from horizon.core.temporal import connect
 from horizon.core.unit_of_work import UnitOfWork
@@ -48,6 +48,7 @@ def create_app(
     settings = settings or load_settings(local_database_role=INGEST)
     settings.limits  # noqa: B018 - the upload size cap: refuse to start without the caps
     refuse_job_credentials(settings)  # Keycloak admin secrets
+    require_lake_keys(settings)
     if settings.plan_key is not None and not settings.is_local:
         raise SettingsError("the key of job plans (HORIZON_PLAN_KEY) is the API's: a gateway only hands plans out")
     telemetry = configure_telemetry(settings, role="gateway")

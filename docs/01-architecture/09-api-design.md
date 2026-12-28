@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Accepted |
-| **Last reviewed** | 2026-12-27 |
+| **Last reviewed** | 2026-12-28 |
 | **Related** | [Integrations](03-integrations.md) · [Security](08-multi-tenancy-and-security.md) · [Coding standards](../03-engineering/coding-standards.md) |
 
 One API serves our own web app, customer integrations and partners. **The web app uses no private endpoints that the public API could not expose**, apart from a few UI-only endpoints (such as presence), which are marked internal. This keeps the public API honest and complete.
@@ -59,13 +59,14 @@ One API serves our own web app, customer integrations and partners. **The web ap
 │   ├── /{id}/exports               (POST)
 │   ├── /{id}/locks, /{id}/comments
 │   ├── /{id}/demand-review         (PUT, GET; :sign-off)
+│   ├── /{id}/fva                   (GET)
 │   ├── /{id}:copy                  (POST, a new version with its edits)
 │   ├── /{id}:submit, :reopen, :publish, :freeze (POST, custom methods)
 │   └── /{id}/scenarios
 ├── /sop-cycles, /sop-cycles/{id}/stages, /tasks, /decisions
 ├── /inventory/segmentation-settings, /inventory/policy-defaults, /inventory/policies
 ├── /inventory-policies, /recommendations, /recommendations:bulk-accept
-├── /accuracy:query, /fva:query
+├── /accuracy:query
 ├── /exports, /imports
 ├── /webhooks, /webhooks/{id}          (POST, GET list; GET, DELETE; /{id}:rotate-secret, /{id}:enable)
 ├── /webhook-deliveries              (GET list)
@@ -427,7 +428,9 @@ The comments on a plan version ([planning engine §5.7](05-planning-engine.md#57
 2. `POST …/comments:query` reads those on a `cell`, on an `adjustment_id` or on the whole version, the newest first, each with how many `replies` it has. `GET …/comments/{comment_id}/replies` reads those, the oldest first. `GET …/comments/{comment_id}` reads one comment or reply, such as the one that a notice names (#509).
 3. `DELETE …/comments/{comment_id}` deletes one.
 4. `POST …/grid:comments` counts the comments on the cells of some rows of a `grid:query`, named by their `codes`.
-5. `GET …/people?q=` finds whom to mention by the start of their address, 10 at most. It needs `comments.write`.
+5. `GET …/people?q=` finds whom to mention by the start of their address, 10 at most. With `may_approve=true` it finds only those who may approve stages, the owners that a demand review can have (#525). It needs `comments.write`.
+
+`GET /v1/plan-versions/{id}/fva?hierarchy=product&level=2` answers the forecast value added of a frozen plan ([planning engine §6](05-planning-engine.md#6-forecast-value-added-fva), #32): the error of the forecast and of the plan, and what the edits of each adjuster took from it, in units and as a percentage of what was sold, in all and by period. Without `hierarchy`, each series counts on its own. A plan with several demand types needs `demand_type` (`422 demand_type_required`), and a level it does not have is `422 invalid_grid_query`. Until a plan is compared, `measured_at` is null and the lists are empty. Only a caller with `plans.publish` gets every adjuster by name; an API key gets `adjusters: null`.
 
 The demand review of a plan version ([planning engine §2.1](05-planning-engine.md#21-demand-review), #110):
 

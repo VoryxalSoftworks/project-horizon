@@ -22,7 +22,8 @@ GRANTS = [
     pytest.param(USE, "tenant_key_users", "RuntimesUseTheKeyForItsTenant", "tenant_keys_use", id="use"),
     pytest.param(SEAL, "tenant_key_sealers", "SealersSealForItsTenant", "tenant_keys_seal", id="seal"),
 ]
-RUNTIMES = {"RuntimesUseTheKeyForItsTenant", "SealersSealForItsTenant"}
+# Those that use a key; the last is the lake's (test_lake_keys.py).
+RUNTIMES = {"RuntimesUseTheKeyForItsTenant", "SealersSealForItsTenant", "S3UsesTheKeyUnderItsTenantsPrefix"}
 AWS_ENVIRONMENTS = ("dev", "staging", "production")
 
 

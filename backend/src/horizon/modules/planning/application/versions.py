@@ -179,7 +179,8 @@ async def applied_progress(connection: AsyncConnection, version_id: UUID) -> Pro
 async def make_move(
     connection: AsyncConnection, context: TenantContext, version: PlanVersion, move: Move, *, actor: Actor
 ) -> PlanVersion:
-    """Move a version that `version_to_move` answered, with its audit events and the event of a publication."""
+    """Move a version that `version_to_move` answered, with its audit events and the event of a publication. The
+    database makes the freeze of a published one due (migration 6f2b9d4e8a13)."""
     to = after(move, version.status)
     if to is PlanStatus.PUBLISHED:
         replaced = await versions_table.published_version(connection, version.scope)
@@ -198,6 +199,18 @@ async def make_move(
         event_id = uuid.uuid5(_EVENTS, f"{PUBLISHED_TOPIC}:{version.id}")
         await write_event(connection, context, event_id, PUBLISHED_TOPIC, payload)
     return await _existing(connection, version.id)
+
+
+async def freeze_due_version(
+    unit_of_work: UnitOfWork, context: TenantContext, version_id: UUID, *, actor: Actor
+) -> bool:
+    """Freeze a published version whose first period has begun, for the worker: whether it did. One that was frozen,
+    superseded or deleted meanwhile stays as it is."""
+    async with unit_of_work.transaction(context) as connection:
+        if not await versions_table.freeze_due(connection, version_id, actor.id):
+            return False
+        await _record(connection, context, actor, ACTIONS[Move.FREEZE], await _existing(connection, version_id))
+        return True
 
 
 async def get_version(unit_of_work: UnitOfWork, context: TenantContext, version_id: UUID) -> PlanVersion:

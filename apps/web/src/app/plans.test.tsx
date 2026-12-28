@@ -376,6 +376,15 @@ describe("making a plan", () => {
 });
 
 describe("moving a plan", () => {
+  /** A demand review that somebody gave the plan. */
+  const reviewed = () => {
+    const person = { user_id: "user-2", email: "ana@acme.test" };
+    return Response.json({
+      ...{ plan_version_id: PLAN_ID, plan_status: "draft", round: 1, seq: 0, overdue: false },
+      ...{ due_at: "2027-01-20T18:00:00Z", set_at: "2026-12-24T15:00:00Z", set_by: person },
+      owners: [{ ...person, signed_at: null }],
+    });
+  };
   const steps = ["submit", "reopen", "publish", "freeze"] as const;
 
   it.each([
@@ -397,10 +406,13 @@ describe("moving a plan", () => {
     keep({ status });
     open(PAGE, me);
     await screen.findByRole("heading", { name: "Janeiro" });
-    const offered = steps.filter(
-      (step) => screen.queryByRole("button", { name: ptBR[`planning.move.${step}`] }) !== null,
-    );
-    expect(offered).toEqual(may);
+    // The step to submit waits until the plan is known to have no demand review.
+    await waitFor(() => {
+      const offered = steps.filter(
+        (step) => screen.queryByRole("button", { name: ptBR[`planning.move.${step}`] }) !== null,
+      );
+      expect(offered).toEqual(may);
+    });
   });
 
   it("publishes, and names the version it replaces", async () => {
@@ -497,16 +509,39 @@ describe("moving a plan", () => {
     },
   );
 
-  it("says why a plan with a demand review is not submitted", async () => {
+  it("says why a plan with a demand review is not submitted, and shows the review", async () => {
     keep({ status: "draft" });
     open(PAGE, planner);
     await asked("submit");
+    const next = provider.api;
+    provider.api = (request) =>
+      request.url.endsWith("/demand-review") ? Promise.resolve(reviewed()) : next(request);
     before = () => refuse("demand_review_open", 409);
     await click(ptBR["planning.confirm.submit"]);
     expect(await screen.findByRole("alert")).toHaveTextContent(
       ptBR["planning.error.demand_review_open"],
     );
     expect(statusOf()).toBe("draft");
+    expect(await screen.findByText("ana@acme.test")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: ptBR["planning.move.submit"] }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("offers no submission with a demand review, nor while it is not known", async () => {
+    keep({ status: "draft" });
+    let reads: () => Response = () => new Response("bad gateway", { status: 502 });
+    open(PAGE, planner);
+    const next = provider.api;
+    provider.api = (request) =>
+      request.url.endsWith("/demand-review") ? Promise.resolve(reads()) : next(request);
+    const submit = () => screen.queryByRole("button", { name: ptBR["planning.move.submit"] });
+    expect(await screen.findByText(ptBR["planning.review.unread"])).toBeInTheDocument();
+    expect(submit()).not.toBeInTheDocument();
+    reads = reviewed;
+    await click(ptBR["common.retry"]);
+    expect(await screen.findByText("ana@acme.test")).toBeInTheDocument();
+    expect(submit()).not.toBeInTheDocument();
   });
 
   it("never publishes a plan that was sent back and submitted again meanwhile", async () => {

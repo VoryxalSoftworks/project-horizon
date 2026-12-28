@@ -111,6 +111,14 @@ async def loaded_hierarchies(connection: AsyncConnection, version_ids: Collectio
     return set((await connection.execute(query)).scalars())
 
 
+async def loaded_members(connection: AsyncConnection, version_ids: Collection[UUID]) -> dict[UUID, int]:
+    """How many members each hierarchy version had when it was loaded and checked."""
+    query = select(grid_loads.c.target_id, grid_loads.c.rows).where(
+        grid_loads.c.kind == HIERARCHY, grid_loads.c.target_id.in_(version_ids)
+    )
+    return {row.target_id: row.rows for row in await connection.execute(query)}
+
+
 async def since_failure(connection: AsyncConnection, plan_version_id: UUID) -> timedelta | None:
     """How long ago a load of the plan version last failed for good, by the database's clock, which stamped it. It may
     have been loaded since."""

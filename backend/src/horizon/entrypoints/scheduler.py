@@ -103,6 +103,13 @@ def starters(unit_of_work: UnitOfWork, client: Client, grants: TenantGrants) -> 
         del item_id  # a tenant has one row
         return await planning.start_due_plan_retention(client, grants, runs, context, due_at, now)
 
+    async def plan_freeze(context: TenantContext, item_id: str, due_at: datetime, now: datetime) -> datetime | None:
+        return await planning.start_due_freeze(client, grants, runs, unit_of_work, context, item_id, due_at, now)
+
+    async def plan_accuracy(context: TenantContext, item_id: str, due_at: datetime, now: datetime) -> datetime | None:
+        del item_id  # a tenant has one row
+        return await planning.start_due_accuracy(client, grants, runs, context, due_at, now)
+
     async def daily_audit(context: TenantContext, item_id: str, due_at: datetime, now: datetime) -> datetime | None:
         return await audit.start_due_audit(client, grants, runs, context, item_id, due_at, now)
 
@@ -133,6 +140,8 @@ def starters(unit_of_work: UnitOfWork, client: Client, grants: TenantGrants) -> 
         RETENTION_KIND: retention,
         RUN_RETENTION_KIND: run_retention,
         planning.PLAN_RETENTION_KIND: plan_retention,
+        planning.FREEZE_KIND: plan_freeze,
+        planning.ACCURACY_KIND: plan_accuracy,
         notifications.MAIL_KIND: notification_mail,
         webhooks.WEBHOOK_KIND: webhook_delivery,
         tenancy.SYNC_KIND: members_sync,

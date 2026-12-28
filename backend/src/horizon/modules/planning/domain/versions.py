@@ -72,6 +72,7 @@ class PlanVersion:
     submitted_by: str | None
     published_at: datetime | None
     published_by: str | None
+    freezes_at: datetime | None  # when it was due to freeze by itself; None before it is published
     superseded_at: datetime | None
     frozen_at: datetime | None
     frozen_by: str | None
