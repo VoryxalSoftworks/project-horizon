@@ -22,6 +22,7 @@ from test_access_tokens import AUDIENCE, ISSUER, TENANT, Provider
 from horizon.core import live as hubs
 from horizon.core.http import live
 from horizon.core.http.access_tokens import AccessTokenVerifier
+from horizon.core.http.identity import RequestIdentity
 from horizon.core.http.live import Close, Sockets, router
 from horizon.core.live import LiveHub, TopicState, Viewer, pace
 from horizon.core.permissions import Permission
@@ -305,6 +306,46 @@ def test_a_store_that_does_not_answer_sends_the_client_back_later(server: Live) 
         socket.send_json(follow())
         assert closed_with(socket) == Close.TRY_LATER
     assert server.app.state.live._tenants == {}
+
+
+class Gone:
+    """A socket whose client has just left."""
+
+    async def receive(self) -> dict[str, Any]:
+        await asyncio.sleep(0.01)
+        return {"type": "websocket.disconnect", "code": 1001}
+
+    async def send_text(self, text: str) -> None:
+        pass
+
+
+def test_a_socket_cancelled_while_it_ends_leaves_the_hub_and_passes_the_cancellation_on(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A client goes, and the server stops before the socket's own tasks have ended. What cancels tells its own
+    cancellation by the message (anyio's scopes do): one without it would escape from them."""
+
+    async def scenario() -> None:
+        rows = Rows()
+        async with LiveHub(UnitOfWork(None), None, [rows]).running() as hub:  # type: ignore[arg-type]
+
+            async def interrupted(self: live._Connection) -> None:
+                try:
+                    await asyncio.Event().wait()
+                finally:
+                    serving.cancel("the server stops")
+
+            monkeypatch.setattr(live._Connection, "_expire", interrupted)
+            identity = RequestIdentity(ACME, "somebody")
+            connection = live._Connection(Gone(), hub, identity, None, live._Allowance())  # type: ignore[arg-type]
+            assert await hub.join(connection.viewer, rows, ROW)
+            serving = asyncio.create_task(connection.serve())
+            with pytest.raises(asyncio.CancelledError) as ended:
+                await serving
+            assert ended.value.args == ("the server stops",)
+            assert hub._tenants == {}
+
+    asyncio.run(scenario())
 
 
 # ---- the hub -------------------------------------------------------------------------------------------------- #

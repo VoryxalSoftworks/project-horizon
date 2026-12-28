@@ -211,8 +211,15 @@ class _Connection:
         finally:
             for task in work:
                 task.cancel()
-            await asyncio.gather(*work, return_exceptions=True)
-            self.hub.leave_all(self.viewer)
+            try:
+                # Not `gather`: cancelled itself, it raises a cancellation without the message of the one who cancelled,
+                # and anyio's scopes then take it for somebody else's.
+                await asyncio.wait(work)
+                for task in work:
+                    if not task.cancelled():
+                        task.exception()  # looked at, or asyncio logs it as forgotten
+            finally:
+                self.hub.leave_all(self.viewer)
 
     # ---- what the client says ------------------------------------------------------------------------------- #
 
