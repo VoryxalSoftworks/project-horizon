@@ -49,7 +49,7 @@ Horizon is a **monorepo**. Everything that ships together lives together: backen
 ├── packages/
 │   ├── api-client-ts/            # generated TypeScript client
 │   ├── sdk-python/               # generated public Python SDK
-│   └── semantic-model/           # metric & dimension definitions (YAML), shared by copilot and dashboards
+│   └── semantic-model/           # metric & dimension definitions (YAML, a file per version), shared by copilot and dashboards
 ├── ml-research/                  # notebooks & experiments; never imported by production code
 ├── benchmarks/                   # forecasting benchmark suite + datasets manifest (data in S3)
 ├── infra/
