@@ -50,6 +50,7 @@ type Gateway struct {
 	Names      string // when set, what its certificates name in place of TenantID:AgentID
 	Plan       []byte // the answer of GET /agent/v1/plan; nil: nothing was approved
 	Known      string // the last `known` that was asked with
+	Jobs       []any  // the reports that the heartbeats brought
 	Uploads    Uploads
 }
 
@@ -141,6 +142,9 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request) {
 	case "/agent/v1/heartbeat":
 		g.Heartbeats = append(g.Heartbeats, seen)
 		g.Versions = append(g.Versions, body["version"])
+		if jobs, ok := fields["jobs"].([]any); ok {
+			g.Jobs = append(g.Jobs, jobs...)
+		}
 		w.WriteHeader(http.StatusNoContent)
 	default:
 		g.Uploads.serve(w, r, fields)

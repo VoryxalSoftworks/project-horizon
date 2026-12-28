@@ -281,3 +281,24 @@ func TestTrustKeepsTheKeyOfTheStoredPlan(t *testing.T) {
 		t.Error("not a fingerprint: trusted")
 	}
 }
+
+func TestAMappingFromAFileSaysWhichPeriodARowIsOf(t *testing.T) {
+	const whole = `{"source":"erp","dataset":"demand_history","relation":{"schema":"s","name":"t"},"columns":{"item_code":{"kind":"column","value":"i"},
+		"period_start":{"kind":"column","value":"d"}},"grain":{"keys":["item_code"],"bucket":"week"},"history_from":"2024-01-01",
+		"reread":{"periods":5,"full_every_days":7},"schedule":{"daily_at":"02:00"}}`
+	if _, err := ReadMapping([]byte(whole)); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"period_start", "history_from", "reread"} {
+		var content map[string]any
+		if err := json.Unmarshal([]byte(whole), &content); err != nil {
+			t.Fatal(err)
+		}
+		delete(content, name)
+		delete(content["columns"].(map[string]any), name)
+		data, _ := json.Marshal(content)
+		if _, err := ReadMapping(data); err == nil {
+			t.Errorf("a mapping without %s was taken", name)
+		}
+	}
+}

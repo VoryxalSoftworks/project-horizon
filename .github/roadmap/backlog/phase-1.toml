@@ -530,6 +530,21 @@ acceptance = [
 ]
 prereqs = ["p1-bridge", "p1-ingest-gateway"]
 
+# split from #104
+[[issue]]
+key = "p1-sql-postgresql"
+milestone = "m1-integrations"
+area = "integrations"
+title = "integrations: the Bridge Agent reads PostgreSQL"
+outcome = "A customer's PostgreSQL feeds Horizon through the agent with a declarative mapping, and its address and password stay on the customer's machine."
+acceptance = [
+  "Incremental extraction by watermark: Horizon ends like the source after inserts, updates, cancellations, deletes and stops",
+  "Runs the approved version of each mapping in the agent's signed job plan, and reads only the tables listed on the agent's machine",
+  "Refuses a database user that can write, and no log, report or state holds a password, an address or a value",
+  "Tested on a real PostgreSQL in `ci`",
+]
+prereqs = ["p1-bridge", "p1-ingest-parquet", "p1-agent-job-plans"]
+
 [[issue]]
 key = "p1-sql-connector"
 milestone = "m1-integrations"
@@ -541,7 +556,7 @@ acceptance = [
   "Runs the approved version of each mapping in the agent's signed job plan",
   "Tested on PostgreSQL, SQL Server and Oracle",
 ]
-prereqs = ["p1-bridge", "p1-ingest-parquet", "p1-agent-job-plans"]
+prereqs = ["p1-bridge", "p1-ingest-parquet", "p1-agent-job-plans", "p1-sql-postgresql"]
 
 [[issue]]
 key = "p1-connectors"

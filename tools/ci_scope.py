@@ -88,6 +88,7 @@ SKIPS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
     # It builds the web image too, so the web app is not on its list.
     "preview": ((*PROSE, *TERRAFORM_AND_RUNNER, "backend/tests/*", "tools/*"), PREVIEW_READS),
     "bridge-agent": ((*PROSE, *WEB, "backend/*", "infra/*", "tools/*"), ()),
+    "agent-databases": ((*PROSE, *WEB, "backend/*", "infra/*", "tools/*"), ()),
 }
 # `coverage` reports what these measured, so it runs whenever one of them does.
 MEASURED = ("backend", "integration")

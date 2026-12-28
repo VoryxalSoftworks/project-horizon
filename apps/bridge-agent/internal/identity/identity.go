@@ -123,7 +123,7 @@ func (i *Identity) Save(dir string) error {
 	for _, cert := range i.Chain {
 		data = append(data, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cert})...)
 	}
-	return writePrivate(filepath.Join(dir, File), data)
+	return WritePrivate(filepath.Join(dir, File), data)
 }
 
 // Load reads the identity from the data folder.

@@ -6,6 +6,7 @@
 //	horizon-agent upload --dataset demand_history sales.csv            send one file
 //	horizon-agent plan                                                 what Horizon may ask this agent to read
 //	horizon-agent trust <fingerprint>                                  another key that may sign that plan
+//	horizon-agent source add|list|remove|check|preview                 the databases it may read, on this machine only
 //	horizon-agent version
 package main
 
@@ -18,7 +19,6 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
-	"slices"
 	"strings"
 	"syscall"
 
@@ -56,6 +56,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		err = showPlan(ctx, args[1:], stdout, log)
 	case "trust":
 		err = trust(args[1:], stdout)
+	case "source":
+		err = sources(ctx, args[1:], os.Stdin, stdout)
 	case "version":
 		_, err = fmt.Fprintln(stdout, version)
 	default:
@@ -70,7 +72,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 }
 
 func usage(w io.Writer) {
-	fmt.Fprintln(w, "usage: horizon-agent enrol|run|upload|plan|trust|version [flags]")
+	fmt.Fprintln(w, "usage: horizon-agent enrol|run|upload|plan|trust|source|version [flags]")
 }
 
 func dirFlag(fs *flag.FlagSet) *string {
@@ -158,21 +160,8 @@ func showPlan(ctx context.Context, args []string, stdout io.Writer, log *slog.Lo
 	_, _ = fmt.Fprintf(stdout, "plan %d, signed %q, %d jobs\n", p.Version, p.IssuedAt, len(p.Jobs))
 	for _, job := range p.Jobs {
 		m := job.Mapping
-		var columns []string
-		for _, column := range m.Columns {
-			if column.Kind == "column" || column.Kind == "sum" {
-				columns = append(columns, *column.Value)
-			}
-		}
-		for _, filter := range m.Filters {
-			columns = append(columns, filter.Column)
-		}
-		if m.Watermark != nil {
-			columns = append(columns, m.Watermark.Column)
-		}
-		slices.Sort(columns)
 		_, err = fmt.Fprintf(stdout, "%s version %d: %q from %s.%s in %s, columns %s\n", job.MappingID, job.Version, m.Dataset,
-			m.Relation.Schema, m.Relation.Name, m.Source, strings.Join(slices.Compact(columns), ", "))
+			m.Relation.Schema, m.Relation.Name, m.Source, strings.Join(m.Reads(), ", "))
 	}
 	return err
 }

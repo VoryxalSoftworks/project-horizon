@@ -16,7 +16,7 @@ func PrepareDir(dir string) error {
 	return os.Chmod(dir, 0o700) //nolint:gosec // G302: a folder needs the execute bit; only its owner has it
 }
 
-// writePrivate writes a file only its owner can read or write.
-func writePrivate(path string, data []byte) error {
+// WritePrivate writes a file only its owner can read or write.
+func WritePrivate(path string, data []byte) error {
 	return config.WriteAtomic(path, data, 0o600)
 }

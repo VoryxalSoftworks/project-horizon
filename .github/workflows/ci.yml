@@ -37,6 +37,7 @@ jobs:
       infra: ${{ steps.scope.outputs.infra }}
       preview: ${{ steps.scope.outputs.preview }}
       bridge-agent: ${{ steps.scope.outputs.bridge-agent }}
+      agent-databases: ${{ steps.scope.outputs.agent-databases }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -294,6 +295,40 @@ jobs:
           for target in linux/amd64 linux/arm64 windows/amd64; do
             GOOS=${target%/*} GOARCH=${target#*/} go build -trimpath -o /dev/null ./cmd/horizon-agent
           done
+
+  agent-databases:
+    # What the Bridge Agent reads from a real database of each kind it has a driver for: types, codes, periods, rights and
+    # errors (apps/bridge-agent/internal/source/databases_test.go). Synthetic data only.
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.agent-databases != 'false' }}
+    runs-on: ${{ github.event.repository.private && (vars.HORIZON_PR_RUNNERS != 'shared' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type != 'Bot' && github.event.sender.login == github.event.pull_request.user.login && format('horizon-ci-{0}', github.event.pull_request.user.login) || vars.HORIZON_RUNNER) || 'ubuntu-latest' }}
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:16.16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
+        env:
+          POSTGRES_PASSWORD: test
+        ports: ["5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+    defaults:
+      run:
+        working-directory: apps/bridge-agent
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: apps/bridge-agent/go.mod
+          cache-dependency-path: apps/bridge-agent/go.sum
+      - name: PostgreSQL
+        env:
+          HORIZON_AGENT_TEST_POSTGRES: postgres://postgres:test@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/postgres?sslmode=disable
+        shell: bash  # with pipefail, so that `tee` hides no failure
+        run: |
+          go test -count=1 -v -run '^TestDatabase' ./internal/source | tee databases.log
+          # A test that is skipped counts as passed, so it would hide that no database was asked.
+          if grep -q -- '--- SKIP' databases.log; then echo "::error::a database test was skipped"; exit 1; fi
 
   web:
     # The pnpm workspace (apps/*, packages/*): the same scripts `tools/check.py web` runs.
