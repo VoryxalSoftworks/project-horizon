@@ -12,6 +12,7 @@ from pathlib import Path
 
 import pyarrow.csv as pacsv
 import pyarrow.parquet as pq
+import pytest
 
 GOLDEN = {
     "canonical/channels.csv": "e20d06101e923c01ab7d075edecb602990b6109da4b746f1bacc5cc4c440a66c",
@@ -40,6 +41,7 @@ def _content_hash(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+@pytest.mark.whole
 def test_tiny_dataset_matches_the_pinned_hashes(tiny: Path) -> None:
     changed = sorted(name for name, digest in GOLDEN.items() if _content_hash(tiny / name) != digest)
     assert not changed, f"synthetic output changed: {changed}"

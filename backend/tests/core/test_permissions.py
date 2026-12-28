@@ -6,6 +6,8 @@ import json
 import re
 from pathlib import Path
 
+import pytest
+
 from horizon.core.permissions import (
     APPROVER,
     CONTRIBUTOR,
@@ -35,15 +37,18 @@ def documented_matrix() -> dict[str, frozenset[str]]:
     return matrix
 
 
+@pytest.mark.whole
 def test_the_matrix_in_08_matches_the_code() -> None:
     assert documented_matrix() == {role: frozenset(map(str, granted)) for role, granted in MATRIX.items()}
 
 
+@pytest.mark.whole
 def test_every_realm_role_has_a_row() -> None:
     realm = json.loads(REALM.read_text(encoding="utf-8"))
     assert {role["name"] for role in realm["roles"]["client"]["horizon-api"]} == ROLES
 
 
+@pytest.mark.whole
 def test_every_permission_is_granted_by_some_role() -> None:
     assert set().union(*MATRIX.values()) == set(Permission)
 

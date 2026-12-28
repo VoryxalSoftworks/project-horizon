@@ -335,6 +335,7 @@ def test_a_sweep_that_fails_is_taken_again_after_its_lease(migrated: str, tenant
     asyncio.run(scenario())
 
 
+@pytest.mark.whole
 def test_a_new_reference_to_a_snapshot_must_be_known_to_the_retention(migrated: str, connect: Connect) -> None:
     """`remove_demand_snapshots` keeps snapshots that `forecasting.runs` references and removes the rows of
     `dq_readiness` and `demand_snapshot_files` with them. `remove_inventory_snapshots` keeps those that a run

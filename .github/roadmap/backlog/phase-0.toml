@@ -2102,3 +2102,20 @@ acceptance = [
   "A test that loads a helper by its path, such as `core/http/keycloak_support.py`, is still selected",
 ]
 prereqs = []
+
+# #558
+[[issue]]
+key = "p0-quick-checks-4"
+milestone = "m0-local"
+area = "infra"
+title = "infra: the local check finds what a list is missing, and a PC holds several branches"
+outcome = "A pull request does not fail first in `ci` because a new table, column, queue, package or dataset column is missing from a list, and working on several branches does not use up a contributor's PC."
+acceptance = [
+  "`tools/check.py --changed` also runs the tests that compare the whole project with a list, whenever the branch changes the backend. A mark on the test chooses them",
+  "Those that need the local stack run only when the services they need answer. Otherwise the check is reported as skipped, with the command that starts them",
+  "`make up SERVICES=…` starts only the services named, and `make up` still starts all of them",
+  "A command lists the worktrees whose pull request was merged, and removes them only when asked. It never removes one with changes, commits or local files that are nowhere else",
+  "`AGENTS.md`, the `/work` skill and the development workflow say when to use each, and how many branches in work a PC of 16 GB holds",
+]
+prereqs = []
+evidence = "merged-pr"

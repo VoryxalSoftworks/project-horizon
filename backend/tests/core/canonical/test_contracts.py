@@ -73,6 +73,7 @@ V1 = {
 }
 
 
+@pytest.mark.whole
 def test_every_v1_dataset_is_pinned() -> None:
     assert {name for name, contract in CONTRACTS.items() if contract.version == 1} == set(V1)
 
