@@ -1,0 +1,235 @@
+import { useEffect, useRef, useState } from "react";
+
+import { useAccount } from "../../auth/AuthProvider";
+import { ApiError } from "../../lib/apiError";
+import { usePages, type Pages } from "../../lib/usePages";
+import {
+  changedIn,
+  changeQuantity,
+  decide,
+  isDecided,
+  listSuggestions,
+  makeRelease,
+  maybeMade,
+  MOST,
+  type Decision,
+  type PurchaseView,
+  type ReleaseMade,
+  type Suggestion,
+} from "./purchases";
+
+/** A suggestion that is not as it was on screen. */
+export interface Change {
+  before: Suggestion;
+  now: Suggestion;
+}
+
+/** How the last action ended. */
+export type Outcome =
+  | { kind: "done"; what: Decision["kind"] | "quantity"; count: number }
+  | { kind: "released"; release: ReleaseMade }
+  /** Nothing was written. */
+  | { kind: "changed"; changes: Change[] }
+  /** Some were deleted: the list was read again. */
+  | { kind: "gone" }
+  | { kind: "failed"; code: string };
+
+export interface Purchases {
+  pages: Pages<Suggestion>;
+  rows: Suggestion[];
+  /** Those of `rows` that are ticked, at most `MOST`. */
+  chosen: Suggestion[];
+  choose: (id: string, chosen: boolean) => void;
+  /** All that are shown, up to `MOST`; or none. */
+  chooseAll: (chosen: boolean) => void;
+  outcome?: Outcome;
+  sending: boolean;
+  /** These answer with a problem code when it stays unmade, or when nobody knows; the rest is in `outcome`. */
+  onDecide: (decision: Decision, of: Suggestion[]) => Promise<string | undefined>;
+  onQuantity: (of: Suggestion, quantity: number) => Promise<string | undefined>;
+  onRelease: (of: Suggestion[] | undefined, key: string) => Promise<string | undefined>;
+  onFailed: (code: string) => void;
+  /** Reads the list again from its start. */
+  onReadAgain: () => void;
+  /** How many times the list was read again. */
+  round: number;
+}
+
+/** What was done to one reading of a list: the list itself is not read again after each decision, so it keeps its
+ * place. */
+interface Local {
+  key: string;
+  now: ReadonlyMap<string, Suggestion>;
+  chosen: ReadonlySet<string>;
+}
+
+const quantityOf = (of: Suggestion, quantity: number) => `quantity ${of.id} ${String(quantity)}`;
+
+/** A list of suggestions, what is chosen of it, and the actions on it. Nothing that somebody else changed is
+ * overwritten: each request names the revisions on screen, and a refusal says what they are now. */
+export function usePurchases(view: PurchaseView): Purchases {
+  const { state = "proposed", item, location } = view;
+  const { me } = useAccount();
+  const [round, setRound] = useState(0);
+  const shown = JSON.stringify([state, item, location]);
+  const key = `${shown} ${String(round)}`;
+  const pages = usePages((cursor) => listSuggestions(view, cursor), key);
+  const [kept, setKept] = useState<Local>({ key, now: new Map(), chosen: new Set() });
+  const [ended, setEnded] = useState<{ of: string; outcome: Outcome }>();
+  const [sending, setSending] = useState(false);
+  const lost = useRef<string>(undefined); // the request whose answer never came
+  const current = useRef(key);
+  useEffect(() => {
+    current.current = key;
+  }, [key]);
+
+  const local =
+    kept.key === key
+      ? kept
+      : { key, now: new Map<string, Suggestion>(), chosen: new Set<string>() };
+  const rows = pages.items
+    .map((row) => {
+      const now = local.now.get(row.id);
+      return now !== undefined && now.revision >= row.revision ? now : row;
+    })
+    .filter((row) => row.state === state);
+  const chosen = rows.filter(({ id }) => local.chosen.has(id));
+
+  const end = (outcome: Outcome) => {
+    setEnded({ of: shown, outcome });
+  };
+  const readAgain = () => {
+    setRound((before) => before + 1);
+  };
+  /** Shows suggestions as they are now. Those that left the list make room; when none is left, the next are read. */
+  const settle = (found: readonly Suggestion[], unchoose = true) => {
+    if (current.current !== key) return; // another list is on screen
+    const now = new Map(found.map((one) => [one.id, one]));
+    setKept((before) => {
+      const base = before.key === key ? before : local;
+      return {
+        key,
+        now: new Map([...base.now, ...now]),
+        chosen: unchoose ? new Set([...base.chosen].filter((id) => !now.has(id))) : base.chosen,
+      };
+    });
+    const left = rows.some(({ id }) => (now.get(id)?.state ?? state) === state);
+    if (!left && (pages.more !== undefined || pages.loadingMore)) readAgain();
+  };
+
+  /** Sends a request once at a time, and sorts out a refusal: what changed is shown, and what is gone read again. */
+  const send = async (
+    name: string,
+    of: readonly Suggestion[],
+    ask: () => Promise<void>,
+    /** Whether what changed is what was asked for: an answer was lost, and the request is sent again. */
+    isMade: (now: Suggestion[], sentBefore: boolean) => boolean,
+    onMade: (now: Suggestion[]) => void,
+  ): Promise<string | undefined> => {
+    if (sending) return undefined;
+    setSending(true);
+    const sentBefore = lost.current === name;
+    lost.current = undefined;
+    try {
+      await ask();
+      return undefined;
+    } catch (error) {
+      const code = error instanceof ApiError ? error.code : "unexpected";
+      if (error instanceof ApiError && code === "recommendation_changed") {
+        const now = changedIn(error);
+        if (now.length === of.length && isMade(now, sentBefore)) {
+          onMade(now);
+          return undefined;
+        }
+        settle(now);
+        const before = new Map(of.map((one) => [one.id, one]));
+        end({
+          kind: "changed",
+          changes: now.flatMap((one) => {
+            const was = before.get(one.id);
+            return was === undefined ? [] : [{ before: was, now: one }];
+          }),
+        });
+        return undefined;
+      }
+      if (code === "recommendation_not_found") {
+        readAgain();
+        end({ kind: "gone" });
+        return undefined;
+      }
+      if (maybeMade(code)) lost.current = name;
+      return code;
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const onDecide: Purchases["onDecide"] = (decision, of) => {
+    const made = (now: Suggestion[]) => {
+      settle(now);
+      end({ kind: "done", what: decision.kind, count: now.length });
+    };
+    return send(
+      JSON.stringify([decision, of.map(({ id }) => id)]),
+      of,
+      async () => {
+        made(await decide(decision, of));
+      },
+      (now, sentBefore) => now.every((one) => isDecided(one, decision, me.user_id, sentBefore)),
+      made,
+    );
+  };
+
+  const onQuantity: Purchases["onQuantity"] = (of, quantity) => {
+    const made = (now: Suggestion[]) => {
+      settle(now, false);
+      end({ kind: "done", what: "quantity", count: 1 });
+    };
+    return send(
+      quantityOf(of, quantity),
+      [of],
+      async () => {
+        made([await changeQuantity(of, quantity)]);
+      },
+      (now) => now.every((one) => one.state === "proposed" && one.quantity === quantity),
+      made,
+    );
+  };
+
+  const onRelease: Purchases["onRelease"] = (of, idempotencyKey) =>
+    send(
+      idempotencyKey,
+      of ?? [],
+      async () => {
+        const release = await makeRelease(of, idempotencyKey);
+        readAgain();
+        end({ kind: "released", release });
+      },
+      () => false, // the key makes a repeated request answer with the release
+      () => undefined,
+    );
+
+  return {
+    pages,
+    rows,
+    chosen,
+    choose: (id, on) => {
+      const others = chosen.filter((one) => one.id !== id).map((one) => one.id);
+      if (on && others.length >= MOST) return;
+      setKept({ ...local, chosen: new Set(on ? [...others, id] : others) });
+    },
+    chooseAll: (on) => {
+      setKept({ ...local, chosen: new Set(on ? rows.slice(0, MOST).map(({ id }) => id) : []) });
+    },
+    outcome: ended?.of === shown ? ended.outcome : undefined,
+    sending,
+    onDecide,
+    onQuantity,
+    onRelease,
+    onFailed: (code) => {
+      end({ kind: "failed", code });
+    },
+    onReadAgain: readAgain,
+    round,
+  };
+}
