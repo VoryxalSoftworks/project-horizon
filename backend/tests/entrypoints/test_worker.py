@@ -372,7 +372,10 @@ def test_the_forecast_queues_load_only_when_served() -> None:
     )
     projection = registration_of(PROJECTION_QUEUE)
     assert projection.activity_factories[:2] == [forecasting.projection_activities, ingestion.projection_activities]
-    assert len(projection.activity_factories) == 3  # and the grid of a plan version
+    # And the grid of a plan version, and the purchase calculations, which read ClickHouse too.
+    assert len(projection.activity_factories) == 4
+    assert projection.activity_factories[3] == inventory.replenishment_activities
+    assert inventory.ReplenishmentWorkflow in projection.workflows
     assert projection.max_concurrent_activities == forecasting.LOADS_AT_ONCE
     assert registration_of(FORECAST_TASK_QUEUE).activity_factories == [forecasting.worker_activities]
     compute = registration_of(FORECAST_COMPUTE_QUEUE)

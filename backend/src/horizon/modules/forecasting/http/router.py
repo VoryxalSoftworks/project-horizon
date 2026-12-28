@@ -155,10 +155,13 @@ class PlanExportRequest(_Model):
 
 class ExportOut(_Model):
     id: UUID
-    run_id: UUID = Field(description="The run, or the one that the exported plan is built on")
+    run_id: UUID | None = Field(
+        description="The run, or the one that the exported plan is built on; null for a release"
+    )
     plan_version_id: UUID | None = Field(description="Of a `plan` export")
     edits_seq: int | None = Field(description="Of a `plan` export: the last of the plan's edits that the file has")
-    kind: str = Field(description="forecast, holdout or plan")
+    release_id: UUID | None = Field(description="Of a `release` export: the purchase release")
+    kind: str = Field(description="forecast, holdout, plan or release")
     format: str
     status: str = Field(description="queued, ready or failed")
     rows: int | None
@@ -176,6 +179,7 @@ class ExportOut(_Model):
             run_id=export.run_id,
             plan_version_id=None if export.plan is None else export.plan.version_id,
             edits_seq=None if export.plan is None else export.plan.edits_seq,
+            release_id=export.release_id,
             kind=export.kind.value,
             format=export.format.value,
             status=export.status.value,
@@ -381,6 +385,45 @@ def plan_exports_router(exported_plan: Callable[..., FindPlan]) -> APIRouter:
         return _accepted(export)
 
     return plans
+
+
+FindRelease = Callable[[TenantContext, UUID], Awaitable[None]]
+
+
+def release_exports_router(exported_release: Callable[..., FindRelease]) -> APIRouter:
+    """The route that exports a purchase release. `exported_release` is the inventory module's dependency, which finds
+    it."""
+    releases = api_router(tags=["inventory"])
+
+    @releases.post(
+        "/purchase-releases/{release_id}/exports",
+        status_code=202,
+        response_model=ExportOut,
+        dependencies=[
+            Depends(require_permission(Permission.DATA_READ)),
+            Depends(not_idempotent("safe to repeat: asking again returns the release's export of that format")),
+        ],
+    )
+    @audited("export.requested")
+    @raises(ExportTooLarge)
+    async def request_release_export(
+        release_id: UUID,
+        body: PlanExportRequest,
+        identity: Identity,
+        actor: Caller,
+        database: Database,
+        starter: Starter,
+        find_release: FindRelease = Depends(exported_release),  # noqa: B008 - an argument, so not in the annotation
+    ) -> JSONResponse:
+        """Make a file of a release in the background, for the ERP to import: every purchase with its item, location,
+        quantity, order date and expected receipt. Its lines never change, so a file made again has the same ones."""
+        await find_release(identity.tenant, release_id)
+        export = await service.request_release_export(
+            database, starter, identity.tenant, release_id, body.format, actor=actor
+        )
+        return _accepted(export)
+
+    return releases
 
 
 @router.get("/exports/{export_id}", dependencies=[Depends(require_permission(Permission.DATA_READ))])
@@ -894,10 +937,11 @@ class ItemLocationHealthOut(_Model):
     state: StockState
     on_hand: float | None = Field(description="Null without a balance")
     in_transit: float | None = Field(description="Null when the balances do not say, which counts as 0")
+    on_order: float | None = Field(description="Ordered from suppliers and not in transit yet; as `in_transit`")
     allocated: float | None = Field(description="Reserved for orders; as `in_transit`")
     blocked: float | None = Field(description="Held, for example by quality; as `in_transit`")
     available: float | None = Field(description="`on_hand` less `allocated` and `blocked`")
-    position: float | None = Field(description="`available` plus `in_transit`")
+    position: float | None = Field(description="`available` plus `in_transit` and `on_order`")
     daily_demand: float | None = Field(
         description="Expected over the lead time and the review period, by day; null without a lead time"
     )

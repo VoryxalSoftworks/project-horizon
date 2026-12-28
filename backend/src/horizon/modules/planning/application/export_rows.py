@@ -25,7 +25,7 @@ from horizon.modules.planning.domain.edits import Progress
 from horizon.modules.planning.domain.errors import PlanVersionNotFound
 from horizon.modules.planning.domain.grid import step
 from horizon.modules.planning.infrastructure import adjustments_table, export_reads, grid_loads_table, versions_table
-from horizon.modules.planning.infrastructure.edit_reads import Numbers, count_added
+from horizon.modules.planning.infrastructure.edit_reads import Ask, Numbers, count_added
 
 # Each block makes ClickHouse look through the whole run while its series are in no order of codes: large blocks keep
 # them few, and 500,000 rows are some tens of MB.
@@ -52,15 +52,10 @@ async def read_plan_rows(
             raise PlanVersionNotFound("no such plan version")
         run = await grid_loads_table.get_run_periods(connection, version.run_id)
         series = await grid_loads_table.loaded_series(connection, version.run_id)
-        failed = (await adjustments_table.progress(connection, version_id)).failed
-        folded, rows = await adjustments_table.fold_before(connection, version_id, edits_seq)
     if run is None or series is None:
         raise ProjectionMismatch(f"run {version.run_id}: exported before it was loaded")
     serving = Serving(clickhouse, identities)
-    # ClickHouse may have lost the rows of a fold: those of the edits are then read instead.
-    if folded and await count_added(partial(serving.query, context), "plan_folds", version_id, folded) != rows:
-        folded = 0
-    applied = Progress(edits_seq, tuple(seq for seq in failed if seq <= edits_seq), folded=folded)
+    applied = await applied_edits(unit_of_work, partial(serving.query, context), context, version_id, edits_seq)
     numbers = Numbers(version_id, version.run_id, {}, run.periods, applied, run.forecast_table)
     limit = max(1, BLOCK_ROWS // run.periods)
     starts = [step(run.first, place, run.bucket) for place in range(run.periods)]
@@ -81,6 +76,19 @@ async def read_plan_rows(
             raise ProjectionMismatch(f"run {version.run_id}: ClickHouse holds {read} of its {series} series")
 
     return HEADER, blocks(), series * run.periods
+
+
+async def applied_edits(
+    unit_of_work: UnitOfWork, ask: Ask, context: TenantContext, version_id: UUID, edits_seq: int
+) -> Progress:
+    """The version's edits up to `edits_seq`, and the last fold of them that can be used."""
+    async with unit_of_work.transaction(context) as connection:
+        failed = (await adjustments_table.progress(connection, version_id)).failed
+        folded, rows = await adjustments_table.fold_before(connection, version_id, edits_seq)
+    # ClickHouse may have lost the rows of a fold: those of the edits are then read instead.
+    if folded and await count_added(ask, "plan_folds", version_id, folded) != rows:
+        folded = 0
+    return Progress(edits_seq, tuple(seq for seq in failed if seq <= edits_seq), folded=folded)
 
 
 def block_of(found: pa.Table, starts: list[date]) -> pa.Table:

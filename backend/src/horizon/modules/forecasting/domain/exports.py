@@ -1,5 +1,5 @@
-"""Exports of a forecast run (issue #151) and of a plan version (issue #314): what a planner downloads
-to compare with their spreadsheet.
+"""Exports of a forecast run (issue #151) and of a plan version (issue #314), what a planner downloads
+to compare with their spreadsheet, and of a purchase release (issue #46), what an ERP imports.
 
 Pure: no I/O. An export is made in the background from stored results and downloaded through a short
 link (02-data-platform §7).
@@ -28,6 +28,7 @@ LASTING_FAILURES = frozenset({"export_too_large"})
 class ExportKind(StrEnum):
     FORECAST = "forecast"  # history used, point forecast and range, per series and period
     HOLDOUT = "holdout"  # error and bias by segment and lag range, against seasonal naive
+    RELEASE = "release"  # a purchase release: what to buy, for the ERP
     PLAN = "plan"  # a plan version: the run's forecast and the plan's number, per series and period
 
 
@@ -90,7 +91,7 @@ class ExportedPlan:
 @dataclass(frozen=True, slots=True)
 class ExportRecord:
     id: UUID
-    run_id: UUID
+    run_id: UUID | None  # None for a `RELEASE` export
     kind: ExportKind
     format: ExportFormat
     status: ExportStatus
@@ -102,6 +103,7 @@ class ExportRecord:
     finished_at: datetime | None
     expires_at: datetime
     plan: ExportedPlan | None = None  # of a `PLAN` export, whose `run_id` is the run the plan is built on
+    release_id: UUID | None = None  # of a `RELEASE` export
 
     @property
     def filename(self) -> str:
@@ -109,7 +111,7 @@ class ExportRecord:
         which a planner recognises."""
         if self.plan is not None:
             return f"{self.kind.value}-{self.plan.version_id}-{self.plan.edits_seq}.{self.format.value}"
-        return f"{self.kind.value}-{self.run_id}.{self.format.value}"
+        return f"{self.kind.value}-{self.release_id or self.run_id}.{self.format.value}"
 
     def expired(self, now: datetime) -> bool:
         return now >= self.expires_at

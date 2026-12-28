@@ -36,7 +36,7 @@ FULL = ingestion.ColumnMapping(
     dataset="inventory_snapshot",
     columns={
         **{"item_code": "sku", "location_code": "branch", "snapshot_date": "day", "on_hand": "qty"},
-        **{"in_transit": "transit", "allocated": "allocated", "blocked": "blocked"},
+        **{"in_transit": "transit", "allocated": "allocated", "blocked": "blocked", "on_order": "ordered"},
     },
     grain=Grain(frozenset({"item_code", "location_code"}), "week"),
 )
@@ -118,6 +118,7 @@ def test_each_item_location_has_the_state_its_balance_gives(
         "AT-ORDER-UP-TO": ("60,,,", "healthy"),
         "OVER-ORDER-UP-TO": ("61,,,", "excess"),
         "TRANSIT-HELPS": ("10,30,,", "healthy"),
+        "WHAT-IS-ORDERED-HELPS": ("10,,,,30", "healthy"),
         "TRANSIT-IS-NOT-STOCK": ("0,90,,", "out_of_stock"),
         "ALLOCATED": ("50,,11,", "at_risk"),
         "BLOCKED": ("50,,,50", "out_of_stock"),
@@ -136,7 +137,9 @@ def test_each_item_location_has_the_state_its_balance_gives(
         lines = [f"{item},L1,{week(0)},{stock_}" for item, (stock_, _) in cases.items()]
         lines += [f"NO-DEMAND,L1,{week(0)},0,,,", f"NO-DEMAND-BUT-STOCK,L1,{week(0)},3,,,"]
         lines += [f"NO-LEAD,L1,{week(0)},70,,,", f"NOT-PLANNED,L1,{week(0)},4,,,", f"NOT-PLANNED,L2,{week(0)},0,,,"]
-        await balances(r, ("sku,branch,day,qty,transit,allocated,blocked\n" + "\n".join(lines) + "\n").encode(), FULL)
+        whole = [line + "," * (7 - line.count(",")) for line in lines]  # only some say what is on order
+        head = "sku,branch,day,qty,transit,allocated,blocked,ordered"
+        await balances(r, ("\n".join([head, *whole]) + "\n").encode(), FULL)
 
         found = {row["item_code"]: row for row in await listed(r, run_id)}
         assert {item: found[item]["state"] for item in cases} == {item: state for item, (_, state) in cases.items()}

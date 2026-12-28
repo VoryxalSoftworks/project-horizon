@@ -69,6 +69,7 @@ INVENTORY_SCHEMA = contract_schema(
         _optional("in_transit", pa.float64()),
         _optional("allocated", pa.float64()),
         _optional("blocked", pa.float64()),
+        _optional("on_order", pa.float64()),
     ],
 )
 MASTER_SCHEMAS = {
@@ -242,4 +243,6 @@ def inventory_table(inventory: Inventory, master: MasterData, calendar: Calendar
     }
     for name in ("on_hand", "in_transit", "allocated", "blocked"):
         columns[name] = pa.array(getattr(inventory, name).ravel()[keep], pa.float64())
+    # The ERP that is imitated does not say what its suppliers owe.
+    columns["on_order"] = pa.nulls(int(keep.sum()), pa.float64())
     return pa.Table.from_pydict(columns, schema=INVENTORY_SCHEMA)

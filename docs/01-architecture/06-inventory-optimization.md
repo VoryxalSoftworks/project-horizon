@@ -60,7 +60,7 @@ This handles skewed, intermittent demand and variable lead times correctly. Thos
 - **Simulated lead times** are drawn from a gamma until there is a receipt history. `horizon_too_short` looks at the mean lead time only: a draw longer than the forecast goes on at the forecast's average demand, so a very variable lead time needs a longer horizon to be exact.
 - **Correlation** is measured on the errors of the backtest, between the periods of a forecast and between the series of an item-location, over all the series of a demand class. A class with fewer than 200 pairs of errors takes the value of all, and a negative correlation counts as zero. With too few pairs in all, and in a run that does not average models, there is none and they count as independent. Each has its `*_correlation_basis`, which says which it was. The class of an item-location is that of the series with most of its demand.
 - **Levels.** The target is the cycle service level. Safety stock can be below zero, for very skewed demand at a low level. The reorder point is the expected demand over the lead time plus the safety stock; with a review period of 0 it is the `s` of (s, Q).
-- **Not yet:** fill-rate targets, (s, S), make-to-order, and lot sizes.
+- **Not yet:** fill-rate targets, (s, S), and make-to-order. Lot sizes count when a purchase is suggested (§6), not in the levels.
 
 ## 5. Service-level optimization
 
@@ -94,6 +94,36 @@ The `ReplenishmentWorkflow` runs after each plan publication and each inventory 
 
 Planners **accept, edit or reject** recommendations. Accepted ones are exported to the ERP ([integrations §4](03-integrations.md#4-outbound-integrations)). Rejections require a reason code, which feeds back into policy tuning.
 
+**Implemented: purchase suggestions in the API** (`inventory.application.calculate`, #46). A supply planner asks for a calculation; it does not start by itself yet, and there is no screen.
+
+- **From what.** A published plan, or one frozen since; the levels of the run it is built on (§4); the newest stock balances. Purchases follow the number the company agreed on. MOQ and lot multiple come from the dataset `item_locations`, as they are when the calculation starts. A plan without locations is refused (`plan_without_locations`), and so are balances that are old by the rule of §9 (`inventory_balances_old`).
+- **Quantity.** Days count from `t`, the day of the calculation in UTC. `D(a, b)` is the plan's demand between two days, `L` the lead time, `R` the review period, and `E`, `SS` and `S` the run's expected demand over both, safety stock and order-up-to level:
+  1. The run's levels are scaled to the plan: `k = D(t, t+L+R) / E`, the level `S' = D(t, t+L+R) + k × SS`, which is `k × S`, and the reorder point `s' = D(t, t+L) + k × SS`. For the safety stock `k` is at most 3, and 1 where the run expects no demand: an item forecast close to zero and planned at 100 would get thousands otherwise. The shape of the uncertainty stays the run's, with its variable lead time.
+  2. The position is on hand less allocated and blocked, plus in transit, on order and what was accepted here, less the plan's demand since the balance's day.
+  3. What is needed is `S'` less the position. If that is above zero, the quantity is the larger of it and the MOQ, rounded up to whole lots, or to a whole unit without a lot multiple.
+- **Why (R, S) and not a trigger at the reorder point.** An order at this review has to last until what the next one brings: `position − D(t, t+R) < D(t+R, t+L+R) + k × SS` is the same as `position < S'`. An item-location with a purchase accepted less than `R` days ago gets no other, unless it is below `s'`.
+- **Example.** A plan of 70 a week on a forecast of 63, `L` 10, `R` 7, `E` 153, `SS` 34, `S` 187; a balance of 3 days ago with 120 on hand, 15 allocated, 5 blocked, 40 in transit and 20 on order. Then `k` is 1.1111, `S'` 207.78, `s'` 137.78 and the position 130, so 77.78 are needed: 96 with a MOQ of 50 and lots of 24, and 120 with a MOQ of 100.
+- **What Horizon ordered** counts from its acceptance until the ERP shows it. Where the file has `on_order`, that is until a balance of a later day than the release. Where it has not, until one of the expected receipt or later. A tenant whose `in_transit` has all that is on order sends `on_order` as 0; otherwise a released purchase counts twice until its receipt, and the next one comes late.
+- **No suggestion** for an item-location without a balance (it is not taken as zero), without levels, or whose item is no longer sold. A calculation says how many there are of each reason.
+- **States.** `proposed`, `accepted`, `rejected`, `exported`; a proposal of a calculation that is no longer the newest is `expired`. A rejection has a reason code. Acceptances and rejections can be taken back until the release. What was accepted while a calculation ran is taken out of it before it completes, and an acceptance taken back meanwhile makes it start again.
+- **Two people at once.** A decision names the revision it saw of each suggestion, up to 500, and changes all or none (`recommendation_changed`). Decisions, releases and the end of a calculation follow one another, by a lock of the tenant.
+- **Release.** `POST /v1/purchase-releases` gives accepted suggestions to a release, up to 50,000, for good: a suggestion has one release, and the database refuses to change it afterwards. The ERP's own process imports its lines, from the API or as a file ([integrations §4](03-integrations.md#4-outbound-integrations)).
+- **Audit.** Each calculation, change, decision and release is an event. The log keeps no quantity; the suggestion has the calculated one and the planner's.
+- **Kept.** Proposals nobody decided on go with the second calculation after theirs. The others stay until the tenant is erased. A calculation names its plan, run and balances, and does not hold them: a suggestion has the numbers it came from, so it stays whole when retention deletes those.
+- **Not yet:** the screen, calculations that start by themselves, value and expected service impact, orders beyond the next review, suppliers, shelf life and capacity.
+
+Measured on 2026-12-28 (UTC) on a shared PC, on 52 weeks of one series per item-location, half of which needed a purchase. The memory is the worker's, idle included:
+
+| Step | 200,000 item-locations | 2,000,000 item-locations |
+|---|---|---|
+| A calculation | 7 to 8 s, 1.0 GB | 59 to 72 s, 1.2 GB |
+| One that also deletes the oldest proposals | 9 s, for 100,000 | 99 s, for 1,000,000 |
+| A page of the list | 0.03 s | 0.09 s |
+| Accepting 500 | 1.7 s | 0.5 s |
+| Releasing 50,000 | 1.8 s | 1.5 s |
+
+A calculation reads the plan in blocks of about 5,000,000 numbers and adds its proposals 10,000 at a time. An attempt has 30 minutes. Three calculations of 1,000,000 proposals leave 1.6 GB in PostgreSQL.
+
 ## 7. Policy simulation
 
 Before changing a policy, the planner can **simulate** it over history and over the forecast:
@@ -119,7 +149,7 @@ For networks with central and regional stock, single-echelon policies double-buf
 
 **Implemented: inventory health in the API** (`forecasting.application.inventory_health`, #489; the [screen](10-frontend.md#2-application-structure) is #112). It compares the levels of a forecast run (§4) with the newest stock balances, which have a projection of their own ([data platform §4](02-data-platform.md#4-serving-store-clickhouse)). ClickHouse works the states out when they are asked for, so new balances count at once, without a new run.
 
-- **Available** is on hand less allocated and blocked. The **position** is available plus in transit. A column that the file does not have counts as zero. Open purchase orders are not in the balances: a tenant whose file has no `in_transit` either sees what is already on order as at risk.
+- **Available** is on hand less allocated and blocked. The **position** is available plus in transit and on order (`on_order`, #46). A column that the file does not have counts as zero. A tenant whose file has neither column sees what is already on order as at risk.
 - **Coverage** is available over the expected demand per day, in days, so that it reads the same for daily, weekly and monthly data. The demand is the one over the lead time and the review period, so an item-location without a lead time has no coverage.
 - **States.** Each item-location has the first that applies:
 
@@ -138,7 +168,7 @@ For networks with central and regional stock, single-echelon policies double-buf
 - **Allocated stock** is taken off because it is promised to customers. When the history is by invoice, the forecast has that demand too, so a little more is at risk.
 - **A run without locations** is compared with the stock of all locations of each item.
 - **Old balances** are still used, and the answer says so: `old` is true once a period of their grain and 7 days went by since their day.
-- **Not yet:** the value of the excess, stock projected by period, and open purchase orders.
+- **Not yet:** the value of the excess, and stock projected by period.
 
 Measured on 2026-12-26 (UTC) on a shared PC, with 2 GiB for ClickHouse, as the tenant's reader (medians of 5, and the memory of the largest):
 

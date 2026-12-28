@@ -285,13 +285,16 @@ def _forecast_compute() -> Registration:
 
 
 def _export_activities(resources: Resources) -> Sequence[Callable[..., Any]]:
-    """Forecasting's exports, with planning's rows of a plan version where ClickHouse is configured."""
+    """Forecasting's exports, with inventory's lines of a purchase release, and planning's rows of a plan version where
+    ClickHouse is configured."""
     from horizon.modules.forecasting import api as forecasting  # noqa: PLC0415 - needs the ml group
+    from horizon.modules.inventory import api as inventory  # noqa: PLC0415 - as above
 
+    lines = partial(inventory.read_release_rows, resources.unit_of_work)
     if resources.clickhouse is None or resources.identities is None:
-        return forecasting.export_activities(resources)
+        return forecasting.export_activities(resources, None, lines)
     rows = partial(planning.read_plan_rows, resources.unit_of_work, resources.clickhouse, resources.identities)
-    return forecasting.export_activities(resources, rows)
+    return forecasting.export_activities(resources, rows, lines)
 
 
 def _forecast_export() -> Registration:
@@ -328,11 +331,17 @@ def _grid_activities(resources: Resources) -> Sequence[Callable[..., Any]]:
 
 def _projection() -> Registration:
     from horizon.modules.forecasting import api as forecasting  # noqa: PLC0415 - needs the ml group
+    from horizon.modules.inventory import api as inventory  # noqa: PLC0415 - as above
 
     # Loads into ClickHouse: a few at a time per process (02-data-platform §4.5).
     return Registration(
-        workflows=(*forecasting.PROJECTION_WORKFLOWS, *planning.GRID_WORKFLOWS),
-        activity_factories=[forecasting.projection_activities, ingestion.projection_activities, _grid_activities],
+        workflows=(*forecasting.PROJECTION_WORKFLOWS, *planning.GRID_WORKFLOWS, inventory.ReplenishmentWorkflow),
+        activity_factories=[
+            forecasting.projection_activities,
+            ingestion.projection_activities,
+            _grid_activities,
+            inventory.replenishment_activities,
+        ],
         max_concurrent_activities=forecasting.LOADS_AT_ONCE,
     )
 

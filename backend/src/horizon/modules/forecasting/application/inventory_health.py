@@ -128,6 +128,16 @@ async def _has_locations(
     return locations
 
 
+async def newest_balances(serving: Serving, context: TenantContext) -> Balances:
+    """The balances that everything is compared with now. Raises `NoInventoryBalances`."""
+    return await _balances(serving, context, None)
+
+
+async def balances_are_there(serving: Serving, context: TenantContext, balances: Balances) -> bool:
+    """Whether they still are, asked after reading them: retention unlists a snapshot before it deletes its rows."""
+    return await health_reads.balances(serving, context, balances.snapshot_id) is not None
+
+
 async def _still_listed(serving: Serving, context: TenantContext, balances: Balances, *, first: bool) -> None:
     """Checked again after a read: retention unlists a snapshot before it deletes rows, so these were all there."""
     if await health_reads.balances(serving, context, balances.snapshot_id) is None:

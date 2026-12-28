@@ -324,7 +324,8 @@ def test_a_part_has_room_over_its_usual_time() -> None:
     parts = int(re.search(r"--part \$\{\{ matrix\.part \}\}/(\d+)", ci_job())[1])
     limit = int((scalar(ci_job(), "timeout-minutes", 4) or "0").split()[0]) * 60
     assert max(times.values()) < sum(times.values()) / parts / 3, "one file alone would decide how long its part takes"
-    assert limit >= 2.5 * (max(times.values()) + 120), "two minutes are the services and the setup"
+    # A slow runner takes nearly twice the middle time, and the services and the setup take two minutes.
+    assert limit >= 2 * (max(times.values()) + 120)
 
 
 def test_ci_integration_reports_coverage() -> None:

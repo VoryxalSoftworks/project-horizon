@@ -66,3 +66,25 @@ async def read_block(
     )
     body = await serving.clickhouse.parquet(await serving.identities.reader(context.tenant_id), sql, params)
     return pq.read_table(io.BytesIO(body))
+
+
+async def read_item_locations(
+    serving: Serving, context: TenantContext, numbers: Numbers, first: str, last: str
+) -> pa.Table:
+    """The item-locations of the items from `first` to `last`, by their codes and demand type: the plan's numbers by
+    period of the run, `demand`, added up over customers and channels, and how many `series` that is."""
+    params: dict[str, Value] = {"run": numbers.run_id, "periods": numbers.periods, "first": first, "last": last}
+    keys = "item_code, location_code, demand_type"
+    items = " AND item_code >= {first:String} AND item_code <= {last:String}"
+    edits = "".join(
+        f" UNION ALL SELECT {keys}, added AS amounts, 0 AS counted FROM {table} WHERE {of}{items}"  # noqa: S608
+        for table, of in added_parts(Applied(numbers.version_id, numbers.progress), params)
+    )
+    sql = (
+        f"SELECT item_code, location_code, toString(demand_type) AS demand_type, "  # noqa: S608 - fixed pieces
+        f"arrayMap(one -> round(one, {DECIMALS}), sumForEach(amounts)) AS demand, sum(counted) AS series FROM ("
+        f"SELECT {keys}, forecast AS amounts, first_lag = 1 AS counted FROM {numbers.forecast_table} "
+        f"WHERE run_id = {{run:UUID}}{items}{edits}) GROUP BY {keys} ORDER BY {keys}"
+    )
+    body = await serving.clickhouse.parquet(await serving.identities.reader(context.tenant_id), sql, params)
+    return pq.read_table(io.BytesIO(body))

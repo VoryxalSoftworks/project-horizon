@@ -216,6 +216,16 @@ BODIES: dict[str, dict[str, Any]] = {
     },
     "PUT /v1/dq-settings": {"referential_integrity": "warning"},
     "PUT /v1/feature-flags/{key}": {"enabled": False},
+    "POST /v1/replenishment-calculations": {"plan_version_id": "{published_plan_version_id}"},
+    "PUT /v1/recommendations/{recommendation_id}/quantity": {"revision": 1, "quantity": 7},
+    "POST /v1/recommendations:accept": {"recommendations": [{"id": "{accept_recommendation_id}", "revision": 1}]},
+    "POST /v1/recommendations:reject": {
+        "recommendations": [{"id": "{reject_recommendation_id}", "revision": 1}],
+        "reason": "other",
+    },
+    "POST /v1/recommendations:reopen": {"recommendations": [{"id": "{reopen_recommendation_id}", "revision": 1}]},
+    "POST /v1/purchase-releases": {"recommendations": [{"id": "{release_recommendation_id}", "revision": 1}]},
+    "POST /v1/purchase-releases/{release_id}/exports": {"format": "csv"},
     "PUT /v1/inventory/policy-defaults": {"lead_time_days": 9},
     "PUT /v1/inventory/policies": {"policies": [{"item_code": "A", "lead_time_days": 9}]},
     "PUT /v1/inventory/segmentation-settings": {
@@ -808,6 +818,7 @@ async def fill(world: World) -> None:
     world.ids["DELETE /v1/plan-versions/{plan_version_id}/comments/{comment_id} comment_id"] = (
         await ask(comments, 201, {"text": "To delete", "cell": cell})
     )["id"]
+    await buy(world, ready[f"{move}:freeze plan_version_id"])
     # An upload of acme's agent that still waits for its parts.
     gateway = next(surface for surface in world.surfaces if surface.name == "gateway")
     waiting = await gateway.http.post(
@@ -817,6 +828,44 @@ async def fill(world: World) -> None:
     world.ids["number"] = "1"
     for route in ("/parts/{number}", ":abort"):
         world.ids[f"POST /agent/v1/uploads/{{upload_id}}{route} upload_id"] = waiting.json()["upload_id"]
+
+
+async def buy(world: World, published: str) -> None:
+    """A calculation of acme that has ended, with a suggestion for each route to act on and a release, and one that
+    runs, which the activities act on."""
+    acme, done, release = world.acme.tenant_id, uuid.uuid4(), uuid.uuid4()
+    await world.admin.execute(
+        "INSERT INTO inventory.replenishment_calculations (tenant_id, id, plan_version_id, run_id, edits_seq, status, "
+        "created_at, created_by, finished_at, order_date, balance_snapshot_id, balance_day, proposed, skipped) "
+        "VALUES ($1, $2, $3, $4, 0, 'completed', now() - interval '1 hour', 'user-1', now(), current_date, $2, "
+        "current_date, 6, '{}')",
+        *(acme, done, uuid.UUID(published), uuid.UUID(world.ids["run_id"])),
+    )
+    await world.admin.execute(
+        "INSERT INTO inventory.purchase_releases (tenant_id, id, created_by, lines) VALUES ($1, $2, 'user-1', 1)",
+        *(acme, release),
+    )
+    for use, state in (
+        *(("", "proposed"), ("accept_", "proposed"), ("reject_", "proposed")),
+        *(("reopen_", "accepted"), ("release_", "accepted"), ("released_", "exported")),
+    ):
+        one = uuid.uuid4()
+        world.ids[f"{use}recommendation_id"] = str(one)
+        await world.admin.execute(
+            "INSERT INTO inventory.recommendations (tenant_id, id, calculation_id, state, urgency, item_code, "
+            "location_code, order_date, lead_time_days, review_days, expected_receipt, quantity, suggested_quantity, "
+            "need, position, reorder_point, order_up_to, below_reorder_point, decided_at, decided_by, release_id, "
+            "released_on, counts_until) "
+            "VALUES ($1, $2, $3, $4, 0, 'A', $5, current_date, 1, 7, current_date, 5, 5, 5, 0, 5, 5, true, now(), "
+            "'user-1', $6, $7, $7)",
+            *(acme, one, done, state, use or "L1"),
+            *((release, date(2026, 12, 1)) if state == "exported" else (None, None)),
+        )
+    world.ids |= {"calculation_id": str(done), "release_id": str(release), "published_plan_version_id": published}
+    route = "POST /v1/replenishment-calculations"  # the sweep sends the same key again, and gets this one
+    asked = await world.request(world.surfaces[0], route, world.acme)
+    assert asked.status_code == 202, asked.text
+    world.inputs |= {"calculation_id": asked.json()["id"], "error_code": "calculation_failed"}
 
 
 @pytest.fixture(scope="module")

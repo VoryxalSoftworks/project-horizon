@@ -60,7 +60,15 @@ const group = (
 function item(change: Partial<ItemLocation>): ItemLocation {
   return {
     ...{ item_code: "P1", location_code: "L1", demand_type: null, segment: "AX", state: "at_risk" },
-    ...{ on_hand: 45, in_transit: null, allocated: 5, blocked: null, available: 40, position: 40 },
+    ...{
+      on_hand: 45,
+      in_transit: null,
+      on_order: null,
+      allocated: 5,
+      blocked: null,
+      available: 40,
+      position: 40,
+    },
     ...{ daily_demand: 20, coverage_days: 2, lead_time_days: 14, review_days: 7 },
     ...{ reorder_point: 310, order_up_to: 450, gap: 270, gap_days: 13.5, uncomputed: null },
     ...change,
@@ -196,7 +204,7 @@ describe("the inventory health screen", () => {
     expect(
       screen.getByText(/está 270 abaixo do ponto de pedido \(13,5 dias de demanda\)/),
     ).toBeInTheDocument();
-    expect(screen.getAllByText(ptBR["inventory.notSent"])).toHaveLength(2); // blocked and in transit
+    expect(screen.getAllByText(ptBR["inventory.notSent"])).toHaveLength(3); // blocked and in transit
     expect(screen.getByRole("button", { name: "Ocultar: item P1, local L1" })).toHaveAttribute(
       "aria-expanded",
       "true",

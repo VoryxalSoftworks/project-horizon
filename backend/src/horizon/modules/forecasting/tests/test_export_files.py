@@ -220,7 +220,9 @@ def export(monkeypatch: pytest.MonkeyPatch) -> Export:
     def made(what: Made, fmt: ExportFormat) -> bytes:
         async def scenario() -> bytes:
             files = await what.store()
-            asked = SimpleNamespace(run_id=RUN, plan=None, kind=ExportKind.FORECAST, format=fmt, filename=f"f.{fmt}")
+            asked = SimpleNamespace(
+                run_id=RUN, release_id=None, plan=None, kind=ExportKind.FORECAST, format=fmt, filename=f"f.{fmt}"
+            )
             snapshot = _Snapshot(Grain(frozenset({"item_code", "location_code"}), "week"), files)
 
             def found(value: object) -> Callable[..., Any]:

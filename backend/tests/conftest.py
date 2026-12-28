@@ -88,7 +88,7 @@ def pytest_terminal_summary(terminalreporter: pytest.TerminalReporter, config: p
     for name, (seconds, known) in slower_than_known(taken, json.loads(TIMES.read_text(encoding="utf-8"))).items():
         terminalreporter.write_line(
             f"::warning title=integration_times.json is out of date::{name} took {seconds:.0f} s and the table says "
-            f"{known:.0f}. Write it again: uv run --project backend tools/integration_times.py <run id>"
+            f"{known:.0f}. Write it again: uv run --project backend tools/integration_times.py <run ids>"
         )
 
 

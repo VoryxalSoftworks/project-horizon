@@ -57,7 +57,7 @@ Every source system is mapped into one **canonical model**. Connectors are respo
 | `Customer` | `customer_code`, name, segment, region, attributes | Optional; many tenants forecast without customer |
 | `Channel` | `channel_code`, name | Retail, wholesale, e-commerce, export… |
 | `Supplier` | `supplier_code`, name, default lead time | For replenishment |
-| `ItemLocation` | item, location, sourcing (supplier / transfer source), lead time, MOQ, lot multiple, review period, shelf life | Planning parameters. Built: lead time, its standard deviation and review period ([#454](https://github.com/VoryxalSoftworks/project-horizon/issues/454)) |
+| `ItemLocation` | item, location, sourcing (supplier / transfer source), lead time, MOQ, lot multiple, review period, shelf life | Planning parameters. Built: lead time, its standard deviation and review period ([#454](https://github.com/VoryxalSoftworks/project-horizon/issues/454)), MOQ and lot multiple ([#46](https://github.com/VoryxalSoftworks/project-horizon/issues/46)) |
 | `UnitConversion` | item, from UoM, to UoM, factor | Units, boxes, pallets, kg, BRL |
 | `Calendar` | period definitions: ISO week, month, retail 4-4-5, fiscal | Per tenant |
 | `Event` | kind (holiday, promotion, campaign, closure, other), name, first and last day, locations (none: all) | A tenant's own events (`forecasting.events`). Brazilian national, state and municipal holidays are provided by the calendar ([forecasting engine §5.1](04-forecasting-engine.md#51-features-for-global-models)) |
@@ -67,7 +67,7 @@ Every source system is mapped into one **canonical model**. Connectors are respo
 | Fact | Grain | Measures | Notes |
 |---|---|---|---|
 | `DemandHistory` | date × item × location × [customer] × [channel] × demand_type | quantity, value, cost | `demand_type` ∈ {order, shipment, invoice, POS}. The tenant chooses which one is "demand". Orders are preferred because they are less censored by stockouts. Two types are never added: a request to a plan with several names one ([#427](https://github.com/VoryxalSoftworks/project-horizon/issues/427)). No setting holds the tenant's choice yet. |
-| `InventorySnapshot` | date × item × location | on hand, in transit, allocated, blocked | Used for stockout detection and inventory policies |
+| `InventorySnapshot` | date × item × location | on hand, in transit, on order, allocated, blocked | Used for stockout detection and inventory policies |
 | `OpenSupply` | item × location × due date × document | quantity, type (PO, transfer, production order) | Replenishment input |
 | `OpenOrders` | item × location × customer × due date | quantity | Order book for short-term sensing |
 | `Price` | date range × item × [customer / channel] | list price, net price | Driver for elasticity (Phase 2) |
@@ -89,7 +89,7 @@ Every source system is mapped into one **canonical model**. Connectors are respo
 | `Snapshot` | Frozen copy of a published plan, used for accuracy measurement at lag |
 | `Scenario` | A fork of a plan version with assumption overrides |
 | `InventoryPolicy` | Policy type and parameters per item-location (service target, review period, safety stock method) |
-| `Recommendation` | Generated suggestion: purchase order, transfer, policy change; with status (proposed → accepted / rejected / expired) |
+| `Recommendation` | Generated suggestion: purchase order, transfer, policy change; with status (proposed → accepted / rejected / expired; accepted → exported). Built: purchases ([#46](https://github.com/VoryxalSoftworks/project-horizon/issues/46)) |
 | `SopCycle`, `SopStage`, `Task`, `Decision` | The S&OP process |
 
 ## 3. Entity relationships (core)

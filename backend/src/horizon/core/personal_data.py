@@ -144,6 +144,9 @@ USER_DATA: tuple[UserData, ...] = (
         ("created_at", "comment_id"),
         OnDeletion.DELETE,
     ),
+    _author("inventory.replenishment_calculations", "created_by", "Purchase calculations the user asked for"),
+    _author("inventory.recommendations", "decided_by", "Purchase suggestions the user decided on", at="decided_at"),
+    _author("inventory.purchase_releases", "created_by", "Purchase releases the user made"),
     _author("planning.demand_reviews", "set_by", "Demand reviews the user set", at="set_at", names="plan_version_id"),
     _author("planning.demand_review_owners", "user_id", "Demand reviews the user owns", names="plan_version_id"),
     _author(
@@ -287,6 +290,8 @@ OTHER_COLUMNS: Mapping[str, tuple[str, ...]] = {
         "multipart_id",
     ),
     "inventory.policies": ("item_code", "location_code"),
+    "inventory.recommendations": ("state", "item_code", "location_code", "reason"),
+    "inventory.replenishment_calculations": ("status", "error_code", "skipped"),
     "inventory.segmentation_settings": ("service_levels",),
     "notifications.notices": ("kind", "scope"),
     "notifications.preferences": ("kind",),
