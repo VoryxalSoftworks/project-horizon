@@ -107,7 +107,7 @@ POSTGRESQL: Mapping[str, Retention] = {
     "core.outbox": _EVENTS,
     "forecasting.events": _BUSINESS,
     "forecasting.expired_runs": _until_erased(RecordClass.EVIDENCE),
-    "forecasting.exports": Retention(  # a plan's export: planning.expire_frozen_plans
+    "forecasting.exports": Retention(  # a plan's: planning.expire_frozen_plans; a release's stays, as it does
         RecordClass.DERIVED, "With its run or its plan", EnforcedBy.FUNCTION, _RUN.name
     ),
     "forecasting.pruned_projections": _RUN,
@@ -138,6 +138,9 @@ POSTGRESQL: Mapping[str, Retention] = {
     "ingestion.source_mappings": _CONFIGURATION,
     "ingestion.uploads": _BUSINESS,
     "inventory.policies": _CONFIGURATION,
+    "inventory.purchase_releases": _BUSINESS,
+    "inventory.recommendations": _BUSINESS,  # a proposal nobody decided on goes with the second calculation after it
+    "inventory.replenishment_calculations": _BUSINESS,
     "inventory.segmentation_settings": _CONFIGURATION,
     "notifications.deliveries": Retention(
         RecordClass.PERSONAL, "With its notice", EnforcedBy.CASCADE, "notifications.notices"

@@ -2,7 +2,7 @@
 openapi: 3.1.0
 info:
   title: Horizon API
-  version: 0.32.0
+  version: 0.36.0
 paths:
   /v1/agents:
     post:
@@ -12351,6 +12351,1914 @@ paths:
       security:
       - bearerAuth: []
       x-permission: inventory_policies.manage
+  /v1/replenishment-calculations:
+    post:
+      tags:
+      - inventory
+      summary: Request Calculation
+      description: 'Work out what to buy now, in the background, from a published plan and the newest stock balances. When it
+
+        completes, its proposals replace those of the calculation before. One runs at a time: `409
+
+        calculation_running`, which also starts that one again if it was lost.'
+      operationId: request_calculation_v1_replenishment_calculations_post
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CalculationIn'
+      responses:
+        '202':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CalculationOut'
+        '400':
+          description: Invalid Idempotency-Key
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - invalid_idempotency_key
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '404':
+          description: Plan version not found
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - plan_version_not_found
+        '409':
+          description: Edits are still being applied; Calculation running; The grid could not be prepared; The grid is being prepared; Idempotency-Key in use; Plan version is in another state
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - adjustments_pending
+                      - calculation_running
+                      - grid_load_failed
+                      - grid_not_ready
+                      - idempotency_key_in_use
+                      - plan_version_wrong_state
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Idempotency-Key reused with another request; Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - idempotency_key_reused
+                      - validation_failed
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Internal error; Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - idempotent_response_too_large
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable; Background work unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+                      - workflows_unavailable
+      security:
+      - bearerAuth: []
+      x-permission: recommendations.manage
+      parameters:
+      - name: Idempotency-Key
+        in: header
+        required: false
+        description: Retry with the same key to get the first answer again (09-api-design §3.4)
+        schema: *id001
+    get:
+      tags:
+      - inventory
+      summary: List Replenishment Calculations
+      description: The newest first.
+      operationId: list_replenishment_calculations_v1_replenishment_calculations_get
+      parameters:
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 1000
+          minimum: 1
+          default: 100
+          title: Limit
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            minLength: 1
+            maxLength: 1024
+          - type: 'null'
+          title: Cursor
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CursorPage_CalculationOut_'
+        '400':
+          description: Invalid cursor
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - invalid_cursor
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - validation_failed
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+      security:
+      - bearerAuth: []
+      x-permission: data.read
+  /v1/replenishment-calculations/{calculation_id}:
+    get:
+      tags:
+      - inventory
+      summary: Read Replenishment Calculation
+      operationId: read_replenishment_calculation_v1_replenishment_calculations__calculation_id__get
+      parameters:
+      - name: calculation_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Calculation Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CalculationOut'
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '404':
+          description: Calculation not found
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - calculation_not_found
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - validation_failed
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+      security:
+      - bearerAuth: []
+      x-permission: data.read
+  /v1/recommendations:
+    get:
+      tags:
+      - inventory
+      summary: List Recommendations
+      description: 'The suggestions in one state: below the reorder point first, then those whose stock ends first.'
+      operationId: list_recommendations_v1_recommendations_get
+      parameters:
+      - name: state
+        in: query
+        required: false
+        schema:
+          $ref: '#/components/schemas/State'
+          default: proposed
+      - name: item_code
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            minLength: 1
+            maxLength: 64
+          - type: 'null'
+          title: Item Code
+      - name: location_code
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            minLength: 1
+            maxLength: 64
+          - type: 'null'
+          title: Location Code
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 1000
+          minimum: 1
+          default: 100
+          title: Limit
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            minLength: 1
+            maxLength: 1024
+          - type: 'null'
+          title: Cursor
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CursorPage_RecommendationOut_'
+        '400':
+          description: Invalid cursor
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - invalid_cursor
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - validation_failed
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+      security:
+      - bearerAuth: []
+      x-permission: data.read
+  /v1/recommendations/{recommendation_id}/quantity:
+    put:
+      tags:
+      - inventory
+      summary: Change Recommendation Quantity
+      description: Buy another quantity than the one proposed. It keeps the minimum order quantity and the lots.
+      operationId: change_recommendation_quantity_v1_recommendations__recommendation_id__quantity_put
+      parameters:
+      - name: recommendation_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Recommendation Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/QuantityIn'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RecommendationOut'
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '404':
+          description: Recommendation not found
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - recommendation_not_found
+        '409':
+          description: Recommendation changed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - recommendation_changed
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Invalid order quantity; Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - invalid_order_quantity
+                      - validation_failed
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+      security:
+      - bearerAuth: []
+      x-permission: recommendations.manage
+  /v1/recommendations:accept:
+    post:
+      tags:
+      - inventory
+      summary: Accept Recommendations
+      description: Accept proposals, all or none. They wait for a release.
+      operationId: accept_recommendations_v1_recommendations_accept_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DecisionIn'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DecisionOut'
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '404':
+          description: Recommendation not found
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - recommendation_not_found
+        '409':
+          description: Recommendation changed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - recommendation_changed
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - validation_failed
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+      security:
+      - bearerAuth: []
+      x-permission: recommendations.manage
+  /v1/recommendations:reject:
+    post:
+      tags:
+      - inventory
+      summary: Reject Recommendations
+      description: Reject proposals for one reason, all or none. The next calculation may propose the item-locations again.
+      operationId: reject_recommendations_v1_recommendations_reject_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RejectionIn'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DecisionOut'
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '404':
+          description: Recommendation not found
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - recommendation_not_found
+        '409':
+          description: Recommendation changed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - recommendation_changed
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - validation_failed
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+      security:
+      - bearerAuth: []
+      x-permission: recommendations.manage
+  /v1/recommendations:reopen:
+    post:
+      tags:
+      - inventory
+      summary: Reopen Recommendations
+      description: Take back acceptances and rejections, all or none, until they are released.
+      operationId: reopen_recommendations_v1_recommendations_reopen_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DecisionIn'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DecisionOut'
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '404':
+          description: Recommendation not found
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - recommendation_not_found
+        '409':
+          description: Recommendation changed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - recommendation_changed
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - validation_failed
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+      security:
+      - bearerAuth: []
+      x-permission: recommendations.manage
+  /v1/purchase-releases:
+    post:
+      tags:
+      - inventory
+      summary: Create Purchase Release
+      description: 'Hand accepted suggestions over to the ERP: they leave the list for good, in this release and in no other. Read
+
+        its lines, or make a file of it. Send an `Idempotency-Key`: a repeated request then gets the same release.'
+      operationId: create_purchase_release_v1_purchase_releases_post
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReleaseIn'
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReleaseMade'
+        '400':
+          description: Invalid Idempotency-Key
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - invalid_idempotency_key
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '404':
+          description: Recommendation not found
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - recommendation_not_found
+        '409':
+          description: Idempotency-Key in use; Nothing to release; Recommendation changed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - idempotency_key_in_use
+                      - nothing_to_release
+                      - recommendation_changed
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Idempotency-Key reused with another request; Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - idempotency_key_reused
+                      - validation_failed
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Internal error; Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - idempotent_response_too_large
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+      security:
+      - bearerAuth: []
+      x-permission: recommendations.manage
+      parameters:
+      - name: Idempotency-Key
+        in: header
+        required: false
+        description: Retry with the same key to get the first answer again (09-api-design §3.4)
+        schema: *id001
+    get:
+      tags:
+      - inventory
+      summary: List Purchase Releases
+      description: The newest first.
+      operationId: list_purchase_releases_v1_purchase_releases_get
+      parameters:
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 1000
+          minimum: 1
+          default: 100
+          title: Limit
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            minLength: 1
+            maxLength: 1024
+          - type: 'null'
+          title: Cursor
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CursorPage_ReleaseOut_'
+        '400':
+          description: Invalid cursor
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - invalid_cursor
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - validation_failed
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+      security:
+      - bearerAuth: []
+      x-permission: data.read
+  /v1/purchase-releases/{release_id}:
+    get:
+      tags:
+      - inventory
+      summary: Read Purchase Release
+      operationId: read_purchase_release_v1_purchase_releases__release_id__get
+      parameters:
+      - name: release_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Release Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReleaseOut'
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '404':
+          description: Purchase release not found
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - release_not_found
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - validation_failed
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+      security:
+      - bearerAuth: []
+      x-permission: data.read
+  /v1/purchase-releases/{release_id}/lines:
+    get:
+      tags:
+      - inventory
+      summary: List Purchase Release Lines
+      description: What to buy, by item and location. They never change.
+      operationId: list_purchase_release_lines_v1_purchase_releases__release_id__lines_get
+      parameters:
+      - name: release_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Release Id
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 1000
+          minimum: 1
+          default: 100
+          title: Limit
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            minLength: 1
+            maxLength: 1024
+          - type: 'null'
+          title: Cursor
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CursorPage_ReleaseLine_'
+        '400':
+          description: Invalid cursor
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - invalid_cursor
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '404':
+          description: Purchase release not found
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - release_not_found
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - validation_failed
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+      security:
+      - bearerAuth: []
+      x-permission: data.read
+  /v1/purchase-releases/{release_id}/exports:
+    post:
+      tags:
+      - inventory
+      summary: Request Release Export
+      description: 'Make a file of a release in the background, for the ERP to import: every purchase with its item, location,
+
+        quantity, order date and expected receipt. Its lines never change, so a file made again has the same ones.'
+      operationId: request_release_export_v1_purchase_releases__release_id__exports_post
+      parameters:
+      - name: release_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Release Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PlanExportRequest'
+      responses:
+        '202':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExportOut'
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '404':
+          description: Purchase release not found
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - release_not_found
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Export too large for XLSX; Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - export_too_large
+                      - validation_failed
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable; Background work unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+                      - workflows_unavailable
+      security:
+      - bearerAuth: []
+      x-permission: data.read
   /v1/plan-versions:
     post:
       tags:
@@ -21882,6 +23790,110 @@ components:
       - quarter
       title: Bucket
       description: The length of a period, the shortest first.
+    CalculationIn:
+      properties:
+        plan_version_id:
+          type: string
+          format: uuid
+          title: Plan Version Id
+          description: A plan version that is published, or was until it froze
+      additionalProperties: false
+      type: object
+      required:
+      - plan_version_id
+      title: CalculationIn
+    CalculationOut:
+      properties:
+        id:
+          type: string
+          format: uuid
+          title: Id
+        plan_version_id:
+          type: string
+          format: uuid
+          title: Plan Version Id
+        run_id:
+          type: string
+          format: uuid
+          title: Run Id
+          description: The forecast run of the plan, whose inventory levels are used
+        edits_seq:
+          type: integer
+          title: Edits Seq
+          description: The last of the plan's edits that it counts
+        status:
+          $ref: '#/components/schemas/CalculationStatus'
+        error_code:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Error Code
+          description: 'Why it failed: `inventory_balances_missing`, `inventory_balances_old`, `plan_without_locations`, `run_without_inventory_policies`, or `calculation_failed` for anything else'
+        created_at:
+          type: string
+          format: date-time
+          title: Created At
+        created_by:
+          type: string
+          title: Created By
+        finished_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Finished At
+        order_date:
+          anyOf:
+          - type: string
+            format: date
+          - type: 'null'
+          title: Order Date
+          description: The day it counts from, in UTC; null until it completes
+        balance_day:
+          anyOf:
+          - type: string
+            format: date
+          - type: 'null'
+          title: Balance Day
+          description: The day of the stock balances that it used
+        proposed:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Proposed
+          description: How many purchases it proposes
+        skipped:
+          anyOf:
+          - additionalProperties:
+              type: integer
+            type: object
+          - type: 'null'
+          title: Skipped
+          description: 'The item-locations without a proposal, by reason: `enough_stock`, `ordered_recently`, `no_balance`, `no_longer_sold`, `no_lead_time`, `horizon_too_short`, `no_forecast`'
+      additionalProperties: false
+      type: object
+      required:
+      - id
+      - plan_version_id
+      - run_id
+      - edits_seq
+      - status
+      - error_code
+      - created_at
+      - created_by
+      - finished_at
+      - order_date
+      - balance_day
+      - proposed
+      - skipped
+      title: CalculationOut
+    CalculationStatus:
+      type: string
+      enum:
+      - running
+      - completed
+      - failed
+      title: CalculationStatus
     CarriedAdjustmentOut:
       properties:
         id:
@@ -22639,6 +24651,23 @@ components:
       - items
       - next_cursor
       title: CursorPage[AuditEventOut]
+    CursorPage_CalculationOut_:
+      properties:
+        items:
+          items:
+            $ref: '#/components/schemas/CalculationOut'
+          type: array
+          title: Items
+        next_cursor:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Next Cursor
+      type: object
+      required:
+      - items
+      - next_cursor
+      title: CursorPage[CalculationOut]
     CursorPage_CarriedAdjustmentOut_:
       properties:
         items:
@@ -22996,6 +25025,57 @@ components:
       - items
       - next_cursor
       title: CursorPage[PlanVersionOut]
+    CursorPage_RecommendationOut_:
+      properties:
+        items:
+          items:
+            $ref: '#/components/schemas/RecommendationOut'
+          type: array
+          title: Items
+        next_cursor:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Next Cursor
+      type: object
+      required:
+      - items
+      - next_cursor
+      title: CursorPage[RecommendationOut]
+    CursorPage_ReleaseLine_:
+      properties:
+        items:
+          items:
+            $ref: '#/components/schemas/ReleaseLine'
+          type: array
+          title: Items
+        next_cursor:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Next Cursor
+      type: object
+      required:
+      - items
+      - next_cursor
+      title: CursorPage[ReleaseLine]
+    CursorPage_ReleaseOut_:
+      properties:
+        items:
+          items:
+            $ref: '#/components/schemas/ReleaseOut'
+          type: array
+          title: Items
+        next_cursor:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Next Cursor
+      type: object
+      required:
+      - items
+      - next_cursor
+      title: CursorPage[ReleaseOut]
     CursorPage_RunOut_:
       properties:
         items:
@@ -23511,6 +25591,32 @@ components:
       - day
       - quantity
       title: DayOut
+    DecisionIn:
+      properties:
+        recommendations:
+          items:
+            $ref: '#/components/schemas/SeenIn'
+          type: array
+          maxItems: 500
+          minItems: 1
+          title: Recommendations
+      additionalProperties: false
+      type: object
+      required:
+      - recommendations
+      title: DecisionIn
+    DecisionOut:
+      properties:
+        recommendations:
+          items:
+            $ref: '#/components/schemas/RecommendationOut'
+          type: array
+          title: Recommendations
+      additionalProperties: false
+      type: object
+      required:
+      - recommendations
+      title: DecisionOut
     DeliveryStatus:
       type: string
       enum:
@@ -23845,10 +25951,12 @@ components:
           format: uuid
           title: Id
         run_id:
-          type: string
-          format: uuid
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
           title: Run Id
-          description: The run, or the one that the exported plan is built on
+          description: The run, or the one that the exported plan is built on; null for a release
         plan_version_id:
           anyOf:
           - type: string
@@ -23862,10 +25970,17 @@ components:
           - type: 'null'
           title: Edits Seq
           description: 'Of a `plan` export: the last of the plan''s edits that the file has'
+        release_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Release Id
+          description: 'Of a `release` export: the purchase release'
         kind:
           type: string
           title: Kind
-          description: forecast, holdout or plan
+          description: forecast, holdout, plan or release
         format:
           type: string
           title: Format
@@ -23915,6 +26030,7 @@ components:
       - run_id
       - plan_version_id
       - edits_seq
+      - release_id
       - kind
       - format
       - status
@@ -25137,6 +27253,12 @@ components:
           - type: 'null'
           title: In Transit
           description: Null when the balances do not say, which counts as 0
+        on_order:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: On Order
+          description: Ordered from suppliers and not in transit yet; as `in_transit`
         allocated:
           anyOf:
           - type: number
@@ -25160,7 +27282,7 @@ components:
           - type: number
           - type: 'null'
           title: Position
-          description: '`available` plus `in_transit`'
+          description: '`available` plus `in_transit` and `on_order`'
         daily_demand:
           anyOf:
           - type: number
@@ -25221,6 +27343,7 @@ components:
       - state
       - on_hand
       - in_transit
+      - on_order
       - allocated
       - blocked
       - available
@@ -27204,6 +29327,24 @@ components:
       - level
       - value
       title: QuantileOut
+    QuantityIn:
+      properties:
+        revision:
+          type: integer
+          maximum: 2147483647.0
+          minimum: 1.0
+          title: Revision
+        quantity:
+          type: number
+          maximum: 1000000000000000.0
+          exclusiveMinimum: 0.0
+          title: Quantity
+      additionalProperties: false
+      type: object
+      required:
+      - revision
+      - quantity
+      title: QuantityIn
     RangeRowOut:
       properties:
         code:
@@ -27268,6 +29409,161 @@ components:
       - weight
       - value
       title: ReadinessPartOut
+    RecommendationOut:
+      properties:
+        id:
+          type: string
+          format: uuid
+          title: Id
+        calculation_id:
+          type: string
+          format: uuid
+          title: Calculation Id
+        state:
+          $ref: '#/components/schemas/State'
+          description: '`expired`: still proposed, by a calculation that is no longer the newest'
+        revision:
+          type: integer
+          title: Revision
+          description: Grows with each change; a decision names the one it saw
+        item_code:
+          type: string
+          title: Item Code
+        location_code:
+          type: string
+          title: Location Code
+        order_date:
+          type: string
+          format: date
+          title: Order Date
+        lead_time_days:
+          type: number
+          title: Lead Time Days
+        expected_receipt:
+          type: string
+          format: date
+          title: Expected Receipt
+          description: The order date and the lead time
+        quantity:
+          type: number
+          title: Quantity
+        suggested_quantity:
+          type: number
+          title: Suggested Quantity
+          description: What was calculated, whatever a planner changed since
+        need:
+          type: number
+          title: Need
+          description: What the position lacks to `order_up_to`, before the minimum and the lots
+        minimum_order_quantity:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Minimum Order Quantity
+        lot_multiple:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Lot Multiple
+        position:
+          type: number
+          title: Position
+          description: Stock that can be used, what is coming, and what was accepted here, less the plan's demand since the balance
+        reorder_point:
+          type: number
+          title: Reorder Point
+        order_up_to:
+          type: number
+          title: Order Up To
+        below_reorder_point:
+          type: boolean
+          title: Below Reorder Point
+        stockout_on:
+          anyOf:
+          - type: string
+            format: date
+          - type: 'null'
+          title: Stockout On
+          description: When the plan's demand uses the position up; null when it never does
+        reason:
+          anyOf:
+          - $ref: '#/components/schemas/RejectionReason'
+          - type: 'null'
+          description: Of a rejected one
+        decided_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Decided At
+        decided_by:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Decided By
+        release_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Release Id
+          description: Of an exported one
+      additionalProperties: false
+      type: object
+      required:
+      - id
+      - calculation_id
+      - state
+      - revision
+      - item_code
+      - location_code
+      - order_date
+      - lead_time_days
+      - expected_receipt
+      - quantity
+      - suggested_quantity
+      - need
+      - minimum_order_quantity
+      - lot_multiple
+      - position
+      - reorder_point
+      - order_up_to
+      - below_reorder_point
+      - stockout_on
+      - reason
+      - decided_at
+      - decided_by
+      - release_id
+      title: RecommendationOut
+      description: A purchase to make. Quantities are in the item's unit.
+    RejectionIn:
+      properties:
+        recommendations:
+          items:
+            $ref: '#/components/schemas/SeenIn'
+          type: array
+          maxItems: 500
+          minItems: 1
+          title: Recommendations
+        reason:
+          $ref: '#/components/schemas/RejectionReason'
+      additionalProperties: false
+      type: object
+      required:
+      - recommendations
+      - reason
+      title: RejectionIn
+    RejectionReason:
+      type: string
+      enum:
+      - enough_stock
+      - already_ordered
+      - demand_too_high
+      - supplier_unavailable
+      - item_ending
+      - budget
+      - other
+      title: RejectionReason
     RelationModel:
       properties:
         schema:
@@ -27287,6 +29583,108 @@ components:
       - name
       title: RelationModel
       description: A table or a view. What needs a join or an expression is a view that the customer's DBA makes.
+    ReleaseIn:
+      properties:
+        recommendations:
+          anyOf:
+          - items:
+              $ref: '#/components/schemas/SeenIn'
+            type: array
+            maxItems: 500
+            minItems: 1
+          - type: 'null'
+          title: Recommendations
+          description: Accepted ones; without it all that are accepted, up to 50,000
+      additionalProperties: false
+      type: object
+      title: ReleaseIn
+    ReleaseLine:
+      properties:
+        suggestion_id:
+          type: string
+          format: uuid
+          title: Suggestion Id
+        item_code:
+          type: string
+          title: Item Code
+        location_code:
+          type: string
+          title: Location Code
+        quantity:
+          type: number
+          title: Quantity
+        order_date:
+          type: string
+          format: date
+          title: Order Date
+        expected_receipt:
+          type: string
+          format: date
+          title: Expected Receipt
+      additionalProperties: false
+      type: object
+      required:
+      - suggestion_id
+      - item_code
+      - location_code
+      - quantity
+      - order_date
+      - expected_receipt
+      title: ReleaseLine
+      description: A purchase for the ERP. `suggestion_id` never comes twice, in any release.
+    ReleaseMade:
+      properties:
+        id:
+          type: string
+          format: uuid
+          title: Id
+        created_at:
+          type: string
+          format: date-time
+          title: Created At
+        created_by:
+          type: string
+          title: Created By
+        lines:
+          type: integer
+          title: Lines
+        left:
+          type: integer
+          title: Left
+          description: Accepted suggestions that are in no release yet
+      additionalProperties: false
+      type: object
+      required:
+      - id
+      - created_at
+      - created_by
+      - lines
+      - left
+      title: ReleaseMade
+    ReleaseOut:
+      properties:
+        id:
+          type: string
+          format: uuid
+          title: Id
+        created_at:
+          type: string
+          format: date-time
+          title: Created At
+        created_by:
+          type: string
+          title: Created By
+        lines:
+          type: integer
+          title: Lines
+      additionalProperties: false
+      type: object
+      required:
+      - id
+      - created_at
+      - created_by
+      - lines
+      title: ReleaseOut
     RereadModel:
       properties:
         periods:
@@ -27994,6 +30392,23 @@ components:
       - level
       - codes
       title: ScopeOut
+    SeenIn:
+      properties:
+        id:
+          type: string
+          format: uuid
+          title: Id
+        revision:
+          type: integer
+          maximum: 2147483647.0
+          minimum: 1.0
+          title: Revision
+      additionalProperties: false
+      type: object
+      required:
+      - id
+      - revision
+      title: SeenIn
     SegmentationSettingsBody:
       properties:
         a_share:
@@ -28376,6 +30791,16 @@ components:
       - approved_at
       - mapping
       title: SourceMappingVersionOut
+    State:
+      type: string
+      enum:
+      - proposed
+      - accepted
+      - rejected
+      - exported
+      - expired
+      title: State
+      description: '`EXPIRED` is a proposal of a calculation that is not the newest. It is worked out when read, never stored.'
     StockBalancesOut:
       properties:
         inventory_snapshot_id:

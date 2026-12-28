@@ -26,6 +26,7 @@ from horizon.modules.inventory.domain.errors import (
     CalculationRunning,
     NothingToRelease,
     RecommendationChanged,
+    RecommendationNotFound,
     ReleaseNotFound,
 )
 from horizon.modules.inventory.domain.recommendations import (
@@ -113,7 +114,7 @@ async def list_recommendations(
 async def accept(
     unit_of_work: UnitOfWork, context: TenantContext, seen: Sequence[Seen], *, actor: audit.Actor
 ) -> list[Recommendation]:
-    """All of them, or none. Raises `RecommendationChanged`."""
+    """All of them, or none. Raises `RecommendationNotFound` or `RecommendationChanged`."""
     async with _deciding(unit_of_work, context, seen, {State.PROPOSED}) as (connection, now, _):
         await table.change(connection, _ids(seen), state=State.ACCEPTED.value, decided_at=now, decided_by=actor.id)
         return await _decided(connection, context, seen, "recommendation.accepted", actor)
@@ -147,7 +148,7 @@ async def reopen(
 async def change_quantity(
     unit_of_work: UnitOfWork, context: TenantContext, seen: Seen, quantity: float, *, actor: audit.Actor
 ) -> Recommendation:
-    """Of one that is still proposed. Raises `RecommendationChanged`, and `InvalidOrderQuantity` for a quantity that
+    """Of one that is still proposed. As `accept`, and raises `InvalidOrderQuantity` for a quantity that
     does not keep the minimum and the lots."""
     async with _deciding(unit_of_work, context, [seen], {State.PROPOSED}) as (connection, _, found):
         one = found[seen.id]
@@ -176,7 +177,9 @@ async def _checked(
     found = await table.read_some(connection, _ids(seen))
     for one in seen:
         now = found.get(one.id)
-        if now is None or now.revision != one.revision or now.state not in states:
+        if now is None:
+            raise RecommendationNotFound("no such suggestion; read the list again")
+        if now.revision != one.revision or now.state not in states:
             raise RecommendationChanged("a suggestion changed or expired since you read it; read the list again")
     return found
 
@@ -218,7 +221,7 @@ async def release_in(
     connection: AsyncConnection, context: TenantContext, seen: Sequence[Seen] | None, *, actor: audit.Actor
 ) -> tuple[Release, int]:
     """Give the accepted suggestions, or those of `seen`, to a new release, for good; and how many accepted ones are
-    left. Raises `NothingToRelease` or `RecommendationChanged`."""
+    left. Raises `NothingToRelease`, or as `accept`."""
     now = await table.lock_recommendations(connection, context.tenant_id)
     if seen is not None:
         await _checked(connection, seen, {State.ACCEPTED})

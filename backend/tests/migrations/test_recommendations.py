@@ -191,7 +191,7 @@ def shop(built: Run, file_stack: Any, monkeypatch: pytest.MonkeyPatch) -> Run:  
         tables = "inventory.recommendations, inventory.purchase_releases, inventory.replenishment_calculations"
         # A snapshot keeps the days of the one before it: without this, a later day of another test would be the newest.
         await s.grid.admin.execute(
-            f"TRUNCATE {tables} CASCADE; DELETE FROM ingestion.inventory_snapshot_files; "
+            f"TRUNCATE {tables} CASCADE; DELETE FROM ingestion.inventory_snapshot_files; "  # noqa: S608 - constants
             "DELETE FROM ingestion.inventory_snapshots"
         )
         serving = s.grid.serving
@@ -290,7 +290,7 @@ def test_a_stale_revision_changes_nothing(shop: Run) -> None:
             stale = await s.decide(how, second, first, **more)
             assert (stale.status_code, stale.json()["code"]) == (409, "recommendation_changed")
         unknown = await s.decide("accept", {"id": str(uuid.uuid4()), "revision": 1})
-        assert unknown.status_code == 409
+        assert (unknown.status_code, unknown.json()["code"]) == (404, "recommendation_not_found")
         states = {state: len(await s.listed(state)) for state in ("proposed", "accepted", "rejected")}
         assert states in (
             {"proposed": 0, "accepted": 2, "rejected": 0},
@@ -597,7 +597,7 @@ def test_another_tenant_sees_and_changes_none_of_it(shop: Run) -> None:
         export = await s.ask("POST", f"/purchase-releases/{released}/exports", json={"format": "csv"}, **other)
         assert export.status_code == 404
         body = {"recommendations": [_seen(rows[1])]}
-        assert (await s.ask("POST", "/recommendations:reopen", json=body, **other)).status_code == 409
+        assert (await s.ask("POST", "/recommendations:reopen", json=body, **other)).status_code == 404
         assert (await s.release(**other)).status_code == 409
         plan = await s.ask("POST", "/replenishment-calculations", json={"plan_version_id": s.plan.id}, **other)
         assert plan.status_code == 404

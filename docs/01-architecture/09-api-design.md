@@ -289,6 +289,15 @@ The contract declares them (`horizon.core.http.contract`). Each `/v1` operation 
 | `too_many_events` | 409 | Too many events | `modules.forecasting.domain.errors` |
 | `unknown_grouping` | 422 | Forecast run cannot be grouped by this key | `modules.forecasting.domain.ranges` |
 | `unknown_item_locations` | 422 | Unknown items or locations | `modules.inventory.domain.errors` |
+| `calculation_not_found` | 404 | Calculation not found | `modules.inventory.domain.errors` |
+| `calculation_running` | 409 | Calculation running | `modules.inventory.domain.errors` |
+| `inventory_balances_old` | 409 | Old inventory balances | `modules.inventory.domain.errors` |
+| `invalid_order_quantity` | 422 | Invalid order quantity | `modules.inventory.domain.errors` |
+| `nothing_to_release` | 409 | Nothing to release | `modules.inventory.domain.errors` |
+| `plan_without_locations` | 409 | Plan without locations | `modules.inventory.domain.errors` |
+| `recommendation_changed` | 409 | Recommendation changed | `modules.inventory.domain.errors` |
+| `recommendation_not_found` | 404 | Recommendation not found | `modules.inventory.domain.errors` |
+| `release_not_found` | 404 | Purchase release not found | `modules.inventory.domain.errors` |
 | `unknown_locations` | 422 | Unknown locations | `modules.forecasting.domain.errors` |
 
 ### 3.4 Idempotency

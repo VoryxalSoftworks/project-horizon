@@ -73,8 +73,16 @@ class BalancesOld(InventoryError):
     title = "Old inventory balances"
 
 
+class RecommendationNotFound(InventoryError):
+    """Nor one of an old calculation that nobody decided on: those are deleted."""
+
+    code = "recommendation_not_found"
+    status = 404
+    title = "Recommendation not found"
+
+
 class RecommendationChanged(InventoryError):
-    """A suggestion is gone, has expired, or was changed since the caller saw it. Nothing was changed."""
+    """A suggestion has expired, or was changed since the caller saw it. Nothing was changed."""
 
     code = "recommendation_changed"
     status = 409

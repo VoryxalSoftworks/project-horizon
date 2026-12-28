@@ -231,6 +231,7 @@ function Details({ row }: { row: ItemLocation }) {
     ["inventory.detail.blocked", sent(row.blocked)],
     ["inventory.column.available", quantity(format, row.available)],
     ["inventory.column.in_transit", sent(row.in_transit)],
+    ["inventory.detail.on_order", sent(row.on_order)],
     ["inventory.detail.position", quantity(format, row.position)],
     ["inventory.column.reorder_point", quantity(format, row.reorder_point)],
     ["inventory.column.order_up_to", quantity(format, row.order_up_to)],

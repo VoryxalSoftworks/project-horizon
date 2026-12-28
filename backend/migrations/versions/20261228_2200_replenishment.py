@@ -131,6 +131,12 @@ BEGIN
 END
 $$
 """
+# Who made it and when, for a data subject request (ADR-0027).
+SUBJECTS = {
+    "replenishment_calculations": "tenant_id, id, created_by, created_at",
+    "recommendations": "tenant_id, id, decided_by, decided_at",
+    "purchase_releases": "tenant_id, id, created_by, created_at",
+}
 DECISION = "state, revision, quantity, reason, decided_at, decided_by, release_id, released_on"
 
 
@@ -172,6 +178,9 @@ def upgrade() -> None:
     op.execute(f"GRANT UPDATE ({DECISION}) ON inventory.recommendations TO api_rt")
     op.execute("GRANT SELECT ON inventory.purchase_releases TO api_rt, worker_rt")
     op.execute("GRANT INSERT (tenant_id, id, created_by, lines) ON inventory.purchase_releases TO api_rt")
+    op.execute("GRANT USAGE ON SCHEMA inventory TO subject_rt")
+    for table, names in SUBJECTS.items():
+        op.execute(f"GRANT SELECT ({names}) ON inventory.{table} TO subject_rt")
     op.execute(
         """
         ALTER TABLE forecasting.exports
@@ -207,5 +216,6 @@ def downgrade() -> None:
     )
     for name in ("recommendations", "purchase_releases", "replenishment_calculations"):
         op.execute(f"DROP TABLE inventory.{name}")
+    op.execute("REVOKE USAGE ON SCHEMA inventory FROM subject_rt")
     op.execute("DROP FUNCTION inventory.check_recommendation_move()")
     op.execute("ALTER TABLE catalog.item_locations DROP COLUMN lot_multiple, DROP COLUMN minimum_order_quantity")

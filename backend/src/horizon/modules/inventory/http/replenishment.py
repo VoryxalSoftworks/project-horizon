@@ -35,6 +35,7 @@ from horizon.modules.inventory.domain.errors import (
     InvalidOrderQuantity,
     NothingToRelease,
     RecommendationChanged,
+    RecommendationNotFound,
     ReleaseNotFound,
 )
 from horizon.modules.inventory.domain.recommendations import (
@@ -282,7 +283,7 @@ async def list_recommendations(
 
 @router.put("/recommendations/{recommendation_id}/quantity", dependencies=[MANAGE])
 @audited("recommendation.changed")
-@raises(RecommendationChanged, InvalidOrderQuantity)
+@raises(RecommendationNotFound, RecommendationChanged, InvalidOrderQuantity)
 async def change_recommendation_quantity(
     recommendation_id: UUID, body: QuantityIn, identity: Identity, actor: Caller, database: Database
 ) -> RecommendationOut:
@@ -295,7 +296,7 @@ async def change_recommendation_quantity(
 
 @router.post("/recommendations:accept", dependencies=[MANAGE, AS_SEEN])
 @audited("recommendation.accepted")
-@raises(RecommendationChanged)
+@raises(RecommendationNotFound, RecommendationChanged)
 async def accept_recommendations(
     body: DecisionIn, identity: Identity, actor: Caller, database: Database
 ) -> DecisionOut:
@@ -305,7 +306,7 @@ async def accept_recommendations(
 
 @router.post("/recommendations:reject", dependencies=[MANAGE, AS_SEEN])
 @audited("recommendation.rejected")
-@raises(RecommendationChanged)
+@raises(RecommendationNotFound, RecommendationChanged)
 async def reject_recommendations(
     body: RejectionIn, identity: Identity, actor: Caller, database: Database
 ) -> DecisionOut:
@@ -316,7 +317,7 @@ async def reject_recommendations(
 
 @router.post("/recommendations:reopen", dependencies=[MANAGE, AS_SEEN])
 @audited("recommendation.reopened")
-@raises(RecommendationChanged)
+@raises(RecommendationNotFound, RecommendationChanged)
 async def reopen_recommendations(
     body: DecisionIn, identity: Identity, actor: Caller, database: Database
 ) -> DecisionOut:
@@ -326,7 +327,7 @@ async def reopen_recommendations(
 
 @router.post("/purchase-releases", status_code=201, response_model=ReleaseMade, dependencies=[MANAGE])
 @audited("purchase_release.created")
-@raises(NothingToRelease, RecommendationChanged)
+@raises(NothingToRelease, RecommendationNotFound, RecommendationChanged)
 async def create_purchase_release(
     body: ReleaseIn,
     identity: Identity,
