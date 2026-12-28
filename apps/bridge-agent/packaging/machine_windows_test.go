@@ -54,8 +54,10 @@ func msiexec(t *testing.T, args ...string) {
 	log := filepath.Join(t.TempDir(), "msi.log")
 	out, err := exec.Command("msiexec", append(args, "/qn", "/norestart", "/l*v", log)...).CombinedOutput() //nolint:gosec // G204: as above
 	if err != nil {
-		text, _ := powershell("Get-Content -Tail 80 '" + log + "'")
-		t.Fatalf("msiexec %v: %v %s\n%s", args, err, out, text)
+		// What was done before the step that failed, and the reasons that the agent and Windows gave.
+		text, _ := powershell("Select-String -Path '" + log + "' -Pattern 'Return value 3|actual error|Error [0-9]{4}\\.' -Context 25,3 | " +
+			"Select-Object -First 3 | Out-String -Width 300")
+		t.Fatalf("msiexec %v: %v %s\n%s\n%s", args, err, out, text, logs())
 	}
 }
 

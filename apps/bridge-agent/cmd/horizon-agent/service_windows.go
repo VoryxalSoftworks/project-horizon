@@ -210,6 +210,17 @@ func serviceRuns() (bool, error) {
 // prepareService is the part of the installation that the MSI leaves to the agent, as SYSTEM and once the services exist: the
 // data folder with its access list, and a new start 10 seconds after a crash.
 func prepareService() error {
+	err := prepare()
+	if err != nil { // the MSI says only that it failed
+		if log, opened := eventlog.Open(config.ServiceName); opened == nil {
+			_ = log.Error(1, "the installation failed: "+err.Error())
+			_ = log.Close()
+		}
+	}
+	return err
+}
+
+func prepare() error {
 	if err := identity.PrepareServiceDir(config.DefaultDir()); err != nil {
 		return fmt.Errorf("prepare the data folder: %w", err)
 	}
