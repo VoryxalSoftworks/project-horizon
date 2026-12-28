@@ -103,6 +103,13 @@ describe("AuthProvider", () => {
     expect(provider.apiRequests).toEqual([]);
   });
 
+  it("sends an organization's people to its identity provider, and then into the app", async () => {
+    await signIn("/sso/acme");
+    expect(new URL(opened[0] ?? "").searchParams.get("kc_idp_hint")).toBe("acme");
+    expect(await screen.findByText("Acme Foods: Ana Souza")).toBeInTheDocument();
+    expect(here()).toBe("/");
+  });
+
   it("returns to the page asked for, once signed in", async () => {
     await signIn("/forecast-runs/42?series=a#chart");
     expect(await screen.findByText("Acme Foods: Ana Souza")).toBeInTheDocument();

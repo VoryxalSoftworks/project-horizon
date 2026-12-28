@@ -188,6 +188,17 @@ The contract declares them (`horizon.core.http.contract`). Each `/v1` operation 
 | `webhooks_error` | 400 | Webhooks request rejected | `modules.webhooks.domain.errors` |
 | `webhooks_unavailable` | 503 | Webhooks unavailable | `modules.webhooks.domain.errors` |
 | `roles_shared` | 409 | Roles shared with another tenant | `modules.tenancy.domain.errors` |
+| `invalid_sso_settings` | 422 | Invalid single sign-on settings | `modules.tenancy.domain.errors` |
+| `roles_from_provider` | 409 | Roles come from the identity provider | `modules.tenancy.domain.errors` |
+| `sso_domain_in_use` | 409 | Domain in use | `modules.tenancy.domain.errors` |
+| `sso_domain_limit` | 409 | No further domain | `modules.tenancy.domain.errors` |
+| `sso_domain_not_found` | 404 | Domain not found | `modules.tenancy.domain.errors` |
+| `sso_domain_required` | 409 | No proven domain | `modules.tenancy.domain.errors` |
+| `sso_domain_taken` | 409 | Domain taken | `modules.tenancy.domain.errors` |
+| `sso_needs_local_admin` | 409 | No tenant admin with a Horizon account | `modules.tenancy.domain.errors` |
+| `sso_provider_fixed` | 409 | The provider cannot change | `modules.tenancy.domain.errors` |
+| `sso_secret_required` | 422 | Client secret required | `modules.tenancy.domain.errors` |
+| `sso_unavailable` | 503 | Single sign-on cannot be set up now | `modules.tenancy.domain.errors` |
 | `schedule_limit_reached` | 409 | Forecast schedule limit reached | `modules.forecasting.domain.schedules` |
 | `invalid_schedule` | 422 | Forecast schedule is not valid | `modules.forecasting.domain.schedules` |
 | `export_too_large` | 422 | Export too large for XLSX | `modules.forecasting.domain.exports` |
@@ -367,6 +378,8 @@ Members are managed by tenant admins (`users.manage`), and every change is made 
 4. `PUT /v1/members/{id}/roles` with `If-Match` replaces the roles and ends the member's sessions. `DELETE /v1/members/{id}` removes a member, or cancels an invitation. On oneself both are `409 own_membership`. A change that would leave the tenant without a tenant admin ends as `failed` with `last_tenant_admin`.
 
 Each answers `202` with a change and its `Location`. `GET /v1/member-changes/{id}` says `running`, `done` or `failed`, with an `error_code`: one of the table in §3.3, `change_not_made` when the identity provider could not be reached or refused the worker, or `change_lost` when the job was lost. A failed change can be asked for again.
+
+A tenant's sign-in through its own identity provider is set up with `sso.manage` ([security §2.1](08-multi-tenancy-and-security.md#21-sign-in-through-a-tenants-own-provider)), and made by the same worker. `GET /v1/sso` answers the domains, the connection, what to register at the provider and, as `ETag`, the connection's version. `POST /v1/sso/domains` adds a domain and answers the DNS record that proves it; `POST /v1/sso/domains/{id}:verify` looks it up; `DELETE /v1/sso/domains/{id}` removes it. `PUT /v1/sso/connection` with `If-Match` makes the connection exactly what it says, on or off. The last three answer `202`: `GET /v1/sso` says how each ended. A client secret goes in and never comes out.
 
 A forecast run that `failed` has an `error_code` too: `history_too_short`, `run_inputs_changed`, `run_outputs_invalid` or `model_weights_unavailable` of the table in §3.3, `run_timed_out`, `run_lost` when it stopped and nobody marked its end, or `run_failed` for anything else ([forecasting engine §12.1](04-forecasting-engine.md)). It is null for a run that failed before reasons were kept.
 

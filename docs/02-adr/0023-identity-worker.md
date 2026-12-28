@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Accepted. Amended in [#307](https://github.com/VoryxalSoftworks/project-horizon/issues/307): the operator job of `set-member-roles` holds the members client's secret too. Extended in [#511](https://github.com/VoryxalSoftworks/project-horizon/issues/511): the worker compares each tenant's list of members daily |
+| **Status** | Accepted. Amended in [#307](https://github.com/VoryxalSoftworks/project-horizon/issues/307): the operator job of `set-member-roles` holds the members client's secret too. Extended in [#511](https://github.com/VoryxalSoftworks/project-horizon/issues/511): the worker compares each tenant's list of members daily. Extended by [ADR-0032](0032-sign-in-through-a-tenants-own-provider.md): the client holds `manage-identity-providers` too |
 | **Date** | 2026-12-23 |
 | **Related** | [ADR-0011](0011-keycloak-identity.md) · [ADR-0016](0016-tenant-context-and-least-privilege-credentials.md) · [ADR-0021](0021-operator-tenant-context.md) · [08 §2 to §4](../01-architecture/08-multi-tenancy-and-security.md#2-identity) · issue [#77](https://github.com/VoryxalSoftworks/project-horizon/issues/77) |
 

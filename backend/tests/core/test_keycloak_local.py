@@ -39,6 +39,7 @@ def test_a_realm_older_than_the_fine_grained_permissions_is_refused(
 
 def test_a_realm_that_lets_user_names_differ_from_e_mails_is_corrected(monkeypatch: pytest.MonkeyPatch) -> None:
     changed: list[tuple[str, bytes]] = []
+    granted: list[str] = []
 
     def answer(request: httpx.Request) -> httpx.Response:
         if request.url.path.endswith("/token"):
@@ -48,6 +49,17 @@ def test_a_realm_that_lets_user_names_differ_from_e_mails_is_corrected(monkeypat
             return httpx.Response(204)
         if request.url.path.endswith("/clients"):
             return httpx.Response(200, json=[{"id": "synthetic"}])
+        if request.url.path.endswith("/executions"):
+            return httpx.Response(
+                200, json=[{"providerId": "idp-review-profile", "authenticationConfig": "the-review"}]
+            )
+        if request.url.path.endswith("/the-review"):
+            return httpx.Response(200, json={"config": {"update.profile.on.first.login": "missing"}})
+        if request.url.path.endswith("/service-account-user"):
+            return httpx.Response(200, json={"id": "members"})
+        if request.method == "POST":
+            granted.append(request.url.path)
+            return httpx.Response(204)
         return httpx.Response(200, json={"realm": "horizon", "adminPermissionsEnabled": True})
 
     client = httpx.Client
@@ -58,3 +70,12 @@ def test_a_realm_that_lets_user_names_differ_from_e_mails_is_corrected(monkeypat
     )
     keycloak_local.bootstrap(load_settings())
     assert changed[0] == ("/admin/realms/horizon", b'{"registrationEmailAsUsername":true}')
+    # What customer SSO needs (#37): the identity worker's role, and no page to type another address in.
+    assert granted == [
+        "/admin/realms/horizon/users/members/role-mappings/clients/synthetic",
+        "/admin/realms/horizon/clients/synthetic/scope-mappings/clients/synthetic",
+    ]
+    assert changed[1] == (
+        "/admin/realms/horizon/authentication/config/the-review",
+        b'{"config":{"update.profile.on.first.login":"off"}}',
+    )

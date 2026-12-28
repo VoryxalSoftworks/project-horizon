@@ -74,8 +74,6 @@ def _clean_horizon_environment(monkeypatch: pytest.MonkeyPatch) -> None:
     for name in list(os.environ):
         if name.upper().startswith("HORIZON_"):
             monkeypatch.delenv(name)
-    if TEST_KEYCLOAK is not None:
-        monkeypatch.setenv("HORIZON_OIDC_ISSUER", f"{TEST_KEYCLOAK}/realms/horizon")
 
 
 @contextmanager
@@ -149,9 +147,12 @@ def file_temporal_namespace() -> Iterator[str]:
 def _own_temporal_namespace(
     request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch, _clean_horizon_environment: None
 ) -> None:
-    """Integration tests reach Temporal in this run's own namespace (`temporal_namespace`)."""
+    """Integration tests reach Temporal in this run's own namespace (`temporal_namespace`), and the Keycloak of
+    `HORIZON_TEST_KEYCLOAK` when it is set."""
     if request.node.get_closest_marker("integration") is not None:
         monkeypatch.setenv("HORIZON_TEMPORAL_NAMESPACE", request.getfixturevalue("temporal_namespace"))
+        if TEST_KEYCLOAK is not None:
+            monkeypatch.setenv("HORIZON_OIDC_ISSUER", f"{TEST_KEYCLOAK}/realms/horizon")
 
 
 # What every deployed environment must set (`api.limits` in infra/environments/<env>/api.values.yaml).

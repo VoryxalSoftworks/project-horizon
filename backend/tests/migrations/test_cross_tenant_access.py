@@ -200,6 +200,18 @@ BODIES: dict[str, dict[str, Any]] = {
     "POST /v1/webhooks": {"url": "https://hooks.example.com/in", "events": ["plan_version.published"]},
     "POST /v1/webhooks/{webhook_id}:rotate-secret": {},
     "POST /v1/webhooks/{webhook_id}:enable": {},
+    "POST /v1/sso/domains": {"name": "example.com"},
+    "POST /v1/sso/domains/{domain_id}:verify": {},
+    "PUT /v1/sso/connection": {
+        "provider": {
+            "provider": "entra",
+            "directory_id": "00000000-0000-4000-8000-000000000001",
+            "client_id": "synthetic",
+            "client_secret": "synthetic",
+        },
+        "groups": [{"group": "planners", "role": "viewer"}],
+        "enabled": False,
+    },
     "PUT /v1/dq-settings": {"referential_integrity": "warning"},
     "PUT /v1/feature-flags/{key}": {"enabled": False},
     "PUT /v1/inventory/policy-defaults": {"lead_time_days": 9},
@@ -749,6 +761,7 @@ async def fill(world: World) -> None:
     world.ids |= ready
     # A webhook, and the delivery of an event to it that is due.
     world.ids["webhook_id"] = (await ask("POST /v1/webhooks", 201))["id"]
+    world.ids["domain_id"] = (await ask("POST /v1/sso/domains", 201, {"name": "before.example.com"}))["id"]
     async with world.work.transaction(acme) as connection:
         payload = {"plan_version_id": world.ids["plan_version_id"], "version": 1, "run_id": world.ids["run_id"]}
         topic = "planning.version_published"

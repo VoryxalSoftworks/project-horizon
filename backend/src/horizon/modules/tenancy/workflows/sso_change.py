@@ -1,6 +1,6 @@
 """The workflow that makes what a tenant's rows ask for in its sign-in (issue #37, ADR-0032): domains to check or
-remove, and the connection. It runs on the identity worker's queue. Its input holds the grant and nothing else: no secret,
-address or group enters a workflow's history.
+remove, and the connection. It runs on the identity worker's queue. Its input holds the grant and nothing else: no
+secret, address or group enters a workflow's history.
 
 This module imports nothing heavy, so the API can start the workflow: the activities are named here and defined in
 `sso_activities`, on the worker.

@@ -463,6 +463,7 @@ def test_the_members_client_holds_only_organization_and_user_roles(admin: Any) -
         "view-organizations",
         "query-organizations",
         "manage-users",
+        "manage-identity-providers",  # tenants' own providers (#37)
     }
 
 

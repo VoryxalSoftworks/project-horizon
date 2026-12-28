@@ -96,7 +96,7 @@ async def set_member_roles(
                 raise RolesShared("the user belongs to several organizations; their roles would change in all of them")
             if check is not None:
                 await check(connection)
-            if await groups_decide(connection) and await directory.is_federated(user_id):
+            if await directory.is_federated(user_id) and await groups_decide(connection):
                 raise RolesFromProvider("the groups of the tenant's identity provider decide this member's roles")
             before = await directory.roles_of(user_id)
             if TENANT_ADMIN in before - roles:
