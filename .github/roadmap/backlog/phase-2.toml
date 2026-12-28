@@ -87,6 +87,24 @@ acceptance = ["Multi-level network definition", "Transfer suggestions with capac
 prereqs = ["p2-replenishment"]
 
 [[issue]]
+key = "p2-drp-screen"
+milestone = "m2-supply"
+area = "frontend"
+title = "web: supply network and transfer suggestions"
+outcome = "Supply planners draw the supply network and decide on transfers without leaving the web app."
+acceptance = ["The network edited as a whole, with its limits and earlier versions, and a refused one explained", "Transfers listed by urgency with their source, what was asked for and what cut it", "Transfers decided on and released as purchases are", "Keyboard and screen reader use covered by tests"]
+prereqs = ["p2-drp", "p2-replenishment-screen"]
+
+[[issue]]
+key = "p2-drp-load"
+milestone = "m2-supply"
+area = "inventory"
+title = "inventory: transfer limits in weight, volume or pallets"
+outcome = "The limits of centres and routes hold for items that are counted in different units."
+acceptance = ["Unit conversions of items in master data", "Limits counted in one unit of measure", "Items without a conversion are named and never counted as zero"]
+prereqs = ["p2-drp"]
+
+[[issue]]
 key = "p2-policy-simulation"
 milestone = "m2-supply"
 area = "inventory"
