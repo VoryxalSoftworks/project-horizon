@@ -329,7 +329,10 @@ async def find_plan_people(
             description="How their e-mail address starts",
         ),
     ],
+    may_approve: Annotated[
+        bool, Query(description="Only those who may approve stages: the owners that a demand review can have")
+    ] = False,
 ) -> PeopleOut:
     """The people whom a comment on the plan version may mention: active members of the tenant who may see it."""
-    found = await service.find_people(database, identity.tenant, plan_version_id, q)
+    found = await service.find_people(database, identity.tenant, plan_version_id, q, may_approve=may_approve)
     return PeopleOut(items=[PersonOut(user_id=one.user_id, email=one.email) for one in found])

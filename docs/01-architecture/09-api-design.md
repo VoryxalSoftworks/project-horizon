@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Accepted |
-| **Last reviewed** | 2026-12-27 |
+| **Last reviewed** | 2026-12-28 |
 | **Related** | [Integrations](03-integrations.md) · [Security](08-multi-tenancy-and-security.md) · [Coding standards](../03-engineering/coding-standards.md) |
 
 One API serves our own web app, customer integrations and partners. **The web app uses no private endpoints that the public API could not expose**, apart from a few UI-only endpoints (such as presence), which are marked internal. This keeps the public API honest and complete.
@@ -427,7 +427,7 @@ The comments on a plan version ([planning engine §5.7](05-planning-engine.md#57
 2. `POST …/comments:query` reads those on a `cell`, on an `adjustment_id` or on the whole version, the newest first, each with how many `replies` it has. `GET …/comments/{comment_id}/replies` reads those, the oldest first. `GET …/comments/{comment_id}` reads one comment or reply, such as the one that a notice names (#509).
 3. `DELETE …/comments/{comment_id}` deletes one.
 4. `POST …/grid:comments` counts the comments on the cells of some rows of a `grid:query`, named by their `codes`.
-5. `GET …/people?q=` finds whom to mention by the start of their address, 10 at most. It needs `comments.write`.
+5. `GET …/people?q=` finds whom to mention by the start of their address, 10 at most. With `may_approve=true` it finds only those who may approve stages, the owners that a demand review can have (#525). It needs `comments.write`.
 
 The demand review of a plan version ([planning engine §2.1](05-planning-engine.md#21-demand-review), #110):
 

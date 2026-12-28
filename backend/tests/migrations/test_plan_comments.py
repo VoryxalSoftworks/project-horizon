@@ -389,6 +389,28 @@ def test_only_members_who_see_the_plan_are_mentioned(grid: Run) -> None:
     grid(scenario)
 
 
+def test_people_who_may_approve(grid: Run) -> None:
+    async def scenario(g: Grid) -> None:
+        p = People(await planned(g))
+        for n in range(12):  # a page of others, all before the approvers
+            await p.member(f"zz{n:02d}", "demand-planner")
+        other = await p.member("zzy", "approver")
+        approver = await p.member("zzz", "approver")
+        await p.member("zzx-invited", "approver", state="invited")
+        await p.member("zzx-theirs", "approver", tenant=g.other)
+
+        async def people(**params: str) -> list[str]:
+            answer = await p.ask("GET", "people", params={"q": "zz", **params})
+            assert answer.status_code == 200, answer.text
+            return [one["user_id"] for one in answer.json()["items"]]
+
+        assert await people(may_approve="true") == [other, approver]
+        assert await people(may_approve="false") == await people()
+        assert approver not in await people()  # the first ten alone
+
+    grid(scenario)
+
+
 def test_a_mention_makes_one_notice_and_one_mail(
     grid: Run, caplog: pytest.LogCaptureFixture, capsys: pytest.CaptureFixture[str]
 ) -> None:
