@@ -180,6 +180,19 @@ def test_only_an_enabled_member_who_holds_the_role_saves_the_last_one(
     with_tenants(tenants, scenario)
 
 
+def test_an_admin_of_the_provider_does_not_count(migrated: str, tenants: list[TenantContext]) -> None:
+    """Somebody who comes through the tenant's own identity provider (issue #37): it can stop working any day."""
+
+    async def scenario(acme: Tenant, _: Tenant) -> None:
+        ana, bruno = await people(acme, "ana", "bruno")
+        bruno.federated = True
+        assert await (await ask(acme, "demote", ana))() == "last_tenant_admin"
+        assert await (await ask(acme, "demote", bruno))() is None  # they are no admin to keep
+        assert (ana.roles, bruno.roles) == ({"tenant-admin", "viewer"}, {"viewer"})
+
+    with_tenants(tenants, scenario)
+
+
 def test_a_disabled_admin_is_no_admin_to_keep(migrated: str, tenants: list[TenantContext]) -> None:
     async def scenario(acme: Tenant, _: Tenant) -> None:
         [last] = await people(acme, "last")

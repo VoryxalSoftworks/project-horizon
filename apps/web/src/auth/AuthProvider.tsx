@@ -17,6 +17,7 @@ import {
   CALLBACK_PATH,
   SIGNED_OUT_PATH,
   SignInError,
+  signInAt,
   session as appSession,
   type Session,
 } from "./session";
@@ -59,7 +60,10 @@ async function enter(session: Session, devServer: boolean): Promise<State> {
     const answer = await readMe(session);
     if (answer.kind !== "unauthenticated") return opened(answer);
   }
-  await session.signIn({ returnTo: currentPage() });
+  const chosen = signInAt(window.location.pathname);
+  await session.signIn(
+    chosen === undefined ? { returnTo: currentPage() } : { returnTo: "/", ...chosen },
+  );
   return { kind: "starting" };
 }
 

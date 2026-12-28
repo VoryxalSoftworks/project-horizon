@@ -11,7 +11,8 @@ tenant. A token is accepted only when:
 - `typ` is `Bearer`: an ID token or a refresh token is not an access token;
 - `tenant_organizations` holds exactly one organization with exactly one `tenant_id` (a UUID). The realm's
   organization mapper writes it (infra/keycloak) for the organization chosen at sign-in (08 §2); a token naming
-  no or several organizations is refused.
+  no or several organizations is refused;
+- `idp`, which a sign-in through a tenant's own identity provider adds, is that organization's alias.
 
 Keys are verified locally: no call to the identity provider per request. The JWKS is cached in memory. A token
 signed with a key not in the cache (the provider rotated its keys) refreshes it, once for all requests waiting
@@ -293,7 +294,10 @@ def _tenant(claims: Mapping[str, Any]) -> TenantContext:
     organizations = claims.get(TENANT_CLAIM)
     if not isinstance(organizations, dict) or len(organizations) != 1:
         raise _Rejected("organizations")  # none, several, or not the mapper's shape
-    (attributes,) = organizations.values()
+    ((alias, attributes),) = organizations.items()
+    # A tenant's connection has its organization's alias (ADR-0032): another tenant's provider never signs in here.
+    if claims.get("idp") not in (None, alias):
+        raise _Rejected("identity_provider")
     values = attributes.get("tenant_id") if isinstance(attributes, dict) else None
     if not isinstance(values, list) or len(values) != 1 or not isinstance(values[0], str):
         raise _Rejected("tenant")

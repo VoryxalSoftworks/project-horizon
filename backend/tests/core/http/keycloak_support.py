@@ -28,7 +28,7 @@ from urllib.parse import parse_qs, urlparse
 
 import httpx
 
-KEYCLOAK = "http://127.0.0.1:8080"
+KEYCLOAK = os.environ.get("HORIZON_TEST_KEYCLOAK", "http://127.0.0.1:8080")
 REALM = "horizon"
 ISSUER = f"{KEYCLOAK}/realms/{REALM}"
 WEB_CLIENT = "horizon-web"
@@ -36,9 +36,10 @@ REDIRECT = "http://localhost:5173/callback"
 _ADMIN = ("admin", "admin")  # KC_BOOTSTRAP_ADMIN_* defaults of the local stack, never used elsewhere
 REALM_FILE = Path(__file__).resolve().parents[4] / "infra/keycloak/horizon-realm.json"
 MAILPIT = os.environ.get("HORIZON_TEST_MAILPIT", "http://127.0.0.1:8025")
-_BROKER_SECRET = secrets.token_urlsafe(24)  # of the customer realm, which a test run makes and deletes
+BROKER_SECRET = secrets.token_urlsafe(24)  # of the customer realm, which a test run makes and deletes
 _PLACEHOLDER = re.compile(r"\$\{([A-Z0-9_]+)(?::([^}]*))?\}")
 _ANY_FORM_ACTION = re.compile(r'<form[^>]*action="([^"]+)"')
+_SAML_FIELD = re.compile(r'name="(SAMLResponse|RelayState)"\s+value="([^"]*)"', re.IGNORECASE)
 _TOTP_SECRET = re.compile(r'name="totpSecret"[^>]*value="([^"]+)"|value="([^"]+)"[^>]*name="totpSecret"')
 _FORM_ACTION = re.compile(
     r'<form[^>]*id="kc-form-login"[^>]*action="([^"]+)"|<form[^>]*action="([^"]+)"[^>]*id="kc-form-login"'
@@ -46,6 +47,11 @@ _FORM_ACTION = re.compile(
 
 
 SecondFactor = Literal["otp", "security key"]
+
+
+def _customer_claim(name: str, kind: str, config: dict[str, str]) -> dict[str, object]:
+    shown = {"claim.name": name, "id.token.claim": "true", "access.token.claim": "true", "userinfo.token.claim": "true"}
+    return {"name": name, "protocol": "openid-connect", "protocolMapper": kind, "config": {**config, **shown}}
 
 
 @dataclass(frozen=True)
@@ -273,29 +279,9 @@ class Admin:
 
     def identity_provider(self, organization: str) -> str:
         """Link a new OIDC identity provider, the customer realm, to the organization, as a tenant's single
-        sign-on is set up. Its alias, for `kc_idp_hint`."""
-        if not self._made_customer_realm:
-            self._root.post(
-                "",
-                json={
-                    "realm": self._customer_realm,
-                    "enabled": True,
-                    "sslRequired": "none",
-                    "clients": [
-                        {
-                            "clientId": "horizon-broker",
-                            "enabled": True,
-                            "publicClient": False,
-                            "secret": _BROKER_SECRET,
-                            "standardFlowEnabled": True,
-                            "redirectUris": [f"{ISSUER}/broker/*"],
-                        }
-                    ],
-                },
-            ).raise_for_status()
-            self._made_customer_realm = True
-        alias = f"idp-{secrets.token_hex(4)}"
-        issuer = f"{KEYCLOAK}/realms/{self._customer_realm}"
+        sign-on is set up. Its alias, for `kc_idp_hint`: the organization's (ADR-0032)."""
+        issuer = self.customer_issuer()
+        alias = self.alias(organization)
         self._http.post(
             "/identity-provider/instances",
             json={
@@ -311,7 +297,7 @@ class Admin:
                     "useJwksUrl": "true",
                     "validateSignature": "true",
                     "clientId": "horizon-broker",
-                    "clientSecret": _BROKER_SECRET,
+                    "clientSecret": BROKER_SECRET,
                     "clientAuthMethod": "client_secret_post",
                     "syncMode": "IMPORT",
                     "pkceEnabled": "true",
@@ -323,6 +309,88 @@ class Admin:
         self._created.append(f"/identity-provider/instances/{alias}")
         self._http.post(f"/organizations/{organization}/identity-providers", json=alias).raise_for_status()
         return alias
+
+    def customer_issuer(self) -> str:
+        """The customer realm, made at the first call: it stands in for a tenant's identity provider, over OIDC and
+        SAML."""
+        if not self._made_customer_realm:
+            self._root.post(
+                "",
+                json={
+                    "realm": self._customer_realm,
+                    "enabled": True,
+                    "sslRequired": "none",
+                    "clients": [
+                        {
+                            "clientId": "horizon-broker",
+                            "enabled": True,
+                            "publicClient": False,
+                            "secret": BROKER_SECRET,
+                            "standardFlowEnabled": True,
+                            "redirectUris": [f"{ISSUER}/broker/*"],
+                            "protocolMappers": [
+                                _customer_claim("groups", "oidc-group-membership-mapper", {"full.path": "false"}),
+                                _customer_claim("hd", "oidc-usermodel-attribute-mapper", {"user.attribute": "hd"}),
+                            ],
+                        },
+                        {
+                            "clientId": ISSUER,
+                            "protocol": "saml",
+                            "enabled": True,
+                            "redirectUris": [f"{ISSUER}/broker/*"],
+                            "attributes": {
+                                "saml.assertion.signature": "true",
+                                "saml.server.signature": "true",
+                                "saml.client.signature": "false",
+                                "saml.force.post.binding": "true",
+                                "saml_force_name_id_format": "true",
+                                "saml_name_id_format": "persistent",
+                            },
+                            "protocolMappers": [
+                                {
+                                    "name": "groups",
+                                    "protocol": "saml",
+                                    "protocolMapper": "saml-group-membership-mapper",
+                                    "config": {"full.path": "false", "single": "true", "attribute.name": "groups"},
+                                },
+                                {
+                                    "name": "email",
+                                    "protocol": "saml",
+                                    "protocolMapper": "saml-user-property-mapper",
+                                    "config": {"user.attribute": "email", "attribute.name": "email"},
+                                },
+                            ],
+                        },
+                    ],
+                },
+            ).raise_for_status()
+            self._made_customer_realm = True
+            profile = f"/{self._customer_realm}/users/profile"  # so that a user can have `hd`
+            fields = self._root.get(profile).raise_for_status().json()
+            self._root.put(profile, json={**fields, "unmanagedAttributePolicy": "ENABLED"}).raise_for_status()
+        return f"{KEYCLOAK}/realms/{self._customer_realm}"
+
+    def set_customer_user(self, user: User, **values: object) -> None:
+        """Change a user at the customer's provider."""
+        path = f"/{self._customer_realm}/users/{user.id}"
+        found = self._root.get(path).raise_for_status().json()
+        self._root.put(path, json={**found, **values}).raise_for_status()
+
+    def set_customer_groups(self, user: User, *names: str) -> None:
+        """Make these the user's groups at the customer's provider."""
+        realm = f"/{self._customer_realm}"
+        for group in self._root.get(f"{realm}/users/{user.id}/groups").raise_for_status().json():
+            self._root.delete(f"{realm}/users/{user.id}/groups/{group['id']}").raise_for_status()
+        for name in names:
+            self._root.post(f"{realm}/groups", json={"name": name})  # 409 when it is there
+            found = self._root.get(f"{realm}/groups", params={"search": name, "exact": "true"}).json()
+            self._root.put(f"{realm}/users/{user.id}/groups/{found[0]['id']}").raise_for_status()
+
+    def certificate(self, *, of_customer: bool = True) -> str:
+        """The certificate that the customer's provider signs with, or another realm's."""
+        keys = self._root.get(f"/{self._customer_realm if of_customer else 'master'}/keys").raise_for_status().json()
+        active = keys["active"]["RS256"]
+        return next(str(each["certificate"]) for each in keys["keys"] if each["kid"] == active)
 
     def customer_user(self, organization: str, tenant_id: uuid.UUID | None = None, *, email: str | None = None) -> User:
         """A user of the customer's identity provider, with a password only: its MFA is the provider's. Their e-mail
@@ -541,6 +609,9 @@ class Browser:
             if form is None:
                 break
             action = html.unescape(form.group(1))
+            if saml := _SAML_FIELD.findall(answer.text):  # a page that posts itself to the other side
+                answer = self._send("POST", action, data={name: html.unescape(value) for name, value in saml})
+                continue
             secret_match = _TOTP_SECRET.search(answer.text)
             fields: dict[str, str]
             if 'name="password-new"' in answer.text and new_password is not None:

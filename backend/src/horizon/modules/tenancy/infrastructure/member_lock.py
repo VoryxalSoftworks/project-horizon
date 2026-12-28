@@ -1,9 +1,11 @@
-"""Locks held until the transaction ends: on one user, on one address before it has a user, and on a tenant's admins.
+"""Locks held until the transaction ends: on one user, on one address before it has a user, on a tenant's admins, and on
+a tenant's connection to its identity provider.
 
 A wait ends with the connection's `statement_timeout`, before any change, as `IdentityProviderUnavailable`: the change
 that holds the lock is waiting for the identity provider, and the same call works once it ends.
 
-A transaction takes them in this order, and only then writes rows: the address, the user, the tenant's admins."""
+A transaction takes them in this order, and only then writes rows: the connection, the address, the user, the tenant's
+admins."""
 
 from __future__ import annotations
 
@@ -33,6 +35,17 @@ async def lock_admins(connection: AsyncConnection, tenant_id: UUID, *, idle_seco
     """As `lock_user`, for who the tenant's admins are: changes that can cost it one run one at a time. The last lock a
     transaction takes: its holder waits for no other."""
     await _lock(connection, f"tenancy.admins:{tenant_id}", idle_seconds)
+
+
+async def lock_sso(connection: AsyncConnection, tenant_id: UUID, *, idle_seconds: int) -> None:
+    """As `lock_user`, for the tenant's connection to its identity provider. Taken before any other."""
+    await _lock(connection, f"tenancy.sso:{tenant_id}", idle_seconds)
+
+
+async def lock_sso_request(connection: AsyncConnection, tenant_id: UUID) -> None:
+    """Requests about the tenant's domains and connection are decided one after the other. Not the worker's lock: that
+    one is held while Keycloak answers."""
+    await _lock(connection, f"tenancy.sso_request:{tenant_id}", 30)
 
 
 async def _lock(connection: AsyncConnection, key: str, idle_seconds: int) -> None:

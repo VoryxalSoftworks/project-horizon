@@ -310,6 +310,8 @@ OTHER_COLUMNS: Mapping[str, tuple[str, ...]] = {
     "tenancy.feature_flags": ("key",),
     "tenancy.member_changes": ("kind", "status", "error_code"),
     "tenancy.retention_holds": ("reference",),
+    "tenancy.sso_connections": ("provider", "settings", "pairs", "secret", "secret_key", "status", "error_code"),
+    "tenancy.sso_domains": ("name", "token", "state", "error_code"),
     "tenancy.tenants": ("slug", "name", "status"),
     "webhooks.deliveries": ("event_type", "data", "status", "error_code"),
     "webhooks.endpoints": ("url", "events", "secret", "secret_key", "previous_secret", "previous_secret_key"),

@@ -36,3 +36,4 @@ Use [`template.md`](template.md). Number ADRs sequentially. Open them as pull re
 | [0028](0028-erase-a-closed-tenant.md) | Erase a closed tenant store by store, and certify it a week later | Accepted, amended by 0029 | 2026-12-26 |
 | [0029](0029-clear-addresses-in-a-sealed-log.md) | Clear addresses in a sealed audit log, and keep a proof of them | Accepted | 2026-12-27 |
 | [0030](0030-agent-service-accounts-and-updater.md) | Run the Bridge Agent with few rights, and update it from a separate privileged part | Accepted | 2026-12-28 |
+| [0032](0032-sign-in-through-a-tenants-own-provider.md) | Sign in through a tenant's own identity provider, for proven domains only | Accepted | 2026-12-28 |

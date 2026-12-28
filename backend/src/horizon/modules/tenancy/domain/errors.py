@@ -262,3 +262,86 @@ class MembersSyncRefused(TenancyError):
     code = "members_sync_refused"
     status = 409
     title = "Members not compared"
+
+
+class RolesFromProvider(TenancyError):
+    """The member's roles come from the groups of the tenant's identity provider at each sign-in, which would undo a
+    change made here (#37)."""
+
+    code = "roles_from_provider"
+    status = 409
+    title = "Roles come from the identity provider"
+
+
+class InvalidSsoSettings(TenancyError):
+    code = "invalid_sso_settings"
+    status = 422
+    title = "Invalid single sign-on settings"
+
+
+class SsoDomainNotFound(TenancyError):
+    code = "sso_domain_not_found"
+    status = 404
+    title = "Domain not found"
+
+
+class SsoDomainLimit(TenancyError):
+    """The tenant has as many domains as it can have, or this one already."""
+
+    code = "sso_domain_limit"
+    status = 409
+    title = "No further domain"
+
+
+class SsoDomainInUse(TenancyError):
+    """The last proven domain of a connection that is on: switch the connection off first."""
+
+    code = "sso_domain_in_use"
+    status = 409
+    title = "Domain in use"
+
+
+class SsoDomainTaken(TenancyError):
+    """Another tenant proved the domain before."""
+
+    code = "sso_domain_taken"
+    status = 409
+    title = "Domain taken"
+
+
+class SsoDomainRequired(TenancyError):
+    """A connection is switched on only with a proven domain."""
+
+    code = "sso_domain_required"
+    status = 409
+    title = "No proven domain"
+
+
+class SsoSecretRequired(TenancyError):
+    """The first connection to an OIDC provider, or one to another provider, needs a client secret."""
+
+    code = "sso_secret_required"
+    status = 422
+    title = "Client secret required"
+
+
+class SsoProviderFixed(TenancyError):
+    """People have signed in through the connection: with another provider, their accounts could not sign in again."""
+
+    code = "sso_provider_fixed"
+    status = 409
+    title = "The provider cannot change"
+
+
+class SsoNeedsLocalAdmin(TenancyError):
+    """No tenant admin has a Horizon account of their own, who could sign in when the provider does not work."""
+
+    code = "sso_needs_local_admin"
+    status = 409
+    title = "No tenant admin with a Horizon account"
+
+
+class SsoUnavailable(TenancyError):
+    code = "sso_unavailable"
+    status = 503
+    title = "Single sign-on cannot be set up now"
