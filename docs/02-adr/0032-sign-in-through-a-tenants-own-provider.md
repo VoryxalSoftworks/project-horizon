@@ -18,12 +18,14 @@ Keycloak 26.8.2 does not guarantee that alone. Tried with the realm file and a s
 1. **One connection per tenant, with the tenant's slug as its alias.** The API refuses a token whose `idp` is not the alias of its organization. The check compares two claims and calls nothing.
 2. **A domain is proven by a DNS TXT record** before a connection is switched on, and belongs to one tenant: Keycloak refuses one that another organization has.
 3. **OIDC accepts only addresses of the proven domains**, before any account is made. For Google the check is on `hd`, which Google vouches for: a consumer account can have a company's address.
-4. **SAML has no such filter.** An account made for another address opens nothing. The identity worker deletes it, daily and when an invitation of the tenant meets it.
+4. **SAML has no such filter.** An account made for another address opens nothing. The identity worker deletes it, daily and when an invitation of the tenant meets it, unless it has a password or a second factor of its own.
 5. **OIDC only for providers whose addresses Horizon builds**: Entra ID, Google and Okta. Keycloak calls an OIDC provider itself, so a free address would let a tenant aim it at our network. Any other provider uses SAML, which the browser carries.
-6. **With pairs of group and role, groups decide every role at every sign-in.** Each role has a rule, and one that nothing matches when no group gives it. Without pairs, tenant admins give roles in Horizon.
+6. **With pairs of group and role, groups decide every role at every sign-in.** Each role has a rule, and one that nothing matches when no group gives it. Without pairs, tenant admins give roles in Horizon; when the last pair goes, so do the roles that groups gave.
 7. **A tenant keeps an admin with a Horizon account.** One who comes through the provider does not count. So somebody can always sign in with a password and correct the connection.
 8. **The API seals the client secret** under the tenant's key and cannot read it. The identity worker hands it to Keycloak and deletes our copy.
-9. **A connection is switched off, never deleted,** and its provider cannot change once somebody came through it.
+9. **A removed domain takes its people along.** Keycloak looks at the domain at a first sign-in only, so the worker signs those accounts out and disables them.
+10. **Nobody edits their own address in Keycloak.** Otherwise somebody whose SAML provider sent none could type one. An admin, or `user-correct`, changes it.
+11. **A connection is switched off, never deleted,** and its provider cannot change once somebody came through it.
 
 ## Alternatives considered
 
@@ -40,6 +42,7 @@ Keycloak 26.8.2 does not guarantee that alone. Tried with the realm file and a s
 - **Positive:** a provider's reach ends at its tenant, by rules in Keycloak and by a check in the API that does not depend on them.
 - **Negative:** who administers the provider decides who enters that tenant and with which role, `tenant-admin` included.
 - **Negative:** somebody removed at the provider keeps an open session for up to 10 hours, until SCIM (`p2-scim`). `deactivate-user` ends it at once.
+- **Negative:** a SAML provider can occupy an address of nobody's account, over and over, until the daily deletion. Another tenant cannot invite that address meanwhile.
 - **Negative:** `horizon-members` gains `manage-identity-providers`, for the whole realm. It still cannot change the realm, its flows or its clients.
 - **Negative:** Keycloak keeps the client secrets in its own database.
 - **Negative:** a member who has a Horizon password goes on with it: their address is refused at the provider's sign-in.

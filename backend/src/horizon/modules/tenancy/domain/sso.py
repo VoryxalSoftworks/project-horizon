@@ -73,9 +73,10 @@ class Domain:
         return f"horizon-verification={self.token}"
 
     def outcome(self, now: datetime) -> tuple[DomainState, str | None]:
-        """The state, and why the last check failed: one whose workflow is gone is no longer being checked."""
-        if self.state is DomainState.CHECKING and now - self.changed_at > SSO_BUDGET:
-            return DomainState.PENDING, SSO_LOST
+        """The state, and why the last change failed: one whose workflow is gone is no longer being made."""
+        if self.state in (DomainState.CHECKING, DomainState.REMOVING) and now - self.changed_at > SSO_BUDGET:
+            state = DomainState.PENDING if self.state is DomainState.CHECKING else self.state
+            return state, self.error_code or SSO_LOST
         return self.state, self.error_code
 
 
@@ -117,6 +118,7 @@ class Connection:
     pairs: tuple[GroupRole, ...]
     enabled: bool
     secret_ends_on: date | None
+    sign_out: bool  # whether everybody who came through it is still to be signed out
     version: int  # counts the changes asked for
     status: SsoStatus
     error_code: str | None
@@ -325,6 +327,13 @@ def checked_sign_in_url(value: str) -> str:
     return value
 
 
+def checked_secret(value: str) -> str:
+    """Keycloak reads these as something else: its own mask keeps the secret it has, and `${` names one in a vault."""
+    if value == KEPT_SECRET or "${" in value:
+        raise ValueError("not a client secret")
+    return value
+
+
 def certificate_of(value: str) -> str:
     """An X.509 certificate in PEM, or its base64 alone, as base64 of the DER. Raises `ValueError`."""
     text = re.sub(r"-----(BEGIN|END) CERTIFICATE-----|\s", "", value)
@@ -340,11 +349,14 @@ def ends_at(certificate: str) -> datetime:
     return x509.load_der_x509_certificate(base64.b64decode(certificate)).not_valid_after_utc
 
 
-def check_settings(settings: ProviderSettings, pairs: Sequence[GroupRole], now: datetime) -> None:
-    """Raises `InvalidSsoSettings` for what the shape of a request cannot tell."""
+def check_settings(
+    settings: ProviderSettings, pairs: Sequence[GroupRole], now: datetime, *, enabled: bool = True
+) -> None:
+    """Raises `InvalidSsoSettings` for what the shape of a request cannot tell. A connection can always be switched off,
+    also once its certificate ended."""
     if settings.provider is Provider.GOOGLE and pairs:
         raise InvalidSsoSettings("Google sends no groups over OIDC: connect it through SAML to map groups")
-    if any(ends_at(each) <= now for each in settings.certificates):
+    if enabled and any(ends_at(each) <= now for each in settings.certificates):
         raise InvalidSsoSettings("a certificate has already ended")
 
 

@@ -12,7 +12,7 @@ from horizon.modules.tenancy import api as tenancy
 from horizon.modules.tenancy.application.organizations import Account
 from horizon.modules.tenancy.application.sso_outsiders import FederatedAccount
 from horizon.modules.tenancy.domain.errors import InvitationNotPossible, SsoDomainTaken
-from horizon.modules.tenancy.domain.sso import Federation
+from horizon.modules.tenancy.domain.sso import ROLE_MAPPER, Federation
 
 
 @dataclass
@@ -27,6 +27,7 @@ class User:
     organizations: set[str] = field(default_factory=set)
     sessions_ended: int = 0
     links: int = 0  # access links mailed
+    password: bool = False
     created_at: datetime = datetime(2026, 1, 1, tzinfo=UTC)
 
 
@@ -93,6 +94,7 @@ class InMemoryDirectory:
         self._user(user_id).roles -= roles
 
     async def end_sessions(self, user_id: UUID) -> None:
+        self._call("end_sessions")
         self._user(user_id).sessions_ended += 1
 
     async def disable_user(self, user_id: UUID) -> None:
@@ -171,19 +173,31 @@ class InMemoryDirectory:
         found = self.federations.get(alias)
         return None if found is None else found.source
 
-    async def is_enabled(self, alias: str) -> bool:
-        return alias in self.federations and self.federations[alias].enabled
+    async def has_role_rules(self, alias: str) -> bool:
+        return alias in self.federations and any(
+            each.name.startswith(ROLE_MAPPER) for each in self.federations[alias].mappers
+        )
 
-    async def put_federation(self, organization_id: str, wanted: Federation) -> bool:
+    async def switch_off(self, alias: str) -> None:
+        if alias in self.federations:
+            self.federations[alias] = replace(self.federations[alias], enabled=False)
+
+    async def put_federation(self, organization_id: str, wanted: Federation) -> None:
         self._call("put_federation")
-        before = self.federations.get(wanted.alias)
         self.federations[wanted.alias] = wanted
-        return before is None or [each.name for each in before.mappers] != [each.name for each in wanted.mappers]
+
+    async def has_credentials(self, user_id: UUID) -> bool:
+        return self._user(user_id).password
 
     async def limit_to(self, alias: str, names: frozenset[str]) -> None:
+        await self._pause("limit_to")
         if alias in self.federations and not names:
             self.federations[alias] = replace(self.federations[alias], enabled=False)
 
     async def came_through(self, alias: str, *, at_most: int | None = None) -> list[FederatedAccount]:
-        found = [FederatedAccount(each.id, each.created_at) for each in self.users.values() if alias in each.providers]
+        found = [
+            FederatedAccount(each.id, each.email, each.created_at)
+            for each in self.users.values()
+            if alias in each.providers
+        ]
         return found[:at_most]

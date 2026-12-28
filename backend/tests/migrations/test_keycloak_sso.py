@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import html
 import json
 import secrets
 import uuid
@@ -302,6 +303,52 @@ def test_google_is_held_to_the_workspace_domain(customer: Customer) -> None:
     assert customer.sign_in(consumer).tokens is None and customer.accounts(consumer.email) == []
     assert customer.sign_in(foreign).tokens is None and customer.accounts(foreign.email) == []
     assert customer.sign_in(workspace).tokens is not None
+
+
+def test_nobody_types_an_address_that_a_saml_provider_did_not_send(customer: Customer) -> None:
+    """Keycloak shows a form when the address is missing. Its field takes nothing from the user."""
+    customer.connect(Provider.SAML)
+    person = customer.person()
+    customer.keycloak.set_customer_user(person, email="")
+    typed = f"boss-{secrets.token_hex(4)}@{customer.domain}"
+    with support.Browser() as browser:
+        first = browser.sign_in(person, parameters={"kc_idp_hint": customer.tenant.slug})
+        assert first.tokens is None
+        form = support._ANY_FORM_ACTION.search(first.page)
+        assert form is not None and 'name="email"' in first.page
+        fields = {"email": typed, "username": typed, "firstName": "A", "lastName": "B"}
+        browser._send("POST", html.unescape(form.group(1)), data=fields)
+    assert customer.accounts(typed) == []
+
+
+@pytest.mark.parametrize("provider", [Provider.ENTRA, Provider.SAML])
+def test_the_people_of_a_removed_domain_are_out(customer: Customer, provider: Provider) -> None:
+    second = f"{secrets.token_hex(5)}.example.test"
+    customer.prove(second)
+    customer.connect(provider)
+    stays, leaves = customer.person(), customer.person(email=f"{secrets.token_hex(5)}@{second}")
+    kept, ended = customer.sign_in(stays).tokens, customer.sign_in(leaves).tokens
+    assert kept is not None and ended is not None
+
+    async def remove(api: UnitOfWork, worker: SsoWorker) -> list[str]:
+        found = await requests.read_sso(api, customer.context)
+        [domain] = [each for each in found.domains if each.name == second]
+        await requests.remove_domain(api, _nothing, customer.context, domain.id, actor=ADMIN)
+        await worker.apply(customer.context, actor=SYSTEM)
+        return [each.name for each in (await requests.read_sso(api, customer.context)).domains]
+
+    assert customer.run(remove) == [customer.domain]
+    assert (refresh(kept).status_code, refresh(ended).status_code) == (200, 400)
+    assert customer.sign_in(stays).tokens is not None and customer.sign_in(leaves).tokens is None
+
+
+@pytest.mark.parametrize("provider", [Provider.ENTRA, Provider.SAML])
+def test_without_the_last_pair_the_roles_of_groups_are_gone(customer: Customer, provider: Provider) -> None:
+    customer.connect(provider, (PLANNERS, "tenant-admin"))
+    person = customer.person(PLANNERS)
+    assert roles(customer, person) == {"tenant-admin"}
+    assert customer.connect(provider) == (SsoStatus.DONE, None)
+    assert roles(customer, person) == set()
 
 
 def test_an_account_outside_the_domains_opens_nothing_and_is_deleted(

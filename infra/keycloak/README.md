@@ -50,10 +50,11 @@ A realm imported before this setting gets it without a new import: a realm admin
 
 ## Customer SSO
 
-The connections to tenants' own identity providers ([#37](https://github.com/VoryxalSoftworks/project-horizon/issues/37), [ADR-0032](../../docs/02-adr/0032-sign-in-through-a-tenants-own-provider.md)) are not in the realm file: the identity worker makes them. A realm imported before needs two changes, which `make up` makes locally and a realm admin makes elsewhere:
+The connections to tenants' own identity providers ([#37](https://github.com/VoryxalSoftworks/project-horizon/issues/37), [ADR-0032](../../docs/02-adr/0032-sign-in-through-a-tenants-own-provider.md)) are not in the realm file: the identity worker makes them. A realm imported before needs three changes, which `make up` makes locally and a realm admin makes elsewhere:
 
 1. Clients → `horizon-members`: under **Service account roles**, and under **Client scopes → dedicated scope → Scope**, add the role `manage-identity-providers` of `realm-management`. Without it the worker's changes fail (`change_not_made`).
 2. Authentication → `horizon first broker login` → **Review Profile** → settings: **Update profile on first login** to `off`. Without it, a SAML provider that sends no name lets the person type any address.
+3. Realm settings → User profile → `username` and `email`: only **admin** can edit. Without it, one that sends no address does the same.
 
 ## The provisioner's secret
 

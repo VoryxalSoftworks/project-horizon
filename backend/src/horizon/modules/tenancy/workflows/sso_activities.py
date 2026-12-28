@@ -32,11 +32,9 @@ class SsoActivities:
     @activity.defn(name=APPLY)
     @audited("sso.domain_verified", "sso.domain_removed", "sso.connection_changed")
     async def apply(self, _arg: TenantScoped) -> None:
-        info = activity.info()
+        actor = Actor.system(activity.info().workflow_id or "unknown")
         try:
-            await self._worker.apply(
-                _tenant(), actor=Actor.system(info.workflow_id or "unknown"), again=info.attempt > 1
-            )
+            await self._worker.apply(_tenant(), actor=actor)
         except TenantNotFound as error:
             raise ApplicationError(str(error), type=error.code, non_retryable=True) from None
         except IdentityProviderRefused as error:  # the members client, its secret or its roles: a person must look

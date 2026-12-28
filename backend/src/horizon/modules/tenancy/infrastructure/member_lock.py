@@ -42,6 +42,12 @@ async def lock_sso(connection: AsyncConnection, tenant_id: UUID, *, idle_seconds
     await _lock(connection, f"tenancy.sso:{tenant_id}", idle_seconds)
 
 
+async def lock_sso_request(connection: AsyncConnection, tenant_id: UUID) -> None:
+    """Requests about the tenant's domains and connection are decided one after the other. Not the worker's lock: that
+    one is held while Keycloak answers."""
+    await _lock(connection, f"tenancy.sso_request:{tenant_id}", 30)
+
+
 async def _lock(connection: AsyncConnection, key: str, idle_seconds: int) -> None:
     await connection.execute(
         text("SELECT set_config('idle_in_transaction_session_timeout', :idle, true)"), {"idle": f"{idle_seconds}s"}

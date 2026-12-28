@@ -338,6 +338,12 @@ class KeycloakOrganizations:
             raise IdentityProviderRefused("the identity provider answered a list request with something else")
         return frozenset(str(each["identityProvider"]) for each in links if isinstance(each, dict))
 
+    async def has_credentials(self, user_id: UUID) -> bool:
+        response = await self._request("GET", f"/users/{user_id}/credentials", allowed=(404,))
+        if response.status_code == 404:
+            raise UserNotFound("the identity provider has no user with this id")
+        return _json(response) != []
+
     async def remove_second_factors(self, user_id: UUID) -> int:
         credentials = f"/users/{user_id}/credentials"
         response = await self._request("GET", credentials, allowed=(404,))

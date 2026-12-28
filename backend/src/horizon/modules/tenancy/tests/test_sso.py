@@ -56,7 +56,7 @@ def certificate(ends: datetime) -> str:
 
 def connection(settings: ProviderSettings, *pairs: tuple[str, str], enabled: bool = True) -> Connection:
     given = tuple(GroupRole(*pair) for pair in pairs)
-    return Connection(settings, given, enabled, None, 1, SsoStatus.RUNNING, None, NOW)
+    return Connection(settings, given, enabled, None, False, 1, SsoStatus.RUNNING, None, NOW)
 
 
 def federation(settings: ProviderSettings, *pairs: tuple[str, str], domains: tuple[str, ...] = ("acme.com",)) -> Any:  # noqa: ANN401
@@ -195,6 +195,7 @@ def test_what_cannot_work_is_refused() -> None:
     ended = certificate_of(certificate(NOW - timedelta(days=1)))
     with pytest.raises(InvalidSsoSettings, match="ended"):
         check_settings(ProviderSettings(Provider.SAML, certificates=(ended,)), (), NOW)
+    check_settings(ProviderSettings(Provider.SAML, certificates=(ended,)), (), NOW, enabled=False)  # to switch it off
     with pytest.raises(InvalidSsoSettings, match="Google"):
         check_settings(ProviderSettings(Provider.GOOGLE), (GroupRole("g", "viewer"),), NOW)
 

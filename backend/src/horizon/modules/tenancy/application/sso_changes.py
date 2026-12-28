@@ -10,8 +10,9 @@ A connection is on only with a proven domain and with a tenant admin who has a H
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import secrets
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from itertools import batched
 from typing import Protocol
@@ -24,7 +25,7 @@ from horizon.core.unit_of_work import UnitOfWork
 from horizon.core.workflows.codec import TenantKeys
 from horizon.modules.audit.api import Actor, record
 from horizon.modules.tenancy.application.organizations import Organization
-from horizon.modules.tenancy.application.sso_outsiders import OutsiderDirectory
+from horizon.modules.tenancy.application.sso_outsiders import OutsiderDirectory, proven_domains
 from horizon.modules.tenancy.application.tenant_admins import has_admin
 from horizon.modules.tenancy.domain.errors import (
     IdentityProviderUnavailable,
@@ -65,19 +66,21 @@ class SsoDirectory(OutsiderDirectory, Protocol):
     @property
     def entity_id(self) -> str: ...
 
-    async def set_domains(self, organization_id: str, names: frozenset[str]) -> None:
-        """Raises `SsoDomainTaken`."""
-        ...
-
     async def federation_source(self, alias: str) -> tuple[str, ...] | None: ...
 
-    async def is_enabled(self, alias: str) -> bool: ...
-
-    async def put_federation(self, organization_id: str, wanted: Federation) -> bool:
-        """True when the rules for roles changed."""
+    async def has_role_rules(self, alias: str) -> bool:
+        """Whether the connection has rules that give and take roles."""
         ...
 
-    async def limit_to(self, alias: str, names: frozenset[str]) -> None: ...
+    async def switch_off(self, alias: str) -> None:
+        """Nobody signs in through the connection from now on; none is no error."""
+        ...
+
+    async def put_federation(self, organization_id: str, wanted: Federation) -> None: ...
+
+    async def disable_user(self, user_id: UUID) -> None:
+        """Raises `UserNotFound`."""
+        ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -88,40 +91,40 @@ class SsoWorker:
     keys: TenantKeys
     endpoints: Callable[[ProviderSettings], Endpoints] = endpoints_of
 
-    async def apply(self, context: TenantContext, *, actor: Actor, again: bool = False) -> None:
-        """Make what is asked for. A refusal is recorded with its code. `again`: an earlier attempt may have made
-        part of it. Raises `TenantNotFound`, or `IdentityProviderUnavailable`, which a retry can get past."""
+    async def apply(self, context: TenantContext, *, actor: Actor) -> None:
+        """Make what is asked for. A refusal is recorded with its code. Raises `TenantNotFound`, or
+        `IdentityProviderUnavailable`, which a retry can get past."""
         organization = await self.directory.organization_of_tenant(context.tenant_id)
         if organization is None:
             raise TenantNotFound("no organization names this tenant")
         async with self.unit_of_work.transaction(context) as connection:
-            checking = [each for each in await sso_table.all_domains(connection) if each.state is DomainState.CHECKING]
-        published = {each.id: each.record_value in await self.look_up(each.record_name) for each in checking}
-        async with self.unit_of_work.transaction(context) as connection:
-            await lock_sso(connection, context.tenant_id, idle_seconds=IDLE_SECONDS)
-            for domain in await sso_table.all_domains(connection):
-                if domain.state is DomainState.REMOVING:
-                    await self._remove(connection, context, organization, domain, actor)
-                elif domain.state is DomainState.CHECKING and domain.id in published:
-                    await self._decide(connection, context, organization, domain, actor, published=published[domain.id])
+            asked = await sso_table.all_domains(connection)
+        for domain in asked:  # each in its own transaction: what was made for one stays when the next fails
+            if domain.state is DomainState.REMOVING:
+                await self._remove(context, organization, domain, actor)
+            elif domain.state is DomainState.CHECKING:
+                published = domain.record_value in await self.look_up(domain.record_name)
+                await self._decide(context, organization, domain, actor, published=published)
         async with self.unit_of_work.transaction(context) as connection:
             await lock_sso(connection, context.tenant_id, idle_seconds=IDLE_SECONDS)
             wanted = await sso_table.get_connection(connection)
             if wanted is None or wanted.status is not SsoStatus.RUNNING:
                 return
             try:
-                await self._connect(connection, context, organization, wanted, actor, again=again)
+                await self._connect(connection, context, organization, wanted, actor)
             except IdentityProviderUnavailable:
                 raise
-            except TenancyError as error:  # decided before anything was written there
+            except TenancyError as error:  # decided before the connection was changed there, but for switching it off
                 await sso_table.finish_connection(connection, wanted.version, error_code=error.code)
 
     async def give_up(self, context: TenantContext) -> None:
-        """Say that what is still asked for was not made."""
+        """Say that what is still asked for was not made. A domain to remove stays so: asking again goes on with it."""
         async with self.unit_of_work.transaction(context) as connection:
             for domain in await sso_table.all_domains(connection):
                 if domain.state is DomainState.CHECKING:
-                    await sso_table.set_domain(connection, domain.id, DomainState.PENDING, error_code=NOT_MADE)
+                    await sso_table.set_domain(connection, domain, DomainState.PENDING, error_code=NOT_MADE)
+                elif domain.state is DomainState.REMOVING:
+                    await sso_table.set_domain(connection, domain, DomainState.REMOVING, error_code=NOT_MADE)
             wanted = await sso_table.get_connection(connection)
             if wanted is not None and wanted.status is SsoStatus.RUNNING:
                 await sso_table.finish_connection(connection, wanted.version, error_code=NOT_MADE)
@@ -129,41 +132,45 @@ class SsoWorker:
     # ---- domains ------------------------------------------------------------------------------------------- #
 
     async def _decide(
-        self,
-        connection: AsyncConnection,
-        context: TenantContext,
-        organization: Organization,
-        domain: Domain,
-        actor: Actor,
-        *,
-        published: bool,
+        self, context: TenantContext, organization: Organization, domain: Domain, actor: Actor, *, published: bool
     ) -> None:
-        if not published:
-            await sso_table.set_domain(connection, domain.id, DomainState.PENDING, error_code=NOT_PROVEN)
-            return
-        names = await _proven(connection) | {domain.name}
-        try:
-            await self.directory.set_domains(organization.id, names)
-        except SsoDomainTaken as error:
-            await sso_table.set_domain(connection, domain.id, DomainState.PENDING, error_code=error.code)
-            return
-        await self.directory.limit_to(organization.alias, names)
-        await sso_table.set_domain(connection, domain.id, DomainState.PROVEN)
-        await record(connection, context.tenant_id, actor, "sso.domain_verified", target=("sso_domain", domain.id))
+        async with self.unit_of_work.transaction(context) as connection:
+            await lock_sso(connection, context.tenant_id, idle_seconds=IDLE_SECONDS)
+            if not published:
+                await sso_table.set_domain(connection, domain, DomainState.PENDING, error_code=NOT_PROVEN)
+                return
+            names = await proven_domains(connection) | {domain.name}
+            try:
+                await self.directory.set_domains(organization.id, names)
+            except SsoDomainTaken as error:
+                await sso_table.set_domain(connection, domain, DomainState.PENDING, error_code=error.code)
+                return
+            await self.directory.limit_to(organization.alias, names)
+            # Its removal may be asked for by now: then the workflow of that request takes it out of Keycloak again.
+            if await sso_table.set_domain(connection, domain, DomainState.PROVEN):
+                target = ("sso_domain", domain.id)
+                await record(connection, context.tenant_id, actor, "sso.domain_verified", target=target)
 
-    async def _remove(
-        self,
-        connection: AsyncConnection,
-        context: TenantContext,
-        organization: Organization,
-        domain: Domain,
-        actor: Actor,
-    ) -> None:
-        names = await _proven(connection) - {domain.name}
-        await self.directory.limit_to(organization.alias, names)  # first: nobody of it signs in from here on
-        await self.directory.set_domains(organization.id, names)
-        await sso_table.delete_domain(connection, domain.id)
-        await record(connection, context.tenant_id, actor, "sso.domain_removed", target=("sso_domain", domain.id))
+    async def _remove(self, context: TenantContext, organization: Organization, domain: Domain, actor: Actor) -> None:
+        async with self.unit_of_work.transaction(context) as connection:
+            await lock_sso(connection, context.tenant_id, idle_seconds=IDLE_SECONDS)
+            if domain.id not in {each.id for each in await sso_table.all_domains(connection)}:
+                return  # another workflow removed it meanwhile
+            names = await proven_domains(connection)
+            await self.directory.limit_to(organization.alias, names)
+            await self.directory.set_domains(organization.id, names)
+            # Keycloak looks at the domain at a first sign-in only, and not at all over SAML.
+            accounts = await self.directory.came_through(organization.alias)
+            theirs = [each.id for each in accounts if each.is_of(domain.name)]
+            await self._each(theirs, self._disable)
+            await sso_table.delete_domain(connection, domain.id)
+            target = ("sso_domain", domain.id)
+            details = {"accounts_disabled": len(theirs)}
+            await record(connection, context.tenant_id, actor, "sso.domain_removed", target=target, details=details)
+
+    async def _disable(self, user_id: UUID) -> None:
+        await self.directory.disable_user(user_id)
+        await self.directory.end_sessions(user_id)
 
     # ---- the connection ------------------------------------------------------------------------------------- #
 
@@ -174,10 +181,10 @@ class SsoWorker:
         organization: Organization,
         wanted: Connection,
         actor: Actor,
-        *,
-        again: bool,
     ) -> None:
-        names = await _proven(connection)
+        if not wanted.enabled:  # before anything that can fail
+            await self.directory.switch_off(organization.alias)
+        names = await proven_domains(connection)
         if wanted.enabled:
             if not names:
                 raise SsoDomainRequired("no domain is proven")
@@ -197,10 +204,14 @@ class SsoWorker:
         source = await self.directory.federation_source(organization.alias)
         if source not in (None, federation.source) and await self.directory.came_through(organization.alias, at_most=1):
             raise SsoProviderFixed("people signed in through the connection that there is")
-        was_on = await self.directory.is_enabled(organization.alias)
-        rules_changed = await self.directory.put_federation(organization.id, federation)
-        if source is not None and (again or rules_changed or (was_on and not federation.enabled)):
-            await self._end_sessions(organization.alias)
+        if not wanted.pairs and await self.directory.has_role_rules(organization.alias):
+            # Keycloak leaves a role alone once no rule names it, so what the groups gave goes first. Off meanwhile, so
+            # that nobody gets it back at a sign-in, and the rules stay until it is done: a retry finds them.
+            await self.directory.switch_off(organization.alias)
+            await self._each(await self._came_through(organization.alias), self._without_roles)
+        await self.directory.put_federation(organization.id, federation)
+        if wanted.sign_out:
+            await self._each(await self._came_through(organization.alias), self.directory.end_sessions)
         await sso_table.finish_connection(connection, wanted.version, error_code=None)
         await record(
             connection,
@@ -217,18 +228,18 @@ class SsoWorker:
             },
         )
 
-    async def _end_sessions(self, alias: str) -> None:
-        """Everybody who came through the connection signs in again."""
+    async def _came_through(self, alias: str) -> list[UUID]:
+        return [each.id for each in await self.directory.came_through(alias)]
 
-        async def one(account_id: UUID) -> None:
-            try:
-                await self.directory.end_sessions(account_id)
-            except UserNotFound:
-                pass  # deleted meanwhile
+    async def _without_roles(self, user_id: UUID) -> None:
+        held = await self.directory.roles_of(user_id)
+        if held:
+            await self.directory.revoke_roles(user_id, held)
 
-        for some in batched(await self.directory.came_through(alias), _AT_ONCE):
-            await asyncio.gather(*(one(each.id) for each in some))
+    async def _each(self, users: Sequence[UUID], change: Callable[[UUID], Awaitable[None]]) -> None:
+        async def one(user_id: UUID) -> None:
+            with contextlib.suppress(UserNotFound):  # deleted meanwhile
+                await change(user_id)
 
-
-async def _proven(connection: AsyncConnection) -> frozenset[str]:
-    return frozenset(each.name for each in await sso_table.all_domains(connection) if each.state is DomainState.PROVEN)
+        for some in batched(users, _AT_ONCE):
+            await asyncio.gather(*(one(user_id) for user_id in some))

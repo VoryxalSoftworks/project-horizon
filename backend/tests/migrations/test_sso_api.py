@@ -27,6 +27,7 @@ from horizon.core.tenancy import TenantContext
 from horizon.modules.audit.api import Actor
 from horizon.modules.tenancy import api as tenancy
 from horizon.modules.tenancy.application.sso_changes import SsoWorker
+from horizon.modules.tenancy.application.sso_outsiders import settle_domains
 from horizon.modules.tenancy.domain.errors import RolesFromProvider
 from horizon.modules.tenancy.http import sso as routes
 
@@ -65,7 +66,7 @@ class Tenant:
         etag = (await self.ask("GET", "")).headers["etag"]
         return await self.ask("PUT", "/connection", body, **{"If-Match": etag})
 
-    async def work(self, *, again: bool = False) -> None:
+    async def work(self) -> None:
         """What the workflow does."""
         keys = tenant_keys(load_settings())
         assert keys is not None
@@ -74,7 +75,7 @@ class Tenant:
             return frozenset(self.published) if name.startswith("_horizon-verification.") else frozenset()
 
         async with runtime(IDENTITY) as (work, _):
-            await SsoWorker(work, self.directory, look_up, keys).apply(self.context, actor=SYSTEM, again=again)
+            await SsoWorker(work, self.directory, look_up, keys).apply(self.context, actor=SYSTEM)
 
     async def prove(self, name: str) -> dict[str, Any]:
         added = await self.ask("POST", "/domains", {"name": name})
@@ -201,6 +202,10 @@ def test_what_a_connection_needs(migrated: str, monkeypatch: pytest.MonkeyPatch,
         without = {name: value for name, value in ENTRA.items() if name != "client_secret"}
         assert (await acme.put(without, enabled=False)).json()["code"] == "sso_secret_required"
         assert (await acme.put({**ENTRA, "provider": "oidc"})).status_code == 422
+        for secret in ("**********", "${vault.other}"):  # what Keycloak reads as something else
+            assert (await acme.put({**ENTRA, "client_secret": secret}, enabled=False)).status_code == 422
+        nul = [{"group": "g\u0000", "role": "viewer"}]
+        assert (await acme.put(ENTRA, enabled=False, groups=nul)).status_code == 422
         google = {"provider": "google", "client_id": "app", "client_secret": SECRET}
         pair = [{"group": "g", "role": "viewer"}]
         assert (await acme.put(google, enabled=False, groups=pair)).json()["code"] == "invalid_sso_settings"
@@ -235,14 +240,76 @@ def test_a_change_that_failed_in_between_is_completed_and_signs_people_out(
         person = acme.directory.user("p@acme.com", acme.context.tenant_id, federated=True, providers={alias})
 
         await acme.put(ENTRA, groups=[{"group": "g1", "role": "viewer"}])
-        acme.directory.fail = ["put_federation"]
-        with pytest.raises(tenancy.IdentityProviderUnavailable):
-            await acme.work()
-        assert (await acme.read())["connection"]["status"] == "running" and person.sessions_ended == 0
-        await acme.work(again=True)
-        assert (await acme.read())["connection"]["status"] == "done" and person.sessions_ended == 1
+        for step in ("put_federation", "end_sessions"):  # before the change, and after it
+            acme.directory.fail = [step]
+            with pytest.raises(tenancy.IdentityProviderUnavailable):
+                await acme.work()
+            assert (await acme.read())["connection"]["status"] == "running" and person.sessions_ended == 0
+
+        await acme.put(ENTRA, groups=[{"group": "g1", "role": "viewer"}])  # asked again, by a workflow of its own
         await acme.work()
-        assert person.sessions_ended == 1  # nothing was left to do
+        assert (await acme.read())["connection"]["status"] == "done" and person.sessions_ended == 1
+        await acme.put(ENTRA, groups=[{"group": "g1", "role": "viewer"}])
+        await acme.work()
+        assert person.sessions_ended == 1  # nothing changed for them
+
+    with_tenants(monkeypatch, tenants, scenario)
+
+
+def test_a_removal_asked_for_during_a_check_is_not_lost(
+    migrated: str, monkeypatch: pytest.MonkeyPatch, tenants: list[TenantContext]
+) -> None:
+    async def scenario(acme: Tenant, _: Tenant) -> None:
+        domain = (await acme.ask("POST", "/domains", {"name": "acme.com"})).json()
+        acme.published = {domain["record_value"]}
+        await acme.ask("POST", f"/domains/{domain['id']}:verify")
+        reached, go_on = acme.directory.pause("limit_to")
+        checking = asyncio.create_task(acme.work())
+        await asyncio.wait_for(reached.wait(), 30)  # Keycloak has the domain, and the row does not say so yet
+        assert (await acme.ask("DELETE", f"/domains/{domain['id']}")).status_code == 202
+        go_on.set()
+        await checking
+
+        [removing] = (await acme.read())["domains"]
+        assert removing["state"] == "removing"
+        await acme.work()
+        assert (await acme.read())["domains"] == []
+        assert acme.directory.domains[f"kc-{acme.context.tenant_id}"] == frozenset()
+
+    with_tenants(monkeypatch, tenants, scenario)
+
+
+def test_a_connection_can_always_be_switched_off(
+    migrated: str, monkeypatch: pytest.MonkeyPatch, tenants: list[TenantContext]
+) -> None:
+    async def scenario(acme: Tenant, _: Tenant) -> None:
+        await acme.prove("acme.com")
+        await acme.put(ENTRA)
+        await acme.work()
+        [alias] = acme.directory.federations
+        acme.directory.user("p@acme.com", acme.context.tenant_id, federated=True, providers={alias})
+
+        await acme.put({**ENTRA, "client_id": "another"}, enabled=False)  # refused, since people came through
+        await acme.work()
+        made = (await acme.read())["connection"]
+        assert (made["status"], made["error_code"]) == ("failed", "sso_provider_fixed")
+        assert acme.directory.federations[alias].enabled is False
+
+    with_tenants(monkeypatch, tenants, scenario)
+
+
+def test_what_an_unfinished_change_left_in_keycloak_is_settled(
+    migrated: str, monkeypatch: pytest.MonkeyPatch, tenants: list[TenantContext]
+) -> None:
+    async def scenario(acme: Tenant, globex: Tenant) -> None:
+        await acme.prove("acme.com")
+        ours, theirs = (f"kc-{each.context.tenant_id}" for each in (acme, globex))
+        acme.directory.domains |= {ours: frozenset({"acme.com", "left.com"}), theirs: frozenset({"console.com"})}
+        async with runtime(IDENTITY) as (work, _):
+            for each in (acme, globex):
+                await settle_domains(work, each.context, directory=each.directory)
+        assert acme.directory.domains[ours] == {"acme.com"}
+        assert acme.directory.domains[theirs] == {"console.com"}  # a tenant that named no domain here
 
     with_tenants(monkeypatch, tenants, scenario)
 

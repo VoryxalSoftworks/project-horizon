@@ -66,6 +66,7 @@ connections = Table(
     Column("secret_ends_on", Date),
     Column("secret", LargeBinary),
     Column("secret_key", LargeBinary),
+    Column("sign_out", Boolean, nullable=False),
     Column("version", Integer, nullable=False),
     Column("status", Text, nullable=False),
     Column("error_code", Text),
@@ -101,12 +102,21 @@ async def insert_domain(connection: AsyncConnection, tenant_id: UUID, domain: Do
 
 
 async def set_domain(
-    connection: AsyncConnection, domain_id: UUID, state: DomainState, *, error_code: str | None = None
-) -> None:
+    connection: AsyncConnection,
+    domain: Domain,
+    state: DomainState,
+    *,
+    error_code: str | None = None,
+) -> bool:
+    """False, and nothing written, when the domain is no longer in the state it was read in: a removal asked for
+    meanwhile is never overwritten."""
     values: dict[str, object] = {"state": state.value, "error_code": error_code, "changed_at": func.now()}
     if state is DomainState.PROVEN:
         values["proven_at"] = func.now()
-    await connection.execute(update(domains).where(domains.c.id == domain_id).values(**values))
+    written = await connection.execute(
+        update(domains).where(domains.c.id == domain.id, domains.c.state == domain.state.value).values(**values)
+    )
+    return written.rowcount == 1
 
 
 async def delete_domain(connection: AsyncConnection, domain_id: UUID) -> None:
@@ -122,6 +132,7 @@ async def get_connection(connection: AsyncConnection) -> Connection | None:
         pairs=tuple(GroupRole(**pair) for pair in row.pairs),
         enabled=row.enabled,
         secret_ends_on=row.secret_ends_on,
+        sign_out=row.sign_out,
         version=row.version,
         status=SsoStatus(row.status),
         error_code=row.error_code,
@@ -138,6 +149,7 @@ async def put_connection(
     enabled: bool,
     secret_ends_on: date | None,
     secret: SealedSecret | None,
+    sign_out: bool,
     version: int,
 ) -> bool:
     """Write what is asked for. Without `secret`, one that still waits for the worker stays. False, and nothing written,
@@ -149,6 +161,7 @@ async def put_connection(
         "pairs": [asdict(pair) for pair in pairs],
         "enabled": enabled,
         "secret_ends_on": secret_ends_on,
+        "sign_out": sign_out,
         "version": version,
         "status": SsoStatus.RUNNING.value,
         "error_code": None,
@@ -173,11 +186,12 @@ async def waiting_secret(connection: AsyncConnection) -> SealedSecret | None:
 
 
 async def finish_connection(connection: AsyncConnection, version: int, *, error_code: str | None) -> None:
-    """How this version ended. Once Keycloak has the secret, our copy goes."""
+    """How this version ended. Once it is made, Keycloak has the secret and our copy goes,
+    and everybody who had to be was signed out."""
     status = SsoStatus.DONE if error_code is None else SsoStatus.FAILED
     values: dict[str, object] = {"status": status.value, "error_code": error_code}
     if error_code is None:
-        values |= {"secret": null(), "secret_key": null()}
+        values |= {"secret": null(), "secret_key": null(), "sign_out": False}
     await connection.execute(update(connections).where(connections.c.version == version).values(**values))
 
 

@@ -2,8 +2,9 @@
 
 - `tenancy.sso_domains` has the domains a tenant says are its own, and whether the DNS record that proves it was found.
 - `tenancy.sso_connections` has at most one row per tenant: what its admin asked for, and how making it in Keycloak
-  ended. A client secret waits there, encrypted under the tenant's key, until Keycloak has it: `api_rt` writes it and
-  cannot read it, and the identity worker reads it and deletes it.
+  ended. `sign_out` stays set until everybody who came through the connection was signed out. A client secret waits
+  there, encrypted under the tenant's key, until Keycloak has it: `api_rt` writes it and cannot read it, and the
+  identity worker reads it and deletes it.
 
 Both are tenant tables under forced RLS. Who asked for a change is in the audit log only.
 
@@ -24,8 +25,10 @@ branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
 ERROR = "text CHECK (error_code ~ '^[a-z][a-z0-9_]{0,63}$')"
-SHOWN = "tenant_id, provider, settings, pairs, enabled, secret_ends_on, version, status, error_code, changed_at"
-ASKED = "provider, settings, pairs, enabled, secret_ends_on, secret, secret_key, version, status, error_code"
+SHOWN = (
+    "tenant_id, provider, settings, pairs, enabled, secret_ends_on, sign_out, version, status, error_code, changed_at"
+)
+ASKED = "provider, settings, pairs, enabled, secret_ends_on, secret, secret_key, sign_out, version, status, error_code"
 
 
 def upgrade() -> None:
@@ -56,6 +59,7 @@ def upgrade() -> None:
             secret_ends_on date,
             secret bytea,
             secret_key bytea,
+            sign_out boolean NOT NULL DEFAULT false,
             version integer NOT NULL CHECK (version > 0),
             status text NOT NULL CHECK (status IN ('running', 'done', 'failed')),
             error_code {ERROR},
@@ -75,7 +79,9 @@ def upgrade() -> None:
     op.execute("GRANT SELECT, DELETE ON tenancy.sso_domains TO identity_rt")
     op.execute("GRANT UPDATE (state, error_code, changed_at, proven_at) ON tenancy.sso_domains TO identity_rt")
     op.execute("GRANT SELECT ON tenancy.sso_connections TO identity_rt")
-    op.execute("GRANT UPDATE (secret, secret_key, status, error_code) ON tenancy.sso_connections TO identity_rt")
+    op.execute(
+        "GRANT UPDATE (secret, secret_key, sign_out, status, error_code) ON tenancy.sso_connections TO identity_rt"
+    )
 
 
 def downgrade() -> None:

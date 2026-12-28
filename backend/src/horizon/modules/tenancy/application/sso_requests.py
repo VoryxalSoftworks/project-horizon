@@ -40,6 +40,7 @@ from horizon.modules.tenancy.domain.sso import (
     check_settings,
 )
 from horizon.modules.tenancy.infrastructure import sso_table
+from horizon.modules.tenancy.infrastructure.member_lock import lock_sso_request
 from horizon.modules.tenancy.infrastructure.sso_secrets import seal
 
 StartSso = Callable[[TenantContext], Awaitable[None]]  # starts making what the tenant's rows ask for
@@ -72,6 +73,7 @@ async def add_domain(unit_of_work: UnitOfWork, context: TenantContext, name: str
     domain = Domain(uuid7(), name, secrets.token_hex(16), DomainState.PENDING, None, datetime.now(UTC))
     try:
         async with unit_of_work.transaction(context) as connection:
+            await lock_sso_request(connection, context.tenant_id)
             if len(await sso_table.all_domains(connection)) >= MAX_DOMAINS:
                 raise SsoDomainLimit(f"a tenant has at most {MAX_DOMAINS} domains")
             await sso_table.insert_domain(connection, context.tenant_id, domain)
@@ -84,9 +86,10 @@ async def add_domain(unit_of_work: UnitOfWork, context: TenantContext, name: str
 async def verify_domain(unit_of_work: UnitOfWork, start: StartSso, context: TenantContext, domain_id: UUID) -> Domain:
     """Ask for the DNS record to be looked up. A proven domain stays as it is. Raises `SsoDomainNotFound`."""
     async with unit_of_work.transaction(context) as connection:
+        await lock_sso_request(connection, context.tenant_id)
         domain = await _domain(connection, domain_id)
         if domain.state in (DomainState.PENDING, DomainState.CHECKING):
-            await sso_table.set_domain(connection, domain_id, DomainState.CHECKING)
+            await sso_table.set_domain(connection, domain, DomainState.CHECKING)
             domain = await _domain(connection, domain_id)
     if domain.state is DomainState.CHECKING:
         await start(context)
@@ -99,13 +102,15 @@ async def remove_domain(
     """Ask for a domain to go. Raises `SsoDomainNotFound`, or `SsoDomainInUse` for the last proven one of a connection
     that is on."""
     async with unit_of_work.transaction(context) as connection:
+        await lock_sso_request(connection, context.tenant_id)
         domain = await _domain(connection, domain_id)
         current = await sso_table.get_connection(connection)
         proven = {each.id for each in await sso_table.all_domains(connection) if each.state is DomainState.PROVEN}
         if current is not None and current.enabled and proven == {domain_id}:
             raise SsoDomainInUse("switch the connection off first: this is its last proven domain")
+        while not await sso_table.set_domain(connection, domain, DomainState.REMOVING):  # the worker wrote it meanwhile
+            domain = await _domain(connection, domain_id)
         if domain.state is not DomainState.REMOVING:
-            await sso_table.set_domain(connection, domain_id, DomainState.REMOVING)
             target = ("sso_domain", domain_id)
             await record(connection, context.tenant_id, actor, "sso.domain_removal_requested", target=target)
     await start(context)
@@ -127,9 +132,10 @@ async def request_connection(
 ) -> None:
     """Ask for the connection to be exactly this. Raises `InvalidSsoSettings`, `SsoSecretRequired`,
     `SsoDomainRequired` or `PreconditionFailed`."""
-    check_settings(settings, pairs, datetime.now(UTC))
+    check_settings(settings, pairs, datetime.now(UTC), enabled=enabled)
     sealed = None if secret is None else await seal(keys, context, secret)
     async with unit_of_work.transaction(context) as connection:
+        await lock_sso_request(connection, context.tenant_id)
         current = await sso_table.get_connection(connection)
         version = _version(current)
         expected.check(str(version))
@@ -150,6 +156,7 @@ async def request_connection(
             enabled=enabled,
             secret_ends_on=secret_ends_on,
             secret=sealed,
+            sign_out=_signs_out(current, pairs, enabled=enabled),
             version=version + 1,
         )
         if not written:
@@ -159,6 +166,14 @@ async def request_connection(
         target = ("sso_connection", context.tenant_id)
         await record(connection, context.tenant_id, actor, "sso.connection_requested", target=target, details=details)
     await start(context)
+
+
+def _signs_out(current: Connection | None, pairs: tuple[GroupRole, ...], *, enabled: bool) -> bool:
+    """Whether everybody who came through the connection is to sign in again. An earlier change that has yet to sign
+    them out counts too, however it ended."""
+    if current is None:
+        return False
+    return current.sign_out or set(current.pairs) != set(pairs) or (current.enabled and not enabled)
 
 
 def _application(settings: ProviderSettings) -> tuple[object, ...]:

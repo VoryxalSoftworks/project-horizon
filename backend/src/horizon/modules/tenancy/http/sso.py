@@ -50,6 +50,7 @@ from horizon.modules.tenancy.domain.sso import (
     Provider,
     ProviderSettings,
     certificate_of,
+    checked_secret,
     checked_sign_in_url,
     ends_at,
     normal_domain,
@@ -80,7 +81,7 @@ class SsoDomainOut(_Model):
     id: UUID
     name: str
     state: str = Field(description="pending, checking, proven or removing")
-    error_code: str | None = Field(description="Why the last check did not prove it")
+    error_code: str | None = Field(description="Why the last check did not prove it, or why it could not be removed")
     record_name: str = Field(description="The name of the DNS TXT record that proves the domain")
     record_value: str = Field(description="Its value")
     proven_at: datetime | None
@@ -99,9 +100,14 @@ class SsoDomainOut(_Model):
         )
 
 
+def _checked(secret: SecretStr) -> SecretStr:
+    checked_secret(secret.get_secret_value())
+    return secret
+
+
 class _OidcIn(_Model):
     client_id: ClientId
-    client_secret: SecretStr | None = Field(
+    client_secret: Annotated[SecretStr, AfterValidator(_checked)] | None = Field(
         None, min_length=1, max_length=1024, description="Leave out to keep the one there is. It cannot be read again"
     )
     client_secret_ends_on: date | None = Field(None, description="The last day it works, when it has one")
@@ -139,7 +145,12 @@ class SamlIn(_Model):
 
 
 class SsoGroupRole(_Model):
-    group: str = Field(min_length=1, max_length=256, description="The group as the provider sends it: Entra ID, its id")
+    group: str = Field(
+        min_length=1,
+        max_length=256,
+        pattern=r"^[^\x00-\x1f\x7f]+$",
+        description="The group as the provider sends it: Entra ID, its id",
+    )
     role: Role
 
 
@@ -319,7 +330,8 @@ async def verify_sso_domain(domain_id: UUID, identity: Identity, database: Datab
 async def remove_sso_domain(
     domain_id: UUID, identity: Identity, actor: Caller, database: Database, start: Starter
 ) -> Response:
-    """Remove a domain: its addresses can no longer sign in through the provider."""
+    """Remove a domain. The accounts of its addresses that came through the provider are signed out and disabled. Ask
+    again when it stays `removing` with an `error_code`."""
     await service.remove_domain(database, start, identity.tenant, domain_id, actor=actor)
     return Response(status_code=202)
 
@@ -337,7 +349,8 @@ async def put_sso_connection(
     start: Starter,
 ) -> Response:
     """Make the connection exactly this, on or off. `If-Match` names the version of `GET /v1/sso`. A change of the
-    groups, or switching it off, signs out everybody who came through it. It can fail with `sso_needs_local_admin`,
+    groups, or switching it off, signs out everybody who came through it. Without the last group, they also lose the
+    roles that groups gave: give them roles in Horizon. It can fail with `sso_needs_local_admin`,
     `sso_provider_fixed` or `sso_domain_required`: poll `GET /v1/sso`."""
     given = body.provider
     secret = None if isinstance(given, SamlIn) or given.client_secret is None else given.client_secret

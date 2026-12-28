@@ -29,7 +29,7 @@ from horizon.core.workflows.conventions import TenantScoped
 from horizon.modules.audit.api import Actor
 from horizon.modules.tenancy.application.members_sync import sync_members
 from horizon.modules.tenancy.application.organizations import IdentityProviderRefused
-from horizon.modules.tenancy.application.sso_outsiders import OutsiderDirectory, delete_outsiders
+from horizon.modules.tenancy.application.sso_outsiders import OutsiderDirectory, delete_outsiders, settle_domains
 from horizon.modules.tenancy.domain.errors import MembersSyncRefused, TenancyError
 from horizon.modules.tenancy.workflows.members_sync import COMPARE, FAIL
 
@@ -95,6 +95,7 @@ class MembersSyncActivities:
             actor = Actor.system(activity.info().workflow_id or "unknown")
             synced = await sync_members(self._unit_of_work, context, actor=actor, directory=self._directory)
             if not synced.closed:
+                await settle_domains(self._unit_of_work, context, directory=self._directory)
                 deleted = await delete_outsiders(self._unit_of_work, context, actor=actor, directory=self._directory)
                 if deleted:
                     logger.warning("accounts outside the tenant's domains deleted", extra={**names, "count": deleted})

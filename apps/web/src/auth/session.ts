@@ -21,8 +21,11 @@ export { SignInError, type SignInFailure } from "./errors";
 const CLIENT: oauth.Client = { client_id: "horizon-web" };
 export const CALLBACK_PATH = "/callback";
 export const SIGNED_OUT_PATH = "/signed-out";
-/** Where the people of an organization with its own identity provider sign in: `/sso/<alias>` (ADR-0032). */
-const PROVIDER_PATH = /^\/sso\/([a-z][a-z0-9-]{2,39})\/?$/;
+/**
+ * Where the people of an organization with its own identity provider sign in: `/sso/<alias>` (ADR-0032). `/sso` alone
+ * is the way to the password form for somebody whose provider does not work.
+ */
+const PROVIDER_PATH = /^\/sso(?:\/([a-z][a-z0-9-]{2,39}))?\/?$/;
 
 const PENDING_KEY = "horizon.signIn";
 const ORGANIZATION_KEY = "horizon.organization";
@@ -67,9 +70,10 @@ export interface SessionOptions {
   post?: (url: string, fields: Record<string, string>) => void;
 }
 
-/** The organization whose identity provider this path of the app signs in through. */
-export function providerOf(pathname: string): string | undefined {
-  return PROVIDER_PATH.exec(pathname)?.[1];
+/** How this path of the app signs in: through an organization's provider, or with a password. Undefined for a page. */
+export function signInAt(pathname: string): { provider: string | null } | undefined {
+  const found = PROVIDER_PATH.exec(pathname);
+  return found === null ? undefined : { provider: found[1] ?? null };
 }
 
 /** `replace`, so Back does not lead to a page that only redirects. */
@@ -193,11 +197,18 @@ export class Session {
 
   /**
    * Leaves for Keycloak's sign-in; the user comes back to `returnTo`, a path of this app. `provider` is the alias of
-   * the organization whose identity provider signs them in: without one, the one they came through in this tab.
+   * the organization whose identity provider signs them in, or null for the password form. Without it, the one that
+   * they last came through in this tab: they have no password.
    */
-  async signIn({ returnTo, provider }: { returnTo: string; provider?: string }): Promise<void> {
-    if (provider !== undefined) sessionStorage.setItem(PROVIDER_KEY, provider);
-    await this.#leave(returnTo, "every");
+  async signIn({
+    returnTo,
+    provider,
+  }: {
+    returnTo: string;
+    provider?: string | null;
+  }): Promise<void> {
+    if (provider === null) sessionStorage.removeItem(PROVIDER_KEY);
+    await this.#leave(returnTo, "every", false, provider ?? sessionStorage.getItem(PROVIDER_KEY));
   }
 
   /**
@@ -209,7 +220,12 @@ export class Session {
     await this.#leave(returnTo, "choose");
   }
 
-  async #leave(returnTo: string, ask: Ask, again = false): Promise<void> {
+  async #leave(
+    returnTo: string,
+    ask: Ask,
+    again = false,
+    provider: string | null = null,
+  ): Promise<void> {
     try {
       const { server } = await this.#discover();
       const pending: Pending = {
@@ -222,7 +238,6 @@ export class Session {
       };
       const lastUsed = ask === "last-used" ? sessionStorage.getItem(ORGANIZATION_KEY) : null;
       const organization = ask === "every" ? "*" : lastUsed;
-      const provider = sessionStorage.getItem(PROVIDER_KEY);
       const url = new URL(server.authorization_endpoint ?? "");
       url.search = new URLSearchParams({
         client_id: CLIENT.client_id,
@@ -235,7 +250,7 @@ export class Session {
         code_challenge: await oauth.calculatePKCECodeChallenge(pending.verifier),
         code_challenge_method: "S256",
         // Keycloak goes straight to that provider. One it does not have leads to its password form.
-        ...(ask === "every" && provider !== null ? { kc_idp_hint: provider } : {}),
+        ...(provider !== null ? { kc_idp_hint: provider } : {}),
       }).toString();
       sessionStorage.setItem(PENDING_KEY, JSON.stringify(pending));
       this.#open(url.href);

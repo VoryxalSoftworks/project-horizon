@@ -8,7 +8,7 @@ import {
   organizationsIn,
   type FakeProvider,
 } from "../test/provider";
-import { Session, SignInError, providerOf, type SessionEnd } from "./session";
+import { Session, SignInError, signInAt, type SessionEnd } from "./session";
 
 const PAGE = "/forecast-runs?status=published#top";
 
@@ -186,18 +186,29 @@ describe("sign-in", () => {
     expect(hint()).toBeNull();
   });
 
-  it("knows the address of an organization's sign-in", () => {
-    expect(["/sso/acme", "/sso/acme-foods/"].map(providerOf)).toEqual(["acme", "acme-foods"]);
-    for (const path of [
-      "/",
-      "/sso",
-      "/sso/",
-      "/sso/Acme",
-      "/sso/acme/x",
-      "/sso/a%2Fb",
-      "/x/sso/acme",
-    ])
-      expect(providerOf(path)).toBeUndefined();
+  it("remembers a provider only once somebody came through it, and has a way out of it", async () => {
+    const hint = () => new URL(opened.at(-1) ?? "").searchParams.get("kc_idp_hint");
+    await newSession().signIn({ returnTo: "/", provider: "somebody-else" }); // whose page never answers
+    await newSession().signIn({ returnTo: PAGE });
+    expect(hint()).toBeNull();
+
+    provider.identityProvider = "acme";
+    await newSession().signIn({ returnTo: "/", provider: "acme" });
+    await newSession().complete(provider.follow(opened.at(-1) ?? ""));
+    await newSession().signIn({ returnTo: "/", provider: null });
+    expect(hint()).toBeNull();
+    await newSession().signIn({ returnTo: PAGE });
+    expect(hint()).toBeNull();
+  });
+
+  it("knows the addresses that sign in", () => {
+    expect(["/sso/acme", "/sso/acme-foods/", "/sso"].map(signInAt)).toEqual([
+      { provider: "acme" },
+      { provider: "acme-foods" },
+      { provider: null },
+    ]);
+    for (const path of ["/", "/sso/Acme", "/sso/acme/x", "/sso/a%2Fb", "/x/sso/acme", "/ssoacme"])
+      expect(signInAt(path)).toBeUndefined();
   });
 
   it("does not talk to a plain-http issuer that is not this machine", async () => {

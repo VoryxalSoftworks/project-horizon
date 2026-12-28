@@ -90,6 +90,10 @@ class MembersDirectory(MemberDirectory, RoleDirectory, Protocol):
         """The aliases of the identity providers the user signs in through."""
         ...
 
+    async def has_credentials(self, user_id: UUID) -> bool:
+        """Whether the user has a password or a second factor of their own. Raises `UserNotFound`."""
+        ...
+
     async def delete_account(self, user_id: UUID) -> None:
         """Delete the user; one already gone is no error."""
         ...
@@ -102,6 +106,13 @@ class MembersDirectory(MemberDirectory, RoleDirectory, Protocol):
         """Mail the user a link, for `INVITATION_TTL`, to confirm the address and to set a password if they have
         none."""
         ...
+
+
+async def opens_nothing(directory: MembersDirectory, user_id: UUID) -> bool:
+    """Whether an account that signs in through a tenant's provider is nobody's to keep: in no organization, and with no
+    password or second factor. A member who was linked to the provider and removed later has those. Raises
+    `UserNotFound`."""
+    return not await directory.organizations_of(user_id) and not await directory.has_credentials(user_id)
 
 
 async def apply_change(
@@ -255,7 +266,9 @@ class _Changes:
         disabled one and a federated one are refused alike. The caller holds the lock on the user."""
         account = await self.directory.get_account(user_id)
         tenants = {each.id for each in await self.directory.organizations_of(user_id)}
-        if not tenants and organization.alias in await self.directory.providers_of(user_id):
+        if organization.alias in await self.directory.providers_of(user_id) and await opens_nothing(
+            self.directory, user_id
+        ):
             await self._delete_outsider(user_id)
             raise _Stale  # the address is free now
         if not account.enabled or tenants - {organization.id} or await self.directory.is_federated(user_id):

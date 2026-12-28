@@ -2093,7 +2093,8 @@ export interface paths {
         post?: never;
         /**
          * Remove Sso Domain
-         * @description Remove a domain: its addresses can no longer sign in through the provider.
+         * @description Remove a domain. The accounts of its addresses that came through the provider are signed out and disabled. Ask
+         *     again when it stays `removing` with an `error_code`.
          */
         delete: operations["remove_sso_domain_v1_sso_domains__domain_id__delete"];
         options?: never;
@@ -2112,7 +2113,8 @@ export interface paths {
         /**
          * Put Sso Connection
          * @description Make the connection exactly this, on or off. `If-Match` names the version of `GET /v1/sso`. A change of the
-         *     groups, or switching it off, signs out everybody who came through it. It can fail with `sso_needs_local_admin`,
+         *     groups, or switching it off, signs out everybody who came through it. Without the last group, they also lose the
+         *     roles that groups gave: give them roles in Horizon. It can fail with `sso_needs_local_admin`,
          *     `sso_provider_fixed` or `sso_domain_required`: poll `GET /v1/sso`.
          */
         put: operations["put_sso_connection_v1_sso_connection_put"];
@@ -7143,7 +7145,7 @@ export interface components {
             state: string;
             /**
              * Error Code
-             * @description Why the last check did not prove it
+             * @description Why the last check did not prove it, or why it could not be removed
              */
             error_code: string | null;
             /**

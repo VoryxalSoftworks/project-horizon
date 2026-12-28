@@ -16,6 +16,7 @@ from horizon.modules.tenancy.domain.errors import SsoDomainTaken
 from horizon.modules.tenancy.domain.sso import (
     KEPT_SECRET,
     NO_GROUP,
+    ROLE_MAPPER,
     Federation,
     Mapper,
     domain_filter,
@@ -52,12 +53,19 @@ class KeycloakSso(KeycloakOrganizations):
         found = await self._instance(alias)
         return None if found is None else source_of(str(found.get("providerId")), _config(found))
 
-    async def is_enabled(self, alias: str) -> bool:
-        found = await self._instance(alias)
-        return found is not None and found.get("enabled") is True
+    async def has_role_rules(self, alias: str) -> bool:
+        response = await self._request("GET", f"{_INSTANCES}/{alias}/mappers", allowed=(404,))
+        if response.status_code == 404:
+            return False
+        return any(str(each.get("name")).startswith(ROLE_MAPPER) for each in self._list(response))
 
-    async def put_federation(self, organization_id: str, wanted: Federation) -> bool:
-        """Make the connection this one. True when the rules for roles changed. A connection of another protocol is
+    async def switch_off(self, alias: str) -> None:
+        found = await self._instance(alias)
+        if found is not None and found.get("enabled") is True:
+            await self._request("PUT", f"{_INSTANCES}/{alias}", json={**found, "enabled": False})
+
+    async def put_federation(self, organization_id: str, wanted: Federation) -> None:
+        """Make the connection this one. A connection of another protocol is
         deleted first: the caller made sure that nobody came through it. It is on only once all the rest is there."""
         found = await self._instance(wanted.alias)
         if found is not None and found.get("providerId") != wanted.protocol:
@@ -68,7 +76,7 @@ class KeycloakSso(KeycloakOrganizations):
         linked = await self._request("GET", f"/organizations/{organization_id}/identity-providers")
         if wanted.alias not in {each.get("alias") for each in self._list(linked)}:
             await self._request("POST", f"/organizations/{organization_id}/identity-providers", json=wanted.alias)
-        changed = await self._put_mappers(wanted)
+        await self._put_mappers(wanted)
         now = await self._instance(wanted.alias)  # with what linking it to the organization added
         kept = {} if now is None else {name: value for name, value in _config(now).items() if name.startswith("kc.org")}
         body = _representation(wanted, enabled=wanted.enabled)
@@ -76,7 +84,6 @@ class KeycloakSso(KeycloakOrganizations):
         if now is not None:
             body |= {name: now[name] for name in ("internalId", "organizationId") if name in now}
         await self._request("PUT", f"{_INSTANCES}/{wanted.alias}", json=body)
-        return changed
 
     async def limit_to(self, alias: str, names: frozenset[str]) -> None:
         """Accept only these domains from now on. With none, the connection is off."""
@@ -93,14 +100,16 @@ class KeycloakSso(KeycloakOrganizations):
         await self._request("PUT", f"{_INSTANCES}/{alias}", json={**found, "config": config, "enabled": enabled})
 
     async def came_through(self, alias: str, *, at_most: int | None = None) -> list[FederatedAccount]:
-        """The accounts that the connection made, or the first `at_most`."""
+        """The accounts that sign in through the connection, or the first `at_most`."""
         found: list[FederatedAccount] = []
         while at_most is None or len(found) < at_most:
             params = {"idpAlias": alias, "first": str(len(found)), "max": str(_PAGE)}
             page = self._list(await self._request("GET", "/users", params=params))
             found += [
                 FederatedAccount(
-                    UUID(str(each["id"])), datetime.fromtimestamp(float(str(each["createdTimestamp"])) / 1000, UTC)
+                    UUID(str(each["id"])),
+                    None if each.get("email") is None else str(each["email"]),
+                    datetime.fromtimestamp(float(str(each["createdTimestamp"])) / 1000, UTC),
                 )
                 for each in page
             ]
@@ -108,15 +117,13 @@ class KeycloakSso(KeycloakOrganizations):
                 break
         return found[:at_most]
 
-    async def _put_mappers(self, wanted: Federation) -> bool:
+    async def _put_mappers(self, wanted: Federation) -> None:
         path = f"{_INSTANCES}/{wanted.alias}/mappers"
         there = {str(each.get("name")): each for each in self._list(await self._request("GET", path))}
-        changed = False
         for mapper in wanted.mappers:
             found = there.pop(mapper.name, None)
             if found is not None and _same(found, mapper):
                 continue
-            changed = True
             body: dict[str, object] = {
                 "name": mapper.name,
                 "identityProviderAlias": wanted.alias,
@@ -128,9 +135,7 @@ class KeycloakSso(KeycloakOrganizations):
             else:
                 await self._request("PUT", f"{path}/{found['id']}", json={**body, "id": found["id"]})
         for gone in there.values():  # last, so that no role is without a rule meanwhile
-            changed = True
             await self._request("DELETE", f"{path}/{gone['id']}", allowed=(404,))
-        return changed
 
     async def _instance(self, alias: str) -> dict[str, object] | None:
         response = await self._request("GET", f"{_INSTANCES}/{alias}", allowed=(404,))

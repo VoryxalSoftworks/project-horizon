@@ -105,7 +105,7 @@ def bootstrap(settings: Settings, *, timeout: float = 30) -> None:
 
 def _allow_sso(http: httpx.Client, admin: str, client_id: str) -> None:
     """Give a realm imported before customer SSO (#37) what the file has now, keeping its data: the role that lets the
-    identity worker connect tenants' providers, and a first sign-in that asks nobody for their profile."""
+    identity worker connect tenants' providers, and a first sign-in that lets nobody name their own address."""
     members, management = (
         _client(http, admin, each) for each in (client_id, "realm-management")
     )
@@ -121,6 +121,12 @@ def _allow_sso(http: httpx.Client, admin: str, client_id: str) -> None:
     ):
         path = f"{admin}/{owner}/clients/{management['id']}"
         http.post(path, json=roles).raise_for_status()
+    # Nobody edits their own address: an admin, or an operator's `user-correct`, does.
+    profile = http.get(f"{admin}/users/profile").raise_for_status().json()
+    for attribute in profile["attributes"]:
+        if attribute["name"] in ("username", "email"):
+            attribute["permissions"]["edit"] = ["admin"]
+    http.put(f"{admin}/users/profile", json=profile).raise_for_status()
     flow = f"{admin}/authentication/flows/horizon%20first%20broker%20login/executions"
     for step in http.get(flow).raise_for_status().json():
         if step.get("providerId") != "idp-review-profile":

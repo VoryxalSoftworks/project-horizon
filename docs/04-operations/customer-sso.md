@@ -4,7 +4,7 @@ How a customer's own identity provider is connected, what to look at when a sign
 
 ## Before the first connection of an environment
 
-A realm imported before [#37](https://github.com/VoryxalSoftworks/project-horizon/issues/37) needs two changes by a realm admin ([infra/keycloak](../../infra/keycloak/README.md#customer-sso)). The migration goes first, then the identity worker, then the API: an API ahead of its worker asks for changes that nobody makes (`change_lost` after an hour).
+A realm imported before [#37](https://github.com/VoryxalSoftworks/project-horizon/issues/37) needs three changes by a realm admin ([infra/keycloak](../../infra/keycloak/README.md#customer-sso)). The migration goes first, then the identity worker, then the API: an API ahead of its worker asks for changes that nobody makes (`change_lost` after an hour).
 
 ## Connect a provider
 
@@ -30,13 +30,16 @@ A tenant admin does it through the API (`sso.manage`), until there is a screen. 
 | `sso_domain_taken` | Another tenant proved it | Find out which company owns the domain. A realm admin sees it in the organizations |
 | `sso_needs_local_admin` | No tenant admin has a Horizon account | Invite one, by an address outside the provider's domains if need be |
 | `sso_provider_fixed` | People signed in through another provider, application or protocol | Those accounts belong to the old one. It takes an operator: delete them with `user-delete`, then ask again |
+| A domain stays `removing` | The change stopped half way | Ask for the removal again. Its people are signed out and disabled once it is done |
+| Everybody of a domain is disabled | The domain was removed | After it is proven again, a realm admin enables the accounts |
+| Keycloak shows a form without a way on | SAML, and no attribute with the address came | Correct the name of the attribute (`email_attribute`) or the provider |
 | `change_not_made`, `change_lost` | Keycloak did not answer, or refused the worker | Look at the logs of `horizon-worker-identity`, then ask again |
 | Keycloak says that the token does not match the essential claim | The provider sent no address, or one outside the proven domains; for Google, no `hd` | Prove the domain, or add the `email` claim |
 | The person signs in and has no organization | SAML, with an address outside the domains | Prove the domain. The account goes with the next daily comparison |
 | The person has no role | No group of theirs is in the pairs | Correct the groups or the pairs, then sign in again |
 | An address that had a Horizon account is refused | Accounts are never linked by address | They go on signing in with their password |
 
-**The provider is down:** a tenant admin with a Horizon account signs in at the app's own address, with password and second factor. **A certificate or a secret ends:** `GET /v1/sso` marks it 30 days before. Send the new certificate next to the old one, and leave the old one out once the provider signs with the new.
+**The provider is down:** a tenant admin with a Horizon account signs in at `/sso` of the web app (without the slug), with password and second factor. That address always leads to the password form. **A certificate or a secret ends:** `GET /v1/sso` marks it 30 days before. Send the new certificate next to the old one, and leave the old one out once the provider signs with the new.
 
 **Somebody must lose access now:** `deactivate-user`. Removing them at the provider only stops the next sign-in, and a session lasts up to 10 hours.
 

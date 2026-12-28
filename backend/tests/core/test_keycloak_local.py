@@ -49,6 +49,9 @@ def test_a_realm_that_lets_user_names_differ_from_e_mails_is_corrected(monkeypat
             return httpx.Response(204)
         if request.url.path.endswith("/clients"):
             return httpx.Response(200, json=[{"id": "synthetic"}])
+        if request.url.path.endswith("/users/profile"):
+            permissions = {"view": ["admin", "user"], "edit": ["admin", "user"]}
+            return httpx.Response(200, json={"attributes": [{"name": "email", "permissions": permissions}]})
         if request.url.path.endswith("/executions"):
             return httpx.Response(
                 200, json=[{"providerId": "idp-review-profile", "authenticationConfig": "the-review"}]
@@ -75,7 +78,8 @@ def test_a_realm_that_lets_user_names_differ_from_e_mails_is_corrected(monkeypat
         "/admin/realms/horizon/users/members/role-mappings/clients/synthetic",
         "/admin/realms/horizon/clients/synthetic/scope-mappings/clients/synthetic",
     ]
-    assert changed[1] == (
+    assert (changed[1][0], b'"edit":["admin"]' in changed[1][1]) == ("/admin/realms/horizon/users/profile", True)
+    assert changed[2] == (
         "/admin/realms/horizon/authentication/config/the-review",
         b'{"config":{"update.profile.on.first.login":"off"}}',
     )

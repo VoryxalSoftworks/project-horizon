@@ -183,6 +183,7 @@
 "tenancy.sso_connections(secret_ends_on)" = ["INSERT", "SELECT", "UPDATE"]
 "tenancy.sso_connections(secret)" = ["INSERT", "UPDATE"]
 "tenancy.sso_connections(secret_key)" = ["INSERT", "UPDATE"]
+"tenancy.sso_connections(sign_out)" = ["INSERT", "SELECT", "UPDATE"]
 "tenancy.sso_connections(version)" = ["INSERT", "SELECT", "UPDATE"]
 "tenancy.sso_connections(status)" = ["INSERT", "SELECT", "UPDATE"]
 "tenancy.sso_connections(error_code)" = ["INSERT", "SELECT", "UPDATE"]
@@ -369,6 +370,7 @@
 "tenancy.sso_connections" = ["SELECT"]
 "tenancy.sso_connections(secret)" = ["UPDATE"]
 "tenancy.sso_connections(secret_key)" = ["UPDATE"]
+"tenancy.sso_connections(sign_out)" = ["UPDATE"]
 "tenancy.sso_connections(status)" = ["UPDATE"]
 "tenancy.sso_connections(error_code)" = ["UPDATE"]
 
