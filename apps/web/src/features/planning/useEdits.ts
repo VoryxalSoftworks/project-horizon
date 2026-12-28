@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError } from "../../lib/apiError";
 import type { Pages } from "../../lib/usePages";
 import { listEdits, type Edit } from "./edits";
+import type { LivePlan } from "./useLivePlan";
 
 /** While an edit is being applied: how often the list is read again, at first and later. */
 export const OFTEN_MS = 1000;
@@ -40,6 +41,9 @@ export interface Edits {
   add: (edit: Edit) => void;
 }
 
+/** A list that is still behind after it was read, live: how long until it is read again. */
+export const AGAIN_MS = 5000;
+
 /** The newest page over what is here. An edit never leaves the list, and one that ended never changes, so older pages
  * stay; but not when edits between them were missed, or when one of them still waits. */
 export function merged(before: Read | undefined, edits: Edit[], next: string | null): Read {
@@ -55,11 +59,14 @@ const codeOf = (error: unknown) => (error instanceof ApiError ? error.code : "un
 
 /** The edits of a plan, read again while one of them is being applied. `seen`: the newest edit that the grid knows of,
  * which can be one that the list does not have yet. `carrying`: the edits of an earlier version are being applied, which
- * `useCarried` follows; the list is then read when they are done. */
+ * `useCarried` follows; the list is then read when they are done. `live`: how the plan is now, as long as that is told.
+ * The list is then read when it is behind and not each second, at a moment of its own: everybody who has the plan open is
+ * told at once, and each reads the numbers after the list. An edit made here is read at once. */
 export function useEdits(
   planId: string,
   seen: { seq: number; pending: boolean },
   carrying = false,
+  live?: LivePlan["now"],
 ): Edits {
   const [read, setRead] = useState<Read>();
   /** Answers of the first page come in the order they were asked for, or are dropped. */
@@ -105,8 +112,62 @@ export function useEdits(
   const waiting = edits.findLast((edit) => edit.status === "pending");
   const known = read !== undefined && read.code === undefined;
   const ended = waiting === undefined ? newest : waiting.seq - 1;
+  const isLive = live !== undefined;
   const following =
-    known && !carrying && (waiting !== undefined || seen.pending || seen.seq > newest);
+    known && !carrying && !isLive && (waiting !== undefined || seen.pending || seen.seq > newest);
+  const [mine, setMine] = useState<number[]>([]);
+  const readAt = useRef(0);
+  const pace = (live?.pace ?? 0) * 1000;
+  const told = live?.settled ?? 0;
+  const isBehind =
+    known &&
+    !carrying &&
+    isLive &&
+    (Math.max(live.seq, seen.seq) > newest || (waiting !== undefined && waiting.seq <= told));
+  const minePending = edits.filter((edit) => edit.status === "pending" && mine.includes(edit.seq));
+  /** An edit made here has ended, whoever made those before it. */
+  const mineEnded = minePending.some((edit) => edit.seq <= told);
+  useEffect(() => {
+    if (!isBehind) return;
+    let current = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const readIn = (wait: number) => {
+      timer = setTimeout(() => {
+        if (document.hidden) return; // until somebody looks
+        readAt.current = Date.now();
+        void readNewest().then(() => {
+          if (current) readIn(Math.max(AGAIN_MS, pace));
+        });
+      }, wait);
+    };
+    const spread = () =>
+      mineEnded ? 0 : Math.max(Math.random() * pace, readAt.current + pace - Date.now());
+    const seenAgain = () => {
+      if (document.hidden) return;
+      clearTimeout(timer);
+      readIn(spread());
+    };
+    readIn(spread());
+    document.addEventListener("visibilitychange", seenAgain);
+    return () => {
+      current = false;
+      clearTimeout(timer);
+      document.removeEventListener("visibilitychange", seenAgain);
+    };
+  }, [isBehind, mineEnded, pace, readNewest]);
+
+  /** An edit made here is looked at now and then all the same: a connection can be lost without a word. */
+  const mineWaits = known && !carrying && isLive && minePending.length > 0 && !mineEnded;
+  useEffect(() => {
+    if (!mineWaits) return;
+    const since = Date.now();
+    const timer = setInterval(() => {
+      if (!document.hidden && Date.now() - since < FOLLOW_MS) void readNewest();
+    }, SELDOM_MS);
+    return () => {
+      clearInterval(timer);
+    };
+  }, [mineWaits, readNewest]);
   useEffect(() => {
     if (!following) return;
     const since = Date.now();
@@ -132,7 +193,7 @@ export function useEdits(
     };
   }, [following, readNewest, asks]);
 
-  const next = following ? waiting?.seq : undefined;
+  const next = following || isLive ? waiting?.seq : undefined;
   const [longFor, setLongFor] = useState<number>();
   useEffect(() => {
     if (next === undefined) return;
@@ -189,6 +250,7 @@ export function useEdits(
       void readNewest();
     },
     add: (edit) => {
+      setMine((before) => [...before, edit.seq]);
       setRead((before) => {
         const others = (before?.edits ?? []).filter((one) => one.seq !== edit.seq);
         // One that came back from a repeated request can be older than the newest.

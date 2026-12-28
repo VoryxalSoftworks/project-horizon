@@ -76,6 +76,8 @@ class Caller:
     user_id: str
     roles: frozenset[str]
     display_name: str | None = field(default=None, repr=False)  # personal data: kept out of logs and traces
+    # Until when the token is accepted (epoch, with the leeway): for what outlives a request, such as a socket.
+    accepted_until: float = field(default=0.0, compare=False)
 
 
 class TokenRejected(Exception):
@@ -272,7 +274,13 @@ class AccessTokenVerifier(TokenVerifier[Caller]):
     """Verifies the tokens of the customers' realm: their caller acts for one tenant."""
 
     def _caller(self, claims: Mapping[str, Any]) -> Caller:
-        return Caller(_tenant(claims), token_subject(claims), self._roles(claims), _display_name(claims))
+        return Caller(
+            _tenant(claims),
+            token_subject(claims),
+            self._roles(claims),
+            _display_name(claims),
+            accepted_until=float(claims["exp"]) + LEEWAY,
+        )
 
 
 def token_subject(claims: Mapping[str, Any]) -> str:

@@ -24,6 +24,8 @@ import type { CommentCounts } from "./useCommentCounts";
 import type { Line, RowsPage } from "./useGrid";
 import type { Locks } from "./useLocks";
 import type { Ranges } from "./useRanges";
+import { PresenceMark, usePersonWords } from "./PeopleHere";
+import { placeKey, placeOf as livePlace, type PersonHere } from "./useLivePlan";
 import { pageKey, pathKey, type Bucket, type Level, type Path } from "./view";
 
 const NAME_WIDTH = 260;
@@ -89,6 +91,10 @@ export interface GridTableProps {
   ranges: Ranges | undefined;
   locks: Pick<Locks, "of" | "pending">;
   comments: Pick<CommentCounts, "of">;
+  /** The others on each cell, by `placeKey`. */
+  people: ReadonlyMap<string, PersonHere[]>;
+  /** The cell that the person went to, or its row without `start`, and whether they type in it. */
+  onActive: (path: Path, start: string | undefined, typing: boolean) => void;
   /** The pages whose rows are in sight, each time that they change. */
   onShown: (pages: RowsPage[]) => void;
   onToggle: (path: Path) => void;
@@ -116,6 +122,8 @@ export function GridTable({
   ranges,
   locks,
   comments,
+  people,
+  onActive,
   onShown,
   onToggle,
   onRead,
@@ -248,7 +256,19 @@ export function GridTable({
     });
   };
 
+  /** Only once they went somewhere: a page that was just opened is on its first row by itself. */
+  const [wentTo, setWentTo] = useState(false);
+  const activeOne = lines[activeRow];
+  const activePath = activeOne?.kind === "row" ? activeOne.key : undefined;
+  const activeStart = periods[activeColumn - BEFORE_PERIODS];
+  const isTyping = field !== undefined;
+  useEffect(() => {
+    if ((wentTo || isTyping) && activePath !== undefined)
+      onActive(JSON.parse(activePath) as Path, activeStart, isTyping);
+  }, [wentTo, activePath, activeStart, isTyping, onActive]);
+
   const goTo = (row: number, column: number) => {
+    setWentTo(true);
     const at = Math.max(0, Math.min(row, lines.length - 1));
     const to = Math.max(0, Math.min(column, columns - 1));
     setActive({ key: lines[at]?.key, row: at, column: to });
@@ -503,6 +523,13 @@ export function GridTable({
       : undefined;
   };
 
+  const personWords = usePersonWords();
+  const peopleOn = (line: Line & { kind: "row" }, column: number) =>
+    people.size === 0 || column === SERIES
+      ? []
+      : (people.get(placeKey(livePlace(levels, line.path, periods[column - BEFORE_PERIODS]))) ??
+        []);
+
   const cellId = (row: number, column: number) => `${id}-${String(row)}-${String(column)}`;
   const cell = (row: number, column: number, className?: string) => ({
     id: cellId(row, column),
@@ -540,7 +567,11 @@ export function GridTable({
                 : `${nameOf(activeLine)}, ${period(periods[activeColumn - BEFORE_PERIODS] ?? "")}`}
               :
             </span>{" "}
-            {[activeWords(activeLine), activeComments(activeLine)]
+            {[
+              activeWords(activeLine),
+              activeComments(activeLine),
+              ...peopleOn(activeLine, activeColumn).map(personWords),
+            ]
               .filter((one) => one !== undefined && one !== "")
               .join(" · ")}
           </p>
@@ -678,6 +709,7 @@ export function GridTable({
                 </div>
               );
             const name = nameOf(line);
+            const onRow = peopleOn(line, NAME);
             return (
               <div key={key} {...row} aria-expanded={line.canOpen ? line.isOpen : undefined}>
                 <div
@@ -707,6 +739,7 @@ export function GridTable({
                   {line.row.name !== null && (
                     <span className="truncate text-xs text-fg-muted">{line.row.code}</span>
                   )}
+                  <PresenceMark people={onRow} />
                 </div>
                 {visible.map(({ index: place, start: left }) => {
                   const { value, note, spoken } = contentOf(line, place + 1);
@@ -734,6 +767,7 @@ export function GridTable({
                     >
                       <LockMark lock={lock} />
                       {commented > 0 && <CommentMark />}
+                      <PresenceMark people={peopleOn(line, place + 1)} />
                       {typed !== undefined && (
                         <CellField
                           label={intl.formatMessage(

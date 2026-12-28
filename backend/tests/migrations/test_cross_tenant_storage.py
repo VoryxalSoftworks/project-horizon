@@ -232,6 +232,7 @@ def with_rows(
     asyncio.run(main())
 
 
+@pytest.mark.whole
 def test_no_role_reaches_another_tenants_row_in_any_table(migrated: str, connect: Connect) -> None:
     async def scenario(admin: asyncpg.Connection, found: list[Relation]) -> None:
         swept = await sweep(connect, migrated, found)

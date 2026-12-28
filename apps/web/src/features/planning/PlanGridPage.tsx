@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useIntl, type IntlShape } from "react-intl";
 
 import { useCan } from "../../auth/AuthProvider";
@@ -27,7 +27,10 @@ import { useCarried } from "./useCarried";
 import { useCellLocks, type CellAsked } from "./useCellLocks";
 import { useCommentCounts } from "./useCommentCounts";
 import { useDemandReview } from "./useDemandReview";
-import { useEdits } from "./useEdits";
+import { AGAIN_MS, useEdits } from "./useEdits";
+import { byPlace, placeOf, useLivePlan, type Place } from "./useLivePlan";
+import { LiveStatus } from "./LiveStatus";
+import { PeopleHere } from "./PeopleHere";
 import { useGrid, type RowsPage } from "./useGrid";
 import { useLocks } from "./useLocks";
 import { useRanges } from "./useRanges";
@@ -40,6 +43,7 @@ import {
   viewOf,
   type DemandType,
   type Levels,
+  type Path,
   type View,
   type ViewSearch,
 } from "./view";
@@ -110,6 +114,10 @@ interface PlanGridProps extends Pick<PlanGridPageProps, "search" | "onSearch"> {
 /** Pages read before and after an edit can take more than one time to be all of after it. */
 const REFRESHES = 5;
 
+/** The server's pace is for a page with one row open, which reads two pages of the grid and the list twice for an edit of
+ * somebody else: 12 of the tenant's requests a minute. Each other open row is 5 more. */
+const paceOf = (pace: number, open: number) => pace * Math.max(1, (2 + 5 * (1 + open)) / 12);
+
 /** What a dialog is open for. */
 type Asked =
   | { kind: "total"; typed: Typed; cell: Cell; seq: number; narrowed: boolean }
@@ -178,7 +186,13 @@ function PlanGrid({ plan: loaded, levels, search, onSearch, isNew, onCopied }: P
     carriedStatus.current?.focus();
     carried.look();
   };
-  const edits = useEdits(plan.id, { seq: grid.newest, pending: grid.pending }, carrying);
+  const livePlan = useLivePlan(plan.id);
+  const edits = useEdits(
+    plan.id,
+    { seq: grid.newest, pending: grid.pending },
+    carrying,
+    livePlan.now && { ...livePlan.now, pace: paceOf(livePlan.now.pace, view.open.length) },
+  );
   const [inSight, setInSight] = useState<RowsPage[]>([]);
   const locks = useLocks(plan.id, view, inSight, grid.busy, edits, carrying);
   const counts = useCommentCounts(plan.id, view, inSight, grid.lines, grid.busy);
@@ -278,8 +292,46 @@ function PlanGrid({ plan: loaded, levels, search, onSearch, isNew, onCopied }: P
       () => {}, // the refusal is on screen
     );
   };
+  /** Somebody else submitted, published or reopened the plan, or it froze by itself. */
+  const statusNow = livePlan.now?.status;
+  const moved = useRef(onMoved);
+  useEffect(() => {
+    moved.current = onMoved;
+  });
+  useEffect(() => {
+    if (statusNow === undefined || statusNow === plan.status) return;
+    moved.current();
+    const again = setInterval(() => {
+      if (!document.hidden) moved.current(); // the read before failed
+    }, AGAIN_MS);
+    return () => {
+      clearInterval(again);
+    };
+  }, [statusNow, plan.status]);
+
+  /** Where the person is, for the others; an open dialog is an edit of the cell that it was opened from. */
+  const [on, setOn] = useState<{ place: Place; typing: boolean }>();
+  const { move } = livePlan;
+  const isEditing = asked !== undefined || on?.typing === true;
+  useEffect(() => {
+    move(on?.place ?? null, isEditing);
+  }, [move, on, isEditing]);
+  const onActive = useCallback((path: Path, start: string | undefined, typing: boolean) => {
+    setOn({ place: placeOf(latest.current.rows, path, start), typing });
+  }, []);
+  const people = useMemo(() => byPlace(livePlan.people), [livePlan.people]);
+
   const newestEdit = Math.max(edits.pages.items[0]?.seq ?? 0, grid.newest);
   const review = useDemandReview(plan.id, plan.status, newestEdit, onMoved);
+  /** Somebody set the demand review or signed: what is on screen was read before that. */
+  const reviewedAt = livePlan.now?.reviewed_at;
+  const knownReview = useRef<string | null>(null);
+  const { read: readReview } = review;
+  useEffect(() => {
+    if (reviewedAt === undefined || reviewedAt === knownReview.current) return;
+    knownReview.current = reviewedAt; // also the first one: it can be of after the page read the review itself
+    readReview().catch(() => {}); // the card says why
+  }, [reviewedAt, readReview]);
   /** Whether every number on screen includes the plan's newest edit: only then they can be signed off. */
   const isCurrent =
     grid.state === "ready" &&
@@ -350,6 +402,8 @@ function PlanGrid({ plan: loaded, levels, search, onSearch, isNew, onCopied }: P
         ranges={ranges}
         periods={grid.periods.length}
       />
+      <PeopleHere people={livePlan.people} count={livePlan.count} />
+      <LiveStatus edits={edits.pages.items} seq={grid.state === "ready" ? grid.seq : undefined} />
       <EditStatus edits={edits} made={made} grid={grid} behind={behind} carrying={carrying} />
       <p role="status" className="text-sm font-medium empty:sr-only">
         {isSo && said.words}
@@ -408,6 +462,8 @@ function PlanGrid({ plan: loaded, levels, search, onSearch, isNew, onCopied }: P
             ranges={withRanges && ranges.unavailable === null ? ranges : undefined}
             locks={locks}
             comments={counts}
+            people={people}
+            onActive={onActive}
             onShown={setInSight}
             onToggle={(path) => {
               show(toggled(latest.current, path), true);
@@ -481,6 +537,7 @@ function PlanGrid({ plan: loaded, levels, search, onSearch, isNew, onCopied }: P
           seq={asked.seq}
           narrowed={asked.narrowed}
           settled={edits.settled}
+          newest={Math.max(newestEdit, livePlan.now?.seq ?? 0)}
           demand={demand}
           stopped={carrying ? carried.stopped : edits.stopped}
           onLook={carrying ? carried.look : edits.look}
@@ -498,6 +555,7 @@ function PlanGrid({ plan: loaded, levels, search, onSearch, isNew, onCopied }: P
           seq={asked.seq}
           narrowed={asked.narrowed}
           settled={edits.settled}
+          newest={Math.max(newestEdit, livePlan.now?.seq ?? 0)}
           demand={demand}
           stopped={carrying ? carried.stopped : edits.stopped}
           onLook={carrying ? carried.look : edits.look}

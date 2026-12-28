@@ -46,11 +46,13 @@ def test_codes_are_unique_and_snake_case() -> None:
     assert all(re.fullmatch(r"[a-z][a-z0-9_]*[a-z0-9]", code) for code in codes)
 
 
+@pytest.mark.whole
 def test_every_code_is_in_the_api_design_table_with_its_status() -> None:
     codes = {error.code: error.status for error in every_error() if "code" in vars(error)}
     assert documented() == codes
 
 
+@pytest.mark.whole
 def test_every_error_has_an_http_status_and_title() -> None:
     for error in every_error():
         assert 400 <= error.status <= 599 and error.title, error.__name__
