@@ -38,10 +38,11 @@ import (
 const (
 	// File is the last plan the agent took, as it was signed, in the data folder.
 	File = "plan.json"
+	// MaxJobs is how many jobs a plan has at most.
+	MaxJobs = 50
 
 	format     = 1
 	domain     = "horizon/agent-plan/v1\n"
-	maxJobs    = 50
 	maxFilters = 20
 	maxValues  = 100
 	maxValue   = 256
@@ -151,6 +152,40 @@ type Holder struct {
 	Keys     []string // fingerprints
 }
 
+// IsIdentifier says whether the format can name a table or a column so.
+func IsIdentifier(name string) bool { return identifier.MatchString(name) }
+
+// Reads is every column of the relation that the mapping needs, sorted.
+func (m Mapping) Reads() []string {
+	var columns []string
+	for _, column := range m.Columns {
+		if column.Kind == "column" || column.Kind == "sum" {
+			columns = append(columns, *column.Value)
+		}
+	}
+	for _, filter := range m.Filters {
+		columns = append(columns, filter.Column)
+	}
+	if m.Watermark != nil {
+		columns = append(columns, m.Watermark.Column)
+	}
+	slices.Sort(columns)
+	return slices.Compact(columns)
+}
+
+// ReadMapping reads a mapping that is in no plan yet, for a look at what it gives before it is approved. It is checked
+// like one of a plan.
+func ReadMapping(data []byte) (Mapping, error) {
+	var m Mapping
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.UseNumber()
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&m); err != nil {
+		return m, fmt.Errorf("the file is not a mapping: %w", err)
+	}
+	return m, Job{MappingID: "00000000-0000-0000-0000-000000000000", Version: 1, Approval: 1, Mapping: m}.check()
+}
+
 // Fingerprint is the SHA-256 of a DER public key, in lowercase base32.
 func Fingerprint(publicKey []byte) string {
 	sum := sha256.Sum256(publicKey)
@@ -212,7 +247,7 @@ func read(document string) (*Plan, error) {
 	if p.Format != format {
 		return nil, fmt.Errorf("the plan has format %d; update the agent", p.Format)
 	}
-	if len(p.Jobs) > maxJobs {
+	if len(p.Jobs) > MaxJobs {
 		return nil, errors.New("the plan has too many jobs")
 	}
 	seen := map[string]bool{}

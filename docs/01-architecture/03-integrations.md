@@ -164,7 +164,7 @@ The agent converts query results to **Parquet** locally (columnar, compressed). 
 
 ### 3.4 Source mappings and job plans
 
-**Implemented** in the platform and in what the agent accepts ([#507](https://github.com/VoryxalSoftworks/project-horizon/issues/507)). Reading the databases comes with [#104](https://github.com/VoryxalSoftworks/project-horizon/issues/104).
+**Implemented** in the platform and in what the agent accepts ([#507](https://github.com/VoryxalSoftworks/project-horizon/issues/507)). Reading PostgreSQL is implemented too ([§3.5](#35-reading-a-database)); SQL Server and Oracle are the rest of [#104](https://github.com/VoryxalSoftworks/project-horizon/issues/104).
 
 A **source mapping** says which table or view of a customer's database feeds which dataset, through which agent. A tenant admin (`connectors.manage`) writes it with `POST /v1/source-mappings` and approves a version of it.
 
@@ -190,6 +190,53 @@ A **source mapping** says which table or view of a customer's database feeds whi
 - **What a gateway that is taken over can do.** Hold a new plan back, so that the agent goes on with the last one it took. To stop an agent at once, the customer stops the service or disables its database user.
 
 **A batch of a job** names the mapping, the version and the window that it read. The gateway takes it only while that version is approved for that agent (`409 job_not_approved`). The commit replaces the whole window ([data platform §2.4](02-data-platform.md#24-demand-snapshots)). A stock balance of `today` has a window of that one day. Asking again for a batch that was accepted resumes it, even if the mapping changed since. The heartbeat may carry how the last run of each job went: a code and the database's error number, never its message, shown by `GET /v1/source-mappings`.
+
+### 3.5 Reading a database
+
+**Implemented** for PostgreSQL ([#104](https://github.com/VoryxalSoftworks/project-horizon/issues/104)), in `internal/source` and `internal/extract` of the [agent](../../apps/bridge-agent/README.md#reading-a-database).
+
+**Who can make the agent read what.** Four limits, each set by someone else:
+
+| Limit | Set by | Holds even if |
+|---|---|---|
+| The database user can read the listed tables and nothing else. The agent refuses one that is an administrator, owns the table or can change it | The customer's DBA | The agent's machine is taken |
+| `sources.json`: the tables, and optionally the columns and hours | The customer's IT, on the machine | All of Horizon is taken |
+| The signed plan | A tenant admin | The gateway is taken |
+| A mapping has no field for SQL. The agent looks each name up in the catalogue and quotes it, and sends values as parameters | The format | A mapping is hostile |
+
+The address, the user and the password stay in `sources.json`. A failure is logged and reported as a code of ours and the database's error number, never its message, which can quote a value.
+
+**Whole periods.** A batch replaces everything of its grain in its window, so the agent never sends only the changed rows. The watermark finds the *periods* that changed. A run:
+
+1. reads the largest watermark that is not in the database's future;
+2. finds the periods with a row at or above the last mark less the overlap, without the mapping's filters, so that a row just cancelled marks its period;
+3. adds the last few periods (`reread`) and those since the last run. Only periods that have ended are read;
+4. reads them whole, grouped by the database, and compares each with the digest of what it sent before;
+5. sends the windows with a period that changed: at most 4 between two full reads, since each batch is a version of the history;
+6. saves the new mark once every batch is `committed`.
+
+| Case | What happens |
+|---|---|
+| Two rows at the mark, or a transaction that commits late | They are read again through `>=` and the overlap, and replaced, not added |
+| A deleted row, or one moved to another period | Nothing marks where it was. The last periods find it, or the full read, every 7 days by default |
+| The agent stops half-way | The mark did not move. A batch that was on its way is waited for first, so an old one is never committed over a new one |
+| A period has under half of its rows and lost more than 10, or the source answers nothing | `rows_dropped`: nothing is sent, since a lost right or a broken view looks the same. A new approval accepts the numbers |
+| A new version, a new approval, or a lost state | Everything since `history_from` is read and sent again |
+| A period lost all its rows, and no other changed | It goes in one window with the closest period that has some, because a batch without a row fails |
+
+**Full reads** go a year at a time, and go on where they stopped when the allowed hours end. Each window is read in a snapshot of its own, and the connection is closed before the file is sent: a transaction that stayed open meanwhile would keep the customer's database from cleaning up. What changes between two windows is above the mark of the run, so the next run reads it.
+
+**Not queued.** What a job read does not go to `queue/`, where it could be dropped or grow old. It is tried again for an hour, and then the database is read again later. A job waits while an extract of its dataset is in the queue.
+
+**Types.**
+
+| Canonical | PostgreSQL | Refused |
+|---|---|---|
+| Date | `date`, `timestamp`; `timestamptz` with the mapping's `time_zone`; `YYYYMMDD` text with `text_dates` | Other text, infinity |
+| Number | Whole numbers, `numeric`, `real`, `double precision`. Added up exactly, then the nearest double | NaN, infinity, numbers as text |
+| Code or text | Text types, without the blanks at the end and by exact bytes; whole numbers; `numeric` with whole values | Floats, dates, binary |
+
+**Scale.** Rows are streamed to the file and never held. Measured on a development PC with a table of 20 million rows, all of them in one window of 500,000 items by week: 32 s for the whole run, a file of 154 MB, and at most 137 MB of memory in the agent. A file that would pass 480 MB is read again in two halves.
 
 ## 4. Outbound integrations
 

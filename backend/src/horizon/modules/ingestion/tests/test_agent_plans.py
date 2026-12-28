@@ -15,6 +15,7 @@ from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.serialization import load_der_public_key
 
+from horizon.core.canonical.contracts import CONTRACTS
 from horizon.core.platform.key_service import KeyServiceError
 from horizon.core.platform.local_keys import LocalKeyService
 from horizon.modules.ingestion.application import plan_signer
@@ -32,7 +33,8 @@ from horizon.modules.ingestion.tests.test_source_mappings import ITEMS, SALES, S
 
 # One plan signed by the local key service. `apps/bridge-agent/internal/plan` verifies and reads the same file, so the
 # two sides cannot come apart. Written again with `write_example` when the format changes.
-EXAMPLE = Path(__file__).resolve().parents[6] / "apps/bridge-agent/internal/plan/testdata/plan.json"
+AGENT_APP = Path(__file__).resolve().parents[6] / "apps/bridge-agent"
+EXAMPLE = AGENT_APP / "internal/plan/testdata/plan.json"
 KEYS = LocalKeyService(b"horizon-local-key-not-a-secret!!")
 TENANT, AGENT = UUID("11111111-1111-4111-8111-111111111111"), UUID("22222222-2222-4222-8222-222222222222")
 NOW = datetime(2026, 12, 26, 12, 0, tzinfo=UTC)
@@ -67,6 +69,16 @@ def verify(plan: SignedPlan, message: bytes) -> None:
     key = load_der_public_key(plan.public_key)
     assert isinstance(key, ec.EllipticCurvePublicKey)
     key.verify(plan.signature, message, ec.ECDSA(hashes.SHA256()))
+
+
+def test_the_agent_knows_which_canonical_columns_are_dates_and_numbers() -> None:
+    known = json.loads((AGENT_APP / "internal/source/testdata/columns.json").read_text(encoding="utf-8"))
+    columns = [one for contract in CONTRACTS.values() for one in contract.columns]
+
+    assert known["date"] == sorted({one.name for one in columns if one.type == "date"})
+    assert known["number"] == sorted({one.name for one in columns if one.type in ("float64", "int64")})
+    text = {one.name for one in columns if one.type == "string"}
+    assert text.isdisjoint([*known["date"], *known["number"]])
 
 
 def test_the_example_of_the_agents_tests_is_what_the_api_signs() -> None:

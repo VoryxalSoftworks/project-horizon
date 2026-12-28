@@ -60,6 +60,7 @@ jobs:
             [ "$os" = windows ] && ext=".exe"
             GOOS=$os GOARCH=$arch go build -trimpath -ldflags "$flags" -o "dist/horizon-agent-$os-$arch$ext" ./cmd/horizon-agent
           done
+          go run ./tools/notices > dist/THIRD_PARTY_NOTICES.txt
       - name: Manifest
         run: |
           version="${TAG#agent-v}"

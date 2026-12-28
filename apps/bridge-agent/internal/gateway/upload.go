@@ -32,6 +32,20 @@ type File struct {
 	ContentType string
 	Dataset     string
 	Size        int64
+	Job         *Job // what of the agent's plan it was read for; nil for a file that a person sends
+}
+
+// Job names the approved mapping that a file was read for, and the periods it holds: the batch replaces all of them.
+type Job struct {
+	MappingID string  `json:"mapping_id"`
+	Version   int     `json:"version"`
+	Window    *Window `json:"window,omitempty"` // none for master data
+}
+
+// Window is the first days of the first and of the last period, YYYY-MM-DD.
+type Window struct {
+	First string `json:"first"`
+	Last  string `json:"last"`
 }
 
 // Progress is how far a file got, so that sending it again goes on from there, after a restart too. Its URL lets its
@@ -209,9 +223,17 @@ func (c *Client) send(ctx context.Context, f File, progress *Progress, save func
 		}
 		return nil, &Rejection{Code: code}
 	}
+	return c.Ingest(ctx, progress.UploadID, f)
+}
+
+// Ingest has an upload that was inspected taken as a batch. Asked again, it answers the same batch.
+func (c *Client) Ingest(ctx context.Context, uploadID string, f File) (*Batch, error) {
+	ask := map[string]any{"dataset": f.Dataset}
+	if f.Job != nil {
+		ask["job"] = f.Job
+	}
 	var b Batch
-	path := "/agent/v1/uploads/" + progress.UploadID + ":ingest"
-	if err := c.call(ctx, http.MethodPost, path, map[string]string{"dataset": f.Dataset}, &b); err != nil {
+	if err := c.call(ctx, http.MethodPost, "/agent/v1/uploads/"+uploadID+":ingest", ask, &b); err != nil {
 		return nil, err
 	}
 	if b.ID == "" {
@@ -369,6 +391,13 @@ func (c *Client) Wait(ctx context.Context, b *Batch) (*Batch, error) {
 		}
 	}
 	return b, nil
+}
+
+// Batch reads a batch.
+func (c *Client) Batch(ctx context.Context, id string) (*Batch, error) {
+	var b Batch
+	err := c.call(ctx, http.MethodGet, "/agent/v1/batches/"+id, nil, &b)
+	return &b, err
 }
 
 // Describe is the file at path, to send as a dataset.

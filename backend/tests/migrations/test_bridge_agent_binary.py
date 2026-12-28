@@ -1,5 +1,6 @@
 """The Bridge Agent's real binary against the real gateway (issue #34): built from `apps/bridge-agent`, it enrols with
-a code a tenant admin made, sends a file the tenant maps once, and its running loop reports in. Rotation is
+a code a tenant admin made, reads a PostgreSQL for an approved mapping (issue #104), sends a file the tenant maps once,
+and its running loop reports in. Rotation is
 covered against this gateway by `test_agent_enrolment` and inside the agent by its Go tests. The gateway serves on a
 local port behind `tools/devedge`, which ends TLS and forwards the client certificate as the edge does.
 
@@ -8,11 +9,13 @@ Needs Go; skipped without it. Run `make up` first, then `pytest -m integration`.
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import shutil
 import socket
 import sys
 import uuid
+from datetime import date
 from pathlib import Path
 from typing import Any
 
@@ -25,7 +28,7 @@ from test_agent_enrolment import created
 from test_ingestion import SD2_MAPPING, grants, new_tenant, runtime
 
 from horizon.core.db_roles import ADMIN, API, INGEST, WORKER
-from horizon.core.settings import load_settings
+from horizon.core.settings import Settings, load_settings
 from horizon.core.temporal import connect
 from horizon.core.tenancy import TenantContext
 from horizon.core.workflows.interceptor import TenantGrantInterceptor
@@ -180,6 +183,107 @@ async def scenario(
     assert code == 0, log
     assert f'{mapping.id} version 1: "demand_history" from dbo.SD2010 in erp, columns D2_COD, D2_EMISSAO' in log, log
 
+    # The customer's IT lists the database on the agent's machine, with a user that can only read.
+    settings = load_settings(local_database_role=ADMIN)
+    reader = f"agent_e2e_{uuid.uuid4().hex[:12]}"
+    async with runtime(ADMIN) as (admin, _), admin.engine.begin() as conn:
+        for statement in erp(reader, settings.pg_database):
+            await conn.execute(text(statement))
+    try:
+        await reading_a_database(acme, agent, common, tmp_path, settings, reader, mapping.id)
+        await sending_files(acme, new, agent, common, tmp_path, gateway, sd2)
+    finally:
+        async with runtime(ADMIN) as (admin, _), admin.engine.begin() as conn:
+            await conn.execute(text(f"DROP OWNED BY {reader}"))
+            await conn.execute(text(f"DROP ROLE {reader}"))
+
+
+def erp(reader: str, database: str) -> list[str]:
+    """Order lines as Protheus keeps them: dates as text, codes padded with blanks, and a flag on the deleted ones."""
+    return [
+        "CREATE SCHEMA dbo",
+        """CREATE TABLE dbo."SD2010" ("D2_EMISSAO" char(8), "D2_COD" char(15), "D2_FILIAL" char(2), "D2_QUANT" float8,
+            "D2_TOTAL" float8, "D_E_L_E_T_" char(1), "S_T_A_M_P_" timestamp)""",
+        """INSERT INTO dbo."SD2010"
+            SELECT to_char(date '2024-01-01' + 7 * week + item % 7, 'YYYYMMDD'), 'P' || item, '01', 1 + item,
+                0.1 * item, CASE WHEN item = 9 THEN '*' ELSE ' ' END, timestamp '2024-01-01' + interval '1 week' * week
+            FROM generate_series(0, 59) week, generate_series(0, 9) item""",
+        f"CREATE ROLE {reader} LOGIN PASSWORD 'only-reads'",
+        f'GRANT CONNECT ON DATABASE "{database}" TO {reader}',
+        f"GRANT USAGE ON SCHEMA dbo TO {reader}",
+        f'GRANT SELECT ON dbo."SD2010" TO {reader}',
+    ]
+
+
+async def committed(acme: TenantContext, mapping_id: uuid.UUID) -> list[Any]:
+    async with runtime(INGEST) as (work, _), work.transaction(acme) as conn:
+        found = await conn.execute(
+            text(
+                "SELECT rows, window_first, window_last FROM ingestion.batches"
+                " WHERE source_mapping_id = :id AND status = 'committed' ORDER BY window_first"
+            ),
+            {"id": mapping_id},
+        )
+        return list(found.all())
+
+
+async def reading_a_database(
+    acme: TenantContext,
+    agent: str,
+    common: list[str],
+    tmp_path: Path,
+    settings: Settings,
+    reader: str,
+    mapping_id: uuid.UUID,
+) -> None:
+    """From the table of a PostgreSQL to committed snapshots, through the gateway (issue #104)."""
+    password = tmp_path / "password"
+    password.write_text("only-reads\n")
+    code, log = await go(
+        agent, "source", "add", "erp", *common, "--host", settings.pg_host, "--port", str(settings.pg_port),
+        "--database", settings.pg_database, "--user", reader, "--password-file", str(password), "--tls", "off",
+        "--table", "dbo.SD2010",
+    )  # fmt: skip
+    assert code == 0, log
+    code, log = await go(agent, "source", "check", "erp", *common)
+    assert code == 0 and "can be read, and not written" in log, log
+    mapping_file = tmp_path / "mapping.json"
+    mapping_file.write_text(json.dumps(parsed(SALES).as_dict()))
+    code, log = await go(agent, "source", "preview", str(mapping_file), *common)
+    assert code == 0 and "2024-01: 41 rows" in log, log
+
+    output = tmp_path / "run.log"
+    with output.open("wb") as sink:
+        process = await asyncio.create_subprocess_exec(
+            agent, "run", *common, stdout=asyncio.subprocess.DEVNULL, stderr=sink
+        )
+        try:
+            for _ in range(300):
+                await asyncio.sleep(0.2)
+                if "job done" in output.read_text() or "job stopped" in output.read_text():
+                    break
+        finally:
+            process.terminate()
+            await process.wait()
+    log = output.read_text()
+    assert "job done" in log, log
+    assert "only-reads" not in log and reader not in log
+    batches = await committed(acme, mapping_id)
+    # A year at a time, up to the last week that has ended; the weeks after the last order are read, and not sent.
+    assert [one.rows for one in batches] == [53 * 9, 7 * 9], log
+    assert batches[0].window_first == date(2024, 1, 1) and batches[0].window_last == date(2024, 12, 30)
+
+
+async def sending_files(
+    acme: TenantContext,
+    new: ingestion.NewAgent,
+    agent: str,
+    common: list[str],
+    tmp_path: Path,
+    gateway: str,
+    sd2: bytes,
+) -> None:
+    data = Path(common[1])
     extract = tmp_path / "SD2.csv"
     extract.write_bytes(sd2)
     code, log = await go(agent, "upload", *common, "--dataset", "demand_history", str(extract))

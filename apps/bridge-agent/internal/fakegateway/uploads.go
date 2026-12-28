@@ -25,6 +25,11 @@ type Uploads struct {
 	// Lifetime is how long the URL of a whole file works.
 	Lifetime time.Duration
 
+	// Statuses are what a batch is, read after read, the last one for good. Empty: committed at once.
+	Statuses []string
+	// Jobs is the job that each batch named.
+	Jobs []any
+
 	mu      sync.Mutex
 	server  *httptest.Server
 	files   map[string]*file
@@ -84,6 +89,10 @@ func (u *Uploads) serve(w http.ResponseWriter, r *http.Request, body map[string]
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	path := strings.TrimPrefix(r.URL.Path, "/agent/v1/")
+	if batch, ok := strings.CutPrefix(path, "batches/"); ok {
+		answer(w, `{"id":%q,"status":%q}`, batch, u.status())
+		return
+	}
 	id, verb, _ := strings.Cut(strings.TrimPrefix(path, "uploads/"), ":")
 	id, part, inParts := strings.Cut(id, "/parts/")
 	call := "create"
@@ -141,7 +150,8 @@ func (u *Uploads) serve(w http.ResponseWriter, r *http.Request, body map[string]
 		answer(w, `{"id":%q,"status":"awaiting_file"}`, id)
 	case "ingest":
 		u.Batches = append(u.Batches, fmt.Sprintf("%s: %s", body["dataset"], f.content))
-		answer(w, `{"id":%q,"upload_id":%q,"status":"committed","rows":1}`, "batch-"+id, id)
+		u.Jobs = append(u.Jobs, body["job"])
+		answer(w, `{"id":%q,"upload_id":%q,"status":%q,"rows":1}`, "batch-"+id, id, u.status())
 	case "abort":
 		f.aborted = true
 		w.WriteHeader(http.StatusNoContent)
@@ -153,6 +163,17 @@ func (u *Uploads) serve(w http.ResponseWriter, r *http.Request, body map[string]
 		answer(w, `{"url":%q,"headers":{},"expires_at":%q}`, u.server.URL+"/"+id+"/"+part+"?signature=secret",
 			time.Now().Add(time.Hour).Format(time.RFC3339))
 	}
+}
+
+func (u *Uploads) status() string {
+	if len(u.Statuses) == 0 {
+		return "committed"
+	}
+	now := u.Statuses[0]
+	if len(u.Statuses) > 1 {
+		u.Statuses = u.Statuses[1:]
+	}
+	return now
 }
 
 func (u *Uploads) store(w http.ResponseWriter, r *http.Request) {

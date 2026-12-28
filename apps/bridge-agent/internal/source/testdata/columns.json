@@ -1,0 +1,7 @@
+{
+  "date": ["end_date", "launch_date", "period_start", "snapshot_date"],
+  "number": [
+    "allocated", "blocked", "in_transit", "lead_time_days", "lead_time_deviation_days", "level", "on_hand", "quantity",
+    "review_days", "unit_cost", "unit_price", "value"
+  ]
+}
