@@ -143,7 +143,7 @@ class _Part:
     nodes: Nodes
     added: Added
     state: npt.NDArray[np.uint8]  # of each series and period
-    codes: dict[Level, Codes]  # the node of each series
+    groups: dict[Level, tuple[Codes, Places]]  # the nodes, and the place there of that of each series
 
 
 class _Reader:
@@ -217,14 +217,15 @@ def _joined(
     if added is not None and len(added):
         turn = added["turn"].to_numpy().astype(np.int64)
         turns = Added(turn, _places(ids, added["series_id"]), _matrix(added["added"], periods))
-    codes = {one: _codes(forecast, one) for one in levels if one is not None}
-    return _Part(Nodes(_matrix(forecast["forecast"], periods), actual), turns, state, codes)
+    groups = {one: _groups(forecast, one) for one in levels if one is not None}
+    return _Part(Nodes(_matrix(forecast["forecast"], periods), actual), turns, state, groups)
 
 
-def _codes(forecast: pa.Table, level: Level) -> Codes:
+def _groups(forecast: pa.Table, level: Level) -> tuple[Codes, Places]:
+    """Numbers in the place of the codes, which are long and the same for many series."""
     name = MEMBER[level.hierarchy] if level.level == 1 else f"{level.hierarchy.value}_{level.level}"
-    found: Codes = forecast[name].to_numpy().astype(np.str_)
-    return found
+    found = forecast[name].combine_chunks().dictionary_encode()
+    return found.dictionary.to_numpy(zero_copy_only=False).astype(np.str_), found.indices.to_numpy().astype(np.int64)
 
 
 def _masked(part: _Part) -> _Part:
@@ -232,7 +233,7 @@ def _masked(part: _Part) -> _Part:
     known = part.state == OBSERVED
     nodes = Nodes(part.nodes.forecast * known, part.nodes.sold * known)
     added = Added(part.added.turn, part.added.node, part.added.values * known[part.added.node])
-    return _Part(nodes, added, part.state, part.codes)
+    return _Part(nodes, added, part.state, part.groups)
 
 
 async def _measure(
@@ -272,7 +273,7 @@ def _add_slice(
         if level is None:
             tally.add(part.nodes, part.added, turns=turns)
             continue
-        codes, groups = np.unique(part.codes[level], return_inverse=True)
+        codes, groups = part.groups[level]
         nodes, added = grouped(part.nodes, part.added, groups, len(codes))
         if whole_items and level == ITEMS:  # a slice is a range of items: no other has series of these
             tally.add(nodes, added, turns=turns)
