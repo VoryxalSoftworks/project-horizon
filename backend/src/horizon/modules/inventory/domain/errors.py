@@ -33,3 +33,69 @@ class UnknownItemLocations(InventoryError):
     code = "unknown_item_locations"
     status = 422
     title = "Unknown items or locations"
+
+
+class InvalidOrderQuantity(InventoryError):
+    """Not above zero, below the minimum order quantity, or not a whole number of lots."""
+
+    code = "invalid_order_quantity"
+    status = 422
+    title = "Invalid order quantity"
+
+
+class PlanNotPublished(InventoryError):
+    """Purchases follow a published plan, or one frozen since."""
+
+    code = "plan_not_published"
+    status = 409
+    title = "Plan not published"
+
+
+class PlanWithoutLocations(InventoryError):
+    """The plan is not by location, and an order needs one."""
+
+    code = "plan_without_locations"
+    status = 409
+    title = "Plan without locations"
+
+
+class CalculationRunning(InventoryError):
+    """The tenant's calculation before this one has not ended."""
+
+    code = "calculation_running"
+    status = 409
+    title = "Calculation running"
+
+
+class CalculationNotFound(InventoryError):
+    code = "calculation_not_found"
+    status = 404
+    title = "Calculation not found"
+
+
+class BalancesOld(InventoryError):
+    """The newest stock balances are too old to buy from."""
+
+    code = "inventory_balances_old"
+    status = 409
+    title = "Old inventory balances"
+
+
+class RecommendationChanged(InventoryError):
+    """A suggestion is gone, has expired, or was changed since the caller saw it. Nothing was changed."""
+
+    code = "recommendation_changed"
+    status = 409
+    title = "Recommendation changed"
+
+
+class NothingToRelease(InventoryError):
+    code = "nothing_to_release"
+    status = 409
+    title = "Nothing to release"
+
+
+class ReleaseNotFound(InventoryError):
+    code = "release_not_found"
+    status = 404
+    title = "Purchase release not found"
