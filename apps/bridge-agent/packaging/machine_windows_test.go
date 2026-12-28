@@ -34,7 +34,9 @@ func state(service string) string {
 
 func logs() string {
 	out, _ := powershell("Get-WinEvent -LogName Application -MaxEvents 200 | Where-Object ProviderName -in 'HorizonAgent','MsiInstaller' | " +
-		"Select-Object -First 40 | ForEach-Object { $_.TimeCreated.ToString('s') + ' ' + $_.Message }")
+		"Select-Object -First 40 | ForEach-Object { $_.TimeCreated.ToString('s') + ' ' + $_.ProviderName + ': ' + " +
+		// A rollback takes the event source away, and with it the message: the text is still in the event.
+		"$(if ($_.Message) { $_.Message } else { $_.Properties.Value -join ' ' }) }")
 	return out
 }
 
@@ -55,8 +57,8 @@ func msiexec(t *testing.T, args ...string) {
 	out, err := exec.Command("msiexec", append(args, "/qn", "/norestart", "/l*v", log)...).CombinedOutput() //nolint:gosec // G204: as above
 	if err != nil {
 		// What was done before the step that failed, and the reasons that the agent and Windows gave.
-		text, _ := powershell("Select-String -Path '" + log + "' -Pattern 'Return value 3|actual error|Error [0-9]{4}\\.' -Context 25,3 | " +
-			"Select-Object -First 3 | Out-String -Width 300")
+		text, _ := powershell("Select-String -Path '" + log + "' -Pattern 'Return value 3|actual error|Error [0-9]{4}\\.' -Context 6,2 | " +
+			"Select-Object -First 1 | Out-String -Width 300")
 		t.Fatalf("msiexec %v: %v %s\n%s\n%s", args, err, out, text, logs())
 	}
 }
