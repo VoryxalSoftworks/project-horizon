@@ -26,4 +26,5 @@ COPY backend/pyproject.toml /app/pyproject.toml
 COPY backend/migrations /app/migrations
 USER 10001
 EXPOSE 8000
-CMD ["uvicorn", "horizon.entrypoints.api:app", "--host", "0.0.0.0", "--port", "8000"]
+# The largest message of a WebSocket, as horizon.core.http.live says: a larger one is never held in memory.
+CMD ["uvicorn", "horizon.entrypoints.api:app", "--host", "0.0.0.0", "--port", "8000", "--ws-max-size", "16384"]

@@ -39,6 +39,7 @@ from horizon.modules.planning.domain.errors import (
     UnknownReviewOwner,
 )
 from horizon.modules.planning.http.comments import PersonOut
+from horizon.modules.planning.http.live import TELL
 from horizon.modules.planning.workflows.grid_load_starter import start_edits
 from horizon.modules.tenancy import api as tenancy
 
@@ -146,6 +147,7 @@ async def read_demand_review(
     responses={200: {"headers": _TAG}},
     dependencies=[
         Depends(require_permission(Permission.STAGES_APPROVE)),
+        TELL,
         Depends(
             not_idempotent("an owner has one sign-off of a plan as it is: a repeated one changes nothing or is refused")
         ),

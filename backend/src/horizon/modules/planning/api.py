@@ -6,6 +6,7 @@ here (issue #314). `PlanRetentionWorkflow` deletes frozen plans past their perio
 `PlanAccuracyWorkflow` compares the frozen ones with what was sold every day (issue #32).
 
 `told_of` says whom a comment tells, for the notifications (issue #108), whose event is `ADDED_TOPIC`.
+`PlanTopic` is what people who have a version open see live (issue #109).
 
 This is the only file other modules may import (repository-structure §2, enforced by import-linter).
 Every public function takes a `TenantContext`.
@@ -28,6 +29,7 @@ from horizon.modules.planning.http.exports import exported_plan
 from horizon.modules.planning.http.fva import router as fva_router
 from horizon.modules.planning.http.grid import ranges_router
 from horizon.modules.planning.http.grid import router as grid_router
+from horizon.modules.planning.http.live import PlanTopic
 from horizon.modules.planning.http.locks import router as locks_router
 from horizon.modules.planning.http.router import creation_router, router
 from horizon.modules.planning.workflows.accuracy import PlanAccuracyWorkflow
@@ -56,6 +58,7 @@ __all__: list[str] = [
     "PUBLISHED_TOPIC",
     "GridActivities",
     "PlanStatus",
+    "PlanTopic",
     "PlanVersion",
     "PlanVersionNotFound",
     "PlanVersionWrongState",
