@@ -12962,7 +12962,9 @@ paths:
       tags:
       - inventory
       summary: Change Recommendation Quantity
-      description: Buy another quantity than the one proposed. It keeps the minimum order quantity and the lots.
+      description: 'Buy another quantity than the one proposed. It keeps the minimum order quantity and the lots. `409
+
+        recommendation_changed` adds `recommendations`, with the suggestion as it is now.'
       operationId: change_recommendation_quantity_v1_recommendations__recommendation_id__quantity_put
       parameters:
       - name: recommendation_id
@@ -13111,7 +13113,9 @@ paths:
       tags:
       - inventory
       summary: Accept Recommendations
-      description: Accept proposals, all or none. They wait for a release.
+      description: 'Accept proposals, all or none. They wait for a release. `409 recommendation_changed` adds `recommendations`,
+
+        those that changed since the caller read them, as they are now.'
       operationId: accept_recommendations_v1_recommendations_accept_post
       requestBody:
         content:
@@ -13251,7 +13255,9 @@ paths:
       tags:
       - inventory
       summary: Reject Recommendations
-      description: Reject proposals for one reason, all or none. The next calculation may propose the item-locations again.
+      description: 'Reject proposals for one reason, all or none. The next calculation may propose the item-locations again. A
+
+        refusal names what changed, as for `:accept`.'
       operationId: reject_recommendations_v1_recommendations_reject_post
       requestBody:
         content:
@@ -13391,7 +13397,9 @@ paths:
       tags:
       - inventory
       summary: Reopen Recommendations
-      description: Take back acceptances and rejections, all or none, until they are released.
+      description: 'Take back acceptances and rejections, all or none, until they are released. A refusal names what changed, as
+
+        for `:accept`.'
       operationId: reopen_recommendations_v1_recommendations_reopen_post
       requestBody:
         content:
@@ -13533,7 +13541,9 @@ paths:
       summary: Create Purchase Release
       description: 'Hand accepted suggestions over to the ERP: they leave the list for good, in this release and in no other. Read
 
-        its lines, or make a file of it. Send an `Idempotency-Key`: a repeated request then gets the same release.'
+        its lines, or make a file of it. Send an `Idempotency-Key`: a repeated request then gets the same release. A
+
+        refusal names what changed, as for `:accept`.'
       operationId: create_purchase_release_v1_purchase_releases_post
       requestBody:
         required: true
