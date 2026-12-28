@@ -6,7 +6,8 @@
   An existing realm is not brought up to date, except for `registrationEmailAsUsername` (#465) and what customer
   SSO needs (#37): one imported before the fine-grained admin permissions (#307) is
   refused, since `horizon-provisioner` reaches too much there and the admin API cannot set all of them.
-- The realm `horizon-platform` of infra/keycloak/horizon-platform-realm.json, imported when it is missing.
+- The realm `horizon-platform` of infra/keycloak/horizon-platform-realm.json, imported when it is missing. Its address
+  is http://localhost:8080, for this realm alone: a browser takes no security key from a page at an IP address (#548).
 - The local secrets of the realm's confidential clients, `horizon-provisioner` and `horizon-members`.
 
 The realm file (infra/keycloak/horizon-realm.json) declares the clients without a secret, as every environment sets
@@ -26,7 +27,7 @@ import re
 import sys
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import SplitResult, urlsplit
 
 import httpx
 
@@ -100,6 +101,9 @@ def bootstrap(settings: Settings, *, timeout: float = 30) -> None:
             http.post("/admin/realms", json=body).raise_for_status()
         else:
             platform.raise_for_status()
+        if settings.platform_oidc_issuer is not None:
+            name = urlsplit(settings.platform_oidc_issuer).hostname
+            _address_platform(http, urlsplit(base), name)
         for client_id, secret in secrets.items():
             assert secret is not None
             client = _client(http, admin, client_id)
@@ -110,6 +114,21 @@ def bootstrap(settings: Settings, *, timeout: float = 30) -> None:
                 http.put(
                     f"{admin}/clients/{client['id']}", json=client
                 ).raise_for_status()
+
+
+def _address_platform(
+    http: httpx.Client, server: SplitResult, name: str | None
+) -> None:
+    """Make the platform realm's pages and tokens name this Keycloak as `name`. The other realms keep its address."""
+    if name not in _LOOPBACK:
+        raise ValueError("only a Keycloak on this machine")
+    address = f"{server.scheme}://{name}" + (f":{server.port}" if server.port else "")
+    path = f"/admin/realms/{PLATFORM_REALM}"
+    attributes = http.get(path).raise_for_status().json().get("attributes", {})
+    if attributes.get("frontendUrl") != address:
+        # Keycloak removes the attributes that an update leaves out.
+        update = {"attributes": {**attributes, "frontendUrl": address}}
+        http.put(path, json=update).raise_for_status()
 
 
 def _allow_sso(http: httpx.Client, admin: str, client_id: str) -> None:
