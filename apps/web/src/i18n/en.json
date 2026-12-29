@@ -784,6 +784,7 @@
   "admin.action.tenant.erasure_certified": "Organization: erasure certified",
   "admin.action.tenant.created": "Organization: created",
   "admin.action.tenant.reopened": "Organization: reopened",
+  "admin.action.tenant.requested": "Organization: asked for",
   "admin.action.tenant.retention_held": "Organization: deletion of old runs and plans on hold",
   "admin.action.tenant.retention_released": "Organization: deletion of old runs and plans resumed",
   "admin.action.upload.requested": "File upload: started",

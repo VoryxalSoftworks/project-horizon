@@ -784,6 +784,7 @@
   "admin.action.tenant.erasure_certified": "Organización: borrado certificado",
   "admin.action.tenant.created": "Organización: creada",
   "admin.action.tenant.reopened": "Organización: reabierta",
+  "admin.action.tenant.requested": "Organización: solicitada",
   "admin.action.tenant.retention_held": "Organización: eliminación de pronósticos y planes antiguos suspendida",
   "admin.action.tenant.retention_released": "Organización: eliminación de pronósticos y planes antiguos reanudada",
   "admin.action.upload.requested": "Envío de archivo: iniciado",

@@ -784,6 +784,7 @@
   "admin.action.tenant.erasure_certified": "Organização: eliminação certificada",
   "admin.action.tenant.created": "Organização: criada",
   "admin.action.tenant.reopened": "Organização: reaberta",
+  "admin.action.tenant.requested": "Organização: pedida",
   "admin.action.tenant.retention_held": "Organização: exclusão de previsões e planos antigos suspensa",
   "admin.action.tenant.retention_released": "Organização: exclusão de previsões e planos antigos retomada",
   "admin.action.upload.requested": "Envio de arquivo: iniciado",
