@@ -171,7 +171,9 @@ def condition(one: Filter, versions: Mapping[Hierarchy, UUID], name: str, params
         params[name] = one.codes
         return f"{member} IN {{{name}:Array(String)}}"
     params[f"{name}_version"] = versions[one.at.hierarchy]
-    known = f"SELECT member_code FROM hierarchy_members WHERE hierarchy_version_id = {{{name}_version:UUID}}"  # noqa: S608
+    # Its row policy keeps the reader to its tenant; a metric query names the tenant at every table besides (07 §2.2).
+    own = "tenant_id = {tenant:UUID} AND " if "tenant" in params else ""
+    known = f"SELECT member_code FROM hierarchy_members WHERE {own}hierarchy_version_id = {{{name}_version:UUID}}"  # noqa: S608
     if one.codes == (OUTSIDE,):
         return f"{member} NOT IN ({known})"
     params |= {name: one.codes, f"{name}_level": one.at.level - 1}

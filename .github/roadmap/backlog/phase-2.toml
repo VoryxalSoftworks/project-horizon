@@ -210,6 +210,19 @@ acceptance = [
 prereqs = ["p2-semantic-layer", "p1-grid"]
 
 [[issue]]
+key = "p2-semantic-levels"
+milestone = "m2-copilot"
+area = "copilot"
+title = "copilot: hierarchy levels for demand and stock in the semantic layer"
+outcome = "Metric queries answer demand and stock by the levels of the hierarchies too, so they can be read next to the plan's numbers by region or category."
+acceptance = [
+  "Hierarchy levels as dimensions and filters of the demand and stock metrics",
+  "The answer names the hierarchy versions it used, and a query may name them",
+  "Series or items under no node of a level have a row of their own, as for a plan",
+]
+prereqs = ["p2-semantic-plan"]
+
+[[issue]]
 key = "p2-copilot"
 milestone = "m2-copilot"
 area = "copilot"
