@@ -210,6 +210,11 @@ class KeycloakOrganizations:
         if response.status_code == 404:
             raise UserNotFound("the identity provider has no user with this id")
 
+    async def enable_user(self, user_id: UUID) -> None:
+        response = await self._request("PUT", f"/users/{user_id}", json={"enabled": True}, allowed=(404,))
+        if response.status_code == 404:
+            raise UserNotFound("the identity provider has no user with this id")
+
     async def end_sessions(self, user_id: UUID) -> None:
         response = await self._request("POST", f"/users/{user_id}/logout", allowed=(404,))
         if response.status_code == 404:

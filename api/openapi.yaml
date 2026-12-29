@@ -2,7 +2,7 @@
 openapi: 3.1.0
 info:
   title: Horizon API
-  version: 0.39.0
+  version: 0.40.0
 paths:
   /v1/agents:
     post:
@@ -21980,6 +21980,507 @@ paths:
       security:
       - bearerAuth: []
       x-permission: sso.manage
+  /v1/scim/v2/Users:
+    get:
+      tags:
+      - scim
+      summary: Find Provisioned Users
+      description: The people that the company's directory provisioned, in the order they came.
+      operationId: find_provisioned_users_v1_scim_v2_Users_get
+      parameters:
+      - name: filter
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          description: 'Such as `userName eq "ana@example.com"`: `eq`, joined by `and`'
+          title: Filter
+        description: 'Such as `userName eq "ana@example.com"`: `eq`, joined by `and`'
+      - name: startIndex
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          description: The first to answer, from 1
+          title: Startindex
+        description: The first to answer, from 1
+      - name: count
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          description: How many at most; never more than 200
+          title: Count
+        description: How many at most; never more than 200
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/scim+json:
+              schema: {}
+        '400':
+          description: SCIM request not valid
+          content: &id002
+            application/scim+json:
+              schema:
+                $ref: '#/components/schemas/ScimError'
+        '401':
+          description: Authentication required
+          content: *id002
+        '403':
+          description: Forbidden
+          content: *id002
+        '413':
+          description: Request body too large
+          content: *id002
+        '429':
+          description: Too many requests
+          content: *id002
+        '500':
+          description: Tenant context missing
+          content: *id002
+        '503':
+          description: Identity provider unavailable
+          content: *id002
+      security:
+      - bearerAuth: []
+      x-permission: scim.provision
+    post:
+      tags:
+      - scim
+      summary: Provision User
+      description: 'Add a person, whose address must be in a domain that the company proved. Their account is made when they first
+
+        sign in through the company''s provider. A `password` is dropped.'
+      operationId: provision_user_v1_scim_v2_Users_post
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/scim+json:
+              schema: {}
+        '400':
+          description: SCIM request not valid
+          content: &id003
+            application/scim+json:
+              schema:
+                $ref: '#/components/schemas/ScimError'
+        '401':
+          description: Authentication required
+          content: *id003
+        '403':
+          description: Forbidden
+          content: *id003
+        '409':
+          description: User exists
+          content: *id003
+        '413':
+          description: Request body too large
+          content: *id003
+        '429':
+          description: Too many requests
+          content: *id003
+        '500':
+          description: Tenant context missing
+          content: *id003
+        '503':
+          description: A change of this user is being made; Identity provider unavailable
+          content: *id003
+      requestBody:
+        required: true
+        content:
+          application/scim+json:
+            schema:
+              type: object
+      security:
+      - bearerAuth: []
+      x-permission: scim.provision
+  /v1/scim/v2/Users/{user_id}:
+    get:
+      tags:
+      - scim
+      summary: Read Provisioned User
+      operationId: read_provisioned_user_v1_scim_v2_Users__user_id__get
+      parameters:
+      - name: user_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: User Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/scim+json:
+              schema: {}
+        '400':
+          description: SCIM request not valid
+          content: &id004
+            application/scim+json:
+              schema:
+                $ref: '#/components/schemas/ScimError'
+        '401':
+          description: Authentication required
+          content: *id004
+        '403':
+          description: Forbidden
+          content: *id004
+        '404':
+          description: No such user
+          content: *id004
+        '413':
+          description: Request body too large
+          content: *id004
+        '429':
+          description: Too many requests
+          content: *id004
+        '500':
+          description: Tenant context missing
+          content: *id004
+        '503':
+          description: Identity provider unavailable
+          content: *id004
+      security:
+      - bearerAuth: []
+      x-permission: scim.provision
+    put:
+      tags:
+      - scim
+      summary: Replace Provisioned User
+      description: 'Replace what is kept of a person. What is left out is cleared, but for `active`, which stays: nobody loses or
+
+        gets access by an omission.'
+      operationId: replace_provisioned_user_v1_scim_v2_Users__user_id__put
+      parameters:
+      - name: user_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: User Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/scim+json:
+              schema: {}
+        '400':
+          description: SCIM request not valid
+          content: &id005
+            application/scim+json:
+              schema:
+                $ref: '#/components/schemas/ScimError'
+        '401':
+          description: Authentication required
+          content: *id005
+        '403':
+          description: Forbidden
+          content: *id005
+        '404':
+          description: No such user
+          content: *id005
+        '409':
+          description: User exists
+          content: *id005
+        '413':
+          description: Request body too large
+          content: *id005
+        '429':
+          description: Too many requests
+          content: *id005
+        '500':
+          description: Tenant context missing
+          content: *id005
+        '503':
+          description: A change of this user is being made; Identity provider unavailable
+          content: *id005
+      requestBody:
+        required: true
+        content:
+          application/scim+json:
+            schema:
+              type: object
+      security:
+      - bearerAuth: []
+      x-permission: scim.provision
+    patch:
+      tags:
+      - scim
+      summary: Change Provisioned User
+      description: 'Change some attributes: all the operations, or none. `active: false` ends the person''s sessions and sign-ins
+
+        within a minute or so; an access token already issued lasts at most 5 minutes more. `active: true` lets back in
+
+        only somebody whom SCIM shut out.'
+      operationId: change_provisioned_user_v1_scim_v2_Users__user_id__patch
+      parameters:
+      - name: user_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: User Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/scim+json:
+              schema: {}
+        '400':
+          description: SCIM request not valid
+          content: &id006
+            application/scim+json:
+              schema:
+                $ref: '#/components/schemas/ScimError'
+        '401':
+          description: Authentication required
+          content: *id006
+        '403':
+          description: Forbidden
+          content: *id006
+        '404':
+          description: No such user
+          content: *id006
+        '409':
+          description: User exists
+          content: *id006
+        '413':
+          description: Request body too large
+          content: *id006
+        '429':
+          description: Too many requests
+          content: *id006
+        '500':
+          description: Tenant context missing
+          content: *id006
+        '503':
+          description: A change of this user is being made; Identity provider unavailable
+          content: *id006
+      requestBody:
+        required: true
+        content:
+          application/scim+json:
+            schema:
+              type: object
+      security:
+      - bearerAuth: []
+      x-permission: scim.provision
+    delete:
+      tags:
+      - scim
+      summary: Delete Provisioned User
+      description: 'Forget a person and end their access, as `active: false` does. What they did in Horizon keeps their id.'
+      operationId: delete_provisioned_user_v1_scim_v2_Users__user_id__delete
+      parameters:
+      - name: user_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: User Id
+      responses:
+        '204':
+          description: Successful Response
+        '401':
+          description: Authentication required
+          content: &id007
+            application/scim+json:
+              schema:
+                $ref: '#/components/schemas/ScimError'
+        '403':
+          description: Forbidden
+          content: *id007
+        '404':
+          description: No such user
+          content: *id007
+        '413':
+          description: Request body too large
+          content: *id007
+        '429':
+          description: Too many requests
+          content: *id007
+        '500':
+          description: Tenant context missing
+          content: *id007
+        '503':
+          description: A change of this user is being made; Identity provider unavailable
+          content: *id007
+      security:
+      - bearerAuth: []
+      x-permission: scim.provision
+  /v1/scim/v2/ServiceProviderConfig:
+    get:
+      tags:
+      - scim
+      summary: Read Scim Configuration
+      description: Which parts of SCIM there are.
+      operationId: read_scim_configuration_v1_scim_v2_ServiceProviderConfig_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/scim+json:
+              schema: {}
+        '401':
+          description: Authentication required
+          content: &id008
+            application/scim+json:
+              schema:
+                $ref: '#/components/schemas/ScimError'
+        '403':
+          description: Forbidden
+          content: *id008
+        '413':
+          description: Request body too large
+          content: *id008
+        '429':
+          description: Too many requests
+          content: *id008
+        '503':
+          description: Identity provider unavailable
+          content: *id008
+      security:
+      - bearerAuth: []
+      x-permission: scim.provision
+  /v1/scim/v2/ResourceTypes:
+    get:
+      tags:
+      - scim
+      summary: List Scim Resource Types
+      operationId: list_scim_resource_types_v1_scim_v2_ResourceTypes_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/scim+json:
+              schema: {}
+        '401':
+          description: Authentication required
+          content: &id009
+            application/scim+json:
+              schema:
+                $ref: '#/components/schemas/ScimError'
+        '403':
+          description: Forbidden
+          content: *id009
+        '413':
+          description: Request body too large
+          content: *id009
+        '429':
+          description: Too many requests
+          content: *id009
+        '503':
+          description: Identity provider unavailable
+          content: *id009
+      security:
+      - bearerAuth: []
+      x-permission: scim.provision
+  /v1/scim/v2/ResourceTypes/User:
+    get:
+      tags:
+      - scim
+      summary: Read Scim Resource Type
+      operationId: read_scim_resource_type_v1_scim_v2_ResourceTypes_User_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/scim+json:
+              schema: {}
+        '401':
+          description: Authentication required
+          content: &id010
+            application/scim+json:
+              schema:
+                $ref: '#/components/schemas/ScimError'
+        '403':
+          description: Forbidden
+          content: *id010
+        '413':
+          description: Request body too large
+          content: *id010
+        '429':
+          description: Too many requests
+          content: *id010
+        '503':
+          description: Identity provider unavailable
+          content: *id010
+      security:
+      - bearerAuth: []
+      x-permission: scim.provision
+  /v1/scim/v2/Schemas:
+    get:
+      tags:
+      - scim
+      summary: List Scim Schemas
+      operationId: list_scim_schemas_v1_scim_v2_Schemas_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/scim+json:
+              schema: {}
+        '401':
+          description: Authentication required
+          content: &id011
+            application/scim+json:
+              schema:
+                $ref: '#/components/schemas/ScimError'
+        '403':
+          description: Forbidden
+          content: *id011
+        '413':
+          description: Request body too large
+          content: *id011
+        '429':
+          description: Too many requests
+          content: *id011
+        '503':
+          description: Identity provider unavailable
+          content: *id011
+      security:
+      - bearerAuth: []
+      x-permission: scim.provision
+  /v1/scim/v2/Schemas/urn:ietf:params:scim:schemas:core:2.0:User:
+    get:
+      tags:
+      - scim
+      summary: Read Scim Schema
+      operationId: read_scim_schema_v1_scim_v2_Schemas_urn_ietf_params_scim_schemas_core_2_0_User_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/scim+json:
+              schema: {}
+        '401':
+          description: Authentication required
+          content: &id012
+            application/scim+json:
+              schema:
+                $ref: '#/components/schemas/ScimError'
+        '403':
+          description: Forbidden
+          content: *id012
+        '413':
+          description: Request body too large
+          content: *id012
+        '429':
+          description: Too many requests
+          content: *id012
+        '503':
+          description: Identity provider unavailable
+          content: *id012
+      security:
+      - bearerAuth: []
+      x-permission: scim.provision
   /v1/me:
     get:
       tags:
@@ -22196,7 +22697,7 @@ paths:
       summary: Create Api Key
       description: 'An API key for one of the tenant''s own systems, shown in this answer only. It acts for this tenant, with the
 
-        permissions given here, until it expires or is revoked. At most 20 keys work at a time.'
+        permissions given here, until it expires or is revoked. At most 20 keys work at a time, 2 of them for SCIM.'
       operationId: create_api_key_v1_api_keys_post
       requestBody:
         required: true
@@ -24598,11 +25099,12 @@ components:
             - data.read
             - data.ingest
             - forecast_runs.start
+            - scim.provision
           type: array
           maxItems: 3
           minItems: 1
           title: Permissions
-          description: What the key may do; only permissions you hold
+          description: 'What the key may do; only permissions you hold. `scim.provision` goes alone: it is for the company''s directory, which provisions people over SCIM, and takes `users.manage` and `sso.manage` to give'
         expires_in_days:
           type: integer
           maximum: 365.0
@@ -30417,6 +30919,7 @@ components:
       - audit.read
       - usage.read
       - feature_flags.manage
+      - scim.provision
       - data.read
       - data.ingest
       - data_quality.configure
@@ -32129,6 +32632,24 @@ components:
       - paused
       - updated_at
       title: ScheduleOut
+    ScimError:
+      type: object
+      description: An error of SCIM (RFC 7644 §3.12). Nothing the caller sent is echoed.
+      required:
+      - schemas
+      - status
+      - detail
+      properties:
+        schemas:
+          type: array
+          items:
+            type: string
+        status:
+          type: string
+        scimType:
+          type: string
+        detail:
+          type: string
     ScopeIn:
       properties:
         hierarchy:

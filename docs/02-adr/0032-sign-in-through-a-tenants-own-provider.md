@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Accepted. Extends [ADR-0023](0023-identity-worker.md): `horizon-members` also connects tenants' providers |
+| **Status** | Accepted, extended by [ADR-0033](0033-provision-people-over-scim.md) (SCIM). Extends [ADR-0023](0023-identity-worker.md): `horizon-members` also connects tenants' providers |
 | **Date** | 2026-12-28 |
 | **Deciders** | Recorded in [#37](https://github.com/VoryxalSoftworks/project-horizon/issues/37) |
 | **Related** | [ADR-0011](0011-keycloak-identity.md) · [ADR-0016](0016-tenant-context-and-least-privilege-credentials.md) · [08 §2, §3](../01-architecture/08-multi-tenancy-and-security.md#21-sign-in-through-a-tenants-own-provider) · [Customer SSO](../04-operations/customer-sso.md) |
@@ -41,7 +41,7 @@ Keycloak 26.8.2 does not guarantee that alone. Tried with the realm file and a s
 
 - **Positive:** a provider's reach ends at its tenant, by rules in Keycloak and by a check in the API that does not depend on them.
 - **Negative:** who administers the provider decides who enters that tenant and with which role, `tenant-admin` included.
-- **Negative:** somebody removed at the provider keeps an open session for up to 10 hours, until SCIM (`p2-scim`). `deactivate-user` ends it at once.
+- **Negative:** somebody removed at the provider keeps an open session for up to 10 hours, unless the company provisions its people over SCIM ([ADR-0033](0033-provision-people-over-scim.md)). `deactivate-user` ends it at once.
 - **Negative:** a SAML provider can occupy an address of nobody's account, over and over, until the daily deletion. Another tenant cannot invite that address meanwhile.
 - **Negative:** `horizon-members` gains `manage-identity-providers`, for the whole realm. It still cannot change the realm, its flows or its clients.
 - **Negative:** Keycloak keeps the client secrets in its own database.

@@ -98,7 +98,13 @@ class InMemoryDirectory:
         self._user(user_id).sessions_ended += 1
 
     async def disable_user(self, user_id: UUID) -> None:
+        self._call("disable_user")
+        await self._pause("disable_user")
         self._user(user_id).enabled = False
+
+    async def enable_user(self, user_id: UUID) -> None:
+        self._call("enable_user")
+        self._user(user_id).enabled = True
 
     async def remove_member(self, organization_id: str, user_id: UUID) -> bool:
         await self._pause("remove_member")

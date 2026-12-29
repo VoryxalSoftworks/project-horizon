@@ -16,6 +16,11 @@ MAX_ACTIVE = 20  # keys of a tenant that are neither expired nor revoked
 # What a key may hold. Nothing that manages users, keys, billing or settings: a leaked key cannot make another, or
 # widen itself. The table's check repeats the list.
 GRANTABLE = frozenset({Permission.DATA_READ, Permission.DATA_INGEST, Permission.FORECAST_RUNS_START})
+# The one exception (ADR-0033): the key of the tenant's own directory, which provisions its people. It holds this
+# permission and no other, and only who manages both the users and their sign-in makes one.
+PROVISIONING = frozenset({Permission.SCIM_PROVISION})
+MAKES_PROVISIONING = frozenset({Permission.USERS_MANAGE, Permission.SSO_MANAGE})
+MAX_PROVISIONING = 2  # that work at a time: one replaces the other without a gap
 
 
 @dataclass(frozen=True, slots=True)
@@ -83,6 +88,12 @@ def check_permissions(asked: Iterable[Permission], held: frozenset[Permission]) 
     permissions = frozenset(asked)
     if not permissions:
         raise InvalidApiKey("a key holds at least one permission")
+    if Permission.SCIM_PROVISION in permissions:
+        if permissions != PROVISIONING:
+            raise InvalidApiKey(f"{Permission.SCIM_PROVISION} goes alone in a key")
+        if not held >= MAKES_PROVISIONING:
+            raise InvalidApiKey(f"a provisioning key takes {', '.join(sorted(MAKES_PROVISIONING))} to make")
+        return permissions
     if not permissions <= GRANTABLE:
         raise InvalidApiKey(f"a key may hold only {', '.join(sorted(GRANTABLE))}")
     if not permissions <= held:

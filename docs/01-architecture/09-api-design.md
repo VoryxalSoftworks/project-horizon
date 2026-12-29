@@ -34,6 +34,7 @@ One API serves our own web app, customer integrations and partners. **The web ap
 ├── /invitations, /invitations:accept (POST)
 ├── /members, /members/{id}           (GET, DELETE; PUT /members/{id}/roles), /member-changes/{id}
 ├── /groups, /api-keys
+├── /scim/v2/Users, /scim/v2/Users/{id}  (SCIM 2.0, for a company's directory)
 ├── /items, /locations, /customers, /channels      (GET, POST; /{id}: GET, PUT, DELETE; /{id}/versions)
 ├── /suppliers
 ├── /hierarchies, /hierarchies/{hierarchy}/versions (GET, POST)
@@ -112,7 +113,7 @@ The API and the workers follow a decision within 60 seconds. The console holds n
 
 ### 3.1 Pagination
 
-Cursor-based: `?limit=100&cursor=…`; the response is `{items, next_cursor}`, with `next_cursor` null on the last page. Default limit 100, maximum 1,000. Offset pagination is not offered (unstable under concurrent writes and slow on large tables).
+Cursor-based: `?limit=100&cursor=…`; the response is `{items, next_cursor}`, with `next_cursor` null on the last page. Default limit 100, maximum 1,000. Offset pagination is not offered (unstable under concurrent writes and slow on large tables), except by SCIM, whose protocol has no other: its list has at most 10,000 people and 200 a page.
 
 Pages are keyset pages over a unique, non-null key, backed by an index that leads with `tenant_id` (`horizon.core.http.pagination`). The cursor is opaque: it holds the last row's key and a digest of the query (endpoint, filter, order). It is not signed, since RLS limits it to the caller's tenant whatever it holds; a malformed cursor, or one from another query, is `400 invalid_cursor`. A `GET` that lists answers a `CursorPage`, and a test fails a route that returns a bare list.
 
@@ -219,6 +220,10 @@ The contract declares them (`horizon.core.http.contract`). Each `/v1` operation 
 | `webhooks_error` | 400 | Webhooks request rejected | `modules.webhooks.domain.errors` |
 | `webhooks_unavailable` | 503 | Webhooks unavailable | `modules.webhooks.domain.errors` |
 | `roles_shared` | 409 | Roles shared with another tenant | `modules.tenancy.domain.errors` |
+| `scim_busy` | 503 | A change of this user is being made | `modules.tenancy.domain.errors` |
+| `scim_invalid` | 400 | SCIM request not valid | `modules.tenancy.domain.errors` |
+| `scim_user_exists` | 409 | User exists | `modules.tenancy.domain.errors` |
+| `scim_user_not_found` | 404 | No such user | `modules.tenancy.domain.errors` |
 | `invalid_sso_settings` | 422 | Invalid single sign-on settings | `modules.tenancy.domain.errors` |
 | `roles_from_provider` | 409 | Roles come from the identity provider | `modules.tenancy.domain.errors` |
 | `sso_domain_in_use` | 409 | Domain in use | `modules.tenancy.domain.errors` |
@@ -235,6 +240,7 @@ The contract declares them (`horizon.core.http.contract`). Each `/v1` operation 
 | `export_too_large` | 422 | Export too large for XLSX | `modules.forecasting.domain.exports` |
 | `master_data_rejected` | 409 | Master data rejected | `modules.catalog.domain.errors` |
 | `method_not_allowed` | 405 | Method not allowed | `core.http.errors` |
+| `not_supported` | 501 | Not supported | `core.http.errors` |
 | `not_found` | 404 | Not found | `core.http.errors` |
 | `last_tenant_admin` | 409 | Last tenant admin | `modules.tenancy.domain.errors` |
 | `managed_member` | 409 | Managed member | `modules.tenancy.domain.errors` |
@@ -519,6 +525,21 @@ The demand review of a plan version ([planning engine §2.1](05-planning-engine.
 An API key can do none of this.
 
 Later: imports for agents and connectors with load modes (`full` / `incremental` / `append`) and multipart URLs for large files, and small pushes (≤ 10,000 rows) as JSON (`POST /v1/imports:inline`).
+
+### 4.1 SCIM
+
+A company's directory provisions its people at `/v1/scim/v2` with an API key that holds `scim.provision` ([security §2.2](08-multi-tenancy-and-security.md#22-provisioning-by-a-tenants-own-directory-scim), [ADR-0033](../02-adr/0033-provision-people-over-scim.md)). It follows RFC 7643 and 7644 and not the conventions of §3 where the two differ: bodies and errors are `application/scim+json` in SCIM's own shape, also for a `401`, `413` or `429`, and a repeated `POST` answers `409` with `scimType: uniqueness` instead of taking an `Idempotency-Key`.
+
+| Supported | |
+|---|---|
+| `/Users` | `GET` with `filter`, `startIndex`, `count`; `POST`; `GET`, `PUT`, `PATCH`, `DELETE` of one |
+| `/ServiceProviderConfig`, `/ResourceTypes`, `/Schemas` | `GET` |
+| Attributes | `userName`, `externalId`, `active`, `name.givenName`, `name.familyName`, `displayName`, one address in `emails`. Others of the standard schemas are taken and dropped |
+| Filters | `eq`, joined by `and`, on `id`, `userName`, `externalId`, `active` and `emails.value` |
+| `PATCH` | `add`, `replace`, `remove`, with a path or an object of values, at most 100 operations, all or none |
+| `attributes`, `excludedAttributes` | On every answer with a user |
+
+A body has at most 64 KB. Refused: `/Groups`, `/Bulk`, `/Me` and `/.search` with `501`, any other filter with `400 invalidFilter`. There is no sorting, no `ETag` and no change of password. What a `PUT` leaves out is cleared, but for `active`, which stays as it is. `active: false` means that the end of the access was asked for; when it cannot be done, the user reads as `active: true`.
 
 ## 5. Events: WebSocket and webhooks
 

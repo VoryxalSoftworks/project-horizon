@@ -24,6 +24,8 @@ class HorizonError(Exception):
     # Seconds after which the same request may work: a transient refusal, answered with `Retry-After` and logged
     # as a warning without its traceback (under load such refusals are many, and expected).
     retry_in: ClassVar[int | None] = None
+    # SCIM's own name for the refusal (RFC 7644 §3.12), for the errors that its routes raise.
+    scim_type: str | None = None
 
 
 class RetryLater(HorizonError):

@@ -66,9 +66,10 @@ from horizon.core.grants import TenantGrant, TenantGrants
 from horizon.core.http.conventions import calls
 from horizon.core.http.live import EVENTS
 from horizon.core.http.permissions import declared_permission, is_open
+from horizon.core.http.scim import PREFIX as SCIM_PREFIX
 from horizon.core.lake import InvalidLakePath, TenantLake
 from horizon.core.outbox import write_event
-from horizon.core.permissions import ROLES
+from horizon.core.permissions import ROLES, Permission
 from horizon.core.platform.object_storage import ObjectStorage
 from horizon.core.settings import load_settings
 from horizon.core.temporal import tenant_keys
@@ -81,11 +82,12 @@ from horizon.entrypoints import api as api_entrypoint
 from horizon.entrypoints import worker
 from horizon.modules.forecasting import api as forecasting
 from horizon.modules.forecasting.workflows.run_input import manifest_json
-from horizon.modules.identity.domain.keys import GRANTABLE
+from horizon.modules.identity.domain.keys import GRANTABLE, PROVISIONING
 from horizon.modules.ingestion import api as ingestion
 from horizon.modules.notifications.infrastructure.mailer import Mail, MailServerDown
 from horizon.modules.tenancy import api as tenancy
 from horizon.modules.tenancy.domain import flags
+from horizon.modules.tenancy.domain.scim_filter import CORE
 from horizon.modules.webhooks.infrastructure.sender import Unanswered
 from horizon_gateway import app as gateway_entrypoint
 
@@ -215,6 +217,12 @@ BODIES: dict[str, dict[str, Any]] = {
         "groups": [{"group": "planners", "role": "viewer"}],
         "enabled": False,
     },
+    f"POST {SCIM_PREFIX}/Users": {"userName": "ana@example.test"},
+    f"PUT {SCIM_PREFIX}/Users/{{user_id}}": {"userName": "before@example.test", "displayName": "Changed"},
+    f"PATCH {SCIM_PREFIX}/Users/{{user_id}}": {
+        "schemas": ["urn:ietf:params:scim:api:messages:2.0:PatchOp"],
+        "Operations": [{"op": "replace", "path": "active", "value": False}],
+    },
     "PUT /v1/dq-settings": {"referential_integrity": "warning"},
     "PUT /v1/feature-flags/{key}": {"enabled": False},
     "POST /v1/replenishment-calculations": {"plan_version_id": "{published_plan_version_id}"},
@@ -270,6 +278,13 @@ NOT_ATTACKED = {
     "GET /openapi.json": "the contract",
     "GET /v1/datasets": "the canonical datasets, the same for every tenant",
     "GET /v1/agent-plan-key": "the fingerprint of the environment's plan key, the same for every tenant",
+    **dict.fromkeys(
+        (
+            f"GET {SCIM_PREFIX}/{path}"
+            for path in ("ServiceProviderConfig", "ResourceTypes", "ResourceTypes/User", "Schemas", f"Schemas/{CORE}")
+        ),
+        "what SCIM there is, the same for every tenant",
+    ),
     "GET /agent/v1/plan": "test_source_mappings.py: it takes no id, and an agent gets its own plan",
     "POST /agent/v1/enrol": "test_agent_enrolment.py: another tenant's code is refused like a wrong one",
     "POST /agent/v1/certificate": "test_agent_enrolment.py: it takes a signing request and no id",
@@ -315,14 +330,21 @@ class Surface:
     http: httpx.AsyncClient
     headers: Mapping[TenantContext, Mapping[str, str]]
     by_key: bool = False  # the callers are API keys
+    holds: frozenset[Permission] = GRANTABLE  # what those keys hold
 
     def routes(self) -> list[str]:
         """`METHOD /path` of every route, hidden ones included. For keys, those a key may be given."""
-        return sorted(route for route, callable_by_key in self._routes().items() if callable_by_key or not self.by_key)
+        return sorted(
+            route
+            for route, callable_by_key in self._routes().items()
+            # No role reaches SCIM: `scim_surface` attacks it.
+            if callable_by_key or not (self.by_key or f" {SCIM_PREFIX}/" in route)
+        )
 
     def closed(self) -> list[str]:
         """The `/v1` routes that need a permission no key can hold, or refuse every key."""
-        return sorted(route for route, by_key in self._routes().items() if not by_key and " /v1/" in route)
+        routes = self._routes().items()
+        return sorted(r for r, by_key in routes if not by_key and " /v1/" in r and f" {SCIM_PREFIX}/" not in r)
 
     def _routes(self) -> dict[str, bool]:
         """Every route, and whether a key with every permission it can hold may call it."""
@@ -330,7 +352,8 @@ class Surface:
         for context in iter_route_contexts(self.app.routes):
             api_route = isinstance(context.original_route, APIRoute)  # not the framework's own, such as the contract
             needs = list(calls(context.dependant)) if api_route else []
-            by_key = any(is_open(call) or declared_permission(call) in GRANTABLE for call in needs)
+            by_key = any(declared_permission(call) in self.holds for call in needs)
+            by_key = by_key or (self.holds == GRANTABLE and any(is_open(call) for call in needs))
             for method in context.methods or ():  # what has none is in `sockets`
                 if method not in ("HEAD", "OPTIONS"):
                     route = f"{method} {context.path}"
@@ -565,6 +588,7 @@ async def build(stack: Any, opened: AsyncExitStack[Any]) -> World:  # noqa: ANN4
     ]
     await fill(world)
     world.surfaces.append(await opened.enter_async_context(key_surface(world)))
+    world.surfaces.append(await opened.enter_async_context(scim_surface(world)))
     return world
 
 
@@ -617,6 +641,32 @@ async def key_surface(world: World) -> AsyncIterator[Surface]:
     app = api_entrypoint.create_app(load_settings())
     async with _client(app) as http:
         yield Surface("keys", app, http, headers, by_key=True)
+
+
+@asynccontextmanager
+async def scim_surface(world: World) -> AsyncIterator[Surface]:
+    """SCIM as each tenant's directory calls it, with somebody of acme's to attack. Both proved the same domain, so
+    that a refusal is never for the address."""
+    users, headers = world.surfaces[0], {}
+    for tenant in (world.acme, world.globex):
+        body = {"name": "directory", "permissions": sorted(PROVISIONING)}
+        made = await users.http.post("/v1/api-keys", json=body, headers=dict(users.headers[tenant]))
+        assert made.status_code == 201, made.text
+        headers[tenant] = {"Authorization": f"Bearer {made.json()['key']}"}
+        await world.admin.execute(
+            "INSERT INTO tenancy.sso_domains (tenant_id, id, name, token, state) "
+            "VALUES ($1, $2, 'example.test', $3, 'proven')",
+            *(tenant.tenant_id, uuid.uuid4(), "0" * 32),
+        )
+    app = api_entrypoint.create_app(load_settings())
+    async with _client(app) as http:
+        surface = Surface("scim", app, http, headers, by_key=True, holds=PROVISIONING)
+        made = await http.post(
+            f"{SCIM_PREFIX}/Users", json={"userName": "before@example.test"}, headers=headers[world.acme]
+        )
+        assert made.status_code == 201, made.text
+        world.ids["user_id"] = made.json()["id"]
+        yield surface
 
 
 @asynccontextmanager
@@ -958,7 +1008,7 @@ def test_no_route_reads_or_changes_another_tenants_data(world: Shared) -> None:
 
 def test_a_key_opens_no_route_beyond_what_a_key_can_hold(world: Shared) -> None:
     w, runner = world
-    keys = next(surface for surface in w.surfaces if surface.by_key)
+    keys = next(surface for surface in w.surfaces if surface.name == "keys")
 
     async def scenario() -> None:
         closed = {*REFUSE_KEYS, "POST /v1/api-keys", "DELETE /v1/api-keys/{key_id}", "GET /v1/audit-events"}

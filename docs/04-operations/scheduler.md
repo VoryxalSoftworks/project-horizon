@@ -24,6 +24,7 @@ Starting is not doing: each kind of work runs on a worker of its queue. The kind
 | `notification-mail` | `horizon-notifications` |
 | `webhook-delivery` | `horizon-webhooks` |
 | `members-sync` | `horizon-identity` |
+| `scim-apply` | `horizon-identity` |
 | `sample-load` | `horizon-ingest`, then `horizon-forecast` |
 | `erased-records`, `sso-reminder` | none: the scheduler does it itself |
 
