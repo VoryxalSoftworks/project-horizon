@@ -32,6 +32,7 @@ class EnforcedBy(StrEnum):
     VIEW = "no rows of its own: reads"  # other tables
     LIFECYCLE = "bucket lifecycle"  # a rule of infra/lake/retention.json
     ERASURE = "erasure of the tenant (#462)"
+    PROCESS = "process"  # the one that writes the rows deletes them, as far as a policy lets it
     NOBODY = "nothing: no tenant's data"
 
 
@@ -193,6 +194,9 @@ POSTGRESQL: Mapping[str, Retention] = {
     "tenancy.retention_holds": _CONFIGURATION,
     "tenancy.sso_connections": _CONFIGURATION,
     "tenancy.sso_domains": _CONFIGURATION,
+    "tenancy.tenant_requests": Retention(
+        RecordClass.EVIDENCE, "90 days after it ended", EnforcedBy.PROCESS, "horizon.entrypoints.provisioner"
+    ),
     "tenancy.tenants": Retention(_CONFIGURATION.record_class, _ERASED.kept, _ERASED.by, _ERASED.name),
     "webhooks.deliveries": Retention(RecordClass.TECHNICAL, "90 days", EnforcedBy.WORKFLOW, "webhook-delivery"),
     "webhooks.endpoints": _CONFIGURATION,

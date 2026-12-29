@@ -13,6 +13,8 @@
   process holds it.
 - `console_rt`, the internal admin console (ADR-0031): the one role that lists tenants; it reads their plans and usage
   and changes plans, one tenant at a time. It has no grant on business data.
+- `provision_rt`, the provisioner (ADR-0031): creates the tenants that the console asked for. It reads the requests and
+  the tenant it is creating, and no business data.
 
 Roles belong to the cluster, not to the schema, so migrations never create them (that would put passwords in the
 history). `bootstrap_statements` creates or updates them and prepares one database: locally and in CI through
@@ -41,7 +43,11 @@ IDENTITY = "identity_rt"  # the identity worker (ADR-0023): the tenants' members
 OFFBOARD = "offboard_rt"  # operator commands that close a tenant (ADR-0026): held by no running process
 SUBJECT = "subject_rt"  # operator commands for data subject requests (ADR-0027): held by no running process
 CONSOLE = "console_rt"  # the internal admin console (ADR-0031): the directory of tenants, their plans and usage
-RUNTIME_ROLES: tuple[str, ...] = (API, WORKER, INGEST, AUDITOR, IDENTITY, OFFBOARD, SUBJECT, CONSOLE)
+PROVISIONER = "provision_rt"  # the provisioner (ADR-0031): requests for tenants, and the tenant it is creating
+RUNTIME_ROLES: tuple[str, ...] = (
+    *(API, WORKER, INGEST, AUDITOR, IDENTITY),
+    *(OFFBOARD, SUBJECT, CONSOLE, PROVISIONER),
+)
 ADMIN = "horizon"  # the local stack's superuser (compose POSTGRES_USER): runs the bootstrap, never a runtime
 LOCAL_DATABASE_ROLES: frozenset[str] = frozenset({OWNER, *RUNTIME_ROLES, ADMIN})
 

@@ -4,8 +4,9 @@ This is the only file other modules may import (repository-structure §2, enforc
 Every public function takes a `TenantContext`, except `create_tenant`: the tenant it creates has none yet. It also
 makes the tenant's organization in the identity provider through an `OrganizationDirectory`: `KeycloakOrganizations`
 deployed, and a test double in tests.
-It is the admin interface for now: the operator command `python -m horizon.entrypoints.admin create-tenant`
-calls it, and the HTTP endpoint comes with authentication.
+The operator command `python -m horizon.entrypoints.admin create-tenant` calls it, and so does the provisioner
+(`horizon.entrypoints.provisioner`, ADR-0031), for each request that the admin console recorded with `request_tenant`:
+it takes one (`take_request`) and says how it went (`settle_request`).
 `deactivate_user` and `remove_member` end a user's access (`MemberDirectory`, the same adapter); the operator commands
 `deactivate-user` and `remove-member` call them. `set_member_roles` changes a member's roles (`RoleDirectory`, the
 same adapter); `set-member-roles` calls it.
@@ -93,6 +94,16 @@ from horizon.modules.tenancy.application.second_factor_reset import (
 )
 from horizon.modules.tenancy.application.sso_changes import SsoDirectory, SsoWorker
 from horizon.modules.tenancy.application.sso_reminders import remind_of_sso
+from horizon.modules.tenancy.application.tenant_requests import (
+    LeaseLost,
+    forget_requests,
+    get_tenant_request,
+    list_tenant_requests,
+    request_lag,
+    request_tenant,
+    settle_request,
+    take_request,
+)
 from horizon.modules.tenancy.application.tenants import create_tenant, get_tenant, refuse_erased, refuse_erased_in
 from horizon.modules.tenancy.domain.closing import Closing
 from horizon.modules.tenancy.domain.data_subjects import Correction, correction_of
@@ -121,6 +132,9 @@ from horizon.modules.tenancy.domain.errors import (
     TenantNotActive,
     TenantNotClosed,
     TenantNotFound,
+    TenantRequestNotFound,
+    TenantRequestOpen,
+    TenantRequestsFull,
     TenantSlugMismatch,
     TenantSlugTaken,
     UserNotFound,
@@ -130,6 +144,7 @@ from horizon.modules.tenancy.domain.members import MailContact, Member
 from horizon.modules.tenancy.domain.members_sync import SYNC_KIND
 from horizon.modules.tenancy.domain.sso_reminders import REMINDER_KIND, SSO_ENDING_TOPIC
 from horizon.modules.tenancy.domain.tenant import Tenant, TenantStatus
+from horizon.modules.tenancy.domain.tenant_requests import ATTEMPT_TIMEOUT, Reason, RequestState, TenantRequest
 from horizon.modules.tenancy.http.members import router as members_router
 from horizon.modules.tenancy.http.router import router
 from horizon.modules.tenancy.http.sso import router as sso_router
@@ -149,6 +164,21 @@ from horizon.modules.tenancy.workflows.sso_change import SsoChangeWorkflow
 WORKFLOWS: list[type] = [MemberChangeWorkflow, MembersSyncWorkflow, SsoChangeWorkflow]
 
 __all__: list[str] = [
+    "ATTEMPT_TIMEOUT",
+    "LeaseLost",
+    "Reason",
+    "RequestState",
+    "TenantRequest",
+    "TenantRequestNotFound",
+    "TenantRequestOpen",
+    "TenantRequestsFull",
+    "forget_requests",
+    "get_tenant_request",
+    "list_tenant_requests",
+    "request_lag",
+    "request_tenant",
+    "settle_request",
+    "take_request",
     "Certificate",
     "CertificateStore",
     "Certificates",

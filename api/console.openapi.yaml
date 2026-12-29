@@ -450,6 +450,322 @@ paths:
                       - identity_unavailable
       security:
       - bearerAuth: []
+  /console/v1/tenant-requests:
+    get:
+      summary: List Tenant Requests
+      description: The requests that go on and those that ended in the last 90 days, the newest first.
+      operationId: list_tenant_requests_console_v1_tenant_requests_get
+      parameters:
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 1000
+          minimum: 1
+          default: 100
+          title: Limit
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            minLength: 1
+            maxLength: 1024
+          - type: 'null'
+          title: Cursor
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CursorPage_TenantRequestOut_'
+        '400':
+          description: Invalid cursor
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - invalid_cursor
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - validation_failed
+        '503':
+          description: Identity provider unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+      security:
+      - bearerAuth: []
+    post:
+      summary: Request Tenant
+      description: 'Ask for a tenant. The same slug and name again answers the request that goes on. After one that failed it is a new
+
+        request, which completes what the first left: there is never a second tenant. The tenant''s log records who asked once
+
+        there is a tenant; until then this request does.'
+      operationId: request_tenant_console_v1_tenant_requests_post
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TenantRequestIn'
+      responses:
+        '202':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TenantRequestOut'
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '409':
+          description: Slug already asked for; Too many requests waiting; Slug already taken
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_request_open
+                      - tenant_requests_full
+                      - tenant_slug_taken
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Invalid slug; Invalid tenant name; Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - invalid_slug
+                      - invalid_tenant_name
+                      - validation_failed
+        '503':
+          description: Identity provider unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+      security:
+      - bearerAuth: []
+  /console/v1/tenant-requests/{request_id}:
+    get:
+      summary: Read Tenant Request
+      operationId: read_tenant_request_console_v1_tenant_requests__request_id__get
+      parameters:
+      - name: request_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Request Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TenantRequestOut'
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '404':
+          description: Request not found
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_request_not_found
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - validation_failed
+        '503':
+          description: Identity provider unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+      security:
+      - bearerAuth: []
   /healthz:
     get:
       summary: Healthz
@@ -493,6 +809,23 @@ components:
       - items
       - next_cursor
       title: CursorPage[TenantOut]
+    CursorPage_TenantRequestOut_:
+      properties:
+        items:
+          items:
+            $ref: '#/components/schemas/TenantRequestOut'
+          type: array
+          title: Items
+        next_cursor:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Next Cursor
+      type: object
+      required:
+      - items
+      - next_cursor
+      title: CursorPage[TenantRequestOut]
     LimitState:
       type: string
       enum:
@@ -682,6 +1015,20 @@ components:
             - integer
         type:
           type: string
+    Reason:
+      type: string
+      enum:
+      - slug_taken
+      - organization_conflict
+      - invalid_request
+      - identity_provider_refused
+      - identity_provider_unavailable
+      - key_service_unavailable
+      - clickhouse_unavailable
+      - daily_limit
+      - unexpected
+      title: Reason
+      description: Why a request failed, or still waits. The console's app has words for each.
     TenantDetailOut:
       properties:
         id:
@@ -766,6 +1113,94 @@ components:
       - status
       - created_at
       title: TenantOut
+    TenantRequestIn:
+      properties:
+        slug:
+          type: string
+          maxLength: 40
+          title: Slug
+          description: 3 to 40 lowercase letters, digits or hyphens, from a letter on; it never changes
+        name:
+          type: string
+          maxLength: 200
+          title: Name
+          description: The company's name
+      additionalProperties: false
+      type: object
+      required:
+      - slug
+      - name
+      title: TenantRequestIn
+    TenantRequestOut:
+      properties:
+        id:
+          type: string
+          format: uuid
+          title: Id
+        slug:
+          type: string
+          title: Slug
+        name:
+          type: string
+          title: Name
+        requested_by:
+          type: string
+          title: Requested By
+          description: The platform admin's id in the realm `horizon-platform`
+        requested_at:
+          type: string
+          format: date-time
+          title: Requested At
+        state:
+          type: string
+          enum:
+          - waiting
+          - creating
+          - done
+          - failed
+          title: State
+          description: '`waiting` and `creating` go on; `done` and `failed` are the end'
+        reason:
+          anyOf:
+          - $ref: '#/components/schemas/Reason'
+          - type: 'null'
+          description: Why it failed, or why it still waits after an attempt
+        attempts:
+          type: integer
+          title: Attempts
+        next_attempt_at:
+          type: string
+          format: date-time
+          title: Next Attempt At
+          description: When a request that waits is taken next
+        ended_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Ended At
+        tenant_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Tenant Id
+          description: The tenant of this slug and name, once there is one; before `done` it is not finished
+      additionalProperties: false
+      type: object
+      required:
+      - id
+      - slug
+      - name
+      - requested_by
+      - requested_at
+      - state
+      - reason
+      - attempts
+      - next_attempt_at
+      - ended_at
+      - tenant_id
+      title: TenantRequestOut
   securitySchemes:
     bearerAuth:
       type: http

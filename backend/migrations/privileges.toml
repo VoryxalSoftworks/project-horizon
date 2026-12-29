@@ -506,6 +506,11 @@
 
 [console_rt]  # the internal admin console (ADR-0031): who the tenants are, their plans and usage counts
 "audit.events" = ["INSERT"]
+"tenancy.tenant_requests" = ["SELECT"]
+"tenancy.tenant_requests(id)" = ["INSERT"]
+"tenancy.tenant_requests(slug)" = ["INSERT"]
+"tenancy.tenant_requests(name)" = ["INSERT"]
+"tenancy.tenant_requests(requested_by)" = ["INSERT"]
 "billing.subscriptions" = ["INSERT", "SELECT", "UPDATE"]
 "billing.usage_daily" = ["SELECT"]
 "billing.usage_warnings" = ["SELECT"]
@@ -514,3 +519,19 @@
 "tenancy.tenants(name)" = ["SELECT"]
 "tenancy.tenants(status)" = ["SELECT"]
 "tenancy.tenants(created_at)" = ["SELECT"]
+
+[provision_rt]  # the provisioner (ADR-0031): the console's requests, and the tenant it is creating
+"audit.events" = ["INSERT"]
+"core.due_work(tenant_id)" = ["INSERT", "SELECT"]
+"core.due_work(kind)" = ["INSERT", "SELECT"]
+"core.due_work(item_id)" = ["INSERT", "SELECT"]
+"core.due_work(due_at)" = ["INSERT", "SELECT", "UPDATE"]
+"core.due_work(leased_until)" = ["UPDATE"]
+"tenancy.tenants" = ["INSERT", "SELECT"]
+"tenancy.tenant_requests" = ["DELETE", "SELECT"]  # only those that ended 90 days ago: a policy
+"tenancy.tenant_requests(state)" = ["UPDATE"]
+"tenancy.tenant_requests(reason)" = ["UPDATE"]
+"tenancy.tenant_requests(attempts)" = ["UPDATE"]
+"tenancy.tenant_requests(next_attempt_at)" = ["UPDATE"]
+"tenancy.tenant_requests(leased_until)" = ["UPDATE"]
+"tenancy.tenant_requests(ended_at)" = ["UPDATE"]

@@ -4,6 +4,9 @@
 
 `make migrate` runs it locally after the PostgreSQL migrations. Without ClickHouse settings it does nothing.
 
+Then it makes two users that are no tenant's: the one of retention, when there is none, and the provisioner's, with the
+password of HORIZON_CH_PROVISIONER_PASSWORD (ADR-0031). Where that is not set, no tenant is created from the console.
+
 `--wait-for-inserts` migrates nothing: it waits until the inserts that stopped projection workers left running have
 ended (horizon.core.clickhouse_inserts). A deploy's migration Job runs it first. It fails when they do not end in time
 and when ClickHouse does not answer or, outside the local environments, is not configured, so nothing is migrated.
@@ -16,16 +19,31 @@ import asyncio
 import sys
 from collections.abc import Sequence
 
-from horizon.core.clickhouse import ClickHouse, ClickHouseError, Credentials, admin_credentials
+from horizon.core.clickhouse import (
+    ClickHouse,
+    ClickHouseError,
+    Credentials,
+    TenantIdentities,
+    admin_credentials,
+    ensure_provisioner,
+    ensure_retention,
+)
 from horizon.core.clickhouse_inserts import InsertsStillRunning, wait_for_inserts
 from horizon.core.clickhouse_migrations import MigrationError, migrate
 from horizon.core.db_roles import ADMIN
-from horizon.core.settings import SettingsError, load_settings
+from horizon.core.platform.key_service import KeyServiceError
+from horizon.core.settings import Settings, SettingsError, load_settings
 
 
-async def _migrate(clickhouse: ClickHouse, admin: Credentials, cluster: str | None) -> list[str]:
+async def _migrate(clickhouse: ClickHouse, admin: Credentials, settings: Settings) -> list[str]:
     try:
-        return await migrate(clickhouse, admin, cluster=cluster)
+        applied = await migrate(clickhouse, admin, cluster=settings.ch_cluster)
+        identities = TenantIdentities.from_settings(settings)
+        if identities is not None:
+            await ensure_retention(clickhouse, admin, identities)
+        if settings.ch_provisioner_password is not None:
+            await ensure_provisioner(clickhouse, admin, settings.ch_provisioner_password)
+        return applied
     finally:
         await clickhouse.aclose()
 
@@ -68,9 +86,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
         return 0
     try:
-        applied = asyncio.run(_migrate(clickhouse, admin, settings.ch_cluster))
+        applied = asyncio.run(_migrate(clickhouse, admin, settings))
     except MigrationError as error:
         print(f"migration: {error}", file=sys.stderr)
+        return 1
+    except KeyServiceError as error:
+        print(f"the tables are migrated, but the retention user is not made: {error}", file=sys.stderr)
         return 1
     print(f"ClickHouse {settings.ch_database}: " + (", ".join(applied) if applied else "up to date"))
     return 0

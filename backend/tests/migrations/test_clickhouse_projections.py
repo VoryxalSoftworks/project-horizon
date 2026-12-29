@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from pydantic import SecretStr
 from temporalio.client import WorkflowFailureError
 from temporalio.worker import Worker
 from test_backtest_runs import WEEKS, history, week
@@ -28,7 +29,12 @@ from horizon.core.clickhouse import (
     Credentials,
     TenantIdentities,
     admin_credentials,
+    ensure_provisioner,
+    ensure_retention,
     provision_tenant,
+    provisioner_credentials,
+    provisioner_name,
+    reader_name,
 )
 from horizon.core.clickhouse_migrations import MIGRATIONS, MigrationError, migrate
 from horizon.core.db_roles import ADMIN, WORKER
@@ -41,6 +47,7 @@ from horizon.core.unit_of_work import UnitOfWork
 from horizon.core.workflows.conventions import workflow_id
 from horizon.core.workflows.interceptor import TenantGrantInterceptor
 from horizon.core.workflows.runs import GrantRuns, StartedRuns
+from horizon.entrypoints import clickhouse_migrate
 from horizon.modules.forecasting import api as forecasting
 from horizon.modules.forecasting.application import runs
 from horizon.modules.forecasting.workflows.forecast_run import ForecastActivities
@@ -659,3 +666,79 @@ def test_strings_reach_clickhouse_as_they_are(clickhouse_database: str) -> None:
             assert rows == [{"s": value, "a": [value]}], repr(value)
 
     run_with_serving(scenario)
+
+
+# ---- the provisioner's user (issue #550, ADR-0031) -------------------------------------------------------- #
+
+
+def test_the_provisioner_manages_tenant_users_only(clickhouse_database: str) -> None:
+    db = clickhouse_database
+    digest = "0" * 64
+
+    async def scenario(s: Serving) -> None:
+        await ensure_retention(s.clickhouse, s.admin, s.identities)
+        await ensure_provisioner(s.clickhouse, s.admin, SecretStr("synthetic"))
+        own = Credentials(provisioner_name(db), "synthetic")
+        acme = uuid.uuid4()
+        for _ in range(2):  # a repeat finds what is there
+            await provision_tenant(s.clickhouse, own, s.identities, acme)
+        await write_as(s, acme)
+        assert await s.count(acme, "SELECT count() AS n FROM forecast") == 1
+
+        # It sees no row of any table, also when it names the tenant, although it may give the role that reads them.
+        tables = await s.clickhouse.query(
+            s.admin,
+            "SELECT DISTINCT table FROM system.grants WHERE role_name = {role:String} AND access_type = 'SELECT'",
+            {"role": f"{db}_reader"},
+        )
+        assert len(tables) > 5
+        for row in tables:
+            for setting in ("", f" SETTINGS SQL_tenant_id = '{acme}'"):
+                sql = f"SELECT count() AS n FROM {row['table']}{setting}"  # noqa: S608 - from the catalog
+                assert await s.clickhouse.query(own, sql) == [{"n": 0}], row["table"]
+
+        for refused in (
+            f"ALTER USER {s.admin.user} IDENTIFIED WITH sha256_hash BY '{digest}'",
+            f"ALTER USER {db}_retention IDENTIFIED WITH sha256_hash BY '{digest}'",
+            f"ALTER USER {db}_provisioner SETTINGS max_threads = 1",
+            f"CREATE USER other_{db} IDENTIFIED WITH sha256_hash BY '{digest}'",
+            f"DROP USER {reader_name(acme)}",
+            f"GRANT {db}_retention TO {reader_name(acme)}",
+            f"GRANT {db}_provisioner TO {reader_name(acme)}",
+            f"GRANT ALTER DELETE ON {db}.forecast TO {reader_name(acme)}",
+            f"SET DEFAULT ROLE {db}_reader TO {db}_provisioner",
+            f"CREATE ROLE {db}_other",
+            f"DROP ROW POLICY {db}_provisioner_sees_nothing ON {db}.*",
+            "DROP TABLE forecast",
+            "TRUNCATE TABLE forecast",
+            "ALTER TABLE forecast DELETE WHERE 1",
+            "CREATE TABLE other (n UInt8) ENGINE = MergeTree ORDER BY n",
+            "SELECT * FROM schema_migrations",
+            "SELECT name FROM system.users",
+        ):
+            with pytest.raises(ClickHouseError) as denied:
+                await s.clickhouse.execute(own, refused)
+            assert denied.value.name == "ACCESS_DENIED", refused
+
+    run_with_serving(scenario)
+
+
+def test_the_migration_makes_the_two_users_that_are_no_tenants(
+    clickhouse_database: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    async def names(s: Serving) -> None:
+        rows = await s.clickhouse.query(
+            s.admin,
+            "SELECT name FROM system.users WHERE startsWith(name, {db:String}) ORDER BY name",
+            {"db": clickhouse_database},
+        )
+        assert [row["name"] for row in rows] == [f"{clickhouse_database}_{of}" for of in ("provisioner", "retention")]
+        # Both sign in, each with its own password.
+        own = provisioner_credentials(load_settings())
+        assert own is not None
+        for credentials in (own, await s.identities.retention(clickhouse_database)):
+            assert await s.clickhouse.query(credentials, "SELECT 1 AS n") == [{"n": 1}]
+
+    for _ in range(2):
+        assert clickhouse_migrate.main([]) == 0
+        run_with_serving(names)

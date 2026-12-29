@@ -218,12 +218,13 @@ unmatched_ignore_imports_alerting = "none"
 
 [[tool.importlinter.contracts]]
 id = "operator-context-guarded"
-name = "Only commands and the console make an operator's tenant context"
+name = "Only commands, the console and the provisioner make an operator's tenant context"
 type = "forbidden"
 source_modules = ["horizon.**", "horizon_gateway.**", "horizon_console.**"]  # every module and package, so a package import is caught too
 forbidden_modules = ["horizon.core.operator"]
 ignore_imports = [
     "horizon.entrypoints.admin -> horizon.core.operator",
+    "horizon.entrypoints.provisioner -> horizon.core.operator",
     "horizon_console.identity -> horizon.core.operator",
 ]
 allow_indirect_imports = true

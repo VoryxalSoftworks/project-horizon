@@ -37,6 +37,7 @@ from urllib.parse import urlencode
 from uuid import UUID
 
 import httpx
+from pydantic import SecretStr
 
 from horizon.core.platform.key_service import KeyService, key_service_from_settings
 from horizon.core.settings import SettingsError
@@ -400,8 +401,42 @@ async def provision_retention(
     await clickhouse.execute(admin, f"SET DEFAULT ROLE {name} TO {name}")
 
 
+async def ensure_retention(clickhouse: ClickHouse, admin: Credentials, identities: TenantIdentities) -> bool:
+    """Create the retention user when there is none; whether it did. The migration job calls it, since the provisioner
+    may not. It leaves an existing one as it is: a rotation is `provision_retention`'s."""
+    credentials = await identities.retention(clickhouse.database)
+    if await clickhouse.query(
+        admin, "SELECT name FROM system.users WHERE name = {name:String}", {"name": credentials.user}
+    ):
+        return False
+    await provision_retention(clickhouse, admin, identities)
+    return True
+
+
+def provisioner_name(database: str) -> str:
+    return f"{identifier(database)}_provisioner"
+
+
+async def ensure_provisioner(clickhouse: ClickHouse, admin: Credentials, password: SecretStr) -> None:
+    """Create the user of the process that creates tenants, or bring it to this password and its role
+    (`clickhouse_sql/0014_provisioner.sql`). Safe to repeat. A new password ends the previous one at once."""
+    name = identifier(provisioner_name(clickhouse.database))
+    digest = hashlib.sha256(password.get_secret_value().encode()).hexdigest()
+    await clickhouse.execute(admin, f"CREATE USER IF NOT EXISTS {name} IDENTIFIED WITH sha256_hash BY '{digest}'")
+    await clickhouse.execute(admin, f"ALTER USER {name} IDENTIFIED WITH sha256_hash BY '{digest}'")
+    await clickhouse.execute(admin, f"GRANT {name} TO {name}")
+    await clickhouse.execute(admin, f"SET DEFAULT ROLE {name} TO {name}")
+
+
+def provisioner_credentials(settings: Settings) -> Credentials | None:
+    """What makes the users of tenants, and nothing else (ADR-0031). None: not configured."""
+    if settings.ch_provisioner_password is None:
+        return None
+    return Credentials(provisioner_name(settings.ch_database), settings.ch_provisioner_password.get_secret_value())
+
+
 def admin_credentials(settings: Settings) -> Credentials | None:
-    """The administrator, for migrations and provisioning only; no runtime role holds it."""
+    """The administrator, for migrations and operator jobs only; no runtime role holds it."""
     if settings.ch_admin_user is None or settings.ch_admin_password is None:
         return None
     return Credentials(settings.ch_admin_user, settings.ch_admin_password.get_secret_value())

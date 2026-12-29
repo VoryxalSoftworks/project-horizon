@@ -273,8 +273,21 @@ def test_a_deployed_runtime_never_holds_the_provisioners_secret(
 ) -> None:
     refuse_job_credentials(load_settings())
     monkeypatch.setenv("HORIZON_KEYCLOAK_PROVISIONER_SECRET", "synthetic")
-    with pytest.raises(SettingsError, match="never a runtime"):
+    with pytest.raises(SettingsError, match="PROVISIONER_SECRET.*the provisioner only"):
         refuse_job_credentials(load_settings())
+    refuse_job_credentials(load_settings(), creates_tenants=True)
+    monkeypatch.setenv("HORIZON_KEYCLOAK_MEMBERS_SECRET", "synthetic")  # never the identity worker's, there either
+    with pytest.raises(SettingsError, match="identity worker only"):
+        refuse_job_credentials(load_settings(), creates_tenants=True)
+
+
+def test_a_deployed_runtime_never_holds_the_clickhouse_user_that_makes_users(
+    deployed: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("HORIZON_CH_PROVISIONER_PASSWORD", "synthetic")
+    with pytest.raises(SettingsError, match="CH_PROVISIONER_PASSWORD.*the provisioner only"):
+        refuse_job_credentials(load_settings())
+    refuse_job_credentials(load_settings(), creates_tenants=True)
 
 
 def test_only_the_identity_worker_starts_with_the_members_secret(
@@ -285,7 +298,7 @@ def test_only_the_identity_worker_starts_with_the_members_secret(
         refuse_job_credentials(load_settings())
     refuse_job_credentials(load_settings(), manages_members=True)
     monkeypatch.setenv("HORIZON_KEYCLOAK_PROVISIONER_SECRET", "synthetic")  # never the operator's, there either
-    with pytest.raises(SettingsError, match="never a runtime"):
+    with pytest.raises(SettingsError, match="PROVISIONER_SECRET.*the provisioner only"):
         refuse_job_credentials(load_settings(), manages_members=True)
 
 
