@@ -1,4 +1,4 @@
-"""Feature flag definitions (issue #80)."""
+"""Feature flag definitions, and who decides a flag for a tenant (issues #80 and #549)."""
 
 from __future__ import annotations
 
@@ -7,10 +7,12 @@ from typing import get_args
 
 import pytest
 
-from horizon.core.settings import Environment
+from horizon.core.cache import JITTER
+from horizon.core.settings import Environment, Settings
+from horizon.modules.tenancy.application import flags as service
 from horizon.modules.tenancy.domain import flags
 from horizon.modules.tenancy.domain.errors import FlagNotFound
-from horizon.modules.tenancy.domain.flags import Flag
+from horizon.modules.tenancy.domain.flags import DecidedBy, Decision, Flag, PlatformDecision, Said, decide
 
 LATER = date(2099, 1, 1)
 REVIEW = Flag("forecasting.review", "forecasting", LATER, "the review screen", frozenset({"local", "ci"}))
@@ -63,11 +65,52 @@ def test_an_unknown_flag_is_an_error() -> None:
 
 
 def test_a_flag_is_on_by_default_only_in_the_environments_it_names() -> None:
-    assert flags.evaluate((REVIEW, OPT_IN), "ci", {}) == {"forecasting.review": True, "planning.scenarios": False}
-    assert flags.evaluate((REVIEW,), "production", {}) == {"forecasting.review": False}
+    assert flags.evaluate((REVIEW, OPT_IN), "ci", Said()) == {"forecasting.review": True, "planning.scenarios": False}
+    assert flags.evaluate((REVIEW,), "production", Said()) == {"forecasting.review": False}
 
 
 def test_a_tenant_choice_counts_only_where_the_flag_allows_one() -> None:
-    choices = {"forecasting.review": False, "planning.scenarios": True, "gone.flag": True}
+    said = Said(tenant={"forecasting.review": False, "planning.scenarios": True, "gone.flag": True})
 
-    assert flags.evaluate((REVIEW, OPT_IN), "ci", choices) == {"forecasting.review": True, "planning.scenarios": True}
+    assert flags.evaluate((REVIEW, OPT_IN), "ci", said) == {"forecasting.review": True, "planning.scenarios": True}
+
+
+@pytest.mark.parametrize("default", [True, False])
+@pytest.mark.parametrize("tenant", [True, False, None])
+@pytest.mark.parametrize("platform", [True, False, None])
+@pytest.mark.parametrize("may_choose", [True, False])
+def test_the_platform_wins_over_the_tenant_and_the_tenant_over_the_environment(
+    default: bool, tenant: bool | None, platform: bool | None, may_choose: bool
+) -> None:
+    on_in = frozenset({"production"}) if default else frozenset()
+    flag = Flag("planning.scenarios", "planning", LATER, "scenarios", on_in, tenant_choice=may_choose)
+    said = Said(
+        tenant={} if tenant is None else {flag.key: tenant},
+        platform={} if platform is None else {flag.key: platform},
+    )
+
+    decision = decide(flag, "production", said)
+
+    if platform is not None:
+        assert decision == Decision(platform, DecidedBy.PLATFORM)
+    elif may_choose and tenant is not None:
+        assert decision == Decision(tenant, DecidedBy.TENANT)
+    else:
+        assert decision == Decision(default, DecidedBy.ENVIRONMENT)
+
+
+def test_a_decision_of_a_flag_that_is_gone_is_ignored() -> None:
+    assert flags.evaluate((REVIEW,), "ci", Said(platform={"gone.flag": True})) == {"forecasting.review": True}
+
+
+def test_a_decision_given_back_is_another_version_than_none() -> None:
+    assert (PlatformDecision().tag, PlatformDecision(None, 2).tag) == ("none", "2")
+
+
+def test_a_cached_answer_and_a_slow_read_fit_in_60_seconds() -> None:
+    """The console cannot drop the API's cached answer. The oldest one was read just before the change, by a statement
+    that took its whole time limit, and then kept as long as the jitter allows."""
+    slowest_read = Settings.model_fields["pg_statement_timeout_ms"].default / 1000
+    longest_kept = service.SAID.ttl * (1 + JITTER)
+
+    assert slowest_read + longest_kept < service.FOLLOWED_WITHIN == 60

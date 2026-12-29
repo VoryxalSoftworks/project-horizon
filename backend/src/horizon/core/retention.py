@@ -190,6 +190,7 @@ POSTGRESQL: Mapping[str, Retention] = {
     "tenancy.feature_flags": _CONFIGURATION,
     "tenancy.member_changes": _until_erased(RecordClass.PERSONAL),
     "tenancy.members": _MEMBER,
+    "tenancy.platform_flags": _CONFIGURATION,
     "tenancy.retention_holds": _CONFIGURATION,
     "tenancy.sso_connections": _CONFIGURATION,
     "tenancy.sso_domains": _CONFIGURATION,

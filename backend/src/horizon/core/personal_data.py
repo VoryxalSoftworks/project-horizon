@@ -314,6 +314,7 @@ OTHER_COLUMNS: Mapping[str, tuple[str, ...]] = {
     "tenancy.erasures": ("held", "reached", "certificate_sha256"),
     "tenancy.feature_flags": ("key",),
     "tenancy.member_changes": ("kind", "status", "error_code"),
+    "tenancy.platform_flags": ("key",),
     "tenancy.retention_holds": ("reference",),
     "tenancy.sso_connections": (
         "provider",

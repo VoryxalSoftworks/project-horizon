@@ -193,6 +193,7 @@
 "platform.grant_runs" = ["INSERT"]
 "tenancy.tenants" = ["INSERT", "SELECT"]
 "tenancy.feature_flags" = ["INSERT", "SELECT", "UPDATE"]
+"tenancy.platform_flags" = ["SELECT"]
 "tenancy.members" = ["SELECT"]
 "tenancy.member_changes" = ["INSERT", "SELECT"]
 "tenancy.sso_domains" = ["INSERT", "SELECT"]
@@ -358,6 +359,7 @@
 "catalog.item_locations" = ["INSERT", "SELECT"]
 "tenancy.tenants" = ["SELECT"]
 "tenancy.feature_flags" = ["SELECT"]
+"tenancy.platform_flags" = ["SELECT"]
 
 [ingest_rt]
 "audit.events" = ["INSERT"]
@@ -504,7 +506,7 @@
 "inventory.purchase_releases(created_by)" = ["SELECT"]
 "inventory.purchase_releases(created_at)" = ["SELECT"]
 
-[console_rt]  # the internal admin console (ADR-0031): who the tenants are, their plans and usage counts
+[console_rt]  # the internal admin console (ADR-0031): who the tenants are, their plans, usage counts and flags
 "audit.events" = ["INSERT"]
 "billing.subscriptions" = ["INSERT", "SELECT", "UPDATE"]
 "billing.usage_daily" = ["SELECT"]
@@ -514,3 +516,8 @@
 "tenancy.tenants(name)" = ["SELECT"]
 "tenancy.tenants(status)" = ["SELECT"]
 "tenancy.tenants(created_at)" = ["SELECT"]
+"tenancy.feature_flags" = ["SELECT"]
+"tenancy.platform_flags" = ["INSERT", "SELECT"]
+"tenancy.platform_flags(enabled)" = ["UPDATE"]
+"tenancy.platform_flags(version)" = ["UPDATE"]
+"tenancy.platform_flags(changed_at)" = ["UPDATE"]
