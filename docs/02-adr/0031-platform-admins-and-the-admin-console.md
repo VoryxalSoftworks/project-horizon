@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Accepted. Amends [ADR-0021](0021-operator-tenant-context.md) |
+| **Status** | Accepted, amended by [ADR-0034](0034-support-access-approved-by-the-tenant.md). Amends [ADR-0021](0021-operator-tenant-context.md) |
 | **Date** | 2026-12-28 |
 | **Deciders** | Recorded in [#114](https://github.com/VoryxalSoftworks/project-horizon/issues/114) |
 | **Related** | [08 §2 to §4, §10](../01-architecture/08-multi-tenancy-and-security.md#2-identity) · [ADR-0011](0011-keycloak-identity.md) · [ADR-0016](0016-tenant-context-and-least-privilege-credentials.md) · [ADR-0021](0021-operator-tenant-context.md) · [ADR-0023](0023-identity-worker.md) |
