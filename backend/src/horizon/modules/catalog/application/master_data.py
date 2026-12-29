@@ -23,6 +23,7 @@ from horizon.modules.catalog.infrastructure import item_locations_table
 from horizon.modules.catalog.infrastructure.master_tables import (
     ENTITY_TABLES,
     add_placeholders,
+    any_master_data,
     deactivate_missing,
     insert_hierarchy_version,
     lock_entities,
@@ -301,6 +302,13 @@ async def read_items_launched_after(unit_of_work: UnitOfWork, context: TenantCon
     """The tenant's items with a `launch_date` after `day`: `item_code` and `launch_date`, inactive items included."""
     async with unit_of_work.transaction(context) as connection:
         return await read_launched_items(connection, day)
+
+
+async def has_master_data(unit_of_work: UnitOfWork, context: TenantContext) -> bool:
+    """Whether the tenant has any entity, inactive ones and placeholders included, or any hierarchy: loaded from a
+    file or typed in."""
+    async with unit_of_work.transaction(context) as connection:
+        return await any_master_data(connection)
 
 
 async def read_known_codes(

@@ -205,16 +205,17 @@ async def record_daily_usage(
 
 async def expire_usage(
     unit_of_work: UnitOfWork, context: TenantContext, *, clock: datetime, actor: audit.Actor
-) -> tuple[int, int]:
-    """Delete the tenant's usage of the months that ended 5 years ago (issue #464); how many days and warnings. The rule
-    is `billing.expire_usage` in the database, which refuses a `clock` a day away from its own."""
+) -> tuple[int, int, int]:
+    """Delete the tenant's usage of the months that ended 5 years ago (issue #464), and its invoices that were due then;
+    how many days, warnings and invoices. The rule is `billing.expire_usage` in the database, which refuses a `clock` a
+    day away from its own."""
     async with unit_of_work.transaction(context) as connection:
-        days, warnings = await usage_tables.expire(connection, clock)
-        if days or warnings:
-            details: dict[str, str | int | None] = {"days": days, "warnings": warnings}
+        days, warnings, invoices = await usage_tables.expire(connection, clock)
+        if days or warnings or invoices:
+            details: dict[str, str | int | None] = {"days": days, "warnings": warnings, "invoices": invoices}
             target = (USAGE, str(context.tenant_id))
             await audit.record(connection, context.tenant_id, actor, "usage.expired", target=target, details=details)
-    return days, warnings
+    return days, warnings, invoices
 
 
 async def usage_report(unit_of_work: UnitOfWork, context: TenantContext, month: date) -> UsageReport:

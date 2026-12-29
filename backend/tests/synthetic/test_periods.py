@@ -45,3 +45,20 @@ def test_monthly_calendar_counts_working_days() -> None:
     march_2025 = calendar.starts.index(date(2025, 3, 1))
     assert calendar.working_days[march_2025] == 21
     assert calendar.holiday_days[march_2025] == 2  # Carnival Monday and Tuesday
+
+
+def test_until_moves_the_history_with_its_holidays() -> None:
+    until = date(2027, 3, 1)
+    calendar = build_calendar("week", 3, until)
+    assert len(calendar.starts) == 156
+    assert calendar.starts[-1] == until - timedelta(weeks=1)
+    for week, start in enumerate(calendar.starts):  # each holiday stays on its own date, not on its place in the series
+        weekdays = [start + timedelta(days=day) for day in range(5)]
+        assert calendar.holiday_days[week] == sum(day in national_holidays(day.year) for day in weekdays)
+    fridays = {black_friday(year) for year in (2024, 2025, 2026)}
+    marked = [s for s, black in zip(calendar.starts, calendar.black_friday, strict=True) if black]
+    assert [s <= f < s + timedelta(7) for s, f in zip(marked, sorted(fridays), strict=True)] == [True] * 3
+
+
+def test_until_leaves_out_its_own_month() -> None:
+    assert build_calendar("month", 1, date(2027, 3, 1)).starts[-1] == date(2027, 2, 1)

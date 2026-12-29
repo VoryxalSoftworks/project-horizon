@@ -11,11 +11,22 @@ import pytest
 from horizon.ml import backtest, calibration, cleansing, forecast, global_model, selection, stockouts
 from horizon.ml.backtest import BacktestSettings
 from horizon.ml.challengers import CHALLENGERS
-from horizon.ml.foundation import CHRONOS_BOLT_SMALL
+from horizon.ml.foundation import CHRONOS_BOLT_SMALL, MAX_HORIZON, PRETRAINED
 from horizon.modules.forecasting.application.forecast import ForecastInputs
 from horizon.modules.forecasting.application.runs import BEST_MODEL, RunSettings
 from horizon.modules.forecasting.domain.errors import RunInputsChanged
-from horizon.modules.forecasting.domain.runs import MODELS, Json, Pin, RunRecord, RunStatus, Stability, compared_with
+from horizon.modules.forecasting.domain.runs import (
+    MODELS,
+    PRETRAINED_HORIZON,
+    PRETRAINED_MODELS,
+    Json,
+    Pin,
+    RunManifest,
+    RunRecord,
+    RunStatus,
+    Stability,
+    compared_with,
+)
 
 SETTINGS = BacktestSettings(horizon=13, step=13, decision_lag=(5, 13))
 
@@ -65,8 +76,74 @@ def test_the_settings_of_a_run_made_by_an_older_method_can_be_read_but_not_compu
 BACKTEST = BacktestSettings(horizon=4, step=4, decision_lag=(2, 3), origins=2)
 
 
+def test_chronos_bolt_small_is_a_default_challenger() -> None:
+    settings = RunSettings(window=60, backtest=BACKTEST)
+    assert settings.challengers == (*CHALLENGERS, "chronos_bolt_small")
+    assert settings.configuration()["weights"] == {"chronos_bolt_small": CHRONOS_BOLT_SMALL.sha256}
+
+
+def test_a_run_registered_before_the_pretrained_default_keeps_its_configuration(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The configuration of the code before #298, written out, and its SHA-256, which is in the run's manifest. The
+    versions of the methods are those of then, so that a later version of one changes nothing here."""
+    methods: dict[str, Json] = {
+        "backtest": "rolling-origin-1",
+        "calibration": "conformal-shift-1",
+        "cleansing": "median-sqrt-3",
+        "forecast": "chosen-model-1",
+        "global_model": "lgbm-global-1",
+        "selection": "top-inverse-error-1",
+    }
+    for module in (backtest, calibration, cleansing, forecast, global_model, selection):
+        monkeypatch.setattr(module, "METHOD", methods[module.__name__.rsplit(".", 1)[1]])
+    before: dict[str, Json] = {
+        "window": 104,
+        "backtest": {
+            "horizon": 13,
+            "step": 13,
+            "decision_lag": [5, 13],
+            "lag_ranges": [],
+            "origins": 4,
+            "quantiles": [0.1, 0.5, 0.9],
+        },
+        "cleansing": {"outliers": True, "outlier_k": 4.0, "stockouts": True, "respect_events": True},
+        "models": [
+            "seasonal_naive",
+            "ets",
+            "tsb",
+            "croston",
+            "sba",
+            "adida",
+            "theta",
+            "naive",
+            "drift",
+            "mean",
+            "window_mean",
+            "lgbm",
+        ],
+        "choose": "horizon.ml.selection.choose_top_k",
+        "methods": methods,
+    }
+    again = RunSettings.from_configuration(before)  # to compute with: a retry, and a schedule that repeats it
+    assert not again.pretrained
+    assert again.configuration() == before
+    manifest = RunManifest("default", uuid4(), date(2026, 12, 7), 13, again.configuration())
+    assert manifest.configuration_sha256 == "6962c041bce358d62a164551f49359b64ba56ce5d0c04cc3bc65a46b79e9bee3"
+
+
+def test_a_finished_run_of_an_older_pin_can_be_read(monkeypatch: pytest.MonkeyPatch) -> None:
+    settings = RunSettings(window=104, backtest=SETTINGS)
+    configuration = settings.configuration()
+    newer = replace(CHRONOS_BOLT_SMALL, revision="0" * 40)
+    monkeypatch.setitem(PRETRAINED, "chronos_bolt_small", newer)
+    assert RunSettings.recorded(configuration) == settings
+    with pytest.raises(RunInputsChanged):  # never to compute: the results would not be those of its weights
+        RunSettings.from_configuration(configuration)
+
+
 def test_a_run_without_pretrained_models_keeps_its_configuration() -> None:
-    configuration = RunSettings(window=60, backtest=BACKTEST).configuration()
+    configuration = RunSettings(window=60, backtest=BACKTEST, challengers=tuple(CHALLENGERS)).configuration()
     assert "weights" not in configuration
     assert configuration["models"] == ["seasonal_naive", *CHALLENGERS]
 
@@ -189,7 +266,7 @@ def test_the_forecast_names_inventory_in_its_inputs_only_when_it_has_some() -> N
 
 
 def test_a_run_without_a_comparison_or_pins_keeps_its_configuration() -> None:
-    settings = RunSettings(window=104, backtest=SETTINGS)
+    settings = RunSettings(window=104, backtest=SETTINGS, challengers=tuple(CHALLENGERS))
     before = settings.configuration()
     assert set(before) == {"window", "backtest", "cleansing", "models", "choose", "methods"}
     previous = uuid4()
@@ -206,7 +283,9 @@ def test_a_run_without_a_comparison_or_pins_keeps_its_configuration() -> None:
 
 
 def test_a_run_pins_only_the_models_it_has() -> None:
-    assert (backtest.BENCHMARK, *CHALLENGERS) == MODELS  # what the API offers, which cannot import `horizon.ml`
+    # What the API offers, which cannot import `horizon.ml`.
+    assert (backtest.BENCHMARK, *RunSettings(window=104, backtest=SETTINGS).challengers) == MODELS
+    assert (tuple(PRETRAINED), MAX_HORIZON) == (PRETRAINED_MODELS, PRETRAINED_HORIZON)
     with pytest.raises(ValueError, match="arima"):
         RunSettings(window=104, backtest=SETTINGS, pins=(Pin(model="arima", item_code="A"),))
     with pytest.raises(ValueError, match="at least one"):

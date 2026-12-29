@@ -8,7 +8,7 @@
   which tenant or flag a row is of.
 
 Revision ID: 9b4e7d2c6a15
-Revises: 5c1d8f3a9e60
+Revises: d4f8a1c36b72
 Create Date: 2026-12-29 17:00:00
 """
 
@@ -19,7 +19,7 @@ from alembic import op
 from horizon.core.tenant_tables import tenant_isolation_statements
 
 revision: str = "9b4e7d2c6a15"
-down_revision: str | Sequence[str] | None = "5c1d8f3a9e60"
+down_revision: str | Sequence[str] | None = "d4f8a1c36b72"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

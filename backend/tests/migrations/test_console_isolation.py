@@ -26,7 +26,7 @@ READABLE = {
     "billing.usage_daily",
     "billing.usage_warnings",
 }
-WRITABLE = {"billing.subscriptions", "tenancy.platform_flags", "audit.events"}
+WRITABLE = {"billing.subscriptions", "billing.plan_changes", "tenancy.platform_flags", "audit.events"}
 
 
 def test_the_role_reads_only_what_is_declared(migrated: str, connect: Connect) -> None:
