@@ -178,7 +178,7 @@ The benchmark puts a period before a series' first sale outside the classificati
 - **Search space:** p and q up to 2, d up to 1, no season, stepwise and approximate; the seasonal search would cost about 60 times more again.
 - **Cost:** about 20 times ETS, about 13 h of one core for a run of 100,000 series, against the 5 h compute window (§12). So a run does not compute it, and the benchmark scores it with `--every-model`. It joins the challengers when the cluster runner splits the series.
 
-**Cost of a run:** for 100,000 weekly series with 264 weeks of history, every default challenger together takes about 18 min per forecast on one core, so about 1 h 50 min for a run's six forecasts. Theta and the naive family account for about 9 min of each forecast. Each origin writes one table per model, 11 instead of 6, and holds the point forecasts of every model, about 125 MB per origin for 100,000 series and 13 periods.
+**Cost of a run:** for 100,000 weekly series with 264 weeks of history, the default challengers without the pretrained one take about 18 min per forecast on one core, so about 1 h 50 min for a run's six forecasts. The pretrained model (below) adds 53 to 81 min. Theta and the naive family account for about 9 min of each forecast. Each origin writes one table per model, 11 instead of 6, and holds the point forecasts of every model, about 125 MB per origin for 100,000 series and 13 periods.
 
 **Implemented: pretrained models** (`horizon.ml.foundation`; #100): **Chronos-Bolt small** (`chronos_bolt_small`, 48 million parameters, Apache-2.0), zero-shot, through `chronos-forecasting` on PyTorch.
 
@@ -190,8 +190,13 @@ The benchmark puts a period before a series' first sale outside the classificati
 - **Weights:** `models/<name>/<revision>/` in the lake bucket, outside every tenant prefix ([data platform §3](02-data-platform.md#3-lake-layout)).
   - The code pins the upstream revision and the SHA-256 of every file (`horizon.core.model_weights`). Safetensors and JSON only: no format that runs code when it loads.
   - The operator publishes a version once (`python -m horizon.entrypoints.admin publish-weights`). The worker fetches it into a local cache and checks every file before loading it. `HORIZON_MODEL_CACHE_DIR` may be any directory, such as an `emptyDir` volume: the files go to a directory of the process's user id inside it, private to that user (0700), and a directory that another user owns or may write is refused. Weights of an older pin stay there until the volume goes, about 200 MB each.
-  - A run that names the model also names the weights' version in its configuration. Without the weights in the lake, with other bytes, or on a worker without the `foundation` group, the run fails with `model_weights_unavailable`, which no retry changes. A new pin makes finished runs of the old one unreadable for exports, as a change of method version does.
-- **Not a default challenger yet:** a run names it in its configuration's models (`RunSettings.challengers`). It becomes a default once every environment has its weights published (#298): until then, a run without them would fail.
+  - A run that names the model also names the weights' version in its configuration. Without the weights in the lake, with other bytes, or on a worker without the `foundation` group, the run fails with `model_weights_unavailable`, which no retry changes.
+  - **After a new pin**, a finished run of the old one stays readable: its history, accuracy, inventory policies and exports. It is never computed with again, as after a change of method version: a run that was in progress fails, and a schedule that repeats it is refused until a new run is published.
+- **A default challenger** (#298) of every run asked for through the API, with these exceptions. The run's configuration lists its models, so it says which applied:
+  - **A run over 64 periods**, in its horizon or its backtest's, goes without it. Pinning the model in such a run is refused.
+  - **`HORIZON_PRETRAINED_MODELS`** says whether an environment has it: on in the deployed ones, off in `local`, `ci` and `preview`, whose lake has no weights. A pinned one stays in the run, which then fails without them. To use it locally, publish the weights ([development workflow](../03-engineering/development-workflow.md)) and set the variable to `true`.
+  - **A schedule** repeats the models of its scope's published run, so it has the model once someone starts and publishes a new run.
+- **The compute worker takes no work until it has the weights**, fetched and checked. So a deploy to a lake without them fails and rolls back, and no run does ([workers §4](../04-operations/workers.md#4-the-order-of-a-deploy)).
 - **Scores** on `m5-ca1-weekly` (3,049 series, 264 weeks, one holdout of 13; `python -m horizon.benchmarks run m5-ca1-weekly --pretrained chronos_bolt_small=<directory>`):
 
   | Model | WAPE | MASE | Pinball loss | 80 % coverage | Per 10,000 series, one thread |
@@ -201,8 +206,8 @@ The benchmark puts a period before a series' first sale outside the classificati
   | TSB | 0.436 | 1.068 | 0.144 | 0.69 | 0.6 s |
   | Chronos-Bolt small | 0.437 | 0.987 | 0.137 | 0.80 | 53 s |
 
-- **Memory:** about 200 MB for the model, once per process, plus about 40 bytes per series and period of context: 20,000 series held about 400 MB above the process's start, measured.
-- **Cost:** about 9 min per forecast of 100,000 weekly series on one core (the CPU wheels of PyTorch; four threads halve it), so about 53 min for the six forecasts of a run. That is inside the 5 h window (§12) next to the statistical zoo.
+- **Memory:** about 500 MB per compute process (PyTorch 300, the model 200), and about 130 MB more while it forecasts, measured with random weights on Windows. That part does not grow with the run, since series go through in blocks. The panel adds about 40 bytes per series and period of context.
+- **Cost:** about 9 min per forecast of 100,000 weekly series on one core (the CPU wheels of PyTorch; four threads halve it), so about 53 min for the six forecasts of a run, and 81 min on a desktop CPU of 2013. That is inside the 5 h window (§12) next to the statistical zoo. On one core, before LightGBM, the window holds between 155,000 and 185,000 series with it, and about 270,000 without. Larger runs need the cluster runner (#23).
   - The cost grows with the context: 260 periods instead of 143 cost about 1.8 times as much.
 - **Dependencies:** the `foundation` group (`chronos-forecasting`, `torch` from the PyTorch CPU index, so a Linux install pulls no CUDA). Only the worker and the benchmark install it, and only `horizon.ml.foundation.chronos` imports it. A GPU image chooses its own index (#90).
 
