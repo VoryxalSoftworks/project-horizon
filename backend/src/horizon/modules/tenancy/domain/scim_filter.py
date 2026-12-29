@@ -6,6 +6,7 @@ everybody where it asked for one person would change the wrong one. The text is 
 from __future__ import annotations
 
 import json
+import math
 import re
 from dataclasses import dataclass
 
@@ -15,8 +16,7 @@ CORE = "urn:ietf:params:scim:schemas:core:2.0:User"
 MAX_FILTER = 2000  # characters
 _PATH = re.compile(r"[A-Za-z][\w.:$-]*")
 _WORD = re.compile(r"[A-Za-z]+")
-_STRING = re.compile(r'"(?:[^"\\]|\\.)*"')
-_NUMBER = re.compile(r"-?\d+(?:\.\d+)?(?![\w.])")
+_JSON = json.JSONDecoder()
 
 Value = str | bool | int | float | None
 
@@ -105,19 +105,26 @@ class _Reader:
         return Condition(path, self._value(), inside)
 
     def _value(self) -> Value:
-        text = self._match(_STRING)
-        if text is not None:
-            try:
-                return str(json.loads(text))
-            except ValueError:
-                raise self.refuse("a value is not valid JSON") from None
+        self._space()
+        if self._text[self._at : self._at + 1] in {*'"-0123456789'}:
+            return self._string_or_number()
         word = self._match(_WORD)
         if word is not None and word.lower() in _WORDS:
             return _WORDS[word.lower()]
-        number = self._match(_NUMBER) if word is None else None
-        if number is not None:
-            return float(number)
         raise self.refuse("a value is a JSON string, a number, true, false or null")
+
+    def _string_or_number(self) -> str | int | float:
+        try:
+            value, end = _JSON.raw_decode(self._text, self._at)
+        except ValueError:
+            raise self.refuse("a value is not valid JSON") from None
+        after = self._text[end : end + 1]
+        # The decoder also takes `-Infinity`, which JSON does not have, and stops before what does not go on a number.
+        if not isinstance(value, str) and (value == -math.inf or after.isalnum() or after in {"_", "."}):
+            raise self.refuse("a value is not valid JSON")
+        self._at = end
+        found: str | int | float = value
+        return found
 
     def name(self) -> str:
         found = self._match(_PATH)

@@ -49,6 +49,14 @@ def test_a_filter_is_read() -> None:
         *("", " ", "userName", "userName eq", 'eq "a"', 'userName eq "a', "userName eq ana", 'userName eq "a" "b"'),
         *('userName co "a"', "userName pr", 'userName eq "a" or active eq true', 'not (userName eq "a")'),
         *('(userName eq "a")', 'userName eq "a" and', 'emails[type eq "work"', "userName eq 1x", 'userName eq "\\x"'),
+        *(
+            'userName eq "a',
+            'userName eq "' + '\\"' * 900,
+            "userName eq 1.",
+            "userName eq 01",
+            "userName eq -",
+            "userName eq -Infinity",
+        ),
         f'userName eq "{"a" * 3000}"',
     ],
 )
