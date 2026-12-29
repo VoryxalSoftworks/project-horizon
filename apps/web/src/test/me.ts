@@ -9,6 +9,7 @@ export function meFixture(change: Partial<Me> = {}): Me {
     roles: ["viewer"],
     permissions: ["data.read"],
     locale: null,
+    data_scope: { limits: [] },
     ...change,
   };
 }

@@ -4466,7 +4466,7 @@ paths:
                       enum:
                       - tenant_context_missing
         '503':
-          description: Identity provider unavailable
+          description: Your data scope is being prepared; Identity provider unavailable; Background work unavailable
           content:
             application/problem+json:
               schema:
@@ -4477,7 +4477,9 @@ paths:
                     code:
                       type: string
                       enum:
+                      - data_scope_not_ready
                       - identity_unavailable
+                      - workflows_unavailable
       security:
       - bearerAuth: []
       x-permission: data.read
@@ -4611,7 +4613,7 @@ paths:
                       enum:
                       - tenant_context_missing
         '503':
-          description: Identity provider unavailable
+          description: Your data scope is being prepared; Identity provider unavailable; Background work unavailable
           content:
             application/problem+json:
               schema:
@@ -4622,7 +4624,9 @@ paths:
                     code:
                       type: string
                       enum:
+                      - data_scope_not_ready
                       - identity_unavailable
+                      - workflows_unavailable
       security:
       - bearerAuth: []
       x-permission: data.read
@@ -5103,7 +5107,7 @@ paths:
                       enum:
                       - tenant_context_missing
         '503':
-          description: Identity provider unavailable
+          description: Your data scope is being prepared; Identity provider unavailable; Background work unavailable
           content:
             application/problem+json:
               schema:
@@ -5114,7 +5118,9 @@ paths:
                     code:
                       type: string
                       enum:
+                      - data_scope_not_ready
                       - identity_unavailable
+                      - workflows_unavailable
       security:
       - bearerAuth: []
       x-permission: data.read
@@ -29499,10 +29505,12 @@ components:
           anyOf:
           - $ref: '#/components/schemas/Money'
           - type: 'null'
+          description: Null when it is not known, or the item is outside your data scope
         unit_price:
           anyOf:
           - $ref: '#/components/schemas/Money'
           - type: 'null'
+          description: Null when it is not known, or the item is outside your data scope
         lifecycle_status:
           type: string
           title: Lifecycle Status
@@ -29626,10 +29634,12 @@ components:
           anyOf:
           - $ref: '#/components/schemas/Money'
           - type: 'null'
+          description: Null when it is not known, or the item is outside your data scope
         unit_price:
           anyOf:
           - $ref: '#/components/schemas/Money'
           - type: 'null'
+          description: Null when it is not known, or the item is outside your data scope
         lifecycle_status:
           type: string
           title: Lifecycle Status

@@ -11,6 +11,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue
 
+from horizon.modules.catalog.application.entities import MONEY
 from horizon.modules.catalog.domain.entities import EntityRecord, EntityVersion
 from horizon.modules.catalog.domain.hierarchy_versions import HierarchyVersion, Leaf, Level, Node
 
@@ -33,9 +34,6 @@ class Money(_Model):
         return cls(amount=format(Decimal(repr(value)), "f"))
 
 
-_MONEY = ("unit_cost", "unit_price")
-
-
 class EntityValues(_Model):
     """What a change replaces: everything but the code. A field left out is emptied."""
 
@@ -43,8 +41,8 @@ class EntityValues(_Model):
 
     def row(self) -> dict[str, object]:
         """The values as one row of the dataset's contract."""
-        row: dict[str, object] = self.model_dump(exclude={"attributes", *_MONEY})
-        for name in _MONEY:
+        row: dict[str, object] = self.model_dump(exclude={"attributes", *MONEY})
+        for name in MONEY:
             if name in type(self).model_fields:
                 money: Money | None = getattr(self, name)
                 row[name] = None if money is None else float(money.amount)
@@ -122,7 +120,7 @@ class VersionOut(EntityOut):
 
 def _fields(record: EntityRecord) -> dict[str, Any]:
     values: dict[str, Any] = dict(record.values)
-    for name in _MONEY:
+    for name in MONEY:
         if values.get(name) is not None:
             values[name] = Money.of(values[name])
     return {
@@ -138,8 +136,8 @@ class _Item(_Model):
     item_code: str
     description: str
     uom: str
-    unit_cost: Money | None
-    unit_price: Money | None
+    unit_cost: Money | None = Field(description="Null when it is not known, or the item is outside your data scope")
+    unit_price: Money | None = Field(description="Null when it is not known, or the item is outside your data scope")
     lifecycle_status: str
     launch_date: date | None
     end_date: date | None

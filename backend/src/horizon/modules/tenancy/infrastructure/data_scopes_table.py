@@ -1,4 +1,4 @@
-"""The table tenancy.data_scopes (migration 20261229_1400_data_scopes), a tenant table under forced RLS. The API reads
+"""The table tenancy.data_scopes (migration 20261229_1600_data_scopes), a tenant table under forced RLS. The API reads
 it and adds rows; nothing changes or deletes one."""
 
 from __future__ import annotations

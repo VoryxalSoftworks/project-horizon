@@ -9,6 +9,7 @@
 # No `from __future__ import annotations` here: `_entity_routes` annotates its routes with the models it is given,
 # and FastAPI reads those annotations as objects.
 
+from collections.abc import Callable
 from typing import Annotated
 from uuid import UUID
 
@@ -19,7 +20,7 @@ from pydantic import AwareDatetime
 from horizon.core.auditing import audited
 from horizon.core.http.contract import raises
 from horizon.core.http.conventions import api_router
-from horizon.core.http.data_scope import no_planning_data, whole_tenant
+from horizon.core.http.data_scope import inside, no_planning_data, whole_tenant
 from horizon.core.http.idempotency import IdempotentRequest, idempotency
 from horizon.core.http.identity import Identity
 from horizon.core.http.pagination import CursorPage, PageParams, page_params
@@ -46,6 +47,7 @@ router = api_router(tags=["catalog"])
 
 READ = Depends(require_permission(Permission.DATA_READ))
 WRITE = Depends(require_permission(Permission.DATA_INGEST))
+NAMES = no_planning_data("names, codes and attributes of master data, which everyone may see")
 CONFIGURE = Depends(require_permission(Permission.HIERARCHIES_CONFIGURE))
 
 Page = Annotated[PageParams, Depends(page_params)]
@@ -64,6 +66,7 @@ def _entity_routes[In: schemas.EntityValues, Values: schemas.EntityValues](
     values: type[Values],
     out: type[schemas.EntityOut],
     version_out: type[schemas.VersionOut],
+    shown: Callable[..., object] = NAMES,
 ) -> None:
     """The routes of one dataset, under `/{dataset}`."""
     singular = dataset.removesuffix("s")
@@ -106,7 +109,7 @@ def _entity_routes[In: schemas.EntityValues, Values: schemas.EntityValues](
         path,
         response_model=CursorPage[out],  # type: ignore[valid-type]
         name=f"list_{dataset}",
-        dependencies=[READ, Depends(no_planning_data("names and codes of master data, which everyone may see"))],
+        dependencies=[READ, Depends(shown)],
     )
     @raises()
     async def list_entities(
@@ -128,7 +131,7 @@ def _entity_routes[In: schemas.EntityValues, Values: schemas.EntityValues](
         response_model=out,
         responses={200: {"headers": ETAG}},
         name=f"read_{singular}",
-        dependencies=[READ, Depends(no_planning_data("names and codes of master data, which everyone may see"))],
+        dependencies=[READ, Depends(shown)],
     )
     @raises(EntityNotFound)
     async def read_entity(
@@ -196,7 +199,7 @@ def _entity_routes[In: schemas.EntityValues, Values: schemas.EntityValues](
         f"{one}/versions",
         response_model=CursorPage[version_out],  # type: ignore[valid-type]
         name=f"list_{singular}_versions",
-        dependencies=[READ, Depends(no_planning_data("names and codes of master data, which everyone may see"))],
+        dependencies=[READ, Depends(shown)],
     )
     @raises(EntityNotFound)
     async def list_versions(
@@ -215,6 +218,7 @@ _entity_routes(
     values=schemas.ItemValues,
     out=schemas.ItemOut,
     version_out=schemas.ItemVersionOut,
+    shown=inside,  # what an item costs
 )
 _entity_routes(
     router,

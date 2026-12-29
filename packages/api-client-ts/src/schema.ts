@@ -5618,7 +5618,9 @@ export interface components {
             description: string;
             /** Uom */
             uom: string;
+            /** @description Null when it is not known, or the item is outside your data scope */
             unit_cost: components["schemas"]["Money"] | null;
+            /** @description Null when it is not known, or the item is outside your data scope */
             unit_price: components["schemas"]["Money"] | null;
             /** Lifecycle Status */
             lifecycle_status: string;
@@ -5696,7 +5698,9 @@ export interface components {
             description: string;
             /** Uom */
             uom: string;
+            /** @description Null when it is not known, or the item is outside your data scope */
             unit_cost: components["schemas"]["Money"] | null;
+            /** @description Null when it is not known, or the item is outside your data scope */
             unit_price: components["schemas"]["Money"] | null;
             /** Lifecycle Status */
             lifecycle_status: string;
@@ -12249,7 +12253,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Identity provider unavailable */
+            /** @description Your data scope is being prepared; Identity provider unavailable; Background work unavailable */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -12257,7 +12261,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "identity_unavailable";
+                        code?: "data_scope_not_ready" | "identity_unavailable" | "workflows_unavailable";
                     };
                 };
             };
@@ -12507,7 +12511,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Identity provider unavailable */
+            /** @description Your data scope is being prepared; Identity provider unavailable; Background work unavailable */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -12515,7 +12519,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "identity_unavailable";
+                        code?: "data_scope_not_ready" | "identity_unavailable" | "workflows_unavailable";
                     };
                 };
             };
@@ -12931,7 +12935,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Identity provider unavailable */
+            /** @description Your data scope is being prepared; Identity provider unavailable; Background work unavailable */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -12939,7 +12943,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "identity_unavailable";
+                        code?: "data_scope_not_ready" | "identity_unavailable" | "workflows_unavailable";
                     };
                 };
             };

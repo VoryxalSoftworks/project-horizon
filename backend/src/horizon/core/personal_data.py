@@ -258,7 +258,7 @@ OTHER_COLUMNS: Mapping[str, tuple[str, ...]] = {
     "core.due_work": ("kind", "item_id"),
     "core.outbox": ("topic", "failure"),
     "forecasting.events": ("kind", "name", "location_codes"),
-    "forecasting.exports": ("kind", "format", "status", "sha256", "error_code"),
+    "forecasting.exports": ("kind", "format", "status", "sha256", "error_code", "data_scope_limits"),
     "forecasting.published_runs": ("scope",),
     "forecasting.run_schedules": ("scope", "every", "time_zone"),
     "forecasting.runs": (

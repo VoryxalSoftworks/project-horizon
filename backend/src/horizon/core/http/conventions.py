@@ -8,7 +8,7 @@ limits. Then each route declares the rest:
 - any method but `GET` is marked `audited(actions)` or `not_audited("reason")` (horizon.core.auditing);
 - every route needs a permission, `Depends(require_permission(Permission.X))`, or says why every signed-in user
   may call it, `Depends(no_permission_needed("reason"))` (horizon.core.http.permissions);
-- every route says how it keeps to the caller's data scope: `scope: CallerScope`, `Depends(whole_tenant)` or
+- every route says how it keeps to the caller's data scope: `Depends(inside)`, `Depends(whole_tenant)` or
   `Depends(no_planning_data("reason"))` (horizon.core.http.data_scope).
 
 `convention_violations(app)` lists the routes that miss any of this; a test runs it on the real app, so a new

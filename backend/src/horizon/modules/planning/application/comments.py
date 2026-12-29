@@ -303,10 +303,9 @@ async def _not_seeing(
 ) -> frozenset[str]:
     # Those of these users whose data scope does not have what the comment is on: they could not open it.
     scopes = await tenancy.scopes_of(connection, users)
-    comment = await comments_table.get_comment(connection, version_id, comment_id) if scopes else None
-    if comment is None:
+    if not scopes:
         return frozenset()
-    about = await _Places(connection, version_id).of(comment)
+    about = await _Places(connection, version_id).of_id(comment_id)
     made_with = await versions_table.hierarchy_version_ids(connection, version_id)
     lines = await lines_above(connection, {Hierarchy(name): id_ for name, id_ in made_with.items()}, [about])
     return frozenset(user for user, scope in scopes.items() if not covers(scope, about, lines))
@@ -320,16 +319,23 @@ class _Places:
 
     async def of(self, comment: Comment) -> Sequence[Filter]:
         """None at all, the whole plan, when it cannot be told: nobody with a data scope sees that."""
-        about: Comment | None = comment
         if comment.root_id is not None:
-            about = await comments_table.get_comment(self._connection, self._version_id, comment.root_id)
+            return await self.of_id(comment.root_id)
+        return comment.cell.scope if comment.cell is not None else await self._of_edit(comment.adjustment_id)
+
+    async def of_id(self, comment_id: UUID) -> Sequence[Filter]:
+        """The same without its text, which the worker may not read."""
+        about = await comments_table.read_place(self._connection, self._version_id, comment_id)
+        if about is not None and about.root_id is not None:
+            about = await comments_table.read_place(self._connection, self._version_id, about.root_id)
         if about is None:
             return ()
-        if about.cell is not None:
-            return about.cell.scope
-        if about.adjustment_id is None:
+        return about.scope if about.scope is not None else await self._of_edit(about.adjustment_id)
+
+    async def _of_edit(self, adjustment_id: UUID | None) -> Sequence[Filter]:
+        if adjustment_id is None:
             return ()
-        edit = await adjustments_table.get_edit(self._connection, self._version_id, id_=about.adjustment_id)
+        edit = await adjustments_table.get_edit(self._connection, self._version_id, id_=adjustment_id)
         return () if edit is None else edit.change.scope
 
 

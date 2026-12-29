@@ -645,7 +645,7 @@ async def fill(world: World) -> None:
         else:
             method, template = route.split(" ", 1)
             response = await api.http.request(
-                method, template.format(**world.ids), json=body, headers=dict(api.headers[acme])
+                method, template.format(**world.ids), json=body, headers={**api.headers[acme], "If-Match": "*"}
             )
         assert response.status_code == expect, (route, response.text)
         return response.json()

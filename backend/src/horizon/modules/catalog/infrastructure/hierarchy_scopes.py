@@ -46,18 +46,31 @@ async def all_inside(connection: AsyncConnection, codes: Mapping[Dimension, Coll
     newest = await _newest(connection, scope.above_members)
     for one in scope.limits:
         asked = codes.get(one.hierarchy)
-        if asked is None:
-            return False
-        if one.level == 1:
-            inside = set(asked) <= set(one.codes)
-        elif one.hierarchy in newest:
-            above, _ = await read_lines(connection, newest[one.hierarchy], asked, ())
-            inside = all(above.get(code, {}).get(one.level) in one.codes for code in asked)
-        else:
-            inside = False
-        if not inside:
+        if asked is None or await _inside(connection, newest, one, asked) != set(asked):
             return False
     return True
+
+
+async def items_inside(connection: AsyncConnection, codes: Collection[str]) -> set[str]:
+    """Those of these items that the caller's scope has, wherever they are."""
+    scope = current_scope()
+    limits = [] if scope is None else [one for one in scope.limits if one.hierarchy is Dimension.PRODUCT]
+    newest = await _newest(connection, [one.hierarchy for one in limits if one.level > 1])
+    found = set(codes)
+    for one in limits:
+        found &= await _inside(connection, newest, one, found)
+    return found
+
+
+async def _inside(
+    connection: AsyncConnection, newest: Mapping[Dimension, UUID], limit: Limit, codes: Collection[str]
+) -> set[str]:
+    if limit.level == 1:
+        return set(codes) & set(limit.codes)
+    if limit.hierarchy not in newest:
+        return set()
+    above, _ = await read_lines(connection, newest[limit.hierarchy], codes, ())
+    return {code for code in codes if above.get(code, {}).get(limit.level) in limit.codes}
 
 
 async def _newest(connection: AsyncConnection, wanted: Collection[Dimension]) -> dict[Dimension, UUID]:

@@ -172,6 +172,13 @@ def test_a_tenant_admin_has_no_scope(migrated: str, tenants: list[TenantContext]
         promoted = await api.http.put(f"/v1/members/{ana}/roles", json={"roles": list(ADMIN)}, headers=headers)
         assert (promoted.status_code, promoted.json()["code"]) == (409, "member_has_data_scope")
 
+        # The worker has yet to grant this one, and no worker runs here.
+        bia = await member(acme, "bia", "viewer")
+        asked = await api.http.put(f"/v1/members/{bia}/roles", json={"roles": list(ADMIN)}, headers=headers)
+        assert asked.status_code == 202, asked.text
+        soon = await ask(api, acme, "PUT", bia, SOUTH)
+        assert (soon.status_code, soon.json()["code"]) == (409, "member_is_admin")
+
     with_app(scenario)
 
 

@@ -50,11 +50,12 @@ async def set_data_scope(
     actor: Actor,
 ) -> DataScope:
     """Limit a member, also one still invited, to `limits`. Raises InvalidDataScope, MemberNotFound, OwnMembership,
-    MemberIsAdmin for a tenant admin, who could lift it, or PreconditionFailed."""
+    MemberIsAdmin for a tenant admin, also one about to be, who could lift it, or PreconditionFailed."""
     wanted = DataScope(uuid7(), limits)
     async with unit_of_work.transaction(context) as connection:
         member, before = await _to_change(connection, context, member_id, expected, actor)
-        if TENANT_ADMIN in member.roles:
+        # A role is granted later, by the worker. Who asks for it holds the same lock, so one of the two sees the other.
+        if TENANT_ADMIN in member.roles or await members_table.becomes_admin(connection, member_id):
             raise MemberIsAdmin("a tenant admin sees the whole tenant: change their roles first")
         if before is not None and before.limits == limits:
             return before

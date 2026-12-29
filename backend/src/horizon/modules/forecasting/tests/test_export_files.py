@@ -221,7 +221,13 @@ def export(monkeypatch: pytest.MonkeyPatch) -> Export:
         async def scenario() -> bytes:
             files = await what.store()
             asked = SimpleNamespace(
-                run_id=RUN, release_id=None, plan=None, kind=ExportKind.FORECAST, format=fmt, filename=f"f.{fmt}"
+                run_id=RUN,
+                release_id=None,
+                plan=None,
+                data_scope=None,
+                kind=ExportKind.FORECAST,
+                format=fmt,
+                filename=f"f.{fmt}",
             )
             snapshot = _Snapshot(Grain(frozenset({"item_code", "location_code"}), "week"), files)
 

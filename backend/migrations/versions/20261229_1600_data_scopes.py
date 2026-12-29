@@ -5,6 +5,9 @@ a user counts; one without limits says that the scope was taken away. Rows are o
 of who could see what. They are of the user and not of the membership: removing a member never widens a token that
 still works. `seq` orders them, since the clocks of two API processes may differ.
 
+`worker_rt` tells people of comments, and only those who see what a comment is on: it reads the scopes, not who set
+them, and the cells of a comment, never its text.
+
 Revision ID: 9a4d7e2b6c13
 Revises: d4f8a1c36b72
 Create Date: 2026-12-29 16:00:00
@@ -42,7 +45,10 @@ def upgrade() -> None:
         op.execute(statement)
     op.execute("GRANT SELECT, INSERT ON tenancy.data_scopes TO api_rt")
     op.execute("GRANT SELECT ON tenancy.data_scopes TO subject_rt")
+    op.execute("GRANT SELECT (tenant_id, id, seq, user_id, limits) ON tenancy.data_scopes TO worker_rt")
+    op.execute("GRANT SELECT (scope) ON planning.comments TO worker_rt")
 
 
 def downgrade() -> None:
+    op.execute("REVOKE SELECT (scope) ON planning.comments FROM worker_rt")
     op.execute("DROP TABLE tenancy.data_scopes")

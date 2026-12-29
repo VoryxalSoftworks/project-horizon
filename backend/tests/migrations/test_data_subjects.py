@@ -152,6 +152,8 @@ async def seed(root: asyncpg.Connection, tenant: UUID, user: User, other: User, 
             **{"id": uuid4(), "member_id": member, "kind": "invite", "email": user.email, "locale": "en"},
             **{"roles": ["viewer"], "requested_by": them},
         )
+    limits = json.dumps([{"hierarchy": "location", "level": 1, "codes": ["L1"]}])
+    await put("tenancy.data_scopes", id=uuid4(), user_id=me, limits=limits, set_by=them)
     await put("identity.user_preferences", user_id=me, locale="en")
     await put("notifications.preferences", user_id=me, kind="run_completed", in_app=True, mail=False)
     await put("notifications.notices", id=notice, user_id=me, kind="run_completed", run_id=run, scope="s", in_app=True)

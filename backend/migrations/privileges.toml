@@ -239,7 +239,13 @@
 "webhooks.deliveries" = ["SELECT"]
 
 [worker_rt]
-# Whom a comment tells, and nothing that it says.
+# Whom a comment tells, what it is on and who sees that, and nothing that it says.
+"tenancy.data_scopes(tenant_id)" = ["SELECT"]
+"tenancy.data_scopes(id)" = ["SELECT"]
+"tenancy.data_scopes(seq)" = ["SELECT"]
+"tenancy.data_scopes(user_id)" = ["SELECT"]
+"tenancy.data_scopes(limits)" = ["SELECT"]
+"planning.comments(scope)" = ["SELECT"]
 "planning.comments(tenant_id)" = ["SELECT"]
 "planning.comments(id)" = ["SELECT"]
 "planning.comments(plan_version_id)" = ["SELECT"]

@@ -29,6 +29,7 @@ from test_data_scopes import member
 from test_grid_ranges import errors_table
 from test_ingestion import grants
 from test_plan_adjustments import Plan, levels
+from test_plan_comments import People
 from test_plan_copies import copied, publish, rows
 from test_plan_grid import KEYS, MEMBERS, UNPLACED, WEEKS, node, series, tree
 from test_plan_locks import lock
@@ -101,6 +102,13 @@ class Read:
     shows: str = '"I0"'  # in Ana's answer, so that an empty one does not pass
     check: Check | None = None  # for an answer without codes, in place of both
     hidden: str | None = None  # a path about something outside, which is not found
+    names: bool = False  # everyone sees the names and codes in it, also of what is outside
+
+
+def costs(answer: Any) -> dict[str, bool]:  # noqa: ANN401
+    """The items of an answer, and whether it says what each costs."""
+    found = answer.get("items", [answer])
+    return {one["item_code"]: (one["unit_cost"], one["unit_price"]) != (None, None) for one in found}
 
 
 def of_rows(**more: Any) -> dict[str, Any]:  # noqa: ANN401
@@ -187,6 +195,26 @@ READS = {
     ),
     "GET /v1/plan-versions/{plan_version_id}/locks": Read(f"{VERSION}/locks"),
     "POST /v1/plan-versions/{plan_version_id}/locks:query": Read(f"{VERSION}/locks:query", {"scope": []}),
+    "GET /v1/items": Read(
+        "/items",
+        params=ALL,
+        check=lambda own, full: (
+            costs(own) == {item: item in MEMBERS["product"][:4] for item in MEMBERS["product"]}
+            and all(costs(full).values())
+        ),
+        names=True,
+    ),
+    "GET /v1/items/{item_id}": Read(
+        "/items/{their_item}",
+        check=lambda own, full: (costs(own), costs(full)) == ({"I7": False}, {"I7": True}),
+        names=True,
+    ),
+    "GET /v1/items/{item_id}/versions": Read(
+        "/items/{their_item}/versions",  # the newest first; the placeholder before it never had a cost
+        check=lambda own, full: not any(one["unit_cost"] for one in own["items"])
+        and full["items"][0]["unit_cost"] == {"amount": "2.5"},
+        names=True,
+    ),
     "GET /v1/plan-versions": Read(
         "/plan-versions", params=ALL, check=lambda own, full: own == full and len(own["items"]) > 0
     ),
@@ -298,8 +326,18 @@ async def world_of(stack: Any, opened: AsyncExitStack[Any]) -> World:  # noqa: A
     of_item = {one["item_code"]: one for one in accepted.json()["recommendations"]}
     kept = {"my_accepted": of_item["I2"], "their_accepted": of_item["I7"]}
     kept |= {"my_proposed": found["I3", "L0"], "their_proposed": found["I6", "L1"]}
+    # The balances left a placeholder of each item and place, without what it costs.
+    money = {"unit_cost": {"amount": "2.5"}, "unit_price": {"amount": "4"}}
+    known = (await s.ask("GET", "/items", PLANNING_ADMIN, params=ALL)).json()["items"]
+    assert [one["item_code"] for one in known] == MEMBERS["product"]
+    for one in known:
+        body = {"description": one["item_code"], "uom": "UN", **money}
+        headers = g.api.caller(g.acme, (PLANNING_ADMIN,)) | {"If-Match": "*"}
+        made = await g.api.http.put(f"/v1/items/{one['id']}", json=body, headers=headers)
+        assert made.status_code == 200, made.text
+        ids["their_item"] = one["id"]  # the last one, I7
     values = [{"item_code": item, "location_code": "L0", "review_days": 3} for item in ("I0", "I7")]
-    saved = await s.ask("PUT", "/inventory/policies", PLANNING_ADMIN, json={"policies": values})
+    saved = await s.ask("PUT", "/inventory/policies", json={"policies": values})
     assert saved.status_code == 200, saved.text
 
     # ---- a run with ranges and an accuracy, and a draft with edits, locks and comments inside and outside
@@ -391,7 +429,7 @@ def test_a_limited_member_reads_only_what_is_inside(world: Run, route: str) -> N
         else:
             assert LEAKS.search(full.text), "the probe has nothing outside to find"
             assert probe.shows in own.text, own.text
-        assert not LEAKS.search(own.text), own.text
+        assert probe.names or not LEAKS.search(own.text), own.text
         if probe.hidden is not None:
             assert (await w.ask(method, probe.hidden, "user-1", **asked)).status_code == 200
             assert (await w.ask(method, probe.hidden, **asked)).status_code == 404
@@ -562,6 +600,25 @@ def test_who_does_not_see_a_cell_is_not_told_of_it(world: Run) -> None:
             answer = await w.ask("POST", f"{VERSION}/comments", "user-1", json=body)
             assert answer.status_code == status, answer.text
         assert answer.json()["code"] == "unknown_mention"
+
+        # Ana wrote on both when she saw all: she is told of the answer on what she still sees.
+        g, scope_of_ana = w.shop.grid, w.scopes["ana"]
+        plan = await Plan.new(g)
+        path = f"/plan-versions/{plan.id}/comments"
+
+        async def write(user: str, **body: Any) -> str:  # noqa: ANN401
+            made = await w.ask("POST", path, user, json={"text": "Look", **body})
+            assert made.status_code == 201, made.text
+            id_: str = made.json()["id"]
+            return id_
+
+        assert (await change_scope(g.api, g.acme, "DELETE", scope_of_ana)).status_code == 204
+        threads = [await write("ana", cell={"scope": levels(*scope)}) for scope in (MINE, THEIRS)]
+        assert (await change_scope(g.api, g.acme, "PUT", scope_of_ana, ANA)).status_code == 200
+        inside_, _ = [await write("user-1", reply_to=thread) for thread in threads]
+        people = People(plan)
+        await people.deliver()
+        assert await people.told() == {("ana", "comment_reply", inside_)}
 
     world(scenario)
 

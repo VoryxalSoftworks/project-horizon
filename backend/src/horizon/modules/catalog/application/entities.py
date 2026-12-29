@@ -3,7 +3,8 @@ time (02-data-platform §2.5; #81). A change writes the same row and history as 
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
+from dataclasses import replace
 from datetime import datetime
 from uuid import UUID
 
@@ -13,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 
 from horizon.core.canonical.contracts import CONTRACTS
 from horizon.core.canonical.validation import arrow_schema
+from horizon.core.data_scope import current_scope
 from horizon.core.http.pagination import PageParams
 from horizon.core.http.preconditions import Precondition
 from horizon.core.tenancy import TenantContext
@@ -22,8 +24,10 @@ from horizon.modules.catalog.application.master_data import check_contract, reje
 from horizon.modules.catalog.domain.entities import EntityRecord, EntityVersion
 from horizon.modules.catalog.domain.errors import EntityExists, EntityNotFound
 from horizon.modules.catalog.infrastructure import entity_reads
+from horizon.modules.catalog.infrastructure.hierarchy_scopes import items_inside
 from horizon.modules.catalog.infrastructure.master_tables import ENTITY_TABLES, deactivate_entities, upsert_entities
 
+MONEY = ("unit_cost", "unit_price")  # of an item
 Row = Mapping[str, object]  # one row in its dataset's contract shape; `attributes` as JSON text
 
 
@@ -116,7 +120,8 @@ async def get_entity(
 ) -> EntityRecord:
     """The entity now, or as it was at `as_of`. Raises EntityNotFound, also when it did not exist by then."""
     async with unit_of_work.transaction(context) as connection:
-        return await _existing(connection, dataset, entity_id, as_of=as_of)
+        (found,) = await _shown(connection, dataset, [await _existing(connection, dataset, entity_id, as_of=as_of)])
+        return found
 
 
 async def list_entities(
@@ -130,7 +135,10 @@ async def list_entities(
     as_of: datetime | None,
 ) -> tuple[list[EntityRecord], str | None]:
     async with unit_of_work.transaction(context) as connection:
-        return await entity_reads.read_entity_page(connection, dataset, page, code=code, active=active, as_of=as_of)
+        found, cursor = await entity_reads.read_entity_page(
+            connection, dataset, page, code=code, active=active, as_of=as_of
+        )
+        return await _shown(connection, dataset, found), cursor
 
 
 async def list_entity_versions(
@@ -138,7 +146,18 @@ async def list_entity_versions(
 ) -> tuple[list[EntityVersion], str | None]:
     async with unit_of_work.transaction(context) as connection:
         await _existing(connection, dataset, entity_id)
-        return await entity_reads.read_entity_versions(connection, dataset, entity_id, page)
+        versions, cursor = await entity_reads.read_entity_versions(connection, dataset, entity_id, page)
+        shown = await _shown(connection, dataset, [version.record for version in versions])
+        return [replace(version, record=one) for version, one in zip(versions, shown, strict=True)], cursor
+
+
+async def _shown(connection: AsyncConnection, dataset: str, found: Sequence[EntityRecord]) -> list[EntityRecord]:
+    """As the caller sees them: everyone sees master data, but what an item costs only who has it in their scope."""
+    if dataset != "items" or current_scope() is None:
+        return list(found)
+    own = await items_inside(connection, {str(one.values["item_code"]) for one in found})
+    hidden = dict.fromkeys(MONEY)
+    return [one if one.values["item_code"] in own else replace(one, values={**one.values, **hidden}) for one in found]
 
 
 async def _existing(
