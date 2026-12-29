@@ -18,6 +18,7 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstrai
 from horizon.core.auditing import audited
 from horizon.core.http.contract import raises
 from horizon.core.http.conventions import api_router
+from horizon.core.http.data_scope import whole_tenant
 from horizon.core.http.errors import Forbidden, WorkflowsUnavailable
 from horizon.core.http.idempotency import not_idempotent
 from horizon.core.http.identity import Identity
@@ -111,7 +112,7 @@ class DemandReviewOut(_Model):
 @router.put(
     "/plan-versions/{plan_version_id}/demand-review",
     responses={200: {"headers": _TAG}},
-    dependencies=[Depends(require_permission(Permission.CONSENSUS_EDIT)), TELL],
+    dependencies=[Depends(require_permission(Permission.CONSENSUS_EDIT)), TELL, Depends(whole_tenant)],
 )
 @audited("demand_review.set")
 @raises(PlanVersionNotFound, PlanVersionWrongState, InvalidDemandReview, UnknownReviewOwner)
@@ -133,7 +134,7 @@ async def set_demand_review(
 @router.get(
     "/plan-versions/{plan_version_id}/demand-review",
     responses={200: {"headers": _TAG}},
-    dependencies=[Depends(require_permission(Permission.DATA_READ)), Depends(_person)],
+    dependencies=[Depends(require_permission(Permission.DATA_READ)), Depends(_person), Depends(whole_tenant)],
 )
 @raises(PlanVersionNotFound, DemandReviewNotFound)
 async def read_demand_review(
@@ -151,6 +152,7 @@ async def read_demand_review(
         Depends(
             not_idempotent("an owner has one sign-off of a plan as it is: a repeated one changes nothing or is refused")
         ),
+        Depends(whole_tenant),
     ],
 )
 @audited("demand_review.signed_off", "plan_version.submitted")

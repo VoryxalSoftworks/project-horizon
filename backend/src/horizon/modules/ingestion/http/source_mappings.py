@@ -19,6 +19,7 @@ from horizon.core.auditing import audited
 from horizon.core.canonical.contracts import BUCKETS, CONTRACTS, Bucket, InvalidGrain
 from horizon.core.http.contract import raises
 from horizon.core.http.conventions import api_router
+from horizon.core.http.data_scope import no_planning_data
 from horizon.core.http.idempotency import IdempotentRequest, idempotency, not_idempotent
 from horizon.core.http.identity import Identity
 from horizon.core.http.pagination import CursorPage, PageParams, page_params
@@ -47,7 +48,9 @@ from horizon.modules.ingestion.domain.source_mappings import (
     WatermarkKind,
 )
 
-router: APIRouter = api_router(tags=["ingestion"])
+router: APIRouter = api_router(
+    tags=["ingestion"], dependencies=[Depends(no_planning_data("how a source's columns are read, and no row of it"))]
+)
 
 Text = Annotated[str, StringConstraints(min_length=1, max_length=256)]
 Identifier = Annotated[str, StringConstraints(min_length=1, max_length=128)]

@@ -13,6 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from horizon.core.auditing import not_audited
 from horizon.core.http.contract import raises
 from horizon.core.http.conventions import api_router
+from horizon.core.http.data_scope import no_planning_data
 from horizon.core.http.errors import Forbidden
 from horizon.core.http.idempotency import not_idempotent
 from horizon.core.http.identity import Identity
@@ -23,7 +24,7 @@ from horizon.modules.notifications.application import notices
 from horizon.modules.notifications.domain.errors import NotificationNotFound
 from horizon.modules.notifications.domain.notices import Channels, NoticeKind
 
-router = api_router(tags=["notifications"])
+router = api_router(tags=["notifications"], dependencies=[Depends(no_planning_data("the caller's own notifications"))])
 
 OWN = Depends(no_permission_needed("it reads or changes only the caller's own notifications, whatever their roles"))
 

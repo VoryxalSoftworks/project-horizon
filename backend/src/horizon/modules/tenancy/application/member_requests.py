@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 from horizon.core.http.pagination import PageParams
 from horizon.core.http.preconditions import Precondition
 from horizon.core.ids import uuid7
+from horizon.core.permissions import TENANT_ADMIN
 from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
 from horizon.modules.audit.api import Actor, record
@@ -24,11 +25,12 @@ from horizon.modules.tenancy.domain.errors import (
     InvitationNotFound,
     MemberChangeNotFound,
     MemberExists,
+    MemberHasDataScope,
     MemberNotFound,
     OwnMembership,
 )
 from horizon.modules.tenancy.domain.members import ChangeKind, Member, MemberChange, MemberState
-from horizon.modules.tenancy.infrastructure import members_table, sso_table
+from horizon.modules.tenancy.infrastructure import data_scopes_table, members_table, sso_table
 
 StartChange = Callable[[TenantContext, UUID], Awaitable[None]]  # starts the workflow of a recorded change
 
@@ -43,14 +45,27 @@ async def request_invitation_in(
     actor: Actor,
 ) -> MemberChange:
     """Ask for an invitation, in the caller's transaction; start the change once it commits. An address invited before
-    is invited again. `email` is in its normal form. Raises `MemberExists` for a member who has accepted."""
+    is invited again. `email` is in its normal form. Raises `MemberExists` for a member who has accepted, and
+    `MemberHasDataScope` for a limited one who would be a tenant admin."""
     member = await members_table.member_of_email(connection, email)
     if member is not None and member.state is not MemberState.INVITED:
         raise MemberExists("this address is already a member's: change their roles instead")
+    if member is not None:
+        await _may_hold(connection, context, member, roles)
     change = _change(ChangeKind.INVITE, uuid7() if member is None else member.id, actor)
     change = replace(change, email=email, locale=locale, roles=roles)
     await _ask(connection, context, change, "invitation.requested", actor)
     return change
+
+
+async def _may_hold(connection: AsyncConnection, context: TenantContext, member: Member, roles: frozenset[str]) -> None:
+    """Refuse the role of a tenant admin to a member with a data scope. The lock is that of a change of the scope, so
+    neither can miss the other."""
+    if TENANT_ADMIN not in roles:
+        return
+    await data_scopes_table.lock_scope(connection, context.tenant_id, member.user_id)
+    if await data_scopes_table.read_scope(connection, member.user_id) is not None:
+        raise MemberHasDataScope("a tenant admin sees the whole tenant: remove the data scope first")
 
 
 async def accept_invitation(
@@ -78,10 +93,12 @@ async def request_roles(
     expected: Precondition,
     actor: Actor,
 ) -> MemberChange:
-    """Ask for a member to have exactly `roles`. Raises `MemberNotFound`, `OwnMembership` or `PreconditionFailed`."""
+    """Ask for a member to have exactly `roles`. Raises `MemberNotFound`, `OwnMembership`,
+    `PreconditionFailed`, or `MemberHasDataScope` for a limited member who would be a tenant admin."""
     async with unit_of_work.transaction(context) as connection:
         member = await _another(connection, member_id, actor)
         expected.check(member.tag)
+        await _may_hold(connection, context, member, roles)
         change = replace(_change(ChangeKind.ROLES, member.id, actor), roles=roles, roles_before=member.roles)
         await _ask(connection, context, change, "member.roles_requested", actor)
     await start(context, change.id)

@@ -36,6 +36,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from horizon.core.auditing import audited
 from horizon.core.http.contract import raises
 from horizon.core.http.conventions import api_router
+from horizon.core.http.data_scope import no_planning_data, whole_tenant
 from horizon.core.http.errors import ServingBusy
 from horizon.core.http.idempotency import IdempotentRequest, idempotency, not_idempotent
 from horizon.core.http.identity import Identity
@@ -267,7 +268,7 @@ class RunStartedOut(_Model):
     "/forecast-runs",
     status_code=202,
     response_model=RunStartedOut,
-    dependencies=[Depends(require_permission(Permission.FORECAST_RUNS_START))],
+    dependencies=[Depends(require_permission(Permission.FORECAST_RUNS_START)), Depends(whole_tenant)],
 )
 @audited("forecast_run.requested")
 @raises(SnapshotNotFound, InventorySnapshotNotFound, InvalidRunRequest)
@@ -328,6 +329,7 @@ async def start_run(
     dependencies=[
         Depends(require_permission(Permission.DATA_READ)),
         Depends(not_idempotent("safe to repeat: asking again returns the run's export of that kind and format")),
+        Depends(whole_tenant),
     ],
 )
 @audited("export.requested")
@@ -362,6 +364,7 @@ def plan_exports_router(exported_plan: Callable[..., FindPlan]) -> APIRouter:
         dependencies=[
             Depends(require_permission(Permission.DATA_READ)),
             Depends(not_idempotent("safe to repeat: asking again returns the export of the same edits and format")),
+            Depends(whole_tenant),
         ],
     )
     @audited("export.requested")
@@ -402,6 +405,7 @@ def release_exports_router(exported_release: Callable[..., FindRelease]) -> APIR
         dependencies=[
             Depends(require_permission(Permission.DATA_READ)),
             Depends(not_idempotent("safe to repeat: asking again returns the release's export of that format")),
+            Depends(whole_tenant),
         ],
     )
     @audited("export.requested")
@@ -426,7 +430,9 @@ def release_exports_router(exported_release: Callable[..., FindRelease]) -> APIR
     return releases
 
 
-@router.get("/exports/{export_id}", dependencies=[Depends(require_permission(Permission.DATA_READ))])
+@router.get(
+    "/exports/{export_id}", dependencies=[Depends(require_permission(Permission.DATA_READ)), Depends(whole_tenant)]
+)
 @raises(ExportNotFound)
 async def read_export(export_id: UUID, identity: Identity, database: Database) -> ExportOut:
     return ExportOut.of(await service.get_export(database, identity.tenant, export_id))
@@ -436,7 +442,7 @@ async def read_export(export_id: UUID, identity: Identity, database: Database) -
     "/exports/{export_id}/download",
     status_code=307,
     response_class=RedirectResponse,
-    dependencies=[Depends(require_permission(Permission.DATA_READ))],
+    dependencies=[Depends(require_permission(Permission.DATA_READ)), Depends(whole_tenant)],
 )
 @raises(ExportNotFound, ExportExpired, ExportNotReady)
 async def download_export(
@@ -485,7 +491,7 @@ class ScheduleOut(_Model):
 
 @router.put(
     "/forecast-schedules/{scope}",
-    dependencies=[Depends(require_permission(Permission.FORECAST_SCHEDULES_MANAGE))],
+    dependencies=[Depends(require_permission(Permission.FORECAST_SCHEDULES_MANAGE)), Depends(whole_tenant)],
 )
 @audited("forecast_schedule.saved")
 @raises(InvalidSchedule, ScheduleLimitReached)
@@ -505,7 +511,13 @@ async def save_schedule(
     return ScheduleOut.of(saved)
 
 
-@router.get("/forecast-schedules", dependencies=[Depends(require_permission(Permission.DATA_READ))])
+@router.get(
+    "/forecast-schedules",
+    dependencies=[
+        Depends(require_permission(Permission.DATA_READ)),
+        Depends(no_planning_data("when runs start, and no number")),
+    ],
+)
 @raises()
 async def list_schedules(
     identity: Identity, database: Database, page: Annotated[PageParams, Depends(page_params)]
@@ -518,7 +530,7 @@ async def list_schedules(
     "/forecast-schedules/{scope}",
     status_code=204,
     response_class=Response,
-    dependencies=[Depends(require_permission(Permission.FORECAST_SCHEDULES_MANAGE))],
+    dependencies=[Depends(require_permission(Permission.FORECAST_SCHEDULES_MANAGE)), Depends(whole_tenant)],
 )
 @audited("forecast_schedule.deleted")
 @raises(ScheduleNotFound)
@@ -564,7 +576,7 @@ class EventOut(_Model):
     "/events",
     status_code=201,
     response_model=EventOut,
-    dependencies=[Depends(require_permission(Permission.EVENTS_MANAGE))],
+    dependencies=[Depends(require_permission(Permission.EVENTS_MANAGE)), Depends(whole_tenant)],
 )
 @audited("event.recorded")
 @raises(InvalidEvent, UnknownLocations, TooManyEvents)
@@ -596,7 +608,13 @@ async def record_event(
         return await idempotent.respond(connection, create)
 
 
-@router.get("/events", dependencies=[Depends(require_permission(Permission.DATA_READ))])
+@router.get(
+    "/events",
+    dependencies=[
+        Depends(require_permission(Permission.DATA_READ)),
+        Depends(no_planning_data("the calendar of events, and no number of the plan")),
+    ],
+)
 @raises()
 async def list_events(
     identity: Identity,
@@ -610,7 +628,13 @@ async def list_events(
     return CursorPage(items=[EventOut.of(event) for event in events], next_cursor=cursor)
 
 
-@router.get("/events/{event_id}", dependencies=[Depends(require_permission(Permission.DATA_READ))])
+@router.get(
+    "/events/{event_id}",
+    dependencies=[
+        Depends(require_permission(Permission.DATA_READ)),
+        Depends(no_planning_data("the calendar of events, and no number of the plan")),
+    ],
+)
 @raises(EventNotFound)
 async def read_event(event_id: UUID, identity: Identity, database: Database) -> EventOut:
     return EventOut.of(await event_service.get_event(database, identity.tenant, event_id))
@@ -620,7 +644,7 @@ async def read_event(event_id: UUID, identity: Identity, database: Database) -> 
     "/events/{event_id}",
     status_code=204,
     response_class=Response,
-    dependencies=[Depends(require_permission(Permission.EVENTS_MANAGE))],
+    dependencies=[Depends(require_permission(Permission.EVENTS_MANAGE)), Depends(whole_tenant)],
 )
 @audited("event.deleted")
 @raises(EventNotFound)
@@ -971,7 +995,7 @@ class InventoryHealthItemsOut(_Model):
     next_cursor: str | None = Field(description="Null on the last page")
 
 
-@router.get("/forecast-runs", dependencies=[Depends(require_permission(Permission.DATA_READ))])
+@router.get("/forecast-runs", dependencies=[Depends(require_permission(Permission.DATA_READ)), Depends(whole_tenant)])
 @raises()
 async def list_runs(
     identity: Identity,
@@ -985,7 +1009,9 @@ async def list_runs(
     return CursorPage(items=[RunOut.of(summary) for summary in found], next_cursor=cursor)
 
 
-@router.get("/forecast-runs/{run_id}", dependencies=[Depends(require_permission(Permission.DATA_READ))])
+@router.get(
+    "/forecast-runs/{run_id}", dependencies=[Depends(require_permission(Permission.DATA_READ)), Depends(whole_tenant)]
+)
 @raises(RunNotFound)
 async def read_run(run_id: UUID, identity: Identity, database: Database) -> RunReviewOut:
     """The run's manifest, when it was published, and its error at the decision lag."""
@@ -995,7 +1021,10 @@ async def read_run(run_id: UUID, identity: Identity, database: Database) -> RunR
     return RunReviewOut(**out.model_dump(), accuracy=accuracy, projected=found.projected)
 
 
-@router.get("/forecast-runs/{run_id}/series", dependencies=[Depends(require_permission(Permission.DATA_READ))])
+@router.get(
+    "/forecast-runs/{run_id}/series",
+    dependencies=[Depends(require_permission(Permission.DATA_READ)), Depends(whole_tenant)],
+)
 @raises(RunNotFound, RunNotProjected, ServingBusy)
 async def list_run_series(
     run_id: UUID,
@@ -1012,7 +1041,7 @@ async def list_run_series(
 
 @router.get(
     "/forecast-runs/{run_id}/series/{series_id}",
-    dependencies=[Depends(require_permission(Permission.DATA_READ))],
+    dependencies=[Depends(require_permission(Permission.DATA_READ)), Depends(whole_tenant)],
 )
 @raises(RunNotFound, RunNotProjected, SeriesNotFound, ServingBusy)
 async def read_series_chart(
@@ -1025,7 +1054,10 @@ async def read_series_chart(
     return ChartOut.of(await review.chart(database, serving, identity.tenant, run_id, number))
 
 
-@router.get("/forecast-runs/{run_id}/ranges", dependencies=[Depends(require_permission(Permission.DATA_READ))])
+@router.get(
+    "/forecast-runs/{run_id}/ranges",
+    dependencies=[Depends(require_permission(Permission.DATA_READ)), Depends(whole_tenant)],
+)
 @raises(RunNotFound, RunNotProjected, RunWithoutRanges, UnknownGrouping, ServingBusy)
 async def list_run_ranges(
     run_id: UUID,
@@ -1042,7 +1074,8 @@ async def list_run_ranges(
 
 
 @router.get(
-    "/forecast-runs/{run_id}/inventory-policies", dependencies=[Depends(require_permission(Permission.DATA_READ))]
+    "/forecast-runs/{run_id}/inventory-policies",
+    dependencies=[Depends(require_permission(Permission.DATA_READ)), Depends(whole_tenant)],
 )
 @raises(RunNotFound, RunNotProjected, RunWithoutPolicies, ServingBusy)
 async def list_run_policies(
@@ -1064,7 +1097,8 @@ CodeQuery = Annotated[str | None, Query(min_length=1, max_length=256, descriptio
 
 
 @router.get(
-    "/forecast-runs/{run_id}/inventory-health", dependencies=[Depends(require_permission(Permission.DATA_READ))]
+    "/forecast-runs/{run_id}/inventory-health",
+    dependencies=[Depends(require_permission(Permission.DATA_READ)), Depends(whole_tenant)],
 )
 @raises(RunNotFound, RunNotProjected, RunWithoutPolicies, NoInventoryBalances, UnknownGrouping, ServingBusy)
 async def read_inventory_health(
@@ -1095,7 +1129,7 @@ async def read_inventory_health(
 
 @router.get(
     "/forecast-runs/{run_id}/inventory-health/item-locations",
-    dependencies=[Depends(require_permission(Permission.DATA_READ))],
+    dependencies=[Depends(require_permission(Permission.DATA_READ)), Depends(whole_tenant)],
 )
 @raises(RunNotFound, RunNotProjected, RunWithoutPolicies, NoInventoryBalances, UnknownGrouping, ServingBusy)
 async def list_inventory_health(

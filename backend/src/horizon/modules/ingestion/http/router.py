@@ -36,6 +36,7 @@ from horizon.core.canonical.contracts import (
 )
 from horizon.core.http.contract import raises
 from horizon.core.http.conventions import api_router
+from horizon.core.http.data_scope import no_planning_data, whole_tenant
 from horizon.core.http.errors import ServingBusy
 from horizon.core.http.idempotency import IdempotentRequest, idempotency, not_idempotent
 from horizon.core.http.identity import Identity
@@ -518,6 +519,7 @@ class DataReadinessOut(_Model):
     dependencies=[
         Depends(require_permission(Permission.CONNECTORS_MANAGE)),
         Depends(not_idempotent("the answer carries a one-time code, which is never stored; a retry makes another")),
+        Depends(no_planning_data("it manages the tenant's agents")),
     ],
 )
 @audited("agent.created")
@@ -542,7 +544,13 @@ async def create_agent(
     return JSONResponse(out.model_dump(mode="json"), status_code=201, headers=headers)
 
 
-@router.get("/agents", dependencies=[Depends(require_permission(Permission.DATA_READ))])
+@router.get(
+    "/agents",
+    dependencies=[
+        Depends(require_permission(Permission.DATA_READ)),
+        Depends(no_planning_data("it lists the tenant's agents")),
+    ],
+)
 @raises()
 async def list_agents(
     identity: Identity, database: Database, page: Annotated[PageParams, Depends(page_params)]
@@ -557,6 +565,7 @@ async def list_agents(
     dependencies=[
         Depends(require_permission(Permission.CONNECTORS_MANAGE)),
         Depends(not_idempotent("safe to repeat: an agent is revoked once")),
+        Depends(no_planning_data("it manages the tenant's agents")),
     ],
 )
 @audited("agent.revoked")
@@ -572,7 +581,7 @@ async def revoke_agent(agent_id: UUID, identity: Identity, actor: Caller, databa
     "/uploads",
     status_code=201,
     response_model=UploadTicketOut,
-    dependencies=[Depends(require_permission(Permission.DATA_INGEST))],
+    dependencies=[Depends(require_permission(Permission.DATA_INGEST)), Depends(whole_tenant)],
 )
 @audited("upload.requested")
 @raises(UnsupportedFile)
@@ -617,6 +626,7 @@ async def create_upload(
     dependencies=[
         Depends(require_permission(Permission.DATA_INGEST)),
         Depends(not_idempotent("safe to repeat: inspection starts once per upload")),
+        Depends(whole_tenant),
     ],
 )
 @not_audited("it starts the inspection, which records its result")
@@ -626,14 +636,20 @@ async def complete_upload(upload_id: UUID, identity: Identity, database: Databas
     return UploadOut.of(await service.complete_upload(database, starter, identity.tenant, upload_id))
 
 
-@router.get("/datasets", dependencies=[Depends(require_permission(Permission.DATA_READ))])
+@router.get(
+    "/datasets",
+    dependencies=[
+        Depends(require_permission(Permission.DATA_READ)),
+        Depends(no_planning_data("the columns that a file may have")),
+    ],
+)
 @raises()
 async def list_datasets() -> DatasetsOut:
     """The canonical datasets a file can be mapped to, and their columns. The same for every tenant."""
     return DatasetsOut(datasets=[DatasetOut.of(contract) for contract in CONTRACTS.values()])
 
 
-@router.get("/uploads", dependencies=[Depends(require_permission(Permission.DATA_READ))])
+@router.get("/uploads", dependencies=[Depends(require_permission(Permission.DATA_READ)), Depends(whole_tenant)])
 @raises()
 async def list_uploads(
     identity: Identity, database: Database, page: Annotated[PageParams, Depends(page_params)]
@@ -643,13 +659,18 @@ async def list_uploads(
     return CursorPage(items=[UploadOut.of(upload) for upload in found], next_cursor=cursor)
 
 
-@router.get("/uploads/{upload_id}", dependencies=[Depends(require_permission(Permission.DATA_READ))])
+@router.get(
+    "/uploads/{upload_id}", dependencies=[Depends(require_permission(Permission.DATA_READ)), Depends(whole_tenant)]
+)
 @raises(UploadNotFound)
 async def read_upload(upload_id: UUID, identity: Identity, database: Database) -> UploadOut:
     return UploadOut.of(await service.get_upload(database, identity.tenant, upload_id))
 
 
-@router.get("/uploads/{upload_id}/mappings/{dataset}", dependencies=[Depends(require_permission(Permission.DATA_READ))])
+@router.get(
+    "/uploads/{upload_id}/mappings/{dataset}",
+    dependencies=[Depends(require_permission(Permission.DATA_READ)), Depends(whole_tenant)],
+)
 @raises(UploadNotFound, UploadNotReady, MappingNotFound)
 async def read_mapping(upload_id: UUID, dataset: Dataset, identity: Identity, database: Database) -> MappingOut:
     """The tenant's mapping saved for this file's columns and `dataset`."""
@@ -661,7 +682,7 @@ async def read_mapping(upload_id: UUID, dataset: Dataset, identity: Identity, da
 
 @router.put(
     "/uploads/{upload_id}/mappings/{dataset}",
-    dependencies=[Depends(require_permission(Permission.DATA_INGEST))],
+    dependencies=[Depends(require_permission(Permission.DATA_INGEST)), Depends(whole_tenant)],
 )
 @audited("mapping.saved")
 @raises(UploadNotFound, UploadNotReady, InvalidMapping, InvalidGrain)
@@ -687,6 +708,7 @@ async def save_mapping(
     dependencies=[
         Depends(require_permission(Permission.DATA_INGEST)),
         Depends(not_idempotent("safe to repeat: one batch per upload")),
+        Depends(whole_tenant),
     ],
 )
 @audited("batch.created")
@@ -702,20 +724,28 @@ async def ingest_upload(
     return BatchOut.of(batch)
 
 
-@router.get("/batches/{batch_id}", dependencies=[Depends(require_permission(Permission.DATA_READ))])
+@router.get(
+    "/batches/{batch_id}", dependencies=[Depends(require_permission(Permission.DATA_READ)), Depends(whole_tenant)]
+)
 @raises(BatchNotFound)
 async def read_batch(batch_id: UUID, identity: Identity, database: Database) -> BatchOut:
     return BatchOut.of(await service.get_batch(database, identity.tenant, batch_id))
 
 
-@router.get("/batches/{batch_id}/dq-report", dependencies=[Depends(require_permission(Permission.DATA_READ))])
+@router.get(
+    "/batches/{batch_id}/dq-report",
+    dependencies=[Depends(require_permission(Permission.DATA_READ)), Depends(whole_tenant)],
+)
 @raises(BatchNotFound, ReportNotFound)
 async def read_dq_report(batch_id: UUID, identity: Identity, database: Database) -> DqReportOut:
     """The batch's data quality report. 404 until the batch is checked, and for one that failed before."""
     return DqReportOut.of(*await quality.get_report(database, identity.tenant, batch_id))
 
 
-@router.get("/batches/{batch_id}/dq-report/series", dependencies=[Depends(require_permission(Permission.DATA_READ))])
+@router.get(
+    "/batches/{batch_id}/dq-report/series",
+    dependencies=[Depends(require_permission(Permission.DATA_READ)), Depends(whole_tenant)],
+)
 @raises(BatchNotFound, ReportNotFound)
 async def list_dq_series(
     batch_id: UUID, identity: Identity, database: Database, page: Annotated[PageParams, Depends(page_params)]
@@ -725,7 +755,10 @@ async def list_dq_series(
     return CursorPage(items=[SeriesOut.of(one) for one in series], next_cursor=cursor)
 
 
-@router.get("/demand-snapshots/{snapshot_id}/rows", dependencies=[Depends(require_permission(Permission.DATA_READ))])
+@router.get(
+    "/demand-snapshots/{snapshot_id}/rows",
+    dependencies=[Depends(require_permission(Permission.DATA_READ)), Depends(whole_tenant)],
+)
 @raises(SnapshotNotFound, SnapshotNotProjected, ServingBusy)
 async def list_snapshot_rows(
     snapshot_id: UUID,
@@ -754,7 +787,9 @@ async def list_snapshot_rows(
     )
 
 
-@router.get("/inventory-snapshots", dependencies=[Depends(require_permission(Permission.DATA_READ))])
+@router.get(
+    "/inventory-snapshots", dependencies=[Depends(require_permission(Permission.DATA_READ)), Depends(whole_tenant)]
+)
 @raises()
 async def list_inventory_snapshots(
     identity: Identity, database: Database, page: Annotated[PageParams, Depends(page_params)]
@@ -764,14 +799,22 @@ async def list_inventory_snapshots(
     return CursorPage(items=[InventorySnapshotOut.of(one) for one in found], next_cursor=cursor)
 
 
-@router.get("/dq-settings", dependencies=[Depends(require_permission(Permission.DATA_READ))])
+@router.get(
+    "/dq-settings",
+    dependencies=[
+        Depends(require_permission(Permission.DATA_READ)),
+        Depends(no_planning_data("the thresholds of the checks")),
+    ],
+)
 @raises()
 async def read_dq_settings(identity: Identity, database: Database) -> DqSettings:
     severity = await quality.get_severity(database, identity.tenant)
     return DqSettings(referential_integrity="blocking" if severity is Severity.BLOCKING else "warning")
 
 
-@router.put("/dq-settings", dependencies=[Depends(require_permission(Permission.DATA_QUALITY_CONFIGURE))])
+@router.put(
+    "/dq-settings", dependencies=[Depends(require_permission(Permission.DATA_QUALITY_CONFIGURE)), Depends(whole_tenant)]
+)
 @audited("dq_settings.changed")
 @raises()
 async def update_dq_settings(body: DqSettings, identity: Identity, actor: Caller, database: Database) -> DqSettings:
@@ -781,7 +824,7 @@ async def update_dq_settings(body: DqSettings, identity: Identity, actor: Caller
     return body
 
 
-@router.get("/data-readiness", dependencies=[Depends(require_permission(Permission.DATA_READ))])
+@router.get("/data-readiness", dependencies=[Depends(require_permission(Permission.DATA_READ)), Depends(whole_tenant)])
 @raises()
 async def read_data_readiness(identity: Identity, database: Database) -> DataReadinessOut:
     """How ready the tenant's demand history is for forecasting, and the parts of the score."""

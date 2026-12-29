@@ -34,6 +34,8 @@ A tenant's sign-in through its own identity provider (issue #37, ADR-0032) is as
 the same worker: `sso_activities` of an `SsoWorker`, with a `KeycloakSso`. The scheduler tells of a certificate or a
 client secret that ends with `remind_of_sso`, for each `REMINDER_KIND` row: an `SSO_ENDING_TOPIC` event of the outbox,
 which goes to the `active_tenant_admins` (issue #546).
+`data_scope_of` is the part of the planning data that a user may see and edit (issue #562); `data_scopes_router` sets
+it.
 Feature flags (issue #80) are defined in `tenancy.domain.flags`; routes and worker activities ask
 `flag_enabled(unit_of_work, context, key, environment, cache)`.
 """
@@ -54,6 +56,7 @@ from horizon.modules.tenancy.application.colleagues import (
     read_colleagues,
     who_can,
 )
+from horizon.modules.tenancy.application.data_scopes import data_scope_of
 from horizon.modules.tenancy.application.data_subjects import (
     Deletion,
     Export,
@@ -130,6 +133,8 @@ from horizon.modules.tenancy.domain.members import MailContact, Member
 from horizon.modules.tenancy.domain.members_sync import SYNC_KIND
 from horizon.modules.tenancy.domain.sso_reminders import REMINDER_KIND, SSO_ENDING_TOPIC
 from horizon.modules.tenancy.domain.tenant import Tenant, TenantStatus
+from horizon.modules.tenancy.http.data_scopes import DataScopeOut
+from horizon.modules.tenancy.http.data_scopes import router as data_scopes_router
 from horizon.modules.tenancy.http.members import router as members_router
 from horizon.modules.tenancy.http.router import router
 from horizon.modules.tenancy.http.sso import router as sso_router
@@ -165,6 +170,7 @@ __all__: list[str] = [
     "ClosingChanged",
     "ClosingDirectory",
     "Correction",
+    "DataScopeOut",
     "Deactivation",
     "Deletion",
     "Erased",
@@ -232,6 +238,8 @@ __all__: list[str] = [
     "count_active_members",
     "correction_of",
     "create_tenant",
+    "data_scope_of",
+    "data_scopes_router",
     "deactivate_user",
     "delete_user",
     "enroll_members_sync",

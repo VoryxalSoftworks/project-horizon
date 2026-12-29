@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from horizon.core.http.contract import raises
 from horizon.core.http.conventions import api_router
+from horizon.core.http.data_scope import no_planning_data
 from horizon.core.http.identity import Identity
 from horizon.core.http.permissions import require_permission
 from horizon.core.http.resources import Database
@@ -17,7 +18,7 @@ from horizon.core.permissions import Permission
 from horizon.modules.billing.application import usage as service
 from horizon.modules.billing.domain.usage import LimitState, Meter
 
-router = api_router(tags=["billing"])
+router = api_router(tags=["billing"], dependencies=[Depends(no_planning_data("how much of the plan is used"))])
 
 Month = Annotated[
     str | None,

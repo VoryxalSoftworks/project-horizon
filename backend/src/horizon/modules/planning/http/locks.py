@@ -14,6 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from horizon.core.auditing import audited, not_audited
 from horizon.core.http.contract import raises
 from horizon.core.http.conventions import api_router
+from horizon.core.http.data_scope import whole_tenant
 from horizon.core.http.errors import ServingBusy, WorkflowsUnavailable
 from horizon.core.http.idempotency import IdempotentRequest, idempotency, not_idempotent
 from horizon.core.http.identity import Identity
@@ -87,7 +88,7 @@ class UnlockIn(BaseModel):
     "/plan-versions/{plan_version_id}/locks",
     status_code=202,
     response_model=AdjustmentOut,
-    dependencies=[_EDIT, TELL],
+    dependencies=[_EDIT, TELL, Depends(whole_tenant)],
     openapi_extra=cost(5),
 )
 @audited("plan_version.adjusted")
@@ -145,7 +146,7 @@ async def lock_plan_cells(
     "/plan-versions/{plan_version_id}/locks/{lock_id}:unlock",
     status_code=202,
     response_model=AdjustmentOut,
-    dependencies=[_EDIT, TELL],
+    dependencies=[_EDIT, TELL, Depends(whole_tenant)],
 )
 @audited("plan_version.adjusted")
 @raises(PlanVersionNotFound, AdjustmentNotFound, PlanVersionWrongState, InvalidAdjustment, WorkflowsUnavailable)
@@ -175,7 +176,10 @@ async def unlock_plan_cells(
     return response
 
 
-@router.get("/plan-versions/{plan_version_id}/locks", dependencies=[Depends(require_permission(Permission.DATA_READ))])
+@router.get(
+    "/plan-versions/{plan_version_id}/locks",
+    dependencies=[Depends(require_permission(Permission.DATA_READ)), Depends(whole_tenant)],
+)
 @raises(PlanVersionNotFound)
 async def list_plan_locks(
     plan_version_id: UUID, identity: Identity, database: Database, page: Annotated[PageParams, Depends(page_params)]
@@ -190,6 +194,7 @@ async def list_plan_locks(
     dependencies=[
         Depends(require_permission(Permission.DATA_READ)),
         Depends(not_idempotent("a read: it changes nothing")),
+        Depends(whole_tenant),
     ],
     openapi_extra=cost(5),
 )

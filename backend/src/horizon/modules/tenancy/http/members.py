@@ -21,6 +21,7 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 from horizon.core.auditing import audited
 from horizon.core.http.contract import raises
 from horizon.core.http.conventions import api_router
+from horizon.core.http.data_scope import no_planning_data
 from horizon.core.http.idempotency import IdempotentRequest, idempotency, not_idempotent
 from horizon.core.http.identity import Identity
 from horizon.core.http.pagination import CursorPage, PageParams, page_params
@@ -36,13 +37,16 @@ from horizon.modules.tenancy.domain.errors import (
     InvitationNotFound,
     MemberChangeNotFound,
     MemberExists,
+    MemberHasDataScope,
     MemberNotFound,
     OwnMembership,
 )
 from horizon.modules.tenancy.domain.members import Member, MemberChange, normal_email
 from horizon.modules.tenancy.workflows.member_change_starter import start_member_change
 
-router = api_router(tags=["tenancy"])
+router = api_router(
+    tags=["tenancy"], dependencies=[Depends(no_planning_data("the tenant's members, sign-in and flags"))]
+)
 
 MANAGE = Depends(require_permission(Permission.USERS_MANAGE))
 ETAG = {"ETag": {"description": "The version, for If-Match (09-api-design §3.5)", "schema": {"type": "string"}}}
@@ -205,7 +209,7 @@ async def read_member(member_id: UUID, identity: Identity, database: Database, r
 
 @router.put("/members/{member_id}/roles", status_code=202, response_model=MemberChangeOut, dependencies=[MANAGE])
 @audited("member.roles_requested")
-@raises(MemberNotFound, OwnMembership)
+@raises(MemberNotFound, OwnMembership, MemberHasDataScope)
 async def change_member_roles(
     member_id: UUID,
     body: RolesIn,

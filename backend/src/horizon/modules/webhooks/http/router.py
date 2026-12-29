@@ -14,6 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from horizon.core.auditing import audited
 from horizon.core.http.contract import raises
 from horizon.core.http.conventions import api_router
+from horizon.core.http.data_scope import no_planning_data
 from horizon.core.http.idempotency import not_idempotent
 from horizon.core.http.identity import Identity
 from horizon.core.http.pagination import CursorPage, PageParams, page_params
@@ -39,7 +40,7 @@ from horizon.modules.webhooks.domain.webhooks import (
 )
 from horizon.modules.webhooks.infrastructure.secret_box import SecretBox
 
-router = api_router(tags=["webhooks"])
+router = api_router(tags=["webhooks"], dependencies=[Depends(no_planning_data("where events are sent, with ids only"))])
 
 MANAGE = Depends(require_permission(Permission.CONNECTORS_MANAGE))
 OVERLAP_HOURS = int(SECRET_OVERLAP.total_seconds()) // 3600

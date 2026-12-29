@@ -19,6 +19,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from horizon.core.auditing import audited
 from horizon.core.http.contract import raises
 from horizon.core.http.conventions import api_router
+from horizon.core.http.data_scope import whole_tenant
 from horizon.core.http.errors import WorkflowsUnavailable
 from horizon.core.http.idempotency import IdempotentRequest, idempotency, not_idempotent
 from horizon.core.http.identity import Identity
@@ -223,7 +224,10 @@ def calculations_router(published_plan: Callable[..., service.FindPlan]) -> APIR
     calculations = api_router(tags=["inventory"])
 
     @calculations.post(
-        "/replenishment-calculations", status_code=202, response_model=CalculationOut, dependencies=[MANAGE]
+        "/replenishment-calculations",
+        status_code=202,
+        response_model=CalculationOut,
+        dependencies=[MANAGE, Depends(whole_tenant)],
     )
     @audited("replenishment_calculation.requested")
     @raises(CalculationRunning, WorkflowsUnavailable)
@@ -263,7 +267,7 @@ def calculations_router(published_plan: Callable[..., service.FindPlan]) -> APIR
     return calculations
 
 
-@router.get("/replenishment-calculations", dependencies=[READ])
+@router.get("/replenishment-calculations", dependencies=[READ, Depends(whole_tenant)])
 @raises()
 async def list_replenishment_calculations(
     identity: Identity, database: Database, page: Annotated[PageParams, Depends(page_params)]
@@ -273,7 +277,7 @@ async def list_replenishment_calculations(
     return CursorPage(items=[CalculationOut.of(one) for one in found], next_cursor=cursor)
 
 
-@router.get("/replenishment-calculations/{calculation_id}", dependencies=[READ])
+@router.get("/replenishment-calculations/{calculation_id}", dependencies=[READ, Depends(whole_tenant)])
 @raises(CalculationNotFound)
 async def read_replenishment_calculation(
     calculation_id: UUID, identity: Identity, database: Database
@@ -281,7 +285,7 @@ async def read_replenishment_calculation(
     return CalculationOut.of(await service.get_calculation(database, identity.tenant, calculation_id))
 
 
-@router.get("/recommendations", dependencies=[READ])
+@router.get("/recommendations", dependencies=[READ, Depends(whole_tenant)])
 @raises()
 async def list_recommendations(
     identity: Identity,
@@ -296,7 +300,11 @@ async def list_recommendations(
     return CursorPage(items=[RecommendationOut.of(one) for one in found], next_cursor=cursor)
 
 
-@router.put("/recommendations/{recommendation_id}/quantity", response_model=RecommendationOut, dependencies=[MANAGE])
+@router.put(
+    "/recommendations/{recommendation_id}/quantity",
+    response_model=RecommendationOut,
+    dependencies=[MANAGE, Depends(whole_tenant)],
+)
 @audited("recommendation.changed")
 @raises(RecommendationNotFound, RecommendationChanged, InvalidOrderQuantity)
 async def change_recommendation_quantity(
@@ -317,7 +325,9 @@ async def change_recommendation_quantity(
     return RecommendationOut.of(changed)
 
 
-@router.post("/recommendations:accept", response_model=DecisionOut, dependencies=[MANAGE, AS_SEEN])
+@router.post(
+    "/recommendations:accept", response_model=DecisionOut, dependencies=[MANAGE, AS_SEEN, Depends(whole_tenant)]
+)
 @audited("recommendation.accepted")
 @raises(RecommendationNotFound, RecommendationChanged)
 async def accept_recommendations(
@@ -329,7 +339,9 @@ async def accept_recommendations(
     return await _answer(service.accept(database, identity.tenant, chosen, actor=actor), request)
 
 
-@router.post("/recommendations:reject", response_model=DecisionOut, dependencies=[MANAGE, AS_SEEN])
+@router.post(
+    "/recommendations:reject", response_model=DecisionOut, dependencies=[MANAGE, AS_SEEN, Depends(whole_tenant)]
+)
 @audited("recommendation.rejected")
 @raises(RecommendationNotFound, RecommendationChanged)
 async def reject_recommendations(
@@ -341,7 +353,9 @@ async def reject_recommendations(
     return await _answer(service.reject(database, identity.tenant, chosen, body.reason, actor=actor), request)
 
 
-@router.post("/recommendations:reopen", response_model=DecisionOut, dependencies=[MANAGE, AS_SEEN])
+@router.post(
+    "/recommendations:reopen", response_model=DecisionOut, dependencies=[MANAGE, AS_SEEN, Depends(whole_tenant)]
+)
 @audited("recommendation.reopened")
 @raises(RecommendationNotFound, RecommendationChanged)
 async def reopen_recommendations(
@@ -353,7 +367,9 @@ async def reopen_recommendations(
     return await _answer(service.reopen(database, identity.tenant, chosen, actor=actor), request)
 
 
-@router.post("/purchase-releases", status_code=201, response_model=ReleaseMade, dependencies=[MANAGE])
+@router.post(
+    "/purchase-releases", status_code=201, response_model=ReleaseMade, dependencies=[MANAGE, Depends(whole_tenant)]
+)
 @audited("purchase_release.created")
 @raises(NothingToRelease, RecommendationNotFound, RecommendationChanged)
 async def create_purchase_release(
@@ -382,7 +398,7 @@ async def create_purchase_release(
         return _changed_problem(refused, request)
 
 
-@router.get("/purchase-releases", dependencies=[READ])
+@router.get("/purchase-releases", dependencies=[READ, Depends(whole_tenant)])
 @raises()
 async def list_purchase_releases(
     identity: Identity, database: Database, page: Annotated[PageParams, Depends(page_params)]
@@ -392,13 +408,13 @@ async def list_purchase_releases(
     return CursorPage(items=[ReleaseOut.of(one) for one in found], next_cursor=cursor)
 
 
-@router.get("/purchase-releases/{release_id}", dependencies=[READ])
+@router.get("/purchase-releases/{release_id}", dependencies=[READ, Depends(whole_tenant)])
 @raises(ReleaseNotFound)
 async def read_purchase_release(release_id: UUID, identity: Identity, database: Database) -> ReleaseOut:
     return ReleaseOut.of(await service.get_release(database, identity.tenant, release_id))
 
 
-@router.get("/purchase-releases/{release_id}/lines", dependencies=[READ])
+@router.get("/purchase-releases/{release_id}/lines", dependencies=[READ, Depends(whole_tenant)])
 @raises(ReleaseNotFound)
 async def list_purchase_release_lines(
     release_id: UUID, identity: Identity, database: Database, page: Annotated[PageParams, Depends(page_params)]

@@ -38,6 +38,7 @@ from uuid import UUID
 
 import httpx
 
+from horizon.core.data_scope import check_limited
 from horizon.core.platform.key_service import KeyService, key_service_from_settings
 from horizon.core.settings import SettingsError
 
@@ -264,12 +265,14 @@ def check_runtime(settings: Settings, *, needs_projections: bool) -> None:
 @dataclass(frozen=True, slots=True)
 class Serving:
     """Reads of the serving store for a tenant, as that tenant's reader (`t_<tenant>`, the `interactive`
-    profile): its row policy shows it its own rows only, whatever the query says."""
+    profile): its row policy shows it its own rows only, whatever the query says. While a caller's data scope is bound,
+    a query without the scope's conditions is not sent (`horizon.core.data_scope`)."""
 
     clickhouse: ClickHouse
     identities: TenantIdentities
 
     async def query(self, context: TenantContext, sql: str, params: Mapping[str, Value] | None = None) -> list[Row]:
+        check_limited(sql, params or {})
         return await self.clickhouse.query(await self.identities.reader(context.tenant_id), sql, params)
 
 

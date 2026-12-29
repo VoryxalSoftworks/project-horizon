@@ -21,6 +21,7 @@ from redis.asyncio import Redis
 from horizon import __version__
 from horizon.core.cache import TenantCache
 from horizon.core.clickhouse import ClickHouse, Serving, TenantIdentities, check_runtime
+from horizon.core.data_scope import DataScope
 from horizon.core.database import create_database_engine
 from horizon.core.grants import tenant_grants_from_settings
 from horizon.core.http.access_tokens import AccessTokenVerifier
@@ -28,6 +29,7 @@ from horizon.core.http.api_keys import ApiKeyVerifier, KeyRecord
 from horizon.core.http.body_limit import BodyLimitMiddleware
 from horizon.core.http.contract import install_contract
 from horizon.core.http.dev_identity import dev_identity
+from horizon.core.http.identity import RequestIdentity
 from horizon.core.http.live import Sockets
 from horizon.core.http.live import router as live_router
 from horizon.core.http.problems import install_problem_handlers
@@ -238,6 +240,10 @@ def _key_verifier(unit_of_work: UnitOfWork | None) -> ApiKeyVerifier | None:
     return ApiKeyVerifier(find)
 
 
+async def _find_data_scope(unit_of_work: UnitOfWork, identity: RequestIdentity) -> DataScope | None:
+    return await tenancy.data_scope_of(unit_of_work, identity.tenant, identity.user_id)
+
+
 def _identity_check(verifier: AccessTokenVerifier | None) -> ReadinessCheck:
     async def check() -> CheckOutcome:
         if verifier is None:
@@ -315,6 +321,7 @@ def create_app(
     app.state.settings = settings
     app.state.semantic_models = semantic_models
     app.state.readiness_checks = None  # set by the lifespan; None means the app was not started
+    app.state.find_data_scope = _find_data_scope  # what a limited member may see (08 §3)
     app.state.unit_of_work = None  # set by the lifespan when the database is configured
     app.state.rate_limiter = None  # set by the lifespan when the cache is configured
     app.state.token_verifier = None  # set by the lifespan when an OIDC issuer is configured
@@ -357,6 +364,7 @@ def create_app(
     app.include_router(copilot.metrics_router(query_sources, planning.plan_metrics))
     app.include_router(tenancy.router)
     app.include_router(tenancy.members_router)
+    app.include_router(tenancy.data_scopes_router)
     app.include_router(tenancy.sso_router)
     app.include_router(identity.router)
     app.include_router(notifications.router)
