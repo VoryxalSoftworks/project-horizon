@@ -237,6 +237,18 @@ def test_sandbox_requests_fit_the_capacity_budget() -> None:
     assert round(memory, 3) <= memory_budget, memory
 
 
+@pytest.mark.parametrize("env", DEPLOYED)
+def test_the_compute_worker_has_room_for_the_pretrained_model(env: str) -> None:
+    """About 630 MB above what the other queues take (04-forecasting-engine §5)."""
+    limits = {}
+    for container in re.split(r"^        - name: ", rendered(env)[("Deployment", "horizon-worker")], flags=re.MULTILINE):
+        queue = re.search(r'- "--task-queue"\n\s+- "([\w-]+)"', container)
+        limit = re.search(r"limits:\n\s+memory: (\S+)", container)
+        if queue and limit:
+            limits[queue.group(1)] = _gib(limit.group(1))
+    assert limits["horizon-forecast-compute"] >= limits["horizon-forecast"] + 1
+
+
 def test_the_budget_table_adds_up() -> None:
     doc = (ROOT / "docs/01-architecture/13-hosting-substrates-and-sandbox.md").read_text(encoding="utf-8")
     section = doc[doc.index("### 5.1 Capacity budget") : doc.index("### 5.2")]

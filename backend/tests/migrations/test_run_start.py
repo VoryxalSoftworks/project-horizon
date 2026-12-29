@@ -220,6 +220,10 @@ def test_pins_are_kept_by_the_next_run_until_removed(
         by_location = {**fields, "backtest": backtest, "pins": [{"model": "ets", "location_code": "1"}]}
         refused = await api.http.post("/v1/forecast-runs", json=by_location, headers=api.caller(acme))
         assert (refused.status_code, refused.json()["code"]) == (422, "invalid_run_request")  # not in this data
+        chronos = [{"model": "chronos_bolt_small", "item_code": "A"}]
+        long = {**fields, "backtest": backtest, "horizon": 65, "pins": chronos}  # past the model's one pass (#298)
+        refused = await api.http.post("/v1/forecast-runs", json=long, headers=api.caller(acme))
+        assert (refused.status_code, refused.json()["code"]) == (422, "invalid_run_request")
         shown = await api.http.get(f"/v1/forecast-runs/{published}", headers=api.caller(acme))
         return str(published), codes, shown.json()
 

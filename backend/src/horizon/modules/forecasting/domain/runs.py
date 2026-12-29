@@ -25,7 +25,11 @@ SCOPE_PATTERN = r"^[a-z][a-z0-9_-]{0,63}$"  # also the API's pattern for a scope
 SCOPE = re.compile(SCOPE_PATTERN.strip("^$"))
 DEFAULT_SCOPE = "default"
 MARGIN = 0.05  # how much better, as a share of the error, new models must be to replace a series' old ones
-# The models a run started through the API has, and so can pin: those of `horizon.ml`, which the API does not import.
+# The pretrained ones of `MODELS`, and the most periods that a run with one may forecast (04-forecasting-engine §5).
+PRETRAINED_MODELS = ("chronos_bolt_small",)
+PRETRAINED_HORIZON = 64
+# The models a run started through the API can have, and so can pin: those of `horizon.ml`, which the API does not
+# import.
 MODELS = (
     "seasonal_naive",
     "ets",
@@ -39,6 +43,7 @@ MODELS = (
     "mean",
     "window_mean",
     "lgbm",
+    *PRETRAINED_MODELS,
 )
 PIN_KEYS = ("item_code", "location_code", "customer_code", "channel_code")
 
@@ -209,6 +214,24 @@ class RunRequest:
         """The periods of history its backtest needs: one before the first origin, then every origin's window and the
         holdout (`BacktestSettings.rolling_cuts`)."""
         return 1 + 2 * self.backtest_horizon + (self.origins - 1) * self.step
+
+    def check_pins(self) -> None:
+        """Raise `InvalidRunRequest` for a pretrained model pinned in a run too long for it: accepted, the run could
+        not be registered."""
+        pinned = sorted({pin.model for pin in self.pins or ()} & set(PRETRAINED_MODELS))
+        if pinned and not self._pretrained_reach:
+            raise InvalidRunRequest(
+                f"{', '.join(pinned)} forecasts at most {PRETRAINED_HORIZON} periods: unpin it or shorten the run"
+            )
+
+    def pins_of_published(self, pins: tuple[Pin, ...]) -> tuple[Pin, ...]:
+        """The published run's `pins` that this run takes: one of a pretrained model pins nothing in a run too long for
+        it, since whoever asks for the run may not know of the pin."""
+        return tuple(pin for pin in pins if self._pretrained_reach or pin.model not in PRETRAINED_MODELS)
+
+    @property
+    def _pretrained_reach(self) -> bool:
+        return max(self.horizon, self.backtest_horizon) <= PRETRAINED_HORIZON
 
     def check_history(self, bucket: Bucket, periods: Iterable[tuple[date, date]]) -> None:
         """Raise `InvalidRunRequest` for a request that can never make a run. `periods` are the first and the last

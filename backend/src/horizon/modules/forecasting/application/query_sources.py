@@ -58,6 +58,14 @@ class QuerySources:
     async def still_listed(self, serving: Serving, context: TenantContext, snapshot_id: UUID) -> bool:
         return await health_reads.balances(serving, context, snapshot_id) is not None
 
+    async def snapshot_of(self, unit_of_work: UnitOfWork, context: TenantContext, run_id: UUID) -> UUID:
+        """Raises RunNotFound."""
+        async with unit_of_work.transaction(context) as connection:
+            run = await runs_table.get_run(connection, run_id)
+        if run is None:
+            raise RunNotFound("no such forecast run")
+        return run.snapshot_id
+
 
 @raises(RunNotFound, RunNotProjected, NoInventoryBalances)
 def query_sources() -> QuerySources:

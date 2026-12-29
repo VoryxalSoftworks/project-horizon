@@ -222,6 +222,12 @@ class Settings(BaseSettings):
     # directory of its user id inside it. None: `horizon-models` in the system's temporary directory. Every file is
     # checked before use.
     model_cache_dir: Path | None = None
+    # The files of the sample data of a trial tenant (`python -m horizon.synthetic --profile sample`, its `canonical/`
+    # directory), which the ingest worker copies to the tenant's lake prefix. The worker's image sets it.
+    sample_data_dir: Path | None = None
+    # Whether every forecast run has the pretrained models, and the compute worker waits for their weights before it
+    # takes work. None: on, except in the local environments, whose lake has none until a developer publishes them.
+    pretrained_models: bool | None = None
     # The definitions of the semantic layer (packages/semantic-model), which the API reads once, when it starts. None:
     # those of the checkout. The API's image sets it.
     semantic_model_dir: Path | None = None
@@ -468,6 +474,10 @@ class Settings(BaseSettings):
     @property
     def is_local(self) -> bool:
         return self.environment in LOCAL_ENVIRONMENTS
+
+    @property
+    def runs_pretrained_models(self) -> bool:
+        return not self.is_local if self.pretrained_models is None else self.pretrained_models
 
     @property
     def database_configured(self) -> bool:

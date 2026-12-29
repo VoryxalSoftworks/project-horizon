@@ -19,7 +19,7 @@ pytestmark = pytest.mark.integration
 Connect = Callable[[str, str], Awaitable[asyncpg.Connection]]  # the `connect` fixture
 
 READABLE = {"tenancy.tenants", "billing.subscriptions", "billing.usage_daily", "billing.usage_warnings"}
-WRITABLE = {"billing.subscriptions", "audit.events"}
+WRITABLE = {"billing.subscriptions", "billing.plan_changes", "audit.events"}
 
 
 def test_the_role_reads_only_what_is_declared(migrated: str, connect: Connect) -> None:

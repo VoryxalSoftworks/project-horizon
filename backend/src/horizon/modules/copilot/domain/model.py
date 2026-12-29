@@ -22,6 +22,7 @@ class Source(StrEnum):
     FORECAST = "forecast"  # of a run
     DEMAND = "demand"  # the snapshot that the run was made from
     STOCK = "stock"  # the newest balances
+    PLAN = "plan"  # a plan version, with the forecast it was built on
 
 
 class Unit(StrEnum):
@@ -40,17 +41,30 @@ class Bucket(StrEnum):
 
 PERIOD = "period_start"
 DEMAND_TYPE = "demand_type"
-_SERIES = frozenset({"item_code", "location_code", "customer_code", "channel_code", DEMAND_TYPE, PERIOD})
+MEMBERS: Mapping[str, str] = {  # the hierarchy whose first level a code is of
+    "item_code": "product",
+    "location_code": "location",
+    "customer_code": "customer",
+    "channel_code": "channel",
+}
+# The levels above the members, by the names their dimensions have as columns. A tenant's own words for them differ
+# between tenants and between versions of a tree; a number does not.
+LEVELS: Mapping[str, tuple[str, int]] = {
+    f"{hierarchy}_level_{level}": (hierarchy, level) for hierarchy in MEMBERS.values() for level in range(2, 9)
+}
+_SERIES = frozenset({*MEMBERS, DEMAND_TYPE, PERIOD})
 # The columns a definition may add up, and those it may group and filter by. The names are those of the projections.
 MEASURES: Mapping[Source, frozenset[str]] = {
     Source.FORECAST: frozenset({"forecast"}),
     Source.DEMAND: frozenset({"quantity", "value"}),
     Source.STOCK: frozenset({"on_hand", "in_transit", "on_order"}),
+    Source.PLAN: frozenset({"consensus", "statistical"}),
 }
 KEYS: Mapping[Source, frozenset[str]] = {
     Source.FORECAST: _SERIES,
     Source.DEMAND: _SERIES,
     Source.STOCK: frozenset({"item_code", "location_code"}),
+    Source.PLAN: _SERIES | LEVELS.keys(),
 }
 
 

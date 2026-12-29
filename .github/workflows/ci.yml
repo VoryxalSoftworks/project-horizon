@@ -593,6 +593,10 @@ jobs:
             http://127.0.0.1:8001/agent/v1/heartbeat)
           test "$code" = 401 || { docker logs gateway; exit 1; }
           docker rm -f gateway
+      - name: The worker's image can run the pretrained model  # preview has no weights, so no run there loads it (#298)
+        run: |
+          docker run --rm --network none --read-only --tmpfs /tmp --entrypoint python horizon-worker:ci \
+            -c 'import horizon.ml.foundation.chronos'
       - name: Only the admin console's images contain it, and it refuses other processes' credentials (#571)
         run: bash infra/scripts/console-images.sh
       - run: kind load docker-image horizon-api:ci horizon-worker:ci horizon-web:ci horizon-console:ci horizon-console-web:ci --name preview

@@ -1,4 +1,5 @@
 import time
+from datetime import date
 from pathlib import Path
 
 import numpy as np
@@ -34,6 +35,7 @@ def test_large_profile_has_200k_series() -> None:
         ({"seed": -1}, "seed must be"),
         ({"seed": 2**64}, "seed must be between 0 and 2\\*\\*64 - 1"),
         ({"chunk_size": 100}, "chunk size must be"),
+        ({"until": date(2026, 12, 29)}, "until must be a Monday"),
     ],
 )
 def test_rejects_sizes_above_the_limits(overrides: dict[str, object], message: str) -> None:

@@ -139,7 +139,9 @@ class ForecastActivities:
         code_version: str,
         projections: Sequence[runs.Projection] = (),
         model_cache: Path | None = None,
+        pretrained: bool = False,
     ) -> None:
+        self._pretrained = pretrained  # whether a run asked for through the API has the pretrained models
         self._model_cache = model_cache  # where pretrained models' weights are kept; None: the default
         self._unit_of_work = unit_of_work
         self._storage = storage
@@ -154,7 +156,9 @@ class ForecastActivities:
                 self._unit_of_work,
                 _tenant(),
                 UUID(arg.run_id),
-                parse_manifest(arg.manifest) if arg.manifest else runs.manifest_of(parse_request(arg.request)),
+                parse_manifest(arg.manifest)
+                if arg.manifest
+                else runs.manifest_of(parse_request(arg.request), pretrained=self._pretrained),
                 code_version=self._code_version,
                 requested_by=arg.requested_by or None,
                 actor=_actor(),
