@@ -29939,6 +29939,7 @@ components:
           - mean
           - window_mean
           - lgbm
+          - chronos_bolt_small
           title: Model
           description: The only model of those series
         item_code:

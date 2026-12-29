@@ -6415,7 +6415,7 @@ export interface components {
              * @description The only model of those series
              * @enum {string}
              */
-            model: "seasonal_naive" | "ets" | "tsb" | "croston" | "sba" | "adida" | "theta" | "naive" | "drift" | "mean" | "window_mean" | "lgbm";
+            model: "seasonal_naive" | "ets" | "tsb" | "croston" | "sba" | "adida" | "theta" | "naive" | "drift" | "mean" | "window_mean" | "lgbm" | "chronos_bolt_small";
             item_code?: components["schemas"]["Code"] | null;
             location_code?: components["schemas"]["Code"] | null;
             customer_code?: components["schemas"]["Code"] | null;
