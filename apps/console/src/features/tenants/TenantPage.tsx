@@ -3,17 +3,19 @@ import { useIntl } from "react-intl";
 import { Button, Card } from "@horizon/web-kit/design-system";
 import { ApiError, Failure, useFormat } from "@horizon/web-kit/lib";
 
+import type { Made } from "../../api/confirmed";
 import { useConsole } from "../../auth/SignIn";
+import { FlagsCard } from "../flags/FlagsCard";
 import { SupportCard } from "../support/SupportCard";
 import { readTenant, type Meter, type TenantDetail, type TenantRead } from "./api";
-import { ChangePlan, type Made } from "./ChangePlan";
+import { ChangePlan } from "./ChangePlan";
 import { planOf } from "./plan";
 import { LimitState, LimitText, planName, readError, TenantStatus } from "./words";
 
 type State =
   { kind: "loading" } | { kind: "failed"; code: string } | { kind: "ready"; read: TenantRead };
 
-/** One tenant: who it is, its plan and limits, how much it used this month, and the change of the plan. */
+/** One tenant: who it is, its plan and limits, how much it used this month, its feature flags, and what changes them. */
 export function TenantPage({ id }: { id: string }) {
   const intl = useIntl();
   const { api } = useConsole();
@@ -118,6 +120,7 @@ export function TenantPage({ id }: { id: string }) {
         />
       )}
       <Usage tenant={tenant} />
+      <FlagsCard tenantId={tenant.id} isErased={isErased} />
       <SupportCard tenantId={tenant.id} isActive={tenant.status === "active"} />
     </div>
   );

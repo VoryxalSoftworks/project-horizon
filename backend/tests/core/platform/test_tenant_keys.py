@@ -302,5 +302,6 @@ def test_a_deployed_runtime_never_holds_the_policy_of_tenant_keys(
     deployed: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("HORIZON_TENANT_KEY_POLICY", POLICY)
-    with pytest.raises(SettingsError, match="never a runtime"):
+    with pytest.raises(SettingsError, match="for jobs and the provisioner only"):
         refuse_job_credentials(load_settings())
+    refuse_job_credentials(load_settings(), creates_tenants=True)

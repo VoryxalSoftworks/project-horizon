@@ -8,6 +8,9 @@ import {
 } from "@tanstack/react-router";
 import { useIntl } from "react-intl";
 
+import { NewTenantPage } from "../features/tenant-requests/NewTenantPage";
+import { TenantRequestPage } from "../features/tenant-requests/TenantRequestPage";
+import { TenantRequestsPage } from "../features/tenant-requests/TenantRequestsPage";
 import { LookPage } from "../features/support/LookPage";
 import { TenantPage } from "../features/tenants/TenantPage";
 import { TenantsPage } from "../features/tenants/TenantsPage";
@@ -61,6 +64,27 @@ const supportLook = createRoute({
   },
 });
 
+const tenantRequests = createRoute({
+  getParentRoute: () => root,
+  path: "/tenant-requests",
+  component: TenantRequestsPage,
+});
+
+const newTenant = createRoute({
+  getParentRoute: () => root,
+  path: "/tenant-requests/new",
+  component: NewTenantPage,
+});
+
+const tenantRequest = createRoute({
+  getParentRoute: () => root,
+  path: "/tenant-requests/$requestId",
+  component: function TenantRequest() {
+    const { requestId } = tenantRequest.useParams();
+    return <TenantRequestPage key={requestId} id={requestId} />;
+  },
+});
+
 function NotFound() {
   const intl = useIntl();
   return (
@@ -74,7 +98,17 @@ function NotFound() {
 }
 
 export function createConsoleRouter() {
-  return createRouter({ routeTree: root.addChildren([home, tenants, tenant, supportLook]) });
+  return createRouter({
+    routeTree: root.addChildren([
+      home,
+      tenants,
+      tenant,
+      supportLook,
+      tenantRequests,
+      newTenant,
+      tenantRequest,
+    ]),
+  });
 }
 
 declare module "@tanstack/react-router" {

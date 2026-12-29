@@ -44,7 +44,7 @@ apps/web/src/
 ├── lib/              # ws client and what only this app shares
 └── i18n/             # pt-BR, en, es-419 message catalogues
 
-apps/console/src/     # the internal admin console's app (§2.2): app, auth, features/tenants, api, i18n
+apps/console/src/     # the internal admin console's app (§2.2): app, auth, features/{tenants,flags,tenant-requests}, api, i18n
 
 packages/web-kit/src/ # what the two apps share
 ├── design-system/    # tokens, components, their stories
@@ -149,9 +149,11 @@ The issuer is the environment's, not the build's: the app reads it from `/config
 - **`/tenants`** lists the tenants by short name (slug), 50 at a time. A search by the start of the slug is kept in the address.
 - **`/tenants/$tenantId`** shows a tenant's plan, its limits and whether each is the plan's or its own, and this month's usage.
 - **A change of plan or limits** takes two steps. The form leads to a comparison of each value before and after, which warns when this month's peak is already over a new limit, and when a smaller plan would keep frozen plans for less time. Only the comparison sends, with the version that it was made from (`If-Match`).
+- **Feature flags** (#549) are a card of the tenant's page that loads by itself: each flag, whether it is on, who decided it (the environment, the tenant or Horizon) and by when it leaves the code. A decision shows what the tenant has and will have, and is sent only when confirmed. What follows on two people at once and on a lost answer holds for it too (`api/confirmed.ts`).
 - **Two people at once.** When somebody else changed the plan meanwhile, nothing is written. The screen shows what the plan was when it was opened, what it is now and what was asked for, and sends that only after another confirmation, against the new version.
 - **A lost answer:** the screen reads the tenant again. When the change is there, it says so. When it is not, it does not claim that nothing was saved, since the request may still be under way. Confirming again is safe: the version has moved if the change was made.
 - **Support access** ([security §2.2](08-multi-tenancy-and-security.md#22-support-access), #551). A tenant's page lists its accesses and asks for one, with a reason and hours. `/tenants/$tenantId/support/$accessId` shows the tenant's forecast runs and data loads while the access is open, with the hour of its end, the reads used and a line that says that each look is recorded. It reads only what is opened, never by itself again, since each read is an entry in the customer's log. Every 15 seconds it asks for the state of the access, which reads nothing of the tenant's. When that is not open, or no answer comes within 10 seconds, it clears what it shows, and only a click opens it again.
+- **Asking for a tenant** (#550). `/tenant-requests/new` takes a name and a slug, then shows both and says that the slug stays for good; only that second step sends. `/tenant-requests/$requestId` reads the request again every 3 seconds until it ends. It says in words why one failed or when the next attempt is, and warns when nobody has worked on it for 5 minutes. A failed one can be asked for again there, or leads to the one that repeated it. `/tenant-requests` lists them.
 - **Languages:** pt-BR and English, those of its realm. The rules of §5 hold for both.
 - **Content-Security-Policy:** scripts and requests to its own origin and the identity provider only. The end-to-end test runs the production build under it. It is not deployed yet: its image and its private address are the next part.
 

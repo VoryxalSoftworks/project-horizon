@@ -392,7 +392,7 @@ function Row({ id, cells, more, isOpen, onToggle, children }: RowProps) {
           {id}
         </th>
         {cells.map((cell, place) => (
-          <td key={place} className="py-2 pr-3 wrap-anywhere">
+          <td key={place} className="min-w-28 py-2 pr-3 wrap-anywhere">
             {cell}
           </td>
         ))}

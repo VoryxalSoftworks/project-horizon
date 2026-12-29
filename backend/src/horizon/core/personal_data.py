@@ -320,6 +320,7 @@ OTHER_COLUMNS: Mapping[str, tuple[str, ...]] = {
     "tenancy.erasures": ("held", "reached", "certificate_sha256"),
     "tenancy.feature_flags": ("key",),
     "tenancy.member_changes": ("kind", "status", "error_code"),
+    "tenancy.platform_flags": ("key",),
     "tenancy.retention_holds": ("reference",),
     "tenancy.sso_connections": (
         "provider",
@@ -334,6 +335,8 @@ OTHER_COLUMNS: Mapping[str, tuple[str, ...]] = {
     "tenancy.sso_domains": ("name", "token", "state", "error_code"),
     # `requested_by` and `ended_by_platform` are of the Horizon team, in a realm of their own: no user of a tenant.
     "tenancy.support_accesses": ("requested_by", "reason", "answer", "ended_by_platform"),
+    # `requested_by` is a person of the Horizon team, in a realm of their own: no user of a tenant.
+    "tenancy.tenant_requests": ("slug", "name", "requested_by", "state", "reason"),
     "tenancy.tenants": ("slug", "name", "status"),
     "webhooks.deliveries": ("event_type", "data", "status", "error_code"),
     "webhooks.endpoints": ("url", "events", "secret", "secret_key", "previous_secret", "previous_secret_key"),

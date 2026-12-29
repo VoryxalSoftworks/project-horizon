@@ -11,15 +11,29 @@ import asyncpg
 import pytest
 from console_support import console, make_tenant
 
-from horizon.core.db_roles import API, CONSOLE, OWNER, RUNTIME_ROLES
+from horizon.core.db_roles import API, CONSOLE, OWNER, PROVISIONER, RUNTIME_ROLES
 from horizon.core.tenant_tables import TENANT_SETTING
 
 pytestmark = pytest.mark.integration
 
 Connect = Callable[[str, str], Awaitable[asyncpg.Connection]]  # the `connect` fixture
 
-READABLE = {"tenancy.tenants", "billing.subscriptions", "billing.usage_daily", "billing.usage_warnings"}
-WRITABLE = {"billing.subscriptions", "billing.plan_changes", "audit.events"}
+READABLE = {
+    "tenancy.tenants",
+    "tenancy.tenant_requests",
+    "tenancy.feature_flags",
+    "tenancy.platform_flags",
+    "billing.subscriptions",
+    "billing.usage_daily",
+    "billing.usage_warnings",
+}
+WRITABLE = {
+    "billing.subscriptions",
+    "billing.plan_changes",
+    "tenancy.platform_flags",
+    "tenancy.tenant_requests",
+    "audit.events",
+}
 # Support access: its requests, and views that answer only while a tenant admin allows it (test_support_isolation.py).
 SUPPORT = {"tenancy.support_accesses", "support.forecast_runs", "support.data_loads", "support.data_quality"}
 
@@ -52,20 +66,31 @@ def test_the_role_reads_only_what_is_declared(migrated: str, connect: Connect) -
     assert writes == WRITABLE | {"tenancy.support_accesses"}
 
 
-def test_no_policy_but_the_directory_shows_more_than_the_bound_tenant(migrated: str, connect: Connect) -> None:
+def test_no_policy_but_the_directorys_and_the_requests_shows_more_than_the_bound_tenant(
+    migrated: str, connect: Connect
+) -> None:
     async def scenario() -> list[tuple[str, ...]]:
         owner = await connect(OWNER, migrated)
         try:
             rows = await owner.fetch(
                 """SELECT schemaname || '.' || tablename AS name, policyname, cmd, roles::text[] AS roles, qual
                    FROM pg_policies  -- a restrictive one only narrows
-                   WHERE permissive = 'PERMISSIVE' AND (qual IS NULL OR position('app.tenant_id' IN qual) = 0)"""
+                   WHERE permissive = 'PERMISSIVE' AND (qual IS NULL OR position('app.tenant_id' IN qual) = 0)
+                   ORDER BY tablename, policyname"""
             )
             return [(r["name"], r["policyname"], r["cmd"], *r["roles"], r["qual"]) for r in rows]
         finally:
             await owner.close()
 
-    assert asyncio.run(scenario()) == [("tenancy.tenants", "console_directory", "SELECT", CONSOLE, "true")]
+    requests = "tenancy.tenant_requests"  # no tenant's table: who asked for one (issue #550)
+    assert asyncio.run(scenario()) == [
+        (requests, "console_asks", "INSERT", CONSOLE, None),
+        (requests, "console_reads", "SELECT", CONSOLE, "true"),
+        (requests, "provisioner_forgets", "DELETE", PROVISIONER, "(ended_at < (now() - '90 days'::interval))"),
+        (requests, "provisioner_reads", "SELECT", PROVISIONER, "true"),
+        (requests, "provisioner_writes", "UPDATE", PROVISIONER, "(ended_at IS NULL)"),
+        ("tenancy.tenants", "console_directory", "SELECT", CONSOLE, "true"),
+    ]
 
 
 def test_only_the_console_lists_tenants(migrated: str, connect: Connect) -> None:

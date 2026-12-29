@@ -2181,7 +2181,8 @@ export interface paths {
         /**
          * Update Feature Flag
          * @description Turn a flag on or off for the tenant. Only a tenant admin, and only for a flag that is a tenant's choice:
-         *     `404 flag_not_found` for an unknown key, `409 flag_not_tenant_choice` for one set per environment.
+         *     `404 flag_not_found` for an unknown key, `409 flag_not_tenant_choice` for one set per environment, or while the
+         *     Horizon team decides it for the tenant.
          */
         put: operations["update_feature_flag_v1_feature_flags__key__put"];
         post?: never;

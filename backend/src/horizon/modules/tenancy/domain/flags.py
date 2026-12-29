@@ -1,12 +1,12 @@
-"""Feature flags: switches that keep a large feature dark until it is turned on (issue #80).
+"""Feature flags: switches that keep a large feature dark until it is turned on (issues #80 and #549).
 
 Every flag is defined here, in code, with the module that owns it and the date it expires: a flag is temporary,
 and the backend check fails once one is past its date, so it is removed or extended in a reviewed change. A flag
-is on by default in the environments it names and off in every other; a tenant's own choice, where the flag
-allows one, overrides that default for the tenant. Asking for a flag that is not defined is an error, never
-"off", so a misspelt key fails instead of hiding a feature silently.
+is on by default in the environments it names and off in every other. For one tenant, `decide` is the one place that
+says who wins: the platform, then the tenant where the flag allows a choice, then that default. Asking for a flag that
+is not defined is an error, never "off", so a misspelt key fails instead of hiding a feature silently.
 
-Pure: no I/O. The tenant's choices are read and written by `tenancy.application.flags`.
+Pure: no I/O. What the tenant and the platform said is read and written by `tenancy.application.flags`.
 """
 
 from __future__ import annotations
@@ -15,6 +15,7 @@ import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import date
+from enum import StrEnum
 
 from horizon.modules.tenancy.domain.errors import FlagNotFound
 
@@ -45,7 +46,7 @@ class Flag:
             raise ValueError(f"a flag is on by default only in known environments: {sorted(ENVIRONMENTS)}")
 
     def default(self, environment: str) -> bool:
-        """Whether the flag is on in `environment` for a tenant that has made no choice."""
+        """Whether the flag is on in `environment` for a tenant that nobody decided it for."""
         return environment in self.on_in
 
 
@@ -61,14 +62,77 @@ def find(flags: Iterable[Flag], key: str) -> Flag:
     raise FlagNotFound("no feature flag has this key")
 
 
-def evaluate(flags: Iterable[Flag], environment: str, choices: Mapping[str, bool]) -> dict[str, bool]:
-    """Every flag's state for one tenant: its choice where the flag allows one, else the environment's default.
-    A choice for a flag that no longer exists, or no longer allows one, is ignored."""
-    states: dict[str, bool] = {}
-    for flag in flags:
-        choice = choices.get(flag.key) if flag.tenant_choice else None
-        states[flag.key] = flag.default(environment) if choice is None else choice
-    return states
+class DecidedBy(StrEnum):
+    ENVIRONMENT = "environment"
+    TENANT = "tenant"
+    PLATFORM = "platform"
+
+
+@dataclass(frozen=True, slots=True)
+class Said:
+    """What was said of flags for one tenant, by flag key. A flag that is not named is left to the next in line."""
+
+    tenant: dict[str, bool] = field(default_factory=dict)
+    platform: dict[str, bool] = field(default_factory=dict)
+
+
+@dataclass(frozen=True, slots=True)
+class Decision:
+    enabled: bool
+    by: DecidedBy
+
+
+def decide(flag: Flag, environment: str, said: Said) -> Decision:
+    """Whether the flag is on for the tenant, and who decided it: the platform, for any flag; else the tenant, where the
+    flag allows a choice; else the environment."""
+    platform = said.platform.get(flag.key)
+    if platform is not None:
+        return Decision(platform, DecidedBy.PLATFORM)
+    choice = said.tenant.get(flag.key) if flag.tenant_choice else None
+    if choice is not None:
+        return Decision(choice, DecidedBy.TENANT)
+    return Decision(flag.default(environment), DecidedBy.ENVIRONMENT)
+
+
+def evaluate(flags: Iterable[Flag], environment: str, said: Said) -> dict[str, bool]:
+    """Every flag's state for one tenant. What was said of a flag that no longer exists is ignored."""
+    return {flag.key: decide(flag, environment, said).enabled for flag in flags}
+
+
+@dataclass(frozen=True, slots=True)
+class PlatformDecision:
+    """What the platform says of one flag for one tenant. None: it leaves the flag to the tenant or the environment.
+    `version` counts the changes and never starts again; 0 before the first."""
+
+    enabled: bool | None = None
+    version: int = 0
+
+    @property
+    def tag(self) -> str:
+        """The version, for `If-Match`."""
+        return "none" if self.version == 0 else str(self.version)
+
+
+@dataclass(frozen=True, slots=True)
+class FlagState:
+    """One flag for one tenant, as a platform admin sees it: what holds, and what each of the three says."""
+
+    flag: Flag
+    decision: Decision
+    environment: bool
+    tenant: bool | None  # None: no choice, or the flag allows none
+    platform: PlatformDecision
+
+
+def state_of(flag: Flag, environment: str, choices: Mapping[str, bool], platform: PlatformDecision) -> FlagState:
+    said = Said(dict(choices), {} if platform.enabled is None else {flag.key: platform.enabled})
+    return FlagState(
+        flag=flag,
+        decision=decide(flag, environment, said),
+        environment=flag.default(environment),
+        tenant=choices.get(flag.key) if flag.tenant_choice else None,
+        platform=platform,
+    )
 
 
 def problems(flags: Iterable[Flag], today: date) -> list[str]:

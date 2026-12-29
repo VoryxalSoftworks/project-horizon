@@ -12,7 +12,7 @@
   tenant admin approved and that has not ended.
 
 Revision ID: 3f7a9c1e5d24
-Revises: d4f8a1c36b72
+Revises: 4b9e7d1c6a52
 Create Date: 2026-12-29 19:00:00
 """
 
@@ -23,7 +23,7 @@ from alembic import op
 from horizon.core.tenant_tables import tenant_isolation_statements
 
 revision: str = "3f7a9c1e5d24"
-down_revision: str | Sequence[str] | None = "d4f8a1c36b72"
+down_revision: str | Sequence[str] | None = "4b9e7d1c6a52"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
