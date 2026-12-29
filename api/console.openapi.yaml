@@ -564,11 +564,11 @@ paths:
       - bearerAuth: []
     post:
       summary: Request Tenant
-      description: 'Ask for a tenant. The same slug and name again answers the request that goes on. After one that failed it is a new
+      description: 'Ask for a tenant. The same slug and name again answers the request that goes on. After one that failed it is a
 
-        request, which completes what the first left: there is never a second tenant. The tenant''s log records who asked once
+        new request, which completes what the first left: there is never a second tenant. The tenant''s log records who asked
 
-        there is a tenant; until then this request does.'
+        once there is a tenant; until then this request does.'
       operationId: request_tenant_console_v1_tenant_requests_post
       requestBody:
         required: true

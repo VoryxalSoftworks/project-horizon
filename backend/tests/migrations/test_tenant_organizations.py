@@ -9,6 +9,7 @@ import secrets
 import sys
 from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager, contextmanager
+from dataclasses import replace
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -16,13 +17,16 @@ from uuid import UUID, uuid4
 
 import httpx
 import pytest
+from console_support import console, work_as
 from organizations_support import no_key
 
 from horizon.core.database import create_database_engine
+from horizon.core.db_roles import ADMIN, PROVISIONER
 from horizon.core.http.access_tokens import AccessTokenVerifier
 from horizon.core.settings import load_settings
 from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
+from horizon.entrypoints.provisioner import open_stores, run_due
 from horizon.modules.audit import api as audit
 from horizon.modules.tenancy import api as tenancy
 
@@ -318,3 +322,37 @@ def test_a_member_of_a_new_tenant_signs_in_and_the_api_binds_the_tenant(migrated
     bound, read = asyncio.run(bind())
     assert bound.tenant_id == tenant.id
     assert read == tenant
+
+
+def test_a_request_that_stopped_after_its_organization_is_completed(
+    migrated: str,
+    admin: Any,  # noqa: ANN401
+) -> None:
+    """The provisioner's own way to Keycloak (issue #550): the process ends right after it made the organization, and
+    the next attempt finds that one, with its tenant id."""
+    name = slug()
+
+    class Stopped(BaseException): ...
+
+    async def stopped(tenant_id: UUID) -> None:
+        raise Stopped
+
+    async def scenario() -> None:
+        settings = load_settings(local_database_role=PROVISIONER)
+        async with console() as http, work_as(PROVISIONER) as work, open_stores(settings) as stores:
+            asked = await http.post("/tenant-requests", json={"slug": name, "name": "Acme"})
+            with pytest.raises(Stopped):
+                await run_due(work, replace(stores, create_key=stopped))
+            made = organization(admin, name)
+            assert made is not None
+
+            async with work_as(ADMIN) as over:  # the lease of the attempt that stopped
+                async with over.engine.begin() as connection:
+                    await connection.exec_driver_sql("UPDATE tenancy.tenant_requests SET leased_until = now()")
+            assert await run_due(work, replace(stores, create_users=no_key)) == ["done"]
+            seen = (await http.get(f"/tenant-requests/{asked.json()['id']}")).json()
+
+        assert made["attributes"] == {"tenant_id": [seen["tenant_id"]]}
+        assert len(admin.get("/organizations", search=name, exact="true")) == 1
+
+    asyncio.run(scenario())

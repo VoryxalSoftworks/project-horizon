@@ -134,7 +134,8 @@ async def _drop_clickhouse(clickhouse: ClickHouse, admin: Credentials, database:
     roles = [f"{database}_{name}" for name in ("reader", "batch", "retention", "provisioner")]
     users = await clickhouse.query(
         admin,
-        "SELECT DISTINCT user_name FROM system.role_grants WHERE granted_role_name IN {roles:Array(String)}",
+        "SELECT DISTINCT user_name FROM system.role_grants "
+        "WHERE granted_role_name IN {roles:Array(String)} AND user_name IS NOT NULL",
         {"roles": roles},
     )
     for row in users:
