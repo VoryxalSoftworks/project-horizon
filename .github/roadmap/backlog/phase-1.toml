@@ -1879,3 +1879,34 @@ acceptance = [
   "Works by keyboard, and the focus does not get lost with the comment",
 ]
 prereqs = ["p1-plan-comments-screen"]
+
+# Part 3 of #284
+[[issue]]
+key = "p1-cancel-run"
+milestone = "m1-forecasting"
+area = "forecasting"
+title = "forecasting: cancel a forecast that is running"
+outcome = "A planner stops a forecast that was started by mistake, and its place is free for the right one."
+acceptance = [
+  "A route cancels a run of the caller's tenant that has not ended; the permission is the one that starts runs, and the request is audited",
+  "A cancelled run never completes and is never published, and its place (#284) is free once it is marked `cancelled`",
+  "Cancelling a run that ended changes nothing and says so with a documented code; another tenant's run is not found",
+  "A run that no worker registered yet can be cancelled too",
+  "The web app offers it on a running forecast, asks before it cancels, and shows the result, in the three languages",
+]
+prereqs = ["p0-run-caps"]
+
+# Part 2 of #284
+[[issue]]
+key = "p1-missed-schedule-notice"
+milestone = "m1-forecasting"
+area = "platform"
+title = "notifications: tell who saved a schedule that its forecast did not start"
+outcome = "Whoever saved a forecast schedule learns that a scheduled forecast was given up because the tenant had no free place, instead of finding out from an old forecast."
+acceptance = [
+  "A scheduled start that is given up makes one notice for the user who last saved the schedule, in the app and by mail, where they want that kind",
+  "The notice names the scope and links to the list of forecasts; it names no other run and no colleague",
+  "A start that only waits, and then runs, makes no notice",
+  "Texts in the three languages of the app and the two of the mail, and the kind in the preferences",
+]
+prereqs = ["p0-run-caps"]
