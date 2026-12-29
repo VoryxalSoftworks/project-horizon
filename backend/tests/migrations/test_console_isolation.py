@@ -34,6 +34,8 @@ WRITABLE = {
     "tenancy.tenant_requests",
     "audit.events",
 }
+# Support access: its requests, and views that answer only while a tenant admin allows it (test_support_isolation.py).
+SUPPORT = {"tenancy.support_accesses", "support.forecast_runs", "support.data_loads", "support.data_quality"}
 
 
 def test_the_role_reads_only_what_is_declared(migrated: str, connect: Connect) -> None:
@@ -60,8 +62,8 @@ def test_the_role_reads_only_what_is_declared(migrated: str, connect: Connect) -
     every, reads, writes = asyncio.run(scenario())
 
     assert len(every) > 50  # it looked at the whole schema
-    assert reads == READABLE
-    assert writes == WRITABLE
+    assert reads == READABLE | SUPPORT
+    assert writes == WRITABLE | {"tenancy.support_accesses"}
 
 
 def test_no_policy_but_the_directorys_and_the_requests_shows_more_than_the_bound_tenant(

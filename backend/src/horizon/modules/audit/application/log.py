@@ -23,17 +23,18 @@ async def record(
     *,
     target: tuple[str, UUID | str],
     details: Mapping[str, Detail] | None = None,
-) -> None:
+) -> UUID:
     """Record that `actor` did `action` (`upload.requested`) to `target`, a type and an id.
 
     Call it in the transaction of the change, on its connection: then the change and its event are both kept or
     neither is. Record only what changed something. `details` takes ids, versions and counts, never a value the
-    tenant entered or sent. The request and trace ids are added here.
+    tenant entered or sent. The request and trace ids are added here. Returns the event's
+    id, which most callers have no use for.
     """
     if not ACTION.fullmatch(action):
         raise ValueError("an action is named like 'upload.requested'")
     target_type, target_id = target
-    await insert_event(connection, tenant_id, actor, action, target_type, str(target_id), details or {})
+    return await insert_event(connection, tenant_id, actor, action, target_type, str(target_id), details or {})
 
 
 async def list_events(

@@ -61,7 +61,7 @@ from test_upload_routes import CSV, HeaderIdentity, mapping_body
 
 from horizon.core.cache import CachedResource
 from horizon.core.clickhouse import provision_tenant
-from horizon.core.db_roles import ADMIN, INGEST, WORKER, local_password
+from horizon.core.db_roles import ADMIN, CONSOLE, INGEST, WORKER, local_password
 from horizon.core.grants import TenantGrant, TenantGrants
 from horizon.core.http.conventions import calls
 from horizon.core.http.live import EVENTS
@@ -80,6 +80,7 @@ from horizon.core.workflows.interceptor import REJECTED, RUN_CHAIN, TenantGrantI
 from horizon.core.workflows.runs import GrantRuns
 from horizon.entrypoints import api as api_entrypoint
 from horizon.entrypoints import worker
+from horizon.modules.audit.api import Actor
 from horizon.modules.forecasting import api as forecasting
 from horizon.modules.forecasting.workflows.run_input import manifest_json
 from horizon.modules.identity.domain.keys import GRANTABLE, PROVISIONING
@@ -206,6 +207,9 @@ BODIES: dict[str, dict[str, Any]] = {
     "POST /v1/webhooks/{webhook_id}:rotate-secret": {},
     "POST /v1/webhooks/{webhook_id}:enable": {},
     "POST /v1/sso/domains": {"name": "example.com"},
+    "POST /v1/support-accesses/{access_id}:approve": {},
+    "POST /v1/support-accesses/{access_id}:decline": {},
+    "POST /v1/support-accesses/{access_id}:end": {},
     "POST /v1/sso/domains/{domain_id}:verify": {},
     "PUT /v1/sso/connection": {
         "provider": {
@@ -840,6 +844,20 @@ async def fill(world: World) -> None:
         uuid.uuid4(),
     )
     world.ids |= ready
+    # A support access in the state each step starts from, each asked for by a platform admin of its own.
+    step = "POST /v1/support-accesses/{access_id}"
+    async with runtime(CONSOLE) as (console, _):
+        for last in ("approve", "decline", "end"):
+            asker = Actor.platform_admin(f"before-{last}")
+            made = await tenancy.ask_for_support_access(
+                console, acme, reason="Before the test of this step", hours=1, actor=asker
+            )
+            world.ids["access_id"] = world.ids[f"{step}:{last} access_id"] = str(made.id)
+    # The one to end is opened; `approve` has a row of its own.
+    opened = await api.http.request(
+        "POST", f"/v1/support-accesses/{world.ids['access_id']}:approve", headers=dict(api.headers[acme])
+    )
+    assert opened.status_code == 200, opened.text
     # A webhook, and the delivery of an event to it that is due.
     world.ids["webhook_id"] = (await ask("POST /v1/webhooks", 201))["id"]
     world.ids["domain_id"] = (await ask("POST /v1/sso/domains", 201, {"name": "before.example.com"}))["id"]

@@ -11,6 +11,7 @@ import { useIntl } from "react-intl";
 import { NewTenantPage } from "../features/tenant-requests/NewTenantPage";
 import { TenantRequestPage } from "../features/tenant-requests/TenantRequestPage";
 import { TenantRequestsPage } from "../features/tenant-requests/TenantRequestsPage";
+import { LookPage } from "../features/support/LookPage";
 import { TenantPage } from "../features/tenants/TenantPage";
 import { TenantsPage } from "../features/tenants/TenantsPage";
 import { Shell } from "./Shell";
@@ -54,6 +55,15 @@ const tenant = createRoute({
   },
 });
 
+const supportLook = createRoute({
+  getParentRoute: () => root,
+  path: "/tenants/$tenantId/support/$accessId",
+  component: function SupportLook() {
+    const { tenantId, accessId } = supportLook.useParams();
+    return <LookPage key={accessId} tenantId={tenantId} accessId={accessId} />;
+  },
+});
+
 const tenantRequests = createRoute({
   getParentRoute: () => root,
   path: "/tenant-requests",
@@ -89,7 +99,15 @@ function NotFound() {
 
 export function createConsoleRouter() {
   return createRouter({
-    routeTree: root.addChildren([home, tenants, tenant, tenantRequests, newTenant, tenantRequest]),
+    routeTree: root.addChildren([
+      home,
+      tenants,
+      tenant,
+      supportLook,
+      tenantRequests,
+      newTenant,
+      tenantRequest,
+    ]),
   });
 }
 

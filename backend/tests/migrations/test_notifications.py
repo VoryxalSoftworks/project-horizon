@@ -35,7 +35,7 @@ from horizon.core.workflows.runs import GrantRuns, StartedRuns
 from horizon.modules.notifications import api as notifications
 from horizon.modules.notifications.application import delivery, notices
 from horizon.modules.notifications.application.delivery import Outcome
-from horizon.modules.notifications.domain.notices import MAX_ATTEMPTS, RETENTION, Channels, NoticeKind
+from horizon.modules.notifications.domain.notices import ALWAYS_TOLD, MAX_ATTEMPTS, RETENTION, Channels, NoticeKind
 from horizon.modules.notifications.infrastructure.mailer import Mail, MailDeferred, MailRefused, MailServerDown
 from horizon.modules.notifications.workflows import starter
 
@@ -172,13 +172,14 @@ def test_each_kind_and_channel_is_turned_off_on_its_own(migrated: str, tenants: 
     async def scenario(w: World) -> None:
         for user in ("ana", "bruno"):
             await w.member(user)
+        everywhere = dict.fromkeys((kind for kind in NoticeKind if kind not in ALWAYS_TOLD), Channels())
         chosen = {NoticeKind.RUN_COMPLETED: Channels(in_app=False), NoticeKind.RUN_FAILED: Channels(mail=False)}
         assert await notices.set_channels(w.api, w.acme, "ana", chosen) == {
-            **dict.fromkeys(NoticeKind, Channels()),
+            **everywhere,
             **chosen,
         }
-        assert await notices.get_channels(w.api, w.acme, "bruno") == dict.fromkeys(NoticeKind, Channels())
-        assert await notices.get_channels(w.api, w.globex, "ana") == dict.fromkeys(NoticeKind, Channels())
+        assert await notices.get_channels(w.api, w.acme, "bruno") == everywhere
+        assert await notices.get_channels(w.api, w.globex, "ana") == everywhere
 
         await w.happen("ana")
         failed = await w.happen("ana", FAILED)
@@ -190,7 +191,7 @@ def test_each_kind_and_channel_is_turned_off_on_its_own(migrated: str, tenants: 
         nothing = {NoticeKind.RUN_COMPLETED: Channels(in_app=False, mail=False)}
         saved = await notices.set_channels(w.api, w.acme, "ana", nothing)
         assert saved == {
-            **dict.fromkeys(NoticeKind, Channels()),
+            **everywhere,
             **chosen,
             **nothing,
         }  # the kind left out stays as it was

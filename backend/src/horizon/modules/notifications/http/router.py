@@ -21,7 +21,7 @@ from horizon.core.http.permissions import no_permission_needed
 from horizon.core.http.resources import Database
 from horizon.modules.notifications.application import notices
 from horizon.modules.notifications.domain.errors import NotificationNotFound
-from horizon.modules.notifications.domain.notices import Channels, NoticeKind
+from horizon.modules.notifications.domain.notices import ALWAYS_TOLD, Channels, NoticeKind
 
 router = api_router(tags=["notifications"])
 
@@ -52,7 +52,8 @@ class NotificationOut(_Model):
         description="The comment, which may have been deleted since; null for the other kinds"
     )
     scope: str = Field(
-        description="The scope of the run or of the plan version. For `sso_ending`, the last day (ISO 8601)"
+        description="The scope of the run or of the plan version. For `sso_ending`, the last day (ISO 8601); "
+        "for `support_requested` and `support_opened`, `support`"
     )
     created_at: datetime
     read_at: datetime | None = Field(description="Null while it is unread")
@@ -69,13 +70,15 @@ class Preference(_Model):
 
 
 class Preferences(_Model):
-    preferences: list[Preference] = Field(min_length=1, max_length=len(NoticeKind))
+    preferences: list[Preference] = Field(min_length=1, max_length=len(NoticeKind) - len(ALWAYS_TOLD))
 
     @field_validator("preferences")
     @classmethod
     def _each_kind_once(cls, value: list[Preference]) -> list[Preference]:
         if len({one.kind for one in value}) != len(value):
             raise ValueError("name each kind once")
+        if any(one.kind in ALWAYS_TOLD for one in value):
+            raise ValueError("a notice of support access cannot be switched off")
         return value
 
 
@@ -96,7 +99,8 @@ async def list_notifications(
 ) -> CursorPage[NotificationOut]:
     """The signed-in user's notifications in their active tenant, the newest first: the forecast runs they started or
     scheduled that finished or failed, the comments on plans that mention or answer them and, for tenant admins,
-    a certificate or client secret of the organization's sign-in that ends. Kept for 90 days."""
+    a certificate or client secret of the organization's sign-in that ends, and the Horizon team's requests to see
+    the tenant's data. Kept for 90 days."""
     found, cursor = await notices.list_notices(database, identity.tenant, user_id, page, unread=unread)
     return CursorPage(
         items=[
@@ -154,7 +158,8 @@ async def read_all_notifications(identity: Identity, user_id: UserId, database: 
 @router.get("/me/notification-preferences", dependencies=[OWN])
 @raises()
 async def read_my_notification_preferences(identity: Identity, user_id: UserId, database: Database) -> Preferences:
-    """Where the signed-in user wants each kind of notification in their active tenant. Everywhere until they choose."""
+    """Where the signed-in user wants each kind of notification in their active tenant. Everywhere until they choose.
+    Notices of support access have no preference: tenant admins always get them."""
     return _preferences(await notices.get_channels(database, identity.tenant, user_id))
 
 

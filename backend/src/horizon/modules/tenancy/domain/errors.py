@@ -405,3 +405,31 @@ class ScimBusy(TenancyError):
     status = 503
     title = "A change of this user is being made"
     retry_in = 10
+
+
+class SupportAccessNotFound(TenancyError):
+    code = "support_access_not_found"
+    status = 404
+    title = "Support access not found"
+
+
+class SupportAccessExists(TenancyError):
+    """A platform admin has one request or open access for a tenant at a time."""
+
+    code = "support_access_exists"
+    status = 409
+    title = "A support access waits or is open"
+
+
+class SupportAccessWrongState(TenancyError):
+    """It was answered or ended before, or its time is over."""
+
+    code = "support_access_wrong_state"
+    status = 409
+    title = "The support access is in another state"
+
+
+class SupportReadsUsed(TenancyError):
+    code = "support_reads_used"
+    status = 409
+    title = "No reads left in this support access"

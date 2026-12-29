@@ -15,7 +15,15 @@ from horizon.core.outbox import Consumer, Event, first_delivery
 from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
 from horizon.modules.notifications.domain.errors import NotificationNotFound
-from horizon.modules.notifications.domain.notices import TOPICS, About, Channels, Notice, NoticeKind
+from horizon.modules.notifications.domain.notices import (
+    ALWAYS_TOLD,
+    SUPPORT_SCOPE,
+    TOPICS,
+    About,
+    Channels,
+    Notice,
+    NoticeKind,
+)
 from horizon.modules.notifications.infrastructure import tables
 from horizon.modules.planning import api as planning
 from horizon.modules.tenancy import api as tenancy
@@ -27,7 +35,16 @@ def consumers(unit_of_work: UnitOfWork) -> Sequence[Consumer]:
     """The outbox consumers, one per topic: each writes the notice of its event, once. They send no mail: the
     dispatcher delivers a tenant's events in order, and a slow mail server would hold them all."""
     runs = [_consumer(unit_of_work, topic, kind) for topic, kind in TOPICS.items()]
-    return [*runs, _comment_consumer(unit_of_work), _sso_consumer(unit_of_work)]
+    support = (
+        (tenancy.REQUESTED_TOPIC, NoticeKind.SUPPORT_REQUESTED),
+        (tenancy.OPENED_TOPIC, NoticeKind.SUPPORT_OPENED),
+    )
+    return [
+        *runs,
+        _comment_consumer(unit_of_work),
+        _sso_consumer(unit_of_work),
+        *(_support_consumer(unit_of_work, topic, kind) for topic, kind in support),
+    ]
 
 
 def _consumer(unit_of_work: UnitOfWork, topic: str, kind: NoticeKind) -> Consumer:
@@ -88,6 +105,21 @@ def _sso_consumer(unit_of_work: UnitOfWork) -> Consumer:
     return consumer
 
 
+def _support_consumer(unit_of_work: UnitOfWork, topic: str, kind: NoticeKind) -> Consumer:
+    """Every active tenant admin, read now. The notice names no reason and no access: the screen lists them."""
+
+    async def handle(context: TenantContext, event: Event) -> None:
+        async with unit_of_work.transaction(context) as connection:
+            if not await first_delivery(connection, context, consumer, event):
+                return
+            admins = await tenancy.active_tenant_admins(connection)
+            made = await _tell(connection, context, admins, kind, About(support=True), SUPPORT_SCOPE)
+        _log(kind, made)
+
+    consumer = Consumer(f"notifications.on_{kind.value}", topic, handle)
+    return consumer
+
+
 async def _tell(
     connection: AsyncConnection,
     context: TenantContext,
@@ -96,8 +128,10 @@ async def _tell(
     about: About,
     scope: str,
 ) -> list[UUID]:
-    """Write a notice for each user, where they want this kind; none for one who wants it nowhere."""
-    chosen = await tables.read_channels_of(connection, user_ids, kind) if user_ids else {}
+    """Write a notice for each user, where they want this kind; none for one who wants it nowhere. Everywhere for a kind
+    that nobody can switch off."""
+    ask = bool(user_ids) and kind not in ALWAYS_TOLD
+    chosen = await tables.read_channels_of(connection, user_ids, kind) if ask else {}
     made = []
     for user_id in user_ids:
         channels = chosen.get(user_id, Channels())
@@ -136,10 +170,10 @@ async def mark_all_read(unit_of_work: UnitOfWork, context: TenantContext, user_i
 
 
 async def get_channels(unit_of_work: UnitOfWork, context: TenantContext, user_id: str) -> dict[NoticeKind, Channels]:
-    """Where the user wants each kind of notice, every kind included."""
+    """Where the user wants each kind of notice, every kind that they can choose included."""
     async with unit_of_work.transaction(context) as connection:
         chosen = await tables.read_channels(connection, user_id)
-    return {kind: chosen.get(kind, Channels()) for kind in NoticeKind}
+    return {kind: chosen.get(kind, Channels()) for kind in NoticeKind if kind not in ALWAYS_TOLD}
 
 
 async def set_channels(

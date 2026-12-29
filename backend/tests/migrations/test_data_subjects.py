@@ -222,6 +222,10 @@ async def seed(root: asyncpg.Connection, tenant: UUID, user: User, other: User, 
         "secret_key": b"0",
     }
     await put("webhooks.endpoints", id=uuid4(), **hook, created_by=me)
+    asked = {"requested_by": "of the platform", "reason": "secret of the access", "hours": 1}
+    asked |= dict.fromkeys(("requested_at", "answer_by", "answered_at", "ends_at", "ended_at"), datetime.now(UTC))
+    answered = {"answer": "approved", "answered_by": me, "ended_by_user": me}
+    await put("tenancy.support_accesses", id=uuid4(), **asked, **answered)
     await put(
         "core.outbox", event_id=uuid4(), topic="forecasting.run_completed", payload=json.dumps({"requested_by": me})
     )
