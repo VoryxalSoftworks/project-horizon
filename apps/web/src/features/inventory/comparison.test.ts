@@ -60,8 +60,13 @@ describe("the measures of a policy in words", () => {
   it("tells equal from almost equal", () => {
     expect(difference("fill_rate", 0)?.long).toBe("igual à atual");
     expect(difference("fill_rate", 1e-16)?.long).toBe("igual à atual"); // 0.3 - 0.1 - 0.2
-    expect(difference("fill_rate", 0.0002)?.long).toBe("menos de 0,1 p.p. de diferença");
-    expect(difference("average_inventory_value", 0.001)?.long).toBe("menos de 0,01 de diferença");
+    expect(difference("fill_rate", 0.0002)).toEqual({
+      short: "menos de 0,1 p.p. de diferença",
+      long: "menos de 0,1 ponto percentual de diferença da política atual",
+    });
+    expect(difference("average_inventory_value", 0.001)?.long).toBe(
+      "menos de 0,01 de diferença da política atual",
+    );
   });
 
   it("has no difference for the current policy, nor without a value", () => {

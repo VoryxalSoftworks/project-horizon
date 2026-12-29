@@ -96,7 +96,7 @@ export function simulation(change: Partial<Simulation> = {}): Simulation {
     created_at: "2026-12-29T10:00:00Z",
     created_by: "user-2",
     finished_at: "2026-12-29T10:05:00Z",
-    skipped: { no_lead_time: 7, short_history: 2, a_newer_reason: 1 },
+    skipped: { no_lead_time: 7, short_history: 2, a_newer_reason: 1, another_newer_reason: 2 },
     results: [
       groupOf(),
       groupOf({ segment: "AX", item_locations: 117, unpriced: 0 }),

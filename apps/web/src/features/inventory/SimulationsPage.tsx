@@ -1,7 +1,7 @@
 import { Link } from "@tanstack/react-router";
 import { useRef, useState } from "react";
 import { useIntl } from "react-intl";
-import { Card } from "@horizon/web-kit/design-system";
+import { Button, Card } from "@horizon/web-kit/design-system";
 import { Failure, MoreButton, usePages } from "@horizon/web-kit/lib";
 
 import { useAccount } from "../../auth/AuthProvider";
@@ -20,7 +20,7 @@ export function SimulationsPage({ canAsk }: { canAsk: boolean }) {
   const heading = useRef<HTMLHeadingElement>(null);
   const pages = usePages(listSimulations, String(attempt));
   const running = pages.items.find(({ status }) => status === "running"); // one at a time
-  const { value: now } = useSimulation(running?.id);
+  const { value: now, code, stopped, refresh } = useSimulation(running?.id);
   const title = intl.formatMessage({ id: "simulations.title" });
   return (
     <div className="flex max-w-6xl flex-col gap-4">
@@ -110,6 +110,25 @@ export function SimulationsPage({ canAsk }: { canAsk: boolean }) {
               </tbody>
             </table>
           </div>
+          {stopped && (
+            <div className="mt-3 flex flex-wrap items-center gap-3">
+              <p role="status">
+                {intl.formatMessage({
+                  id: code === undefined ? "simulations.late" : simulationError(code),
+                })}
+              </p>
+              <Button
+                size="sm"
+                variant="secondary"
+                onClick={() => {
+                  refresh();
+                  heading.current?.focus(); // the button goes once the answer is here
+                }}
+              >
+                {intl.formatMessage({ id: "data.upload.refresh" })}
+              </Button>
+            </div>
+          )}
           <MoreButton pages={pages} message={simulationError} />
         </Card>
       )}

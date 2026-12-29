@@ -80,11 +80,11 @@ export function differenceOf(
   const options = { minimumFractionDigits: digits, maximumFractionDigits: digits };
   const unit = kind === "share" ? "points" : "other";
   if (Math.abs(amount) < least / 2) {
-    const under = intl.formatMessage(
-      { id: "simulations.difference.under" },
-      { least: intl.formatNumber(least, options), unit },
-    );
-    return { short: under, long: under };
+    const values = { least: intl.formatNumber(least, options), unit };
+    return {
+      short: intl.formatMessage({ id: "simulations.difference.under" }, values),
+      long: intl.formatMessage({ id: "simulations.difference.underLong" }, values),
+    };
   }
   return {
     short: intl.formatMessage(

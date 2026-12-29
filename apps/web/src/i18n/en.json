@@ -1482,6 +1482,7 @@
   "simulations.missing.other": "Nothing to work it out from",
   "simulations.difference.none": "same as the current policy",
   "simulations.difference.under": "less than {least}{unit, select, points { pp} other {}} apart",
+  "simulations.difference.underLong": "less than {least}{unit, select, points { percentage points} other {}} from the current policy",
   "simulations.difference.short": "{amount}{unit, select, points { pp} other {}}",
   "simulations.difference.long": "{amount}{unit, select, points { percentage points} other {}} {side, select, above {above} other {below}} the current policy",
   "simulations.counted": "What was counted",

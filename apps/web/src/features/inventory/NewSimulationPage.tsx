@@ -37,6 +37,7 @@ export interface NewSimulationPageProps {
 export function NewSimulationPage({ run, from, onAsked }: NewSimulationPageProps) {
   const intl = useIntl();
   const [attempt, setAttempt] = useState(0);
+  const heading = useRef<HTMLHeadingElement>(null);
   const what = JSON.stringify([run, from]);
   const start = useLoad(() => readStart(run, from), `${what} ${String(attempt)}`);
   return (
@@ -44,7 +45,9 @@ export function NewSimulationPage({ run, from, onAsked }: NewSimulationPageProps
       <Link to="/inventory/simulations" className="text-sm text-accent underline">
         {intl.formatMessage({ id: "simulations.toList" })}
       </Link>
-      <h1 className="text-2xl font-semibold">{intl.formatMessage({ id: "simulations.new" })}</h1>
+      <h1 ref={heading} tabIndex={-1} className="text-2xl font-semibold focus:outline-none">
+        {intl.formatMessage({ id: "simulations.new" })}
+      </h1>
       <p className="text-fg-muted">{intl.formatMessage({ id: "simulations.newAbout" })}</p>
       {start.kind === "loading" && (
         <p role="status">{intl.formatMessage({ id: "common.loading" })}</p>
@@ -55,6 +58,7 @@ export function NewSimulationPage({ run, from, onAsked }: NewSimulationPageProps
           message={simulationError}
           onRetry={() => {
             setAttempt((before) => before + 1);
+            heading.current?.focus(); // the button that asked for it goes
           }}
         />
       )}
@@ -86,6 +90,7 @@ function Form({ start, onAsked }: { start: Start; onAsked: (simulationId: string
   const [code, setCode] = useState<string>();
   const [sending, setSending] = useState(false);
   const [added, setAdded] = useState<number>();
+  const lastKey = useRef(draft.policies.length - 1); // never used again: what is wrong is kept by it
   const sent = useRef({ content: "", key: "" });
   const form = useRef<HTMLFormElement>(null);
   const add = useRef<HTMLButtonElement>(null);
@@ -237,7 +242,8 @@ function Form({ start, onAsked }: { start: Start; onAsked: (simulationId: string
             aria-disabled={policies.length >= MOST_POLICIES}
             onClick={() => {
               if (policies.length >= MOST_POLICIES) return;
-              const key = Math.max(...policies.map((one) => one.key)) + 1;
+              lastKey.current += 1;
+              const key = lastKey.current;
               setAdded(key);
               change({ policies: [...policies, emptyPolicy(key)] });
             }}

@@ -1,9 +1,11 @@
 import { Link } from "@tanstack/react-router";
+import { useRef } from "react";
 import { useIntl, type IntlShape } from "react-intl";
 import { Button, Card } from "@horizon/web-kit/design-system";
 import { useFormat, useLoad } from "@horizon/web-kit/lib";
 
 import { useAccount } from "../../auth/AuthProvider";
+import type { MessageId } from "../../i18n/locales";
 import { ComparisonTables } from "./ComparisonTables";
 import { simulationError, simulationFailure, skippedMessage } from "./messages";
 import { DAYS } from "./simulationForm";
@@ -26,13 +28,16 @@ export function SimulationPage({
   canAsk: boolean;
 }) {
   const intl = useIntl();
+  const heading = useRef<HTMLHeadingElement>(null);
   const { value, code, stopped, refresh } = useSimulation(simulationId);
   return (
     <div className="flex max-w-6xl flex-col gap-4">
       <Link to="/inventory/simulations" className="text-sm text-accent underline">
         {intl.formatMessage({ id: "simulations.toList" })}
       </Link>
-      <h1 className="text-2xl font-semibold">{intl.formatMessage({ id: "simulations.one" })}</h1>
+      <h1 ref={heading} tabIndex={-1} className="text-2xl font-semibold focus:outline-none">
+        {intl.formatMessage({ id: "simulations.one" })}
+      </h1>
       <p className="font-medium">{intl.formatMessage({ id: "simulations.noPromise" })}</p>
       {/* One region from the first read on, so that a screen reader is told when the simulation ends. */}
       <div role="status" className="flex flex-wrap items-center gap-2">
@@ -41,6 +46,9 @@ export function SimulationPage({
           <>
             <StatusBadge status={value.status} />
             <span>{intl.formatMessage({ id: `simulations.told.${value.status}` })}</span>
+            {stopped && code === undefined && (
+              <span>{intl.formatMessage({ id: "simulations.late" })}</span>
+            )}
           </>
         )}
       </div>
@@ -49,12 +57,17 @@ export function SimulationPage({
       )}
       {(stopped || (code !== undefined && value === undefined)) &&
         code !== "simulation_not_found" && (
-          <div className="flex flex-wrap items-center gap-3">
-            {code === undefined && <p>{intl.formatMessage({ id: "simulations.late" })}</p>}
-            <Button size="sm" variant="secondary" onClick={refresh}>
-              {intl.formatMessage({ id: "data.upload.refresh" })}
-            </Button>
-          </div>
+          <Button
+            size="sm"
+            variant="secondary"
+            className="self-start"
+            onClick={() => {
+              refresh();
+              heading.current?.focus(); // the button goes once the answer is here
+            }}
+          >
+            {intl.formatMessage({ id: "data.upload.refresh" })}
+          </Button>
         )}
       {value !== undefined && (
         <>
@@ -179,7 +192,12 @@ interface ResultsProps {
 function Results({ results, skipped }: ResultsProps) {
   const intl = useIntl();
   const compared = results.find(({ segment }) => segment === null)?.item_locations ?? 0;
-  const out = Object.entries(skipped).filter(([, count]) => count > 0);
+  const counts = new Map<MessageId, number>(); // the reasons that this app does not know are one
+  for (const [reason, count] of Object.entries(skipped)) {
+    const why = skippedMessage(reason);
+    if (count > 0) counts.set(why, (counts.get(why) ?? 0) + count);
+  }
+  const out = [...counts];
   if (compared === 0 && out.length === 0)
     return <p>{intl.formatMessage({ id: "simulations.nothingFits" })}</p>;
   return (
@@ -224,7 +242,7 @@ function Compared({ results }: { results: SimulationGroup[] }) {
   );
 }
 
-function LeftOut({ skipped }: { skipped: [string, number][] }) {
+function LeftOut({ skipped }: { skipped: [MessageId, number][] }) {
   const intl = useIntl();
   const { number } = useFormat();
   return (
@@ -239,10 +257,7 @@ function LeftOut({ skipped }: { skipped: [string, number][] }) {
               intl.formatMessage({ id: "simulations.why" }),
               intl.formatMessage({ id: "inventory.itemLocations" }),
             ]}
-            rows={skipped.map(([reason, count]) => [
-              intl.formatMessage({ id: skippedMessage(reason) }),
-              number(count),
-            ])}
+            rows={skipped.map(([why, count]) => [intl.formatMessage({ id: why }), number(count)])}
           />
           <p className="mt-3 text-fg-muted">
             {intl.formatMessage({ id: "simulations.leftOutAbout" })}

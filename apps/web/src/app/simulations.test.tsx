@@ -18,7 +18,7 @@ import {
   simulation,
   VIEWER,
 } from "../features/inventory/simulationFixtures";
-import { GIVE_UP_MS, OFTEN_MS, SELDOM_MS } from "../features/inventory/useSimulation";
+import { GIVE_UP_MS, OFTEN_FOR_MS, OFTEN_MS, SELDOM_MS } from "../features/inventory/useSimulation";
 import { LOCALE_STORAGE_KEY } from "../i18n/locales";
 import { openApp } from "../test/app";
 import { en, ptBR } from "../test/intl";
@@ -131,6 +131,10 @@ describe("asking for a simulation", LONG, () => {
     fill(NAME, "a");
     fill(NAME, "a", 1);
     fill(LEAD, "3651");
+    fill(NAME, "a".repeat(61));
+    press(ASK);
+    expect(await screen.findByText(ptBR["simulations.problem.nameLong"])).toBeInTheDocument();
+    fill(NAME, "a");
     press(ASK);
     expect(await screen.findByText(ptBR["simulations.problem.nameTaken"])).toBeInTheDocument();
     expect(screen.getByText(ptBR["simulations.problem.days"])).toBeInTheDocument();
@@ -182,6 +186,32 @@ describe("asking for a simulation", LONG, () => {
     await screen.findByText(ptBR["simulations.told.running"]);
     expect(shop.asked[1]?.key).toBe(shop.asked[0]?.key);
     expect(shop.rows).toHaveLength(1);
+  });
+
+  it("sends another key once the form says something else", async () => {
+    open(NEW);
+    await formReady();
+    fill(NAME, "rápida");
+    fill(LEAD, "3");
+    shop.next = refusal(503, "workflows_unavailable");
+    press(ASK);
+    await screen.findByRole("alert");
+    fill(LEAD, "4");
+    press(ASK);
+    await screen.findByText(ptBR["simulations.told.running"]);
+    expect(shop.asked[1]?.key).not.toBe(shop.asked[0]?.key);
+  });
+
+  it("does not give a new policy the errors of one that was removed", async () => {
+    open(NEW);
+    await formReady();
+    press("Adicionar política");
+    press(ASK);
+    expect(await screen.findAllByText(ptBR["simulations.problem.nameMissing"])).toHaveLength(2);
+    press("Remover a política 2");
+    press("Adicionar política");
+    expect(screen.getAllByText(ptBR["simulations.problem.nameMissing"])).toHaveLength(1);
+    expect(field(NAME, 1)).toBeValid();
   });
 
   it("leads to the one that runs when another is asked for", async () => {
@@ -278,11 +308,39 @@ describe("while it runs, and when it fails", LONG, () => {
     await act(() => vi.advanceTimersByTimeAsync(GIVE_UP_MS));
     expect(shop.reads).toBe(reads);
     hidden.mockReturnValue(false);
-    await act(() => vi.advanceTimersByTimeAsync(SELDOM_MS));
-    expect(await screen.findByText(ptBR["simulations.late"])).toBeInTheDocument();
+    act(() => {
+      document.dispatchEvent(new Event("visibilitychange")); // read at once
+    });
+    const late = await screen.findByText(ptBR["simulations.late"]);
+    expect(late.closest("[role=status]")).toBeInTheDocument();
     shop.end(simulation().id, simulation());
     press(ptBR["data.upload.refresh"]);
+    expect(screen.getByRole("heading", { level: 1 })).toHaveFocus(); // the button goes
     expect(await screen.findByText(ptBR["simulations.told.completed"])).toBeInTheDocument();
+  });
+
+  it("reads one that is opened in a hidden page once", async () => {
+    vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+    shop.rows = [simulation(RUNNING)];
+    open(ONE);
+    expect(await screen.findByText(ptBR["simulations.told.running"])).toBeInTheDocument();
+    expect(shop.reads).toBe(1);
+  });
+
+  it("reads often at first, then less", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    shop.rows = [simulation(RUNNING)];
+    open(ONE);
+    await screen.findByText(ptBR["simulations.told.running"]);
+    const during = async (time: number) => {
+      const before = shop.reads;
+      await act(() => vi.advanceTimersByTimeAsync(time));
+      return shop.reads - before;
+    };
+    const often = await during(12 * OFTEN_MS);
+    expect(often).toBeGreaterThanOrEqual(11);
+    await during(OFTEN_FOR_MS);
+    expect(await during(4 * SELDOM_MS)).toBeLessThanOrEqual(5);
   });
 
   it("goes on after a read that failed", async () => {
@@ -382,7 +440,7 @@ describe("the comparison", LONG, () => {
       ["Motivo", "Itens por local"],
       ["Sem prazo de entrega", "7"],
       ["Histórico curto demais", "2"],
-      ["Outro motivo", "1"],
+      ["Outro motivo", "3"],
     ]);
   });
 
@@ -462,6 +520,23 @@ describe("earlier simulations", LONG, () => {
     expect(
       await screen.findByText(ptBR["simulations.failed.simulation_too_large"]),
     ).toBeInTheDocument();
+  });
+
+  it("offers to read the one that runs again after hours", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    shop.rows = [simulation(RUNNING)];
+    open(LIST);
+    await screen.findByText(ptBR["simulations.status.running"]);
+    const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+    await act(() => vi.advanceTimersByTimeAsync(GIVE_UP_MS));
+    hidden.mockReturnValue(false);
+    act(() => {
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    expect(await screen.findByText(ptBR["simulations.late"])).toBeInTheDocument();
+    shop.end(simulation().id, simulation());
+    press(ptBR["data.upload.refresh"]);
+    expect(await screen.findByText(ptBR["simulations.status.completed"])).toBeInTheDocument();
   });
 
   it("says that there are none", async () => {

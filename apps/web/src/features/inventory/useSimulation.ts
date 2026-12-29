@@ -28,7 +28,8 @@ export interface Followed {
   refresh: () => void;
 }
 
-/** Reads a simulation until it ends, only while the page is visible; nothing without an `id`. */
+/** Reads a simulation at once and until it ends; after the first read, only while the page is visible. Nothing without
+ * an `id`. */
 export function useSimulation(id: string | undefined): Followed {
   const [round, setRound] = useState(0);
   const [state, setState] = useState<Omit<Followed, "refresh"> & { id?: string }>({
@@ -39,16 +40,17 @@ export function useSimulation(id: string | undefined): Followed {
     if (id === undefined) return;
     const since = Date.now();
     let current = true;
-    let timer: ReturnType<typeof setTimeout> | undefined;
+    let timer: ReturnType<typeof setTimeout> | undefined; // undefined while it is read, and once nothing more is
     const next = () => {
       const pause = Date.now() - since < OFTEN_FOR_MS ? OFTEN_MS : SELDOM_MS;
-      timer = setTimeout(() => void look(), pause);
+      timer = setTimeout(() => {
+        if (document.hidden) next();
+        else void look();
+      }, pause);
     };
     const look = async () => {
-      if (document.hidden) {
-        next();
-        return;
-      }
+      clearTimeout(timer);
+      timer = undefined;
       const late = Date.now() - since >= GIVE_UP_MS;
       try {
         const value = await getSimulation(id);
@@ -70,9 +72,14 @@ export function useSimulation(id: string | undefined): Followed {
       }
       next();
     };
+    const onVisible = () => {
+      if (!document.hidden && timer !== undefined) void look(); // the person is back: no more waiting
+    };
+    document.addEventListener("visibilitychange", onVisible);
     void look();
     return () => {
       current = false;
+      document.removeEventListener("visibilitychange", onVisible);
       clearTimeout(timer);
     };
   }, [id, round]);

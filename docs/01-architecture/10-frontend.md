@@ -118,7 +118,7 @@ The policy simulations (`features/inventory`, #564) are at `/inventory/simulatio
 
 - **The list** has the earlier ones, 50 at a time, the newest first. The stock page leads to it.
 - **The form** (`/new`) asks for one: a completed run, the segments, location or item to compare on, and one to three policies. An empty field stays as the run has it. `?run=` chooses the run, from its review, and `?from=` fills the form in from an earlier simulation, so that one that was too large is narrowed without typing it again. The `Idempotency-Key` belongs to what the form says, so a request whose answer was lost can be sent again.
-- **While one runs,** it is read every 5 s, every 30 s after five minutes, only while the page is visible and for six hours at most; then a button asks again. Its end is announced once, and the focus stays where it is.
+- **While one runs,** it is read every 5 s, every 30 s after five minutes, after the first read only while the page is visible, and for six hours at most; then a button asks again. Its end is announced once, and the focus stays where it is.
 - **The comparison** has tables only: all the measures in all, then a table for each measure by segment, always with a column for each policy and the current one first. Under each value is the difference that the API gives, which a screen reader hears in words. No colour says which is better: less stock and more service pull in opposite ways.
 - **Said on the page:** that the numbers compare policies and promise no service level, what was left out and why, and what has no unit cost. A value that is missing says why. No currency is named, since the API does not say which one it is.
 
