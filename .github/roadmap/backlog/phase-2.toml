@@ -69,6 +69,15 @@ acceptance = ["Suggestions listed by urgency with the numbers behind each quanti
 prereqs = ["p2-replenishment"]
 
 [[issue]]
+key = "p2-replenishment-screen-messages"
+milestone = "m2-supply"
+area = "frontend"
+title = "web: the purchases screen shows how each action ended, once and where the person is"
+outcome = "The purchases screen always tells the planner how their last action ended, where they are and only once, and can be used whole with the keyboard."
+acceptance = ["The message of an earlier action does not come back, and does not take the focus, when a person returns to a list or a filter", "An answer that arrives after a change of list or filter is shown where the person is, a `409 recommendation_changed` and a lost answer included", "After a lost answer to \"release all accepted\", closing and reopening the dialog cannot make a second release without the person seeing the list read again", "A release, a download and a changed quantity are covered by keyboard-only tests; the download button keeps the focus, the list of what changed scrolls with the keyboard, and the table of releases has a name", "The `409 recommendation_changed` answer has its suggestions in the OpenAPI schema, and the web app reads them typed"]
+prereqs = ["p2-replenishment-screen"]
+
+[[issue]]
 key = "p2-replenishment-automatic"
 milestone = "m2-supply"
 area = "inventory"
