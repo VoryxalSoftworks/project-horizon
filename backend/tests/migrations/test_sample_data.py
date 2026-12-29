@@ -23,8 +23,9 @@ from sqlalchemy import text
 from temporalio.client import Client
 from temporalio.worker import Worker
 from test_audit_integrity import Connect, as_owner
-from test_ingestion import ACTOR, grants, new_tenant, runtime, uploaded
+from test_ingestion import ACTOR, RecordingStarter, grants, new_tenant, runtime, uploaded
 
+from horizon.core.canonical.contracts import CONTRACTS
 from horizon.core.db_roles import API, WORKER
 from horizon.core.http.pagination import PageParams
 from horizon.core.schedules import put_due, run_due
@@ -44,6 +45,8 @@ from horizon.modules.forecasting.infrastructure import runs_table
 from horizon.modules.forecasting.workflows.first_run import FirstRuns
 from horizon.modules.forecasting.workflows.run_input import RUN_KIND
 from horizon.modules.ingestion import api as ingestion
+from horizon.modules.ingestion.domain.mapping import header_signature
+from horizon.modules.ingestion.infrastructure import tables
 from horizon.modules.trials import api as trials
 from horizon.modules.trials.application.sample import _record
 from horizon.modules.trials.domain import sample as sample_of
@@ -378,15 +381,52 @@ def test_a_refused_file_ends_in_a_failure(
     asyncio.run(scenario())
 
 
-def test_a_step_that_keeps_failing_is_told(migrated: str, tenants: list[TenantContext], connect: Connect) -> None:
+def test_a_step_that_keeps_failing_is_told_and_holds_no_other_back(
+    migrated: str, tenants: list[TenantContext], connect: Connect
+) -> None:
+    class NoFiles:
+        async def sizes(self, context: TenantContext) -> None:
+            raise AssertionError("the uploads are recorded")
+
     async def scenario() -> None:
         acme = await new_tenant(tenants, "acme")
-        async with loading(None, queues=()) as made:  # no worker: the inspections wait
-            await _record(made.api_work, acme, dict.fromkeys(sample_of.DATASETS, 100))
-            assert await made.advance(acme, Forecasts()) is not None
-            await as_owner(connect, migrated, acme, "UPDATE ingestion.uploads SET run_attempt = 4")
-            with pytest.raises(trials.SampleLoadFailed, match="keeps failing"):
-                await made.advance(acme, Forecasts())
+        ids = sample_of.upload_ids(acme.tenant_id)
+        async with runtime(API) as (work, _), runtime(WORKER) as (worker, _):
+
+            async def advance() -> RecordingStarter:
+                starter = RecordingStarter()  # Temporal is asked for everything, and nothing ends
+                try:
+                    await trials.advance_sample(work, starter, NoFiles(), Forecasts(), acme, datetime.now(UTC))
+                except trials.SampleLoadFailed as error:
+                    failures.append(str(error))
+                return starter
+
+            failures: list[str] = []
+            await _record(work, acme, dict.fromkeys(ids, 100))
+            await as_owner(
+                connect,
+                migrated,
+                acme,
+                "UPDATE ingestion.uploads SET run_attempt = 4 WHERE filename = 'items.parquet'",
+            )
+            assert set((await advance()).inspections) == set(ids.values())
+            assert failures == ["the workflow of items keeps failing"]
+
+            async with worker.transaction(acme) as connection:
+                for name, upload_id in ids.items():
+                    header = CONTRACTS[name].names
+                    signature = header_signature(header)
+                    assert await tables.mark_inspected(
+                        connection, upload_id, sha256="0" * 64, header=header, header_signature=signature
+                    )
+            phase = {ids[name] for name in sample_of.PHASES[0]}
+            assert {upload_id for upload_id, _ in (await advance()).stagings} == phase
+            assert len(failures) == 1
+            await as_owner(
+                connect, migrated, acme, "UPDATE ingestion.batches SET run_attempt = 4 WHERE dataset = 'items'"
+            )
+            assert {upload_id for upload_id, _ in (await advance()).stagings} == phase
+            assert len(failures) == 2
 
     asyncio.run(scenario())
 

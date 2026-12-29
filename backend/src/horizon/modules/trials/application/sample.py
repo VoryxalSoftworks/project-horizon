@@ -137,15 +137,15 @@ async def _inspected(
     context: TenantContext,
     uploads: Mapping[str, ingestion.Upload],
 ) -> bool:
-    waiting = False
+    attempts: dict[str, int] = {}  # of what is not done
     for name, upload in uploads.items():
         if upload.status is ingestion.UploadStatus.REJECTED:
             raise SampleLoadFailed(f"the file of {name} was rejected")
         if upload.status is ingestion.UploadStatus.AWAITING_FILE:
             await ingestion.complete_upload(unit_of_work, starter, context, upload.id)
-            _check_attempts(name, upload.run_attempt)
-            waiting = True
-    return not waiting
+            attempts[name] = upload.run_attempt
+    _check_attempts(attempts)
+    return not attempts
 
 
 async def _committed(
@@ -154,7 +154,7 @@ async def _committed(
     context: TenantContext,
     uploads: Mapping[str, ingestion.Upload],
 ) -> bool:
-    waiting = False
+    attempts: dict[str, int] = {}  # of what is not done
     for name, upload in uploads.items():
         status = None if upload.batch is None else upload.batch.status
         if status is ingestion.BatchStatus.COMMITTED:
@@ -165,16 +165,18 @@ async def _committed(
         batch = await ingestion.start_ingestion(
             unit_of_work, starter, context, upload.id, dataset=name, mapping_id=saved.id, actor=_ACTOR
         )
-        _check_attempts(name, batch.run_attempt)
-        waiting = True
-    return not waiting
+        attempts[name] = batch.run_attempt
+    _check_attempts(attempts)
+    return not attempts
 
 
-def _check_attempts(dataset: str, attempt: int) -> None:
+def _check_attempts(attempts: Mapping[str, int]) -> None:
     """A workflow that ran out of retries was started again by asking. One that needs many attempts is a failure to
-    tell of, or the load would go on for ever without an alert."""
-    if attempt > MAX_QUIET_ATTEMPTS:
-        raise SampleLoadFailed(f"the workflow of {dataset} keeps failing: attempt {attempt}")
+    tell of, or the load would go on for ever without an alert. Only once all of them were asked for: a hierarchy
+    batch is not done before the other two are."""
+    failing = [dataset for dataset, attempt in attempts.items() if attempt > MAX_QUIET_ATTEMPTS]
+    if failing:
+        raise SampleLoadFailed(f"the workflow of {', '.join(failing)} keeps failing")
 
 
 def _mapping(dataset: str, upload: ingestion.Upload) -> ingestion.ColumnMapping:
