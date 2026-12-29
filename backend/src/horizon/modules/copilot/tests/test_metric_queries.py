@@ -13,6 +13,8 @@ from typing import Any, cast
 import pytest
 
 from horizon.core.clickhouse import ClickHouseError, Serving
+from horizon.core.data_scope import DataScope, Limit, ScopeMissing, check_limited, use_scope
+from horizon.core.data_scope import Dimension as Hierarchy
 from horizon.core.http.errors import Forbidden, ServingBusy
 from horizon.core.permissions import Permission
 from horizon.core.tenancy import TenantContext
@@ -86,6 +88,24 @@ def test_a_query_compiles_to_fixed_sql_with_the_callers_tenant(query: MetricQuer
     assert sql == expected + SETTINGS
     assert (params["tenant"], params["data"], params["limit"]) == (ACME.tenant_id, RUN, 101)
     assert set(re.findall(r"\{(\w+):", sql)) == set(params), "every value is a parameter that the query uses"
+
+
+@pytest.mark.parametrize("metric", ["forecast_quantity", "demand_quantity", "stock_on_hand"])
+def test_the_scope_is_in_every_query(metric: str) -> None:
+    south, retail = Limit(Hierarchy.LOCATION, 3, ("South",)), Limit(Hierarchy.CHANNEL, 1, ("Retail",))
+    days = {"first": JANUARY, "last": JUNE} if metric == "demand_quantity" else {}
+    chosen, version = choose(MODELS, asked(metric, **days)), uuid.uuid4()
+    whole, _ = compiled(ACME, chosen, RUN, Bucket.WEEK, {})
+    with use_scope(DataScope(uuid.uuid4(), (south, retail))):
+        sql, params = compiled(ACME, chosen, RUN, Bucket.WEEK, {Hierarchy.LOCATION: version})
+        check_limited(sql, params)
+        with pytest.raises(ScopeMissing):
+            check_limited(whole, params)
+    of_location = "location_code IN (SELECT member_code FROM hierarchy_members"
+    assert f"{of_location} WHERE {OF_TENANT} AND hierarchy_version_id = {{scope_location_version:UUID}}" in sql
+    assert params["scope_location_version"] == version
+    never = "empty({scope_channel:Array(String)})"  # stock is of no channel
+    assert (never if metric == "stock_on_hand" else "channel_code IN {scope_channel:Array(String)}") in sql
 
 
 HOSTILE = "x') OR 1=1 --"

@@ -34,6 +34,7 @@ from fastapi.responses import JSONResponse, RedirectResponse, Response
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from horizon.core.auditing import audited
+from horizon.core.data_scope import current_scope
 from horizon.core.http.contract import raises
 from horizon.core.http.conventions import api_router
 from horizon.core.http.data_scope import inside, no_planning_data, whole_tenant
@@ -364,7 +365,7 @@ def plan_exports_router(exported_plan: Callable[..., FindPlan]) -> APIRouter:
         dependencies=[
             Depends(require_permission(Permission.DATA_READ)),
             Depends(not_idempotent("safe to repeat: asking again returns the export of the same edits and format")),
-            Depends(whole_tenant),
+            Depends(inside),
         ],
     )
     @audited("export.requested")
@@ -430,9 +431,7 @@ def release_exports_router(exported_release: Callable[..., FindRelease]) -> APIR
     return releases
 
 
-@router.get(
-    "/exports/{export_id}", dependencies=[Depends(require_permission(Permission.DATA_READ)), Depends(whole_tenant)]
-)
+@router.get("/exports/{export_id}", dependencies=[Depends(require_permission(Permission.DATA_READ)), Depends(inside)])
 @raises(ExportNotFound)
 async def read_export(export_id: UUID, identity: Identity, database: Database) -> ExportOut:
     return ExportOut.of(await service.get_export(database, identity.tenant, export_id))
@@ -442,7 +441,7 @@ async def read_export(export_id: UUID, identity: Identity, database: Database) -
     "/exports/{export_id}/download",
     status_code=307,
     response_class=RedirectResponse,
-    dependencies=[Depends(require_permission(Permission.DATA_READ)), Depends(whole_tenant)],
+    dependencies=[Depends(require_permission(Permission.DATA_READ)), Depends(inside)],
 )
 @raises(ExportNotFound, ExportExpired, ExportNotReady)
 async def download_export(
@@ -747,7 +746,9 @@ class RunOut(_Model):
 
 
 class RunReviewOut(RunOut):
-    accuracy: AccuracyOut | None = Field(description="Holdout error at the decision lag; null until completed")
+    accuracy: AccuracyOut | None = Field(
+        description="Holdout error at the decision lag; null until completed, and for a caller with a data scope"
+    )
     projected: bool = Field(description="Whether its series can be read")
 
 
@@ -995,7 +996,7 @@ class InventoryHealthItemsOut(_Model):
     next_cursor: str | None = Field(description="Null on the last page")
 
 
-@router.get("/forecast-runs", dependencies=[Depends(require_permission(Permission.DATA_READ)), Depends(whole_tenant)])
+@router.get("/forecast-runs", dependencies=[Depends(require_permission(Permission.DATA_READ)), Depends(inside)])
 @raises()
 async def list_runs(
     identity: Identity,
@@ -1010,14 +1011,15 @@ async def list_runs(
 
 
 @router.get(
-    "/forecast-runs/{run_id}", dependencies=[Depends(require_permission(Permission.DATA_READ)), Depends(whole_tenant)]
+    "/forecast-runs/{run_id}", dependencies=[Depends(require_permission(Permission.DATA_READ)), Depends(inside)]
 )
 @raises(RunNotFound)
 async def read_run(run_id: UUID, identity: Identity, database: Database) -> RunReviewOut:
     """The run's manifest, when it was published, and its error at the decision lag."""
     found = await review.get_review(database, identity.tenant, run_id)
     out = RunOut.of(found.summary)
-    accuracy = None if found.accuracy is None else AccuracyOut.of(found.accuracy)
+    # The error is of all the run's series: a limited caller gets none.
+    accuracy = None if found.accuracy is None or current_scope() is not None else AccuracyOut.of(found.accuracy)
     return RunReviewOut(**out.model_dump(), accuracy=accuracy, projected=found.projected)
 
 

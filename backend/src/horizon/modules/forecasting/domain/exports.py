@@ -13,6 +13,7 @@ from enum import StrEnum
 from typing import Literal
 from uuid import UUID
 
+from horizon.core.data_scope import DataScope
 from horizon.modules.forecasting.domain.errors import ForecastingError
 
 EXPORT_TTL = timedelta(days=7)  # the lake's lifecycle deletes `exports/` objects after 7 days (02-data-platform §6)
@@ -104,13 +105,15 @@ class ExportRecord:
     expires_at: datetime
     plan: ExportedPlan | None = None  # of a `PLAN` export, whose `run_id` is the run the plan is built on
     release_id: UUID | None = None  # of a `RELEASE` export
+    data_scope: DataScope | None = None  # of the member who asked, when they had one: the file has only that part
 
     @property
     def filename(self) -> str:
         """The file's name in the lake and in the download: the kind and the run, or the plan version and its last edit,
         which a planner recognises."""
         if self.plan is not None:
-            return f"{self.kind.value}-{self.plan.version_id}-{self.plan.edits_seq}.{self.format.value}"
+            part = "" if self.data_scope is None else "-part"
+            return f"{self.kind.value}-{self.plan.version_id}-{self.plan.edits_seq}{part}.{self.format.value}"
         return f"{self.kind.value}-{self.release_id or self.run_id}.{self.format.value}"
 
     def expired(self, now: datetime) -> bool:

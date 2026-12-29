@@ -127,6 +127,8 @@ Pages are keyset pages over a unique, non-null key, backed by an index that lead
 
 Every error response is `application/problem+json` (`horizon.core.http.problems`). `correlation_id` is the request id (`X-Request-ID`), also in logs and traces. `instance` is the path without its query. Nothing the caller sent is echoed: `422 validation_failed` adds `errors`, a list of `{location, type}` (the field path and the error type, never the value), and a `5xx` answers with its title only, its message staying in the logs.
 
+A member with a data scope gets lists, sums and files of what is inside it, with `200`, and nothing says that there is more. `403 outside_data_scope` answers a write that names anything outside, and a route that covers the whole tenant. `503 data_scope_not_ready`, with `Retry-After`, means that the newest hierarchies are still being loaded.
+
 The contract declares them (`horizon.core.http.contract`). Each `/v1` operation lists one `application/problem+json` response per status, whose `code` is an enum of the codes that can answer it. Those codes come from the operation's dependencies (identity, rate limits, roles, idempotency, pages, workflows, the database's tenant context) and from the route's own `raises(...)`. Every operation lists `413` too, since the body limit reads the declared length of any request. Every `/v1` operation also declares the bearer token (`bearerAuth`). FastAPI's default `422` shape is not in the contract, since the API never answers it. A test fails a route without `raises(...)`, and an operation whose declarations are missing.
 
 `code` is stable: clients branch on it, so a code is never renamed or reused. Each one is a `HorizonError` subclass with its status and title, and a test fails while this table and the code differ:
@@ -145,6 +147,7 @@ The contract declares them (`horizon.core.http.contract`). Each `/v1` operation 
 | `billing_error` | 400 | Billing request rejected | `modules.billing.domain.errors` |
 | `catalog_error` | 400 | Catalog request rejected | `modules.catalog.domain.errors` |
 | `conform_failed` | 422 | File does not fit the dataset | `modules.ingestion.domain.errors` |
+| `data_scope_not_ready` | 503 | Your data scope is being prepared | `core.http.data_scope` |
 | `demand_snapshot_not_found` | 404 | Demand snapshot not found | `modules.ingestion.domain.errors` |
 | `demand_type_required` | 422 | Demand type required | `modules.planning.domain.errors` |
 | `dq_report_not_found` | 404 | Data quality report not found | `modules.ingestion.domain.errors` |
@@ -167,6 +170,7 @@ The contract declares them (`horizon.core.http.contract`). Each `/v1` operation 
 | `idempotent_response_too_large` | 500 | Internal error | `core.http.errors` |
 | `ingestion_error` | 400 | Ingestion request rejected | `modules.ingestion.domain.errors` |
 | `internal_error` | 500 | Internal error | `core.errors` |
+| `invalid_data_scope` | 422 | Invalid data scope | `core.data_scope` |
 | `invitation_not_found` | 404 | Invitation not found | `modules.tenancy.domain.errors` |
 | `invitation_not_possible` | 409 | Invitation not possible | `modules.tenancy.domain.errors` |
 | `invalid_agent` | 422 | Invalid agent | `modules.ingestion.domain.agents` |
@@ -190,6 +194,8 @@ The contract declares them (`horizon.core.http.contract`). Each `/v1` operation 
 | `invalid_window` | 422 | Invalid window | `modules.ingestion.domain.source_mappings` |
 | `job_not_approved` | 409 | Job not approved | `modules.ingestion.domain.source_mappings` |
 | `mapping_not_found` | 404 | Mapping not found | `modules.ingestion.domain.errors` |
+| `member_has_data_scope` | 409 | The member has a data scope | `modules.tenancy.domain.errors` |
+| `member_is_admin` | 409 | The member is a tenant admin | `modules.tenancy.domain.errors` |
 | `model_weights_unavailable` | 503 | Model weights unavailable | `modules.forecasting.domain.errors` |
 | `export_expired` | 410 | Export expired | `modules.forecasting.domain.exports` |
 | `forecast_schedule_not_found` | 404 | Forecast schedule not found | `modules.forecasting.domain.schedules` |
@@ -198,6 +204,7 @@ The contract declares them (`horizon.core.http.contract`). Each `/v1` operation 
 | `notification_not_found` | 404 | Notification not found | `modules.notifications.domain.errors` |
 | `notifications_error` | 400 | Notifications request rejected | `modules.notifications.domain.errors` |
 | `invalid_webhook_url` | 422 | Invalid webhook URL | `modules.webhooks.domain.errors` |
+| `outside_data_scope` | 403 | Outside your data scope | `core.http.data_scope` |
 | `webhook_limit_reached` | 409 | Too many webhooks | `modules.webhooks.domain.errors` |
 | `webhook_not_found` | 404 | Webhook not found | `modules.webhooks.domain.errors` |
 | `webhooks_error` | 400 | Webhooks request rejected | `modules.webhooks.domain.errors` |
@@ -403,8 +410,9 @@ Members are managed by tenant admins (`users.manage`), and every change is made 
 2. The invitee opens the link, sets a password, signs in and calls `POST /v1/invitations:accept`. It needs no permission and takes no id: the invitation is the token's own. The roles come with the next access token.
 3. `GET /v1/members` lists members and people invited; `GET /v1/members/{id}` reads one, with its `ETag`. `through_provider` says who signs in through the organization's own provider, and `roles_from_provider` that its groups decide their roles.
 4. `PUT /v1/members/{id}/roles` with `If-Match` replaces the roles and ends the member's sessions. `DELETE /v1/members/{id}` removes a member, or cancels an invitation. On oneself both are `409 own_membership`. A change that would leave the tenant without a tenant admin ends as `failed` with `last_tenant_admin`.
+5. `GET`, `PUT` and `DELETE /v1/members/{id}/data-scope` read, set and remove what part of the data a member sees and edits ([security §3](08-multi-tenancy-and-security.md#3-authorization)): up to four `limits`, each with a `hierarchy`, a `level` and `codes`. The last two take `If-Match`, are made at once, and count from the member's next request. No limits at all is `422`: take the scope away with `DELETE`. A tenant admin has none (`409 member_is_admin`), and a member with one cannot become a tenant admin (`409 member_has_data_scope`). `GET /v1/me` shows the caller's own.
 
-Each answers `202` with a change and its `Location`. `GET /v1/member-changes/{id}` says `running`, `done` or `failed`, with an `error_code`: one of the table in §3.3, `change_not_made` when the identity provider could not be reached or refused the worker, or `change_lost` when the job was lost. A failed change can be asked for again.
+1, 2 and 4 answer `202` with a change and its `Location`. `GET /v1/member-changes/{id}` says `running`, `done` or `failed`, with an `error_code`: one of the table in §3.3, `change_not_made` when the identity provider could not be reached or refused the worker, or `change_lost` when the job was lost. A failed change can be asked for again.
 
 A tenant's sign-in through its own identity provider is set up with `sso.manage` ([security §2.1](08-multi-tenancy-and-security.md#21-sign-in-through-a-tenants-own-provider)), and made by the same worker. `GET /v1/sso` answers the domains, the connection, what to register at the provider and, as `ETag`, the connection's version. `POST /v1/sso/domains` adds a domain and answers the DNS record that proves it; `POST /v1/sso/domains/{id}:verify` looks it up; `DELETE /v1/sso/domains/{id}` removes it. `PUT /v1/sso/connection` with `If-Match` makes the connection exactly what it says, on or off. The last three answer `202`: `GET /v1/sso` says how each ended. A client secret goes in and never comes out.
 

@@ -16,12 +16,15 @@ from sqlalchemy import (
     Text,
     Uuid,
     func,
+    null,
     select,
     text,
     update,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncConnection
 
+from horizon.core.data_scope import DataScope, limits_from_json, limits_to_json
 from horizon.modules.forecasting.domain.exports import (
     ExportedPlan,
     ExportFormat,
@@ -50,6 +53,8 @@ exports = Table(
     Column("plan_version_id", Uuid),
     Column("edits_seq", Integer),
     Column("release_id", Uuid),
+    Column("data_scope_id", Uuid),
+    Column("data_scope_limits", JSONB),
 )
 
 
@@ -69,6 +74,9 @@ def _record(row: RowMapping) -> ExportRecord:
         expires_at=row["expires_at"],
         plan=None if row["plan_version_id"] is None else ExportedPlan(row["plan_version_id"], row["edits_seq"]),
         release_id=row["release_id"],
+        data_scope=None
+        if row["data_scope_id"] is None
+        else DataScope(row["data_scope_id"], limits_from_json(row["data_scope_limits"])),
     )
 
 
@@ -84,6 +92,7 @@ async def insert_export(
     expires_at: datetime,
     plan: ExportedPlan | None = None,
     release_id: UUID | None = None,
+    data_scope: DataScope | None = None,
 ) -> ExportRecord:
     statement = (
         exports.insert()
@@ -98,6 +107,8 @@ async def insert_export(
             plan_version_id=None if plan is None else plan.version_id,
             edits_seq=None if plan is None else plan.edits_seq,
             release_id=release_id,
+            data_scope_id=None if data_scope is None else data_scope.id,
+            data_scope_limits=null() if data_scope is None else limits_to_json(data_scope.limits),
         )
         .returning(*exports.c)
     )
@@ -111,12 +122,15 @@ async def lock_requests(
     kind: ExportKind,
     fmt: ExportFormat,
     plan: ExportedPlan | None = None,
+    data_scope: DataScope | None = None,
 ) -> None:
     """Let one request for the export of this kind and format of a run, a release or a plan decide at a time, until this
     transaction ends: two at once make one export. An advisory lock, since the API may not lock the run's row."""
     key = f"forecasting.export:{tenant_id}:{of}:{kind.value}:{fmt.value}"
     if plan is not None:
         key += f":{plan.version_id}:{plan.edits_seq}"
+    if data_scope is not None:
+        key += f":{data_scope.id}"
     await connection.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"), {"key": key})
 
 
@@ -126,14 +140,20 @@ async def get_export(connection: AsyncConnection, export_id: UUID) -> ExportReco
 
 
 async def latest_export(
-    connection: AsyncConnection, of: UUID, kind: ExportKind, fmt: ExportFormat, plan: ExportedPlan | None = None
+    connection: AsyncConnection,
+    of: UUID,
+    kind: ExportKind,
+    fmt: ExportFormat,
+    plan: ExportedPlan | None = None,
+    data_scope: DataScope | None = None,
 ) -> ExportRecord | None:
     """The newest export of this kind and format of a run or a release or, with `plan`, that of the plan version
-    with those edits."""
+    with those edits: made under this data scope, or of the whole."""
     source = exports.c.release_id if kind is ExportKind.RELEASE else exports.c.run_id
     query = (
         select(exports)
         .where(source == of, exports.c.kind == kind.value, exports.c.format == fmt.value)
+        .where(exports.c.data_scope_id.is_not_distinct_from(None if data_scope is None else data_scope.id))
         .order_by(exports.c.created_at.desc())
         .limit(1)
     )

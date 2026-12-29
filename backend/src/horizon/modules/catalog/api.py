@@ -38,6 +38,8 @@ from horizon.modules.catalog.infrastructure.hierarchy_reads import read_lines as
 from horizon.modules.catalog.infrastructure.hierarchy_reads import read_member_names as read_member_names_in
 from horizon.modules.catalog.infrastructure.hierarchy_reads import read_members as read_hierarchy_members_in
 from horizon.modules.catalog.infrastructure.hierarchy_reads import read_node_names as read_node_names_in
+from horizon.modules.catalog.infrastructure.hierarchy_scopes import all_inside as all_inside_scope_in
+from horizon.modules.catalog.infrastructure.hierarchy_scopes import conditions_inside as inside_scope_in
 
 __all__: list[str] = [
     "HIERARCHY_DATASETS",
@@ -49,7 +51,9 @@ __all__: list[str] = [
     "MasterDataRejected",
     "RefusedRows",
     "add_placeholders_in",
+    "all_inside_scope_in",
     "find_missing_codes",
+    "inside_scope_in",
     "load_master_data",
     "lock_hierarchies_in",
     "lock_master_data_in",

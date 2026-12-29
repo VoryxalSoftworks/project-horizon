@@ -54,6 +54,7 @@ from horizon.modules.tenancy.application.colleagues import (
     can,
     find_colleagues,
     read_colleagues,
+    scopes_of,
     who_can,
 )
 from horizon.modules.tenancy.application.data_scopes import data_scope_of
@@ -273,5 +274,6 @@ __all__: list[str] = [
     "start_due_members_sync",
     "sync_members",
     "txt_records",
+    "scopes_of",
     "who_can",
 ]

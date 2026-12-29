@@ -2,7 +2,7 @@
 openapi: 3.1.0
 info:
   title: Horizon API
-  version: 0.39.0
+  version: 0.40.0
 paths:
   /v1/agents:
     post:
@@ -446,7 +446,7 @@ paths:
                       enum:
                       - unauthenticated
         '403':
-          description: Forbidden
+          description: Forbidden; Outside your data scope
           content:
             application/problem+json:
               schema:
@@ -458,6 +458,7 @@ paths:
                       type: string
                       enum:
                       - forbidden
+                      - outside_data_scope
         '409':
           description: Idempotency-Key in use
           content:
@@ -612,7 +613,7 @@ paths:
                       enum:
                       - unauthenticated
         '403':
-          description: Forbidden
+          description: Forbidden; Outside your data scope
           content:
             application/problem+json:
               schema:
@@ -624,6 +625,7 @@ paths:
                       type: string
                       enum:
                       - forbidden
+                      - outside_data_scope
         '413':
           description: Request body too large
           content:
@@ -728,7 +730,7 @@ paths:
                       enum:
                       - unauthenticated
         '403':
-          description: Forbidden
+          description: Forbidden; Outside your data scope
           content:
             application/problem+json:
               schema:
@@ -740,6 +742,7 @@ paths:
                       type: string
                       enum:
                       - forbidden
+                      - outside_data_scope
         '404':
           description: Upload not found
           content:
@@ -939,7 +942,7 @@ paths:
                       enum:
                       - unauthenticated
         '403':
-          description: Forbidden
+          description: Forbidden; Outside your data scope
           content:
             application/problem+json:
               schema:
@@ -951,6 +954,7 @@ paths:
                       type: string
                       enum:
                       - forbidden
+                      - outside_data_scope
         '404':
           description: Upload not found
           content:
@@ -1076,7 +1080,7 @@ paths:
                       enum:
                       - unauthenticated
         '403':
-          description: Forbidden
+          description: Forbidden; Outside your data scope
           content:
             application/problem+json:
               schema:
@@ -1088,6 +1092,7 @@ paths:
                       type: string
                       enum:
                       - forbidden
+                      - outside_data_scope
         '404':
           description: Mapping not found; Upload not found
           content:
@@ -1234,7 +1239,7 @@ paths:
                       enum:
                       - unauthenticated
         '403':
-          description: Forbidden
+          description: Forbidden; Outside your data scope
           content:
             application/problem+json:
               schema:
@@ -1246,6 +1251,7 @@ paths:
                       type: string
                       enum:
                       - forbidden
+                      - outside_data_scope
         '404':
           description: Upload not found
           content:
@@ -1386,7 +1392,7 @@ paths:
                       enum:
                       - unauthenticated
         '403':
-          description: Forbidden
+          description: Forbidden; Outside your data scope
           content:
             application/problem+json:
               schema:
@@ -1398,6 +1404,7 @@ paths:
                       type: string
                       enum:
                       - forbidden
+                      - outside_data_scope
         '404':
           description: Mapping not found; Upload not found
           content:
@@ -1532,7 +1539,7 @@ paths:
                       enum:
                       - unauthenticated
         '403':
-          description: Forbidden
+          description: Forbidden; Outside your data scope
           content:
             application/problem+json:
               schema:
@@ -1544,6 +1551,7 @@ paths:
                       type: string
                       enum:
                       - forbidden
+                      - outside_data_scope
         '404':
           description: Batch not found
           content:
@@ -1661,7 +1669,7 @@ paths:
                       enum:
                       - unauthenticated
         '403':
-          description: Forbidden
+          description: Forbidden; Outside your data scope
           content:
             application/problem+json:
               schema:
@@ -1673,6 +1681,7 @@ paths:
                       type: string
                       enum:
                       - forbidden
+                      - outside_data_scope
         '404':
           description: Batch not found; Data quality report not found
           content:
@@ -1823,7 +1832,7 @@ paths:
                       enum:
                       - unauthenticated
         '403':
-          description: Forbidden
+          description: Forbidden; Outside your data scope
           content:
             application/problem+json:
               schema:
@@ -1835,6 +1844,7 @@ paths:
                       type: string
                       enum:
                       - forbidden
+                      - outside_data_scope
         '404':
           description: Batch not found; Data quality report not found
           content:
@@ -1997,7 +2007,7 @@ paths:
                       enum:
                       - unauthenticated
         '403':
-          description: Forbidden
+          description: Forbidden; Outside your data scope
           content:
             application/problem+json:
               schema:
@@ -2009,6 +2019,7 @@ paths:
                       type: string
                       enum:
                       - forbidden
+                      - outside_data_scope
         '404':
           description: Demand snapshot not found
           content:
@@ -2166,7 +2177,7 @@ paths:
                       enum:
                       - unauthenticated
         '403':
-          description: Forbidden
+          description: Forbidden; Outside your data scope
           content:
             application/problem+json:
               schema:
@@ -2178,6 +2189,7 @@ paths:
                       type: string
                       enum:
                       - forbidden
+                      - outside_data_scope
         '413':
           description: Request body too large
           content:
@@ -2373,7 +2385,7 @@ paths:
                       enum:
                       - unauthenticated
         '403':
-          description: Forbidden
+          description: Forbidden; Outside your data scope
           content:
             application/problem+json:
               schema:
@@ -2385,6 +2397,7 @@ paths:
                       type: string
                       enum:
                       - forbidden
+                      - outside_data_scope
         '413':
           description: Request body too large
           content:
@@ -2481,7 +2494,7 @@ paths:
                       enum:
                       - unauthenticated
         '403':
-          description: Forbidden
+          description: Forbidden; Outside your data scope
           content:
             application/problem+json:
               schema:
@@ -2493,6 +2506,7 @@ paths:
                       type: string
                       enum:
                       - forbidden
+                      - outside_data_scope
         '413':
           description: Request body too large
           content:
@@ -3915,7 +3929,7 @@ paths:
                       enum:
                       - unauthenticated
         '403':
-          description: Forbidden
+          description: Forbidden; Outside your data scope
           content:
             application/problem+json:
               schema:
@@ -3927,6 +3941,7 @@ paths:
                       type: string
                       enum:
                       - forbidden
+                      - outside_data_scope
         '409':
           description: Code already in master data; Idempotency-Key in use; Master data rejected
           content:
@@ -4393,7 +4408,7 @@ paths:
                       enum:
                       - unauthenticated
         '403':
-          description: Forbidden
+          description: Forbidden; Outside your data scope
           content:
             application/problem+json:
               schema:
@@ -4405,6 +4420,7 @@ paths:
                       type: string
                       enum:
                       - forbidden
+                      - outside_data_scope
         '404':
           description: Master data entity not found
           content:
@@ -4560,7 +4576,7 @@ paths:
                       enum:
                       - unauthenticated
         '403':
-          description: Forbidden
+          description: Forbidden; Outside your data scope
           content:
             application/problem+json:
               schema:
@@ -4572,6 +4588,7 @@ paths:
                       type: string
                       enum:
                       - forbidden
+                      - outside_data_scope
         '404':
           description: Master data entity not found
           content:
@@ -4874,7 +4891,7 @@ paths:
                       enum:
                       - unauthenticated
         '403':
-          description: Forbidden
+          description: Forbidden; Outside your data scope
           content:
             application/problem+json:
               schema:
@@ -4886,6 +4903,7 @@ paths:
                       type: string
                       enum:
                       - forbidden
+                      - outside_data_scope
         '409':
           description: Code already in master data; Idempotency-Key in use; Master data rejected
           content:
@@ -5352,7 +5370,7 @@ paths:
                       enum:
                       - unauthenticated
         '403':
-          description: Forbidden
+          description: Forbidden; Outside your data scope
           content:
             application/problem+json:
               schema:
@@ -5364,6 +5382,7 @@ paths:
                       type: string
                       enum:
                       - forbidden
+                      - outside_data_scope
         '404':
           description: Master data entity not found
           content:
@@ -5519,7 +5538,7 @@ paths:
                       enum:
                       - unauthenticated
         '403':
-          description: Forbidden
+          description: Forbidden; Outside your data scope
           content:
             application/problem+json:
               schema:
@@ -5531,6 +5550,7 @@ paths:
                       type: string
                       enum:
                       - forbidden
+                      - outside_data_scope
         '404':
           description: Master data entity not found
           content:
@@ -5833,7 +5853,7 @@ paths:
                       enum:
                       - unauthenticated
         '403':
-          description: Forbidden
+          description: Forbidden; Outside your data scope
           content:
             application/problem+json:
               schema:
@@ -5845,6 +5865,7 @@ paths:
                       type: string
                       enum:
                       - forbidden
+                      - outside_data_scope
         '409':
           description: Code already in master data; Idempotency-Key in use; Master data rejected
           content:
@@ -6311,7 +6332,7 @@ paths:
                       enum:
                       - unauthenticated
         '403':
-          description: Forbidden
+          description: Forbidden; Outside your data scope
           content:
             application/problem+json:
               schema:
@@ -6323,6 +6344,7 @@ paths:
                       type: string
                       enum:
                       - forbidden
+                      - outside_data_scope
         '404':
           description: Master data entity not found
           content:
@@ -6478,7 +6500,7 @@ paths:
                       enum:
                       - unauthenticated
         '403':
-          description: Forbidden
+          description: Forbidden; Outside your data scope
           content:
             application/problem+json:
               schema:
@@ -6490,6 +6512,7 @@ paths:
                       type: string
                       enum:
                       - forbidden
+                      - outside_data_scope
         '404':
           description: Master data entity not found
           content:
@@ -6792,7 +6815,7 @@ paths:
                       enum:
                       - unauthenticated
         '403':
-          description: Forbidden
+          description: Forbidden; Outside your data scope
           content:
             application/problem+json:
               schema:
@@ -6804,6 +6827,7 @@ paths:
                       type: string
                       enum:
                       - forbidden
+                      - outside_data_scope
         '409':
           description: Code already in master data; Idempotency-Key in use; Master data rejected
           content:
@@ -7270,7 +7294,7 @@ paths:
                       enum:
                       - unauthenticated
         '403':
-          description: Forbidden
+          description: Forbidden; Outside your data scope
           content:
             application/problem+json:
               schema:
@@ -7282,6 +7306,7 @@ paths:
                       type: string
                       enum:
                       - forbidden
+                      - outside_data_scope
         '404':
           description: Master data entity not found
           content:
@@ -7437,7 +7462,7 @@ paths:
                       enum:
                       - unauthenticated
         '403':
-          description: Forbidden
+          description: Forbidden; Outside your data scope
           content:
             application/problem+json:
               schema:
@@ -7449,6 +7474,7 @@ paths:
                       type: string
                       enum:
                       - forbidden
+                      - outside_data_scope
         '404':
           description: Master data entity not found
           content:
@@ -7917,7 +7943,7 @@ paths:
                       enum:
                       - unauthenticated
         '403':
-          description: Forbidden
+          description: Forbidden; Outside your data scope
           content:
             application/problem+json:
               schema:
@@ -7929,6 +7955,7 @@ paths:
                       type: string
                       enum:
                       - forbidden
+                      - outside_data_scope
         '409':
           description: Hierarchy changed meanwhile; Idempotency-Key in use; Master data rejected
           content:
@@ -8705,7 +8732,7 @@ paths:
                       enum:
                       - unauthenticated
         '403':
-          description: Forbidden
+          description: Forbidden; Outside your data scope
           content:
             application/problem+json:
               schema:
@@ -8717,6 +8744,7 @@ paths:
                       type: string
                       enum:
                       - forbidden
+                      - outside_data_scope
         '404':
           description: Demand snapshot not found; Inventory snapshot not found
           content:
@@ -8964,7 +8992,7 @@ paths:
                       enum:
                       - tenant_context_missing
         '503':
-          description: Identity provider unavailable
+          description: Your data scope is being prepared; Identity provider unavailable; Background work unavailable
           content:
             application/problem+json:
               schema:
@@ -8975,7 +9003,9 @@ paths:
                     code:
                       type: string
                       enum:
+                      - data_scope_not_ready
                       - identity_unavailable
+                      - workflows_unavailable
       security:
       - bearerAuth: []
       x-permission: data.read
@@ -9021,7 +9051,7 @@ paths:
                       enum:
                       - unauthenticated
         '403':
-          description: Forbidden
+          description: Forbidden; Outside your data scope
           content:
             application/problem+json:
               schema:
@@ -9033,6 +9063,7 @@ paths:
                       type: string
                       enum:
                       - forbidden
+                      - outside_data_scope
         '404':
           description: Forecast run not found
           content:
@@ -9242,7 +9273,7 @@ paths:
                       enum:
                       - tenant_context_missing
         '503':
-          description: Identity provider unavailable
+          description: Your data scope is being prepared; Identity provider unavailable; Background work unavailable
           content:
             application/problem+json:
               schema:
@@ -9253,7 +9284,9 @@ paths:
                     code:
                       type: string
                       enum:
+                      - data_scope_not_ready
                       - identity_unavailable
+                      - workflows_unavailable
       security:
       - bearerAuth: []
       x-permission: data.read
@@ -9393,7 +9426,7 @@ paths:
                       enum:
                       - tenant_context_missing
         '503':
-          description: Identity provider unavailable
+          description: Your data scope is being prepared; Identity provider unavailable; Background work unavailable
           content:
             application/problem+json:
               schema:
@@ -9404,7 +9437,9 @@ paths:
                     code:
                       type: string
                       enum:
+                      - data_scope_not_ready
                       - identity_unavailable
+                      - workflows_unavailable
       security:
       - bearerAuth: []
       x-permission: data.read
@@ -9456,7 +9491,7 @@ paths:
                       enum:
                       - unauthenticated
         '403':
-          description: Forbidden
+          description: Forbidden; Outside your data scope
           content:
             application/problem+json:
               schema:
@@ -9468,6 +9503,7 @@ paths:
                       type: string
                       enum:
                       - forbidden
+                      - outside_data_scope
         '409':
           description: Forecast schedule limit reached
           content:
@@ -9583,7 +9619,7 @@ paths:
                       enum:
                       - unauthenticated
         '403':
-          description: Forbidden
+          description: Forbidden; Outside your data scope
           content:
             application/problem+json:
               schema:
@@ -9595,6 +9631,7 @@ paths:
                       type: string
                       enum:
                       - forbidden
+                      - outside_data_scope
         '404':
           description: Forecast schedule not found
           content:
@@ -9865,7 +9902,7 @@ paths:
                       enum:
                       - unauthenticated
         '403':
-          description: Forbidden
+          description: Forbidden; Outside your data scope
           content:
             application/problem+json:
               schema:
@@ -9877,6 +9914,7 @@ paths:
                       type: string
                       enum:
                       - forbidden
+                      - outside_data_scope
         '409':
           description: Idempotency-Key in use; Too many events
           content:
@@ -10290,7 +10328,7 @@ paths:
                       enum:
                       - unauthenticated
         '403':
-          description: Forbidden
+          description: Forbidden; Outside your data scope
           content:
             application/problem+json:
               schema:
@@ -10302,6 +10340,7 @@ paths:
                       type: string
                       enum:
                       - forbidden
+                      - outside_data_scope
         '404':
           description: Event not found
           content:
@@ -10497,7 +10536,7 @@ paths:
                       enum:
                       - tenant_context_missing
         '503':
-          description: Identity provider unavailable
+          description: Your data scope is being prepared; Identity provider unavailable; Background work unavailable
           content:
             application/problem+json:
               schema:
@@ -10508,7 +10547,9 @@ paths:
                     code:
                       type: string
                       enum:
+                      - data_scope_not_ready
                       - identity_unavailable
+                      - workflows_unavailable
       security:
       - bearerAuth: []
       x-permission: data.read
@@ -10681,7 +10722,7 @@ paths:
                       enum:
                       - tenant_context_missing
         '503':
-          description: Identity provider unavailable; Serving store busy; Serving store unavailable
+          description: Your data scope is being prepared; Identity provider unavailable; Serving store busy; Serving store unavailable; Background work unavailable
           content:
             application/problem+json:
               schema:
@@ -10692,9 +10733,11 @@ paths:
                     code:
                       type: string
                       enum:
+                      - data_scope_not_ready
                       - identity_unavailable
                       - serving_busy
                       - serving_unavailable
+                      - workflows_unavailable
       security:
       - bearerAuth: []
       x-permission: data.read
@@ -10835,7 +10878,7 @@ paths:
                       enum:
                       - tenant_context_missing
         '503':
-          description: Identity provider unavailable; Serving store busy; Serving store unavailable
+          description: Your data scope is being prepared; Identity provider unavailable; Serving store busy; Serving store unavailable; Background work unavailable
           content:
             application/problem+json:
               schema:
@@ -10846,9 +10889,11 @@ paths:
                     code:
                       type: string
                       enum:
+                      - data_scope_not_ready
                       - identity_unavailable
                       - serving_busy
                       - serving_unavailable
+                      - workflows_unavailable
       security:
       - bearerAuth: []
       x-permission: data.read
@@ -11023,7 +11068,7 @@ paths:
                       enum:
                       - tenant_context_missing
         '503':
-          description: Identity provider unavailable; Serving store busy; Serving store unavailable
+          description: Your data scope is being prepared; Identity provider unavailable; Serving store busy; Serving store unavailable; Background work unavailable
           content:
             application/problem+json:
               schema:
@@ -11034,9 +11079,11 @@ paths:
                     code:
                       type: string
                       enum:
+                      - data_scope_not_ready
                       - identity_unavailable
                       - serving_busy
                       - serving_unavailable
+                      - workflows_unavailable
       security:
       - bearerAuth: []
       x-permission: data.read
@@ -11212,7 +11259,7 @@ paths:
                       enum:
                       - tenant_context_missing
         '503':
-          description: Identity provider unavailable; Serving store busy; Serving store unavailable
+          description: Your data scope is being prepared; Identity provider unavailable; Serving store busy; Serving store unavailable; Background work unavailable
           content:
             application/problem+json:
               schema:
@@ -11223,9 +11270,11 @@ paths:
                     code:
                       type: string
                       enum:
+                      - data_scope_not_ready
                       - identity_unavailable
                       - serving_busy
                       - serving_unavailable
+                      - workflows_unavailable
       security:
       - bearerAuth: []
       x-permission: data.read
@@ -11424,7 +11473,7 @@ paths:
                       enum:
                       - tenant_context_missing
         '503':
-          description: Identity provider unavailable; Serving store busy; Serving store unavailable
+          description: Your data scope is being prepared; Identity provider unavailable; Serving store busy; Serving store unavailable; Background work unavailable
           content:
             application/problem+json:
               schema:
@@ -11435,9 +11484,11 @@ paths:
                     code:
                       type: string
                       enum:
+                      - data_scope_not_ready
                       - identity_unavailable
                       - serving_busy
                       - serving_unavailable
+                      - workflows_unavailable
       security:
       - bearerAuth: []
       x-permission: data.read
@@ -11648,7 +11699,7 @@ paths:
                       enum:
                       - tenant_context_missing
         '503':
-          description: Identity provider unavailable; Serving store busy; Serving store unavailable
+          description: Your data scope is being prepared; Identity provider unavailable; Serving store busy; Serving store unavailable; Background work unavailable
           content:
             application/problem+json:
               schema:
@@ -11659,9 +11710,11 @@ paths:
                     code:
                       type: string
                       enum:
+                      - data_scope_not_ready
                       - identity_unavailable
                       - serving_busy
                       - serving_unavailable
+                      - workflows_unavailable
       security:
       - bearerAuth: []
       x-permission: data.read
@@ -11793,7 +11846,7 @@ paths:
                       enum:
                       - unauthenticated
         '403':
-          description: Forbidden
+          description: Forbidden; Outside your data scope
           content:
             application/problem+json:
               schema:
@@ -11805,6 +11858,7 @@ paths:
                       type: string
                       enum:
                       - forbidden
+                      - outside_data_scope
         '413':
           description: Request body too large
           content:
@@ -12002,7 +12056,7 @@ paths:
                       enum:
                       - unauthenticated
         '403':
-          description: Forbidden
+          description: Forbidden; Outside your data scope
           content:
             application/problem+json:
               schema:
@@ -12014,6 +12068,7 @@ paths:
                       type: string
                       enum:
                       - forbidden
+                      - outside_data_scope
         '413':
           description: Request body too large
           content:
@@ -12219,7 +12274,7 @@ paths:
                       enum:
                       - tenant_context_missing
         '503':
-          description: Identity provider unavailable
+          description: Your data scope is being prepared; Identity provider unavailable; Background work unavailable
           content:
             application/problem+json:
               schema:
@@ -12230,7 +12285,9 @@ paths:
                     code:
                       type: string
                       enum:
+                      - data_scope_not_ready
                       - identity_unavailable
+                      - workflows_unavailable
       security:
       - bearerAuth: []
       x-permission: data.read
@@ -12269,7 +12326,7 @@ paths:
                       enum:
                       - unauthenticated
         '403':
-          description: Forbidden
+          description: Forbidden; Outside your data scope
           content:
             application/problem+json:
               schema:
@@ -12281,6 +12338,7 @@ paths:
                       type: string
                       enum:
                       - forbidden
+                      - outside_data_scope
         '413':
           description: Request body too large
           content:
@@ -12336,7 +12394,7 @@ paths:
                       enum:
                       - tenant_context_missing
         '503':
-          description: Identity provider unavailable
+          description: Your data scope is being prepared; Identity provider unavailable; Background work unavailable
           content:
             application/problem+json:
               schema:
@@ -12347,7 +12405,9 @@ paths:
                     code:
                       type: string
                       enum:
+                      - data_scope_not_ready
                       - identity_unavailable
+                      - workflows_unavailable
       security:
       - bearerAuth: []
       x-permission: inventory_policies.manage
@@ -12402,7 +12462,7 @@ paths:
                       enum:
                       - unauthenticated
         '403':
-          description: Forbidden
+          description: Forbidden; Outside your data scope
           content:
             application/problem+json:
               schema:
@@ -12414,6 +12474,7 @@ paths:
                       type: string
                       enum:
                       - forbidden
+                      - outside_data_scope
         '404':
           description: Plan version not found
           content:
@@ -12647,7 +12708,7 @@ paths:
                       enum:
                       - tenant_context_missing
         '503':
-          description: Identity provider unavailable
+          description: Your data scope is being prepared; Identity provider unavailable; Background work unavailable
           content:
             application/problem+json:
               schema:
@@ -12658,7 +12719,9 @@ paths:
                     code:
                       type: string
                       enum:
+                      - data_scope_not_ready
                       - identity_unavailable
+                      - workflows_unavailable
       security:
       - bearerAuth: []
       x-permission: data.read
@@ -12775,7 +12838,7 @@ paths:
                       enum:
                       - tenant_context_missing
         '503':
-          description: Identity provider unavailable
+          description: Your data scope is being prepared; Identity provider unavailable; Background work unavailable
           content:
             application/problem+json:
               schema:
@@ -12786,7 +12849,9 @@ paths:
                     code:
                       type: string
                       enum:
+                      - data_scope_not_ready
                       - identity_unavailable
+                      - workflows_unavailable
       security:
       - bearerAuth: []
       x-permission: data.read
@@ -12942,7 +13007,7 @@ paths:
                       enum:
                       - tenant_context_missing
         '503':
-          description: Identity provider unavailable
+          description: Your data scope is being prepared; Identity provider unavailable; Background work unavailable
           content:
             application/problem+json:
               schema:
@@ -12953,7 +13018,9 @@ paths:
                     code:
                       type: string
                       enum:
+                      - data_scope_not_ready
                       - identity_unavailable
+                      - workflows_unavailable
       security:
       - bearerAuth: []
       x-permission: data.read
@@ -13001,7 +13068,7 @@ paths:
                       enum:
                       - unauthenticated
         '403':
-          description: Forbidden
+          description: Forbidden; Outside your data scope
           content:
             application/problem+json:
               schema:
@@ -13013,6 +13080,7 @@ paths:
                       type: string
                       enum:
                       - forbidden
+                      - outside_data_scope
         '404':
           description: Recommendation not found
           content:
@@ -13093,7 +13161,7 @@ paths:
                       enum:
                       - tenant_context_missing
         '503':
-          description: Identity provider unavailable
+          description: Your data scope is being prepared; Identity provider unavailable; Background work unavailable
           content:
             application/problem+json:
               schema:
@@ -13104,7 +13172,9 @@ paths:
                     code:
                       type: string
                       enum:
+                      - data_scope_not_ready
                       - identity_unavailable
+                      - workflows_unavailable
       security:
       - bearerAuth: []
       x-permission: recommendations.manage
@@ -13144,7 +13214,7 @@ paths:
                       enum:
                       - unauthenticated
         '403':
-          description: Forbidden
+          description: Forbidden; Outside your data scope
           content:
             application/problem+json:
               schema:
@@ -13156,6 +13226,7 @@ paths:
                       type: string
                       enum:
                       - forbidden
+                      - outside_data_scope
         '404':
           description: Recommendation not found
           content:
@@ -13235,7 +13306,7 @@ paths:
                       enum:
                       - tenant_context_missing
         '503':
-          description: Identity provider unavailable
+          description: Your data scope is being prepared; Identity provider unavailable; Background work unavailable
           content:
             application/problem+json:
               schema:
@@ -13246,7 +13317,9 @@ paths:
                     code:
                       type: string
                       enum:
+                      - data_scope_not_ready
                       - identity_unavailable
+                      - workflows_unavailable
       security:
       - bearerAuth: []
       x-permission: recommendations.manage
@@ -13286,7 +13359,7 @@ paths:
                       enum:
                       - unauthenticated
         '403':
-          description: Forbidden
+          description: Forbidden; Outside your data scope
           content:
             application/problem+json:
               schema:
@@ -13298,6 +13371,7 @@ paths:
                       type: string
                       enum:
                       - forbidden
+                      - outside_data_scope
         '404':
           description: Recommendation not found
           content:
@@ -13377,7 +13451,7 @@ paths:
                       enum:
                       - tenant_context_missing
         '503':
-          description: Identity provider unavailable
+          description: Your data scope is being prepared; Identity provider unavailable; Background work unavailable
           content:
             application/problem+json:
               schema:
@@ -13388,7 +13462,9 @@ paths:
                     code:
                       type: string
                       enum:
+                      - data_scope_not_ready
                       - identity_unavailable
+                      - workflows_unavailable
       security:
       - bearerAuth: []
       x-permission: recommendations.manage
@@ -13428,7 +13504,7 @@ paths:
                       enum:
                       - unauthenticated
         '403':
-          description: Forbidden
+          description: Forbidden; Outside your data scope
           content:
             application/problem+json:
               schema:
@@ -13440,6 +13516,7 @@ paths:
                       type: string
                       enum:
                       - forbidden
+                      - outside_data_scope
         '404':
           description: Recommendation not found
           content:
@@ -13519,7 +13596,7 @@ paths:
                       enum:
                       - tenant_context_missing
         '503':
-          description: Identity provider unavailable
+          description: Your data scope is being prepared; Identity provider unavailable; Background work unavailable
           content:
             application/problem+json:
               schema:
@@ -13530,7 +13607,9 @@ paths:
                     code:
                       type: string
                       enum:
+                      - data_scope_not_ready
                       - identity_unavailable
+                      - workflows_unavailable
       security:
       - bearerAuth: []
       x-permission: recommendations.manage
@@ -13585,7 +13664,7 @@ paths:
                       enum:
                       - unauthenticated
         '403':
-          description: Forbidden
+          description: Forbidden; Outside your data scope
           content:
             application/problem+json:
               schema:
@@ -13597,6 +13676,7 @@ paths:
                       type: string
                       enum:
                       - forbidden
+                      - outside_data_scope
         '404':
           description: Recommendation not found
           content:
@@ -13680,7 +13760,7 @@ paths:
                       - idempotent_response_too_large
                       - tenant_context_missing
         '503':
-          description: Identity provider unavailable
+          description: Your data scope is being prepared; Identity provider unavailable; Background work unavailable
           content:
             application/problem+json:
               schema:
@@ -13691,7 +13771,9 @@ paths:
                     code:
                       type: string
                       enum:
+                      - data_scope_not_ready
                       - identity_unavailable
+                      - workflows_unavailable
       security:
       - bearerAuth: []
       x-permission: recommendations.manage
@@ -13826,7 +13908,7 @@ paths:
                       enum:
                       - tenant_context_missing
         '503':
-          description: Identity provider unavailable
+          description: Your data scope is being prepared; Identity provider unavailable; Background work unavailable
           content:
             application/problem+json:
               schema:
@@ -13837,7 +13919,9 @@ paths:
                     code:
                       type: string
                       enum:
+                      - data_scope_not_ready
                       - identity_unavailable
+                      - workflows_unavailable
       security:
       - bearerAuth: []
       x-permission: data.read
@@ -13954,7 +14038,7 @@ paths:
                       enum:
                       - tenant_context_missing
         '503':
-          description: Identity provider unavailable
+          description: Your data scope is being prepared; Identity provider unavailable; Background work unavailable
           content:
             application/problem+json:
               schema:
@@ -13965,7 +14049,9 @@ paths:
                     code:
                       type: string
                       enum:
+                      - data_scope_not_ready
                       - identity_unavailable
+                      - workflows_unavailable
       security:
       - bearerAuth: []
       x-permission: data.read
@@ -14115,7 +14201,7 @@ paths:
                       enum:
                       - tenant_context_missing
         '503':
-          description: Identity provider unavailable
+          description: Your data scope is being prepared; Identity provider unavailable; Background work unavailable
           content:
             application/problem+json:
               schema:
@@ -14126,7 +14212,9 @@ paths:
                     code:
                       type: string
                       enum:
+                      - data_scope_not_ready
                       - identity_unavailable
+                      - workflows_unavailable
       security:
       - bearerAuth: []
       x-permission: data.read
@@ -14174,7 +14262,7 @@ paths:
                       enum:
                       - unauthenticated
         '403':
-          description: Forbidden
+          description: Forbidden; Outside your data scope
           content:
             application/problem+json:
               schema:
@@ -14186,6 +14274,7 @@ paths:
                       type: string
                       enum:
                       - forbidden
+                      - outside_data_scope
         '404':
           description: Purchase release not found
           content:
@@ -14316,7 +14405,7 @@ paths:
                       enum:
                       - unauthenticated
         '403':
-          description: Forbidden
+          description: Forbidden; Outside your data scope
           content:
             application/problem+json:
               schema:
@@ -14328,6 +14417,7 @@ paths:
                       type: string
                       enum:
                       - forbidden
+                      - outside_data_scope
         '404':
           description: Forecast run not found
           content:
@@ -14577,7 +14667,7 @@ paths:
                       enum:
                       - tenant_context_missing
         '503':
-          description: Identity provider unavailable
+          description: Your data scope is being prepared; Identity provider unavailable; Background work unavailable
           content:
             application/problem+json:
               schema:
@@ -14588,7 +14678,9 @@ paths:
                     code:
                       type: string
                       enum:
+                      - data_scope_not_ready
                       - identity_unavailable
+                      - workflows_unavailable
       security:
       - bearerAuth: []
       x-permission: data.read
@@ -14660,7 +14752,7 @@ paths:
                       enum:
                       - unauthenticated
         '403':
-          description: Forbidden
+          description: Forbidden; Outside your data scope
           content:
             application/problem+json:
               schema:
@@ -14672,6 +14764,7 @@ paths:
                       type: string
                       enum:
                       - forbidden
+                      - outside_data_scope
         '404':
           description: Plan version not found; Forecast run not found
           content:
@@ -14891,7 +14984,7 @@ paths:
                       enum:
                       - tenant_context_missing
         '503':
-          description: Identity provider unavailable
+          description: Your data scope is being prepared; Identity provider unavailable; Background work unavailable
           content:
             application/problem+json:
               schema:
@@ -14902,7 +14995,9 @@ paths:
                     code:
                       type: string
                       enum:
+                      - data_scope_not_ready
                       - identity_unavailable
+                      - workflows_unavailable
       security:
       - bearerAuth: []
       x-permission: data.read
@@ -14959,7 +15054,7 @@ paths:
                       enum:
                       - unauthenticated
         '403':
-          description: Forbidden
+          description: Forbidden; Outside your data scope
           content:
             application/problem+json:
               schema:
@@ -14971,6 +15066,7 @@ paths:
                       type: string
                       enum:
                       - forbidden
+                      - outside_data_scope
         '404':
           description: Plan version not found
           content:
@@ -15145,7 +15241,7 @@ paths:
                       enum:
                       - unauthenticated
         '403':
-          description: Forbidden
+          description: Forbidden; Outside your data scope
           content:
             application/problem+json:
               schema:
@@ -15157,6 +15253,7 @@ paths:
                       type: string
                       enum:
                       - forbidden
+                      - outside_data_scope
         '404':
           description: Plan version not found
           content:
@@ -15330,7 +15427,7 @@ paths:
                       enum:
                       - unauthenticated
         '403':
-          description: Forbidden
+          description: Forbidden; Outside your data scope
           content:
             application/problem+json:
               schema:
@@ -15342,6 +15439,7 @@ paths:
                       type: string
                       enum:
                       - forbidden
+                      - outside_data_scope
         '404':
           description: Plan version not found
           content:
@@ -15513,7 +15611,7 @@ paths:
                       enum:
                       - unauthenticated
         '403':
-          description: Forbidden
+          description: Forbidden; Outside your data scope
           content:
             application/problem+json:
               schema:
@@ -15525,6 +15623,7 @@ paths:
                       type: string
                       enum:
                       - forbidden
+                      - outside_data_scope
         '404':
           description: Plan version not found
           content:
@@ -15800,7 +15899,7 @@ paths:
                       enum:
                       - tenant_context_missing
         '503':
-          description: Identity provider unavailable; Serving store busy; Serving store unavailable; Background work unavailable
+          description: Your data scope is being prepared; Identity provider unavailable; Serving store busy; Serving store unavailable; Background work unavailable
           content:
             application/problem+json:
               schema:
@@ -15811,6 +15910,7 @@ paths:
                     code:
                       type: string
                       enum:
+                      - data_scope_not_ready
                       - identity_unavailable
                       - serving_busy
                       - serving_unavailable
@@ -15970,7 +16070,7 @@ paths:
                       enum:
                       - tenant_context_missing
         '503':
-          description: Identity provider unavailable; Serving store busy; Serving store unavailable; Background work unavailable
+          description: Your data scope is being prepared; Identity provider unavailable; Serving store busy; Serving store unavailable; Background work unavailable
           content:
             application/problem+json:
               schema:
@@ -15981,6 +16081,7 @@ paths:
                     code:
                       type: string
                       enum:
+                      - data_scope_not_ready
                       - identity_unavailable
                       - serving_busy
                       - serving_unavailable
@@ -16133,7 +16234,7 @@ paths:
                       enum:
                       - tenant_context_missing
         '503':
-          description: Identity provider unavailable; Serving store busy; Serving store unavailable; Background work unavailable
+          description: Your data scope is being prepared; Identity provider unavailable; Serving store busy; Serving store unavailable; Background work unavailable
           content:
             application/problem+json:
               schema:
@@ -16144,6 +16245,7 @@ paths:
                     code:
                       type: string
                       enum:
+                      - data_scope_not_ready
                       - identity_unavailable
                       - serving_busy
                       - serving_unavailable
@@ -16326,7 +16428,7 @@ paths:
                       - idempotent_response_too_large
                       - tenant_context_missing
         '503':
-          description: Identity provider unavailable; Serving store busy; Serving store unavailable; Background work unavailable
+          description: Your data scope is being prepared; Identity provider unavailable; Serving store busy; Serving store unavailable; Background work unavailable
           content:
             application/problem+json:
               schema:
@@ -16337,6 +16439,7 @@ paths:
                     code:
                       type: string
                       enum:
+                      - data_scope_not_ready
                       - identity_unavailable
                       - serving_busy
                       - serving_unavailable
@@ -16490,7 +16593,7 @@ paths:
                       enum:
                       - tenant_context_missing
         '503':
-          description: Identity provider unavailable
+          description: Your data scope is being prepared; Identity provider unavailable; Background work unavailable
           content:
             application/problem+json:
               schema:
@@ -16501,7 +16604,9 @@ paths:
                     code:
                       type: string
                       enum:
+                      - data_scope_not_ready
                       - identity_unavailable
+                      - workflows_unavailable
       security:
       - bearerAuth: []
       x-permission: data.read
@@ -16676,7 +16781,7 @@ paths:
                       - idempotent_response_too_large
                       - tenant_context_missing
         '503':
-          description: Identity provider unavailable; Background work unavailable
+          description: Your data scope is being prepared; Identity provider unavailable; Background work unavailable
           content:
             application/problem+json:
               schema:
@@ -16687,6 +16792,7 @@ paths:
                     code:
                       type: string
                       enum:
+                      - data_scope_not_ready
                       - identity_unavailable
                       - workflows_unavailable
       security:
@@ -16868,7 +16974,7 @@ paths:
                       enum:
                       - tenant_context_missing
         '503':
-          description: Identity provider unavailable; Background work unavailable
+          description: Your data scope is being prepared; Identity provider unavailable; Background work unavailable
           content:
             application/problem+json:
               schema:
@@ -16879,6 +16985,7 @@ paths:
                     code:
                       type: string
                       enum:
+                      - data_scope_not_ready
                       - identity_unavailable
                       - workflows_unavailable
       security:
@@ -17051,7 +17158,7 @@ paths:
                       - idempotent_response_too_large
                       - tenant_context_missing
         '503':
-          description: Identity provider unavailable; Serving store busy; Serving store unavailable; Background work unavailable
+          description: Your data scope is being prepared; Identity provider unavailable; Serving store busy; Serving store unavailable; Background work unavailable
           content:
             application/problem+json:
               schema:
@@ -17062,6 +17169,7 @@ paths:
                     code:
                       type: string
                       enum:
+                      - data_scope_not_ready
                       - identity_unavailable
                       - serving_busy
                       - serving_unavailable
@@ -17215,7 +17323,7 @@ paths:
                       enum:
                       - tenant_context_missing
         '503':
-          description: Identity provider unavailable
+          description: Your data scope is being prepared; Identity provider unavailable; Background work unavailable
           content:
             application/problem+json:
               schema:
@@ -17226,7 +17334,9 @@ paths:
                     code:
                       type: string
                       enum:
+                      - data_scope_not_ready
                       - identity_unavailable
+                      - workflows_unavailable
       security:
       - bearerAuth: []
       x-permission: data.read
@@ -17395,7 +17505,7 @@ paths:
                       - idempotent_response_too_large
                       - tenant_context_missing
         '503':
-          description: Identity provider unavailable; Background work unavailable
+          description: Your data scope is being prepared; Identity provider unavailable; Background work unavailable
           content:
             application/problem+json:
               schema:
@@ -17406,6 +17516,7 @@ paths:
                     code:
                       type: string
                       enum:
+                      - data_scope_not_ready
                       - identity_unavailable
                       - workflows_unavailable
       security:
@@ -17550,7 +17661,7 @@ paths:
                       enum:
                       - tenant_context_missing
         '503':
-          description: Identity provider unavailable; Serving store busy; Serving store unavailable; Background work unavailable
+          description: Your data scope is being prepared; Identity provider unavailable; Serving store busy; Serving store unavailable; Background work unavailable
           content:
             application/problem+json:
               schema:
@@ -17561,6 +17672,7 @@ paths:
                     code:
                       type: string
                       enum:
+                      - data_scope_not_ready
                       - identity_unavailable
                       - serving_busy
                       - serving_unavailable
@@ -17635,7 +17747,7 @@ paths:
                       enum:
                       - unauthenticated
         '403':
-          description: Forbidden
+          description: Forbidden; Outside your data scope
           content:
             application/problem+json:
               schema:
@@ -17647,6 +17759,7 @@ paths:
                       type: string
                       enum:
                       - forbidden
+                      - outside_data_scope
         '404':
           description: Edit not found; Comment not found; Plan version not found
           content:
@@ -17737,7 +17850,7 @@ paths:
                       - idempotent_response_too_large
                       - tenant_context_missing
         '503':
-          description: Identity provider unavailable
+          description: Your data scope is being prepared; Identity provider unavailable; Background work unavailable
           content:
             application/problem+json:
               schema:
@@ -17748,7 +17861,9 @@ paths:
                     code:
                       type: string
                       enum:
+                      - data_scope_not_ready
                       - identity_unavailable
+                      - workflows_unavailable
       security:
       - bearerAuth: []
       x-permission: comments.write
@@ -17904,7 +18019,7 @@ paths:
                       enum:
                       - tenant_context_missing
         '503':
-          description: Identity provider unavailable
+          description: Your data scope is being prepared; Identity provider unavailable; Background work unavailable
           content:
             application/problem+json:
               schema:
@@ -17915,7 +18030,9 @@ paths:
                     code:
                       type: string
                       enum:
+                      - data_scope_not_ready
                       - identity_unavailable
+                      - workflows_unavailable
       security:
       - bearerAuth: []
       x-permission: data.read
@@ -18043,7 +18160,7 @@ paths:
                       enum:
                       - tenant_context_missing
         '503':
-          description: Identity provider unavailable
+          description: Your data scope is being prepared; Identity provider unavailable; Background work unavailable
           content:
             application/problem+json:
               schema:
@@ -18054,7 +18171,9 @@ paths:
                     code:
                       type: string
                       enum:
+                      - data_scope_not_ready
                       - identity_unavailable
+                      - workflows_unavailable
       security:
       - bearerAuth: []
       x-permission: data.read
@@ -18177,7 +18296,7 @@ paths:
                       enum:
                       - tenant_context_missing
         '503':
-          description: Identity provider unavailable
+          description: Your data scope is being prepared; Identity provider unavailable; Background work unavailable
           content:
             application/problem+json:
               schema:
@@ -18188,7 +18307,9 @@ paths:
                     code:
                       type: string
                       enum:
+                      - data_scope_not_ready
                       - identity_unavailable
+                      - workflows_unavailable
       security:
       - bearerAuth: []
       x-permission: data.read
@@ -18346,7 +18467,7 @@ paths:
                       enum:
                       - tenant_context_missing
         '503':
-          description: Identity provider unavailable
+          description: Your data scope is being prepared; Identity provider unavailable; Background work unavailable
           content:
             application/problem+json:
               schema:
@@ -18357,7 +18478,9 @@ paths:
                     code:
                       type: string
                       enum:
+                      - data_scope_not_ready
                       - identity_unavailable
+                      - workflows_unavailable
       security:
       - bearerAuth: []
       x-permission: data.read
@@ -18500,7 +18623,7 @@ paths:
                       enum:
                       - tenant_context_missing
         '503':
-          description: Identity provider unavailable
+          description: Your data scope is being prepared; Identity provider unavailable; Background work unavailable
           content:
             application/problem+json:
               schema:
@@ -18511,7 +18634,9 @@ paths:
                     code:
                       type: string
                       enum:
+                      - data_scope_not_ready
                       - identity_unavailable
+                      - workflows_unavailable
       security:
       - bearerAuth: []
       x-permission: data.read
@@ -18649,7 +18774,7 @@ paths:
                       enum:
                       - tenant_context_missing
         '503':
-          description: Identity provider unavailable
+          description: Your data scope is being prepared; Identity provider unavailable; Background work unavailable
           content:
             application/problem+json:
               schema:
@@ -18660,7 +18785,9 @@ paths:
                     code:
                       type: string
                       enum:
+                      - data_scope_not_ready
                       - identity_unavailable
+                      - workflows_unavailable
       security:
       - bearerAuth: []
       x-permission: comments.write
@@ -18715,7 +18842,7 @@ paths:
                       enum:
                       - unauthenticated
         '403':
-          description: Forbidden
+          description: Forbidden; Outside your data scope
           content:
             application/problem+json:
               schema:
@@ -18727,6 +18854,7 @@ paths:
                       type: string
                       enum:
                       - forbidden
+                      - outside_data_scope
         '404':
           description: Plan version not found
           content:
@@ -18862,7 +18990,7 @@ paths:
                       enum:
                       - unauthenticated
         '403':
-          description: Forbidden
+          description: Forbidden; Outside your data scope
           content:
             application/problem+json:
               schema:
@@ -18874,6 +19002,7 @@ paths:
                       type: string
                       enum:
                       - forbidden
+                      - outside_data_scope
         '404':
           description: Demand review not found; Plan version not found
           content:
@@ -19017,7 +19146,7 @@ paths:
                       enum:
                       - unauthenticated
         '403':
-          description: Forbidden
+          description: Forbidden; Outside your data scope
           content:
             application/problem+json:
               schema:
@@ -19029,6 +19158,7 @@ paths:
                       type: string
                       enum:
                       - forbidden
+                      - outside_data_scope
         '404':
           description: Demand review not found; Plan version not found
           content:
@@ -19223,7 +19353,7 @@ paths:
                       enum:
                       - unauthenticated
         '403':
-          description: Forbidden
+          description: Forbidden; Outside your data scope
           content:
             application/problem+json:
               schema:
@@ -19235,6 +19365,7 @@ paths:
                       type: string
                       enum:
                       - forbidden
+                      - outside_data_scope
         '404':
           description: Plan version not found
           content:
@@ -19471,7 +19602,7 @@ paths:
                       enum:
                       - tenant_context_missing
         '503':
-          description: Identity provider unavailable; Serving store busy; Serving store unavailable; Background work unavailable
+          description: Your data scope is being prepared; Identity provider unavailable; Serving store busy; Serving store unavailable; Background work unavailable
           content:
             application/problem+json:
               schema:
@@ -19482,6 +19613,7 @@ paths:
                     code:
                       type: string
                       enum:
+                      - data_scope_not_ready
                       - identity_unavailable
                       - serving_busy
                       - serving_unavailable
@@ -19628,7 +19760,7 @@ paths:
                       enum:
                       - tenant_context_missing
         '503':
-          description: Identity provider unavailable; Background work unavailable
+          description: Your data scope is being prepared; Identity provider unavailable; Background work unavailable
           content:
             application/problem+json:
               schema:
@@ -19639,6 +19771,7 @@ paths:
                     code:
                       type: string
                       enum:
+                      - data_scope_not_ready
                       - identity_unavailable
                       - workflows_unavailable
       security:
@@ -19781,7 +19914,7 @@ paths:
                       enum:
                       - tenant_context_missing
         '503':
-          description: Identity provider unavailable; Serving store busy; Serving store unavailable; Background work unavailable
+          description: Your data scope is being prepared; Identity provider unavailable; Serving store busy; Serving store unavailable; Background work unavailable
           content:
             application/problem+json:
               schema:
@@ -19792,6 +19925,7 @@ paths:
                     code:
                       type: string
                       enum:
+                      - data_scope_not_ready
                       - identity_unavailable
                       - serving_busy
                       - serving_unavailable
@@ -20112,7 +20246,7 @@ paths:
                       enum:
                       - forbidden
         '409':
-          description: Idempotency-Key in use; Already a member
+          description: Idempotency-Key in use; Already a member; The member has a data scope
           content:
             application/problem+json:
               schema:
@@ -20125,6 +20259,7 @@ paths:
                       enum:
                       - idempotency_key_in_use
                       - member_exists
+                      - member_has_data_scope
         '413':
           description: Request body too large
           content:
@@ -20796,7 +20931,7 @@ paths:
                       enum:
                       - member_not_found
         '409':
-          description: Own membership
+          description: The member has a data scope; Own membership
           content:
             application/problem+json:
               schema:
@@ -20807,6 +20942,7 @@ paths:
                     code:
                       type: string
                       enum:
+                      - member_has_data_scope
                       - own_membership
         '412':
           description: Resource changed meanwhile
@@ -20990,6 +21126,505 @@ paths:
                       type: string
                       enum:
                       - validation_failed
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+      security:
+      - bearerAuth: []
+      x-permission: users.manage
+  /v1/members/{member_id}/data-scope:
+    get:
+      tags:
+      - tenancy
+      summary: Read Data Scope
+      description: The part of the planning data that the member may see and edit.
+      operationId: read_data_scope_v1_members__member_id__data_scope_get
+      parameters:
+      - name: member_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Member Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DataScopeOut'
+          headers:
+            ETag:
+              description: The version, for If-Match (09-api-design §3.5)
+              schema:
+                type: string
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '404':
+          description: Member not found
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - member_not_found
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - validation_failed
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+      security:
+      - bearerAuth: []
+      x-permission: users.manage
+    put:
+      tags:
+      - tenancy
+      summary: Set Data Scope
+      description: 'Limit a member, also one who has not accepted yet, to nodes of the hierarchies. It counts from their next
+
+        request. A tenant admin cannot be limited: `409 member_is_admin`.'
+      operationId: set_data_scope_v1_members__member_id__data_scope_put
+      parameters:
+      - name: member_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Member Id
+      - name: If-Match
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          description: The ETag of the version the change was made from (09-api-design §3.5)
+          title: If-Match
+        description: The ETag of the version the change was made from (09-api-design §3.5)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DataScopeIn'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DataScopeOut'
+          headers:
+            ETag:
+              description: The version, for If-Match (09-api-design §3.5)
+              schema:
+                type: string
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '404':
+          description: Member not found
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - member_not_found
+        '409':
+          description: The member is a tenant admin; Own membership
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - member_is_admin
+                      - own_membership
+        '412':
+          description: Resource changed meanwhile
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - precondition_failed
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Invalid data scope; Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - invalid_data_scope
+                      - validation_failed
+        '428':
+          description: If-Match required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - precondition_required
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+      security:
+      - bearerAuth: []
+      x-permission: users.manage
+    delete:
+      tags:
+      - tenancy
+      summary: Remove Data Scope
+      description: Let the member see the whole tenant again. Nothing changes for one who already does.
+      operationId: remove_data_scope_v1_members__member_id__data_scope_delete
+      parameters:
+      - name: member_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Member Id
+      - name: If-Match
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          description: The ETag of the version the change was made from (09-api-design §3.5)
+          title: If-Match
+        description: The ETag of the version the change was made from (09-api-design §3.5)
+      responses:
+        '204':
+          description: Successful Response
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '404':
+          description: Member not found
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - member_not_found
+        '409':
+          description: Own membership
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - own_membership
+        '412':
+          description: Resource changed meanwhile
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - precondition_failed
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - validation_failed
+        '428':
+          description: If-Match required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - precondition_required
         '429':
           description: Too many requests
           content:
@@ -21949,7 +22584,7 @@ paths:
                       enum:
                       - unauthenticated
         '403':
-          description: Forbidden
+          description: Forbidden; Outside your data scope
           content:
             application/problem+json:
               schema:
@@ -21961,6 +22596,7 @@ paths:
                       type: string
                       enum:
                       - forbidden
+                      - outside_data_scope
         '409':
           description: API key limit reached
           content:
@@ -22103,7 +22739,7 @@ paths:
                       enum:
                       - unauthenticated
         '403':
-          description: Forbidden
+          description: Forbidden; Outside your data scope
           content:
             application/problem+json:
               schema:
@@ -22115,6 +22751,7 @@ paths:
                       type: string
                       enum:
                       - forbidden
+                      - outside_data_scope
         '413':
           description: Request body too large
           content:
@@ -22215,7 +22852,7 @@ paths:
                       enum:
                       - unauthenticated
         '403':
-          description: Forbidden
+          description: Forbidden; Outside your data scope
           content:
             application/problem+json:
               schema:
@@ -22227,6 +22864,7 @@ paths:
                       type: string
                       enum:
                       - forbidden
+                      - outside_data_scope
         '404':
           description: API key not found
           content:
@@ -24713,7 +25351,7 @@ components:
           - type: integer
           - type: 'null'
           title: Proposed
-          description: How many purchases it proposes
+          description: How many purchases it proposes; null for a caller with a data scope
         skipped:
           anyOf:
           - additionalProperties:
@@ -24721,7 +25359,7 @@ components:
             type: object
           - type: 'null'
           title: Skipped
-          description: 'The item-locations without a proposal, by reason: `enough_stock`, `ordered_recently`, `no_balance`, `no_longer_sold`, `no_lead_time`, `horizon_too_short`, `no_forecast`'
+          description: 'The item-locations without a proposal, by reason: `enough_stock`, `ordered_recently`, `no_balance`, `no_longer_sold`, `no_lead_time`, `horizon_too_short`, `no_forecast`; null as `proposed`'
       additionalProperties: false
       type: object
       required:
@@ -26315,6 +26953,34 @@ components:
       - as_of
       - grains
       title: DataReadinessOut
+    DataScopeIn:
+      properties:
+        limits:
+          items:
+            $ref: '#/components/schemas/ScopeLimit'
+          type: array
+          maxItems: 4
+          minItems: 1
+          title: Limits
+          description: Each hierarchy once. What the member sees is inside all of them
+      additionalProperties: false
+      type: object
+      required:
+      - limits
+      title: DataScopeIn
+    DataScopeOut:
+      properties:
+        limits:
+          items:
+            $ref: '#/components/schemas/ScopeLimit'
+          type: array
+          title: Limits
+          description: Empty when the member sees the whole tenant
+      additionalProperties: false
+      type: object
+      required:
+      - limits
+      title: DataScopeOut
     DatasetColumnOut:
       properties:
         name:
@@ -29169,6 +29835,9 @@ components:
           - type: 'null'
           title: Locale
           description: The language the user chose in this tenant; null until they choose one, and for an API key
+        data_scope:
+          $ref: '#/components/schemas/DataScopeOut'
+          description: 'The part of the planning data that the caller may see and edit; no limits: the whole tenant'
       additionalProperties: false
       type: object
       required:
@@ -29178,6 +29847,7 @@ components:
       - roles
       - permissions
       - locale
+      - data_scope
       title: MeOut
     MemberChangeOut:
       properties:
@@ -30817,7 +31487,7 @@ components:
             minItems: 1
           - type: 'null'
           title: Recommendations
-          description: Accepted ones; without it all that are accepted, up to 50,000
+          description: Accepted ones; without it all that are accepted and inside the caller's data scope, up to 50,000
       additionalProperties: false
       type: object
       title: ReleaseIn
@@ -30871,6 +31541,7 @@ components:
         lines:
           type: integer
           title: Lines
+          description: Those inside the caller's data scope
         left:
           type: integer
           title: Left
@@ -30900,6 +31571,7 @@ components:
         lines:
           type: integer
           title: Lines
+          description: Those inside the caller's data scope
       additionalProperties: false
       type: object
       required:
@@ -31312,7 +31984,7 @@ components:
           anyOf:
           - $ref: '#/components/schemas/AccuracyOut'
           - type: 'null'
-          description: Holdout error at the decision lag; null until completed
+          description: Holdout error at the decision lag; null until completed, and for a caller with a data scope
         projected:
           type: boolean
           title: Projected
@@ -31656,6 +32328,39 @@ components:
       - level
       - codes
       title: ScopeIn
+    ScopeLimit:
+      properties:
+        hierarchy:
+          type: string
+          enum:
+          - product
+          - location
+          - customer
+          - channel
+          title: Hierarchy
+        level:
+          type: integer
+          maximum: 8.0
+          minimum: 1.0
+          title: Level
+          description: 1 for items, locations, customers or channels; nodes above it
+        codes:
+          items:
+            type: string
+            maxLength: 200
+            minLength: 1
+          type: array
+          maxItems: 200
+          minItems: 1
+          title: Codes
+          description: Any of these nodes counts
+      additionalProperties: false
+      type: object
+      required:
+      - hierarchy
+      - level
+      - codes
+      title: ScopeLimit
     ScopeOut:
       properties:
         hierarchy:

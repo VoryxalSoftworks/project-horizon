@@ -24,7 +24,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from horizon.core.auditing import audited
 from horizon.core.http.contract import raises
 from horizon.core.http.conventions import api_router
-from horizon.core.http.data_scope import whole_tenant
+from horizon.core.http.data_scope import inside, whole_tenant
 from horizon.core.http.errors import WorkflowsUnavailable
 from horizon.core.http.idempotency import IdempotentRequest, idempotency, not_idempotent
 from horizon.core.http.identity import Identity
@@ -238,7 +238,7 @@ def creation_router(run_pinner: Callable[[], service.PinRun]) -> APIRouter:
     return creation
 
 
-@router.get("/plan-versions", dependencies=[READ, Depends(whole_tenant)])
+@router.get("/plan-versions", dependencies=[READ, Depends(inside)])
 @raises()
 async def list_plan_versions(
     identity: Identity,
@@ -253,7 +253,7 @@ async def list_plan_versions(
 
 
 @router.get(
-    "/plan-versions/{plan_version_id}", responses={200: {"headers": ETAG}}, dependencies=[READ, Depends(whole_tenant)]
+    "/plan-versions/{plan_version_id}", responses={200: {"headers": ETAG}}, dependencies=[READ, Depends(inside)]
 )
 @raises(PlanVersionNotFound)
 async def read_plan_version(

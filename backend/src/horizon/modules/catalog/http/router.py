@@ -104,10 +104,10 @@ def _entity_routes[In: schemas.EntityValues, Values: schemas.EntityValues](
 
     @router.get(
         path,
-        response_model=CursorPage[out],
+        response_model=CursorPage[out],  # type: ignore[valid-type]
         name=f"list_{dataset}",
         dependencies=[READ, Depends(no_planning_data("names and codes of master data, which everyone may see"))],
-    )  # type: ignore[valid-type]
+    )
     @raises()
     async def list_entities(
         identity: Identity,

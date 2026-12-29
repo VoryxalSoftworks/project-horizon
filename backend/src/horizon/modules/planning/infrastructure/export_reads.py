@@ -44,6 +44,15 @@ async def last_of_block(
     return tuple(str(found[0][key]) for key in KEYS) if found else None
 
 
+async def count_series(serving: Serving, context: TenantContext, numbers: Numbers) -> int:
+    """How many series of the run are inside the bound data scope."""
+    params: dict[str, Value] = {"run": numbers.run_id}
+    own = "".join(f" AND {one}" for one in own_part(numbers.hierarchies, params))
+    sql = f"SELECT count() AS n FROM {numbers.forecast_table} WHERE run_id = {{run:UUID}} AND first_lag = 1{own}"  # noqa: S608
+    (row,) = await serving.query(context, sql, params)
+    return int(str(row["n"]))
+
+
 async def read_block(
     serving: Serving, context: TenantContext, numbers: Numbers, after: Codes | None, last: Codes
 ) -> pa.Table:

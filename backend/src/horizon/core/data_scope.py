@@ -16,6 +16,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 from enum import StrEnum
+from typing import Any
 from urllib.parse import quote
 from uuid import UUID
 
@@ -85,6 +86,15 @@ class DataScope:
 
     def limit_of(self, hierarchy: Dimension) -> Limit | None:
         return next((one for one in self.limits if one.hierarchy is hierarchy), None)
+
+
+def limits_to_json(limits: tuple[Limit, ...]) -> list[dict[str, object]]:
+    """As a table keeps them."""
+    return [{"hierarchy": one.hierarchy.value, "level": one.level, "codes": list(one.codes)} for one in limits]
+
+
+def limits_from_json(stored: list[dict[str, Any]]) -> tuple[Limit, ...]:
+    return tuple(Limit(Dimension(one["hierarchy"]), one["level"], tuple(one["codes"])) for one in stored)
 
 
 type Param = str | int | UUID | tuple[str, ...]

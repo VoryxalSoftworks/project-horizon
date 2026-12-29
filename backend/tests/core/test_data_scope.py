@@ -88,3 +88,43 @@ async def _limited_reads() -> None:
                 await serving.query(CONTEXT, sql, sent)
     await serving.query(CONTEXT, "SELECT 1")
     assert store.queries == ["SELECT 1", limited, "SELECT 1"]
+
+
+def test_stock_has_no_part_for_a_customer_or_a_channel() -> None:
+    params: dict[str, Param] = {}
+    of_location, of_channel = data_scope.conditions(SCOPE, {}, params, stock=True)
+    assert "location_code IN" in of_location
+    assert of_channel == "empty({scope_channel:Array(String)})"  # a limit has codes: never true
+    assert data_scope.conditions(None, {}, params, stock=True) == []
+
+
+def test_what_is_of_no_plan_is_read_by_the_newest_versions() -> None:
+    version = uuid.uuid4()
+
+    async def newest() -> dict[Dimension, uuid.UUID]:
+        return {Dimension.LOCATION: version}
+
+    async def scenario() -> None:
+        assert await data_scope.newest_versions() == {}  # the caller has no scope
+        with use_scope(DataScope(uuid.uuid4(), (RETAIL,))):
+            assert await data_scope.newest_versions() == {}  # nor a need of any version
+        with use_scope(SCOPE), pytest.raises(ScopeMissing):  # never a guess
+            await data_scope.newest_versions()
+        with use_scope(SCOPE, newest):
+            params: dict[str, Param] = {}
+            assert (await data_scope.own_part_now(params)).startswith(" AND location_code IN (SELECT member_code")
+            assert params["scope_location_version"] == version
+
+    asyncio.run(scenario())
+
+
+def test_a_query_without_codes_needs_no_scope() -> None:
+    with use_scope(SCOPE):
+        with data_scope.no_codes():
+            data_scope.check_limited("SELECT max(day) FROM inventory_balance_snapshots", {})
+        with pytest.raises(ScopeMissing):
+            data_scope.check_limited("SELECT max(day) FROM inventory_balance_snapshots", {})
+
+
+def test_a_scope_is_kept_as_it_was() -> None:
+    assert data_scope.limits_from_json(data_scope.limits_to_json(SCOPE.limits)) == SCOPE.limits

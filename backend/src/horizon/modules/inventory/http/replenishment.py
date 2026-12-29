@@ -19,7 +19,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from horizon.core.auditing import audited
 from horizon.core.http.contract import raises
 from horizon.core.http.conventions import api_router
-from horizon.core.http.data_scope import whole_tenant
+from horizon.core.http.data_scope import OutsideDataScope, inside, whole_tenant
 from horizon.core.http.errors import WorkflowsUnavailable
 from horizon.core.http.idempotency import IdempotentRequest, idempotency, not_idempotent
 from horizon.core.http.identity import Identity
@@ -83,10 +83,10 @@ class CalculationOut(_Model):
     finished_at: datetime | None
     order_date: date | None = Field(description="The day it counts from, in UTC; null until it completes")
     balance_day: date | None = Field(description="The day of the stock balances that it used")
-    proposed: int | None = Field(description="How many purchases it proposes")
+    proposed: int | None = Field(description="How many purchases it proposes; null for a caller with a data scope")
     skipped: dict[str, int] | None = Field(
         description="The item-locations without a proposal, by reason: `enough_stock`, `ordered_recently`, "
-        "`no_balance`, `no_longer_sold`, `no_lead_time`, `horizon_too_short`, `no_forecast`"
+        "`no_balance`, `no_longer_sold`, `no_lead_time`, `horizon_too_short`, `no_forecast`; null as `proposed`"
     )
 
     @classmethod
@@ -160,7 +160,8 @@ class DecisionOut(_Model):
 
 class ReleaseIn(_Model):
     recommendations: Chosen | None = Field(
-        default=None, description="Accepted ones; without it all that are accepted, up to 50,000"
+        default=None,
+        description="Accepted ones; without it all that are accepted and inside the caller's data scope, up to 50,000",
     )
 
 
@@ -168,7 +169,7 @@ class ReleaseOut(_Model):
     id: UUID
     created_at: datetime
     created_by: str
-    lines: int
+    lines: int = Field(description="Those inside the caller's data scope")
 
     @classmethod
     def of(cls, one: Release) -> ReleaseOut:
@@ -267,7 +268,7 @@ def calculations_router(published_plan: Callable[..., service.FindPlan]) -> APIR
     return calculations
 
 
-@router.get("/replenishment-calculations", dependencies=[READ, Depends(whole_tenant)])
+@router.get("/replenishment-calculations", dependencies=[READ, Depends(inside)])
 @raises()
 async def list_replenishment_calculations(
     identity: Identity, database: Database, page: Annotated[PageParams, Depends(page_params)]
@@ -277,7 +278,7 @@ async def list_replenishment_calculations(
     return CursorPage(items=[CalculationOut.of(one) for one in found], next_cursor=cursor)
 
 
-@router.get("/replenishment-calculations/{calculation_id}", dependencies=[READ, Depends(whole_tenant)])
+@router.get("/replenishment-calculations/{calculation_id}", dependencies=[READ, Depends(inside)])
 @raises(CalculationNotFound)
 async def read_replenishment_calculation(
     calculation_id: UUID, identity: Identity, database: Database
@@ -285,7 +286,7 @@ async def read_replenishment_calculation(
     return CalculationOut.of(await service.get_calculation(database, identity.tenant, calculation_id))
 
 
-@router.get("/recommendations", dependencies=[READ, Depends(whole_tenant)])
+@router.get("/recommendations", dependencies=[READ, Depends(inside)])
 @raises()
 async def list_recommendations(
     identity: Identity,
@@ -303,10 +304,10 @@ async def list_recommendations(
 @router.put(
     "/recommendations/{recommendation_id}/quantity",
     response_model=RecommendationOut,
-    dependencies=[MANAGE, Depends(whole_tenant)],
+    dependencies=[MANAGE, Depends(inside)],
 )
 @audited("recommendation.changed")
-@raises(RecommendationNotFound, RecommendationChanged, InvalidOrderQuantity)
+@raises(RecommendationNotFound, RecommendationChanged, InvalidOrderQuantity, OutsideDataScope)
 async def change_recommendation_quantity(
     recommendation_id: UUID,
     body: QuantityIn,
@@ -325,11 +326,9 @@ async def change_recommendation_quantity(
     return RecommendationOut.of(changed)
 
 
-@router.post(
-    "/recommendations:accept", response_model=DecisionOut, dependencies=[MANAGE, AS_SEEN, Depends(whole_tenant)]
-)
+@router.post("/recommendations:accept", response_model=DecisionOut, dependencies=[MANAGE, AS_SEEN, Depends(inside)])
 @audited("recommendation.accepted")
-@raises(RecommendationNotFound, RecommendationChanged)
+@raises(RecommendationNotFound, RecommendationChanged, OutsideDataScope)
 async def accept_recommendations(
     body: DecisionIn, request: Request, identity: Identity, actor: Caller, database: Database
 ) -> DecisionOut | Response:
@@ -339,11 +338,9 @@ async def accept_recommendations(
     return await _answer(service.accept(database, identity.tenant, chosen, actor=actor), request)
 
 
-@router.post(
-    "/recommendations:reject", response_model=DecisionOut, dependencies=[MANAGE, AS_SEEN, Depends(whole_tenant)]
-)
+@router.post("/recommendations:reject", response_model=DecisionOut, dependencies=[MANAGE, AS_SEEN, Depends(inside)])
 @audited("recommendation.rejected")
-@raises(RecommendationNotFound, RecommendationChanged)
+@raises(RecommendationNotFound, RecommendationChanged, OutsideDataScope)
 async def reject_recommendations(
     body: RejectionIn, request: Request, identity: Identity, actor: Caller, database: Database
 ) -> DecisionOut | Response:
@@ -353,11 +350,9 @@ async def reject_recommendations(
     return await _answer(service.reject(database, identity.tenant, chosen, body.reason, actor=actor), request)
 
 
-@router.post(
-    "/recommendations:reopen", response_model=DecisionOut, dependencies=[MANAGE, AS_SEEN, Depends(whole_tenant)]
-)
+@router.post("/recommendations:reopen", response_model=DecisionOut, dependencies=[MANAGE, AS_SEEN, Depends(inside)])
 @audited("recommendation.reopened")
-@raises(RecommendationNotFound, RecommendationChanged)
+@raises(RecommendationNotFound, RecommendationChanged, OutsideDataScope)
 async def reopen_recommendations(
     body: DecisionIn, request: Request, identity: Identity, actor: Caller, database: Database
 ) -> DecisionOut | Response:
@@ -367,11 +362,9 @@ async def reopen_recommendations(
     return await _answer(service.reopen(database, identity.tenant, chosen, actor=actor), request)
 
 
-@router.post(
-    "/purchase-releases", status_code=201, response_model=ReleaseMade, dependencies=[MANAGE, Depends(whole_tenant)]
-)
+@router.post("/purchase-releases", status_code=201, response_model=ReleaseMade, dependencies=[MANAGE, Depends(inside)])
 @audited("purchase_release.created")
-@raises(NothingToRelease, RecommendationNotFound, RecommendationChanged)
+@raises(NothingToRelease, RecommendationNotFound, RecommendationChanged, OutsideDataScope)
 async def create_purchase_release(
     body: ReleaseIn,
     request: Request,
@@ -398,7 +391,7 @@ async def create_purchase_release(
         return _changed_problem(refused, request)
 
 
-@router.get("/purchase-releases", dependencies=[READ, Depends(whole_tenant)])
+@router.get("/purchase-releases", dependencies=[READ, Depends(inside)])
 @raises()
 async def list_purchase_releases(
     identity: Identity, database: Database, page: Annotated[PageParams, Depends(page_params)]
@@ -408,13 +401,13 @@ async def list_purchase_releases(
     return CursorPage(items=[ReleaseOut.of(one) for one in found], next_cursor=cursor)
 
 
-@router.get("/purchase-releases/{release_id}", dependencies=[READ, Depends(whole_tenant)])
+@router.get("/purchase-releases/{release_id}", dependencies=[READ, Depends(inside)])
 @raises(ReleaseNotFound)
 async def read_purchase_release(release_id: UUID, identity: Identity, database: Database) -> ReleaseOut:
     return ReleaseOut.of(await service.get_release(database, identity.tenant, release_id))
 
 
-@router.get("/purchase-releases/{release_id}/lines", dependencies=[READ, Depends(whole_tenant)])
+@router.get("/purchase-releases/{release_id}/lines", dependencies=[READ, Depends(inside)])
 @raises(ReleaseNotFound)
 async def list_purchase_release_lines(
     release_id: UUID, identity: Identity, database: Database, page: Annotated[PageParams, Depends(page_params)]

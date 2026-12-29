@@ -14,8 +14,10 @@ from sqlalchemy.engine import RowMapping
 from sqlalchemy.ext.asyncio import AsyncConnection
 from sqlalchemy.sql.selectable import Subquery
 
+from horizon.core.data_scope import Dimension
 from horizon.core.http.pagination import PageParams, paginate, query_digest
 from horizon.core.ids import uuid7
+from horizon.modules.catalog.api import inside_scope_in
 from horizon.modules.inventory.domain.policies import ItemLocation, ItemLocationPolicy, PolicySet, PolicyValues
 
 metadata = MetaData(schema="inventory")
@@ -90,6 +92,8 @@ async def list_policies(
 ) -> tuple[list[ItemLocationPolicy], str | None]:
     latest = _latest(item_code)
     query = select(latest).where(_set(latest), latest.c.item_code != _DEFAULTS.item_code)
+    columns = {Dimension.PRODUCT: latest.c.item_code, Dimension.LOCATION: latest.c.location_code}
+    query = query.where(*await inside_scope_in(connection, columns))
     rows, cursor = await paginate(
         connection,
         query,

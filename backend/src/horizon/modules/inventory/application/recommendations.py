@@ -10,12 +10,15 @@ from __future__ import annotations
 import asyncio
 from collections.abc import AsyncIterator, Awaitable, Callable, Collection, Generator, Mapping, Sequence
 from contextlib import asynccontextmanager
+from dataclasses import replace
 from datetime import UTC, date, datetime
 from uuid import UUID
 
 import pyarrow as pa
 from sqlalchemy.ext.asyncio import AsyncConnection
 
+from horizon.core.data_scope import current_scope
+from horizon.core.http.data_scope import OutsideDataScope
 from horizon.core.http.pagination import PageParams
 from horizon.core.ids import uuid7
 from horizon.core.tenancy import TenantContext
@@ -86,14 +89,20 @@ async def get_calculation(unit_of_work: UnitOfWork, context: TenantContext, id_:
         found = await table.get_calculation(connection, id_)
     if found is None:
         raise CalculationNotFound("no such calculation")
-    return found
+    return _own(found)
+
+
+def _own(one: Calculation) -> Calculation:
+    """Without its counts for a limited caller: they are of the whole tenant."""
+    return one if current_scope() is None else replace(one, proposed=None, skipped=None)
 
 
 async def list_calculations(
     unit_of_work: UnitOfWork, context: TenantContext, page: PageParams
 ) -> tuple[list[Calculation], str | None]:
     async with unit_of_work.transaction(context) as connection:
-        return await table.list_calculations(connection, page)
+        found, cursor = await table.list_calculations(connection, page)
+    return [_own(one) for one in found], cursor
 
 
 async def list_recommendations(
@@ -173,10 +182,14 @@ async def _deciding(
 async def _checked(
     connection: AsyncConnection, seen: Sequence[Seen], states: Collection[State]
 ) -> Mapping[UUID, Recommendation]:
-    """Raises `RecommendationNotFound`, or `RecommendationChanged` with all that are not as the caller saw them."""
+    """Raises `RecommendationNotFound`, `OutsideDataScope` when any is outside the caller's, or `RecommendationChanged`
+    with all that are not as the caller saw them."""
     found = await table.read_some(connection, _ids(seen))
     if any(one.id not in found for one in seen):
         raise RecommendationNotFound("no such suggestion; read the list again")
+    own = await table.inside(connection)
+    if own and await table.count_some(connection, _ids(seen), own) != len(found):
+        raise OutsideDataScope("a suggestion is outside your data scope")
     changed = {
         one.id: found[one.id]
         for one in seen
@@ -224,7 +237,8 @@ async def release_in(
     connection: AsyncConnection, context: TenantContext, seen: Sequence[Seen] | None, *, actor: audit.Actor
 ) -> tuple[Release, int]:
     """Give the accepted suggestions, or those of `seen`, to a new release, for good; and how many accepted ones are
-    left. Raises `NothingToRelease`, or as `accept`."""
+    left. Without `seen` it is all that are inside the caller's data scope. Raises `NothingToRelease`, or as
+    `accept`."""
     now = await table.lock_recommendations(connection, context.tenant_id)
     if seen is not None:
         await _checked(connection, seen, {State.ACCEPTED})
