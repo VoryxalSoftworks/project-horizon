@@ -161,6 +161,7 @@ BODIES: dict[str, dict[str, Any]] = {
         "nodes": [{"node_code": "ACME", "name": "Acme", "level": 2}],
         "leaves": [],
     },
+    # A plan version of another tenant is tried in `test_plan_metrics`: a body names a run or a plan, never both.
     "POST /v1/metrics:query": {"version": 1, "metrics": ["forecast_quantity"], "run_id": "{run_id}"},
     "POST /v1/plan-versions": {"run_id": "{run_id}", "name": "Plan"},
     "POST /v1/plan-versions/{plan_version_id}:copy": {"run_id": "{run_id}", "name": "Copy"},

@@ -2097,7 +2097,9 @@ export interface paths {
         /**
          * Query Governed Metrics
          * @description The metrics of the semantic model (`packages/semantic-model`) by its dimensions, for the caller's tenant.
-         *     Each metric needs its own permission too. The answer names the run, the snapshot or the day it read.
+         *     Each metric needs its own permission too. The answer names the run, the snapshot, the plan version or the day
+         *     it read. A plan's numbers are those of its grid, and the first query of a plan version may answer
+         *     `409 grid_not_ready`: ask again after `Retry-After`.
          */
         post: operations["query_governed_metrics_v1_metrics_query_post"];
         delete?: never;
@@ -6048,6 +6050,21 @@ export interface components {
              * @description The day of the stock balances; null for the rest
              */
             balances_on: string | null;
+            /**
+             * Plan Version Id
+             * @description The plan version that was read; null for the rest
+             */
+            plan_version_id: string | null;
+            /**
+             * Edits Seq
+             * @description The last of the plan's edits that the numbers include, as `seq` in the grid; null for the rest
+             */
+            edits_seq: number | null;
+            /**
+             * Edits Pending
+             * @description Whether later edits are still being applied: ask again to see them. null for the rest
+             */
+            edits_pending: boolean | null;
             /** @description The length of the periods; null for stock */
             bucket: components["schemas"]["Bucket"] | null;
             /**
@@ -6087,7 +6104,7 @@ export interface components {
             version: number;
             /**
              * Metrics
-             * @description All of one source: forecast, demand or stock
+             * @description All of one source: forecast, demand, stock or plan
              */
             metrics: string[];
             /**
@@ -6116,9 +6133,14 @@ export interface components {
             bucket?: components["schemas"]["Bucket"] | null;
             /**
              * Run Id
-             * @description The forecast run that forecast and demand are read of; without it, the published run of the `default` scope. Demand is the history that the run was made from. Stock takes none
+             * @description The forecast run that forecast and demand are read of; without it, the published run of the `default` scope. Demand is the history that the run was made from. Stock and a plan take none
              */
             run_id?: string | null;
+            /**
+             * Plan Version Id
+             * @description The plan version that plan metrics are read of, in any state; without it, the one of the `default` scope that was published last. The others take none
+             */
+            plan_version_id?: string | null;
             /**
              * Order By
              * @description One of `metrics`, the largest first; without it, by the dimensions
@@ -6134,10 +6156,10 @@ export interface components {
         MetricRowOut: {
             /**
              * Dimensions
-             * @description The code or the first day of the period, by dimension
+             * @description The code or the first day of the period, by dimension. null, for a plan: the series that are under no node of the level, or have no such code
              */
             dimensions: {
-                [key: string]: string;
+                [key: string]: string | null;
             };
             /**
              * Values
@@ -7623,7 +7645,7 @@ export interface components {
          * @description Where numbers come from. The metrics of a query are all of one, so that a row never mixes two sets of rows.
          * @enum {string}
          */
-        Source: "forecast" | "demand" | "stock";
+        Source: "forecast" | "demand" | "stock" | "plan";
         /** SourceGrainModel */
         SourceGrainModel: {
             /**
@@ -24977,7 +24999,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Forecast run not found */
+            /** @description Plan version not found; Forecast run not found */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -24985,11 +25007,11 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "run_not_found";
+                        code?: "plan_version_not_found" | "run_not_found";
                     };
                 };
             };
-            /** @description No inventory balances to compare with; Forecast run is not projected */
+            /** @description The grid could not be prepared; The grid is being prepared; No inventory balances to compare with; Forecast run is not projected */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -24997,7 +25019,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "inventory_balances_missing" | "run_not_projected";
+                        code?: "grid_load_failed" | "grid_not_ready" | "inventory_balances_missing" | "run_not_projected";
                     };
                 };
             };
@@ -25049,7 +25071,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Identity provider unavailable; Serving store busy; Serving store unavailable */
+            /** @description Identity provider unavailable; Serving store busy; Serving store unavailable; Background work unavailable */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -25057,7 +25079,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "identity_unavailable" | "serving_busy" | "serving_unavailable";
+                        code?: "identity_unavailable" | "serving_busy" | "serving_unavailable" | "workflows_unavailable";
                     };
                 };
             };

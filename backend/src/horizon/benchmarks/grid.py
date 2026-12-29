@@ -5,6 +5,9 @@ after the numbers and have no target.
 The same queries also go to a second plan on the same run that has many edits (#31), as slow as the worker leaves one to
 read: edits of the whole plan that are folded, and after the fold as many rows of small edits as do not fold yet.
 
+And metric queries of that second plan (`metrics:query`, #563), which add up every series by other dimensions. A person
+does not wait for them as for the grid: they have the 10 seconds that ClickHouse gives a tenant's reader.
+
 It runs on the local stack (`make up`), in databases of its own that it drops at the end. The rows are made by the
 databases from numbers, in the tables' own shape, so it measures reading and not loading. The requests go through the
 whole API in this process: identity, rate limits, validation, PostgreSQL, ClickHouse and the answer's JSON.
@@ -64,6 +67,8 @@ FANOUT = {
 PREFIX = {"product": "P", "location": "L", "customer": "C", "channel": "H"}
 MEMBERS = {"product": ITEMS, "location": LOCATIONS, "customer": CUSTOMERS, "channel": CHANNELS}
 TARGET_MS = 300.0
+METRICS_TARGET_MS = 10_000.0
+METRICS_EVERY = 10  # turns of the others
 BUSY_PERCENT = 20.0  # of the machine, by everything else: above it the times are not those of an idle machine
 
 type Body = dict[str, Any]
@@ -115,6 +120,22 @@ def queries(choose: random.Random) -> Mapping[str, Callable[[], Body]]:
     }
 
 
+def questions() -> Mapping[str, Body]:
+    """Metric queries of the whole plan, by more and more of its dimensions."""
+    of_orders = {"filters": [{"dimension": "demand_type", "codes": ["order"]}], "limit": 1000}
+    shapes: Mapping[str, Body] = {
+        "the whole plan": {},
+        "by month": {"dimensions": ["period"], "bucket": "month"},
+        "state by month": {"dimensions": ["location_level_3", "period"], "bucket": "month"},
+        "the 1,000 largest SKUs": {"dimensions": ["item"], "order_by": "plan_quantity"},
+        "nodes of 4 hierarchies": {
+            "dimensions": ["product_level_5", "location_level_2", "customer_level_3", "channel_level_2"]
+        },
+    }
+    both = {"version": 1, "metrics": ["plan_quantity", "plan_forecast_quantity"]}
+    return {name: {**both, **of_orders, **shape} for name, shape in shapes.items()}
+
+
 def busy(seconds: float = 1.0) -> float | None:
     """How much of the machine is in use while the benchmark asks nothing, in percent; None when it cannot be told."""
     try:
@@ -124,10 +145,10 @@ def busy(seconds: float = 1.0) -> float | None:
     return float(psutil.cpu_percent(interval=seconds))
 
 
-def run(repeats: int, backend: Path) -> tuple[list[Timed], list[Timed], list[float | None], str]:
+def run(repeats: int, backend: Path) -> tuple[list[Timed], list[Timed], list[Timed], list[float | None], str]:
     """`repeats` requests of each kind, taken in turns, after one of each that is not counted, for the numbers, of the
-    plan without edits and of the one with many, and for the ranges. Also how busy the machine was before, between and
-    after them, and what it is."""
+    plan without edits and of the one with many, and for the ranges; and fewer metric queries. Also how busy the
+    machine was before, between and after them, and what it is."""
     logging.getLogger("opentelemetry").setLevel(logging.CRITICAL)  # the collector need not run
     name = f"horizon_grid_{uuid.uuid4().hex[:8]}"
     tenant, version, edited = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
@@ -150,8 +171,8 @@ def run(repeats: int, backend: Path) -> tuple[list[Timed], list[Timed], list[flo
         command.upgrade(config, "head")
         asyncio.run(_prepare(name, tenant, version, edited))
         load = [busy()]
-        timed, ranges = asyncio.run(_time(version, edited, repeats, load))
-        return timed, ranges, [*load, busy()], asyncio.run(_machine())
+        timed, ranges, metrics = asyncio.run(_time(version, edited, repeats, load))
+        return timed, ranges, metrics, [*load, busy()], asyncio.run(_machine())
     finally:
         asyncio.run(_drop(name, tenant))
         for key, value in before.items():
@@ -289,13 +310,14 @@ async def _prepare(name: str, tenant: uuid.UUID, version: uuid.UUID, edited: uui
 
 async def _time(
     version: uuid.UUID, edited: uuid.UUID, repeats: int, load: list[float | None]
-) -> tuple[list[Timed], list[Timed]]:
+) -> tuple[list[Timed], list[Timed], list[Timed]]:
     app = create_app(load_settings().model_copy(update={"otlp_endpoint": None}))
     asked = queries(random.Random(42))  # noqa: S311 - which nodes to ask for
     timed = {
         (plan, route): {name: Timed(name + more, []) for name in asked}
         for plan, route, more in ((version, "query", ""), (edited, "query", ", edited"), (version, "ranges", ""))
     }
+    metrics = {name: Timed(name, []) for name in questions()}
     async with (
         app.router.lifespan_context(app),
         httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://benchmark") as http,
@@ -315,8 +337,18 @@ async def _time(
                         raise ValueError("the edited plan does not have its edits")
                     if turn:
                         times[name].milliseconds.append(milliseconds)
+            if turn % METRICS_EVERY:
+                continue
+            for name, body in questions().items():
+                started = time.perf_counter()
+                answer = await http.post("/v1/metrics:query", json={**body, "plan_version_id": str(edited)})
+                milliseconds = (time.perf_counter() - started) * 1000
+                if answer.status_code != 200 or not answer.json()["rows"]:
+                    raise ValueError(f"metrics, {name}: the API answered {answer.status_code}: {answer.text[:300]}")
+                if turn:
+                    metrics[name].milliseconds.append(milliseconds)
     numbers = [*timed[version, "query"].values(), *timed[edited, "query"].values()]
-    return numbers, list(timed[version, "ranges"].values())
+    return numbers, list(timed[version, "ranges"].values()), [one for one in metrics.values() if one.milliseconds]
 
 
 async def _drop(name: str, tenant: uuid.UUID) -> None:
@@ -369,7 +401,9 @@ async def _machine() -> str:
     return ", ".join([processor, f"{os.cpu_count()} threads", memory, platform.platform(), *found])
 
 
-def report(timed: list[Timed], ranges: list[Timed], load: list[float | None], machine: str) -> tuple[str, bool]:
+def report(
+    timed: list[Timed], ranges: list[Timed], metrics: list[Timed], load: list[float | None], machine: str
+) -> tuple[str, bool]:
     """The report, and whether every kind of query was within the target."""
     lines = [
         f"grid:query on {SERIES:,} series x {PERIODS} weeks, one request at a time; edited: {FOLDED} edits of every "
@@ -389,9 +423,15 @@ def report(timed: list[Timed], ranges: list[Timed], load: list[float | None], ma
     for one in ranges:
         p50, p95 = statistics.median(one.milliseconds), one.quantile(0.95)
         lines.append(f"  {one.name:<40} p50 {p50:6.0f}  p95 {p95:6.0f}  max {max(one.milliseconds):6.0f} ms")
+    lines.append(f"metrics:query of the edited plan (target {METRICS_TARGET_MS / 1000:.0f} s)")
+    for one in metrics:
+        flag = "" if max(one.milliseconds) < METRICS_TARGET_MS else "  <- over"
+        p50 = statistics.median(one.milliseconds)
+        lines.append(f"  {one.name:<40} p50 {p50:6.0f}  max {max(one.milliseconds):6.0f} ms{flag}")
     known = [value for value in load if value is not None]
     use = f"{statistics.median(known):.0f} % (median), {max(known):.0f} % at most" if known else "unknown"
     lines.append(f"machine in use by everything else: {use}")
     if not known or max(known) > BUSY_PERCENT:
         lines.append("warning: the machine was busy, or it cannot be told: these are not the times without load")
-    return "\n".join(lines), all(one.quantile(0.95) < TARGET_MS for one in timed)
+    within = all(one.quantile(0.95) < TARGET_MS for one in timed)
+    return "\n".join(lines), within and all(max(one.milliseconds) < METRICS_TARGET_MS for one in metrics)
