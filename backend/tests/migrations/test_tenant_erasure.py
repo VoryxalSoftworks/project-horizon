@@ -197,7 +197,7 @@ def test_a_look_that_finds_nothing_is_dated_and_a_leftover_undoes_it(migrated: s
         assert first["since"] == again["since"] is not None
 
         await admin.execute("INSERT INTO billing.subscriptions (tenant_id, plan) VALUES ($1, 'essencial')", ACME)
-        assert await offboard.erase() == {"billing.subscriptions": 1}
+        assert await offboard.erase() == {"billing.subscriptions": 1, "billing.plan_changes": 1}
         [record] = await offboard.fetch("SELECT * FROM tenancy.erasures")
         assert record["erased_at"] is None and record["found_at"] > first["since"]
         await offboard.fetch("SELECT tenancy.end_erasure_look(now())")
@@ -246,9 +246,9 @@ def test_a_row_written_behind_the_place_reached_goes_too(migrated: str, connect:
         await admin.execute(add, ACME, 1, 5)  # sorted before every key deleted until now
         await admin.execute("INSERT INTO billing.subscriptions (tenant_id, plan) VALUES ($1, 'essencial')", ACME)
         assert await offboard.erase(size=10) == {"catalog.numbers": 16}  # 11 left and the 5
-        with pytest.raises(asyncpg.PostgresError, match="billing.subscriptions still has rows"):
+        with pytest.raises(asyncpg.PostgresError, match="billing.plan_changes still has rows"):
             await offboard.fetch("SELECT tenancy.end_erasure_look(now())")
-        assert await offboard.erase() == {"billing.subscriptions": 1}
+        assert await offboard.erase() == {"billing.subscriptions": 1, "billing.plan_changes": 1}
         assert await admin.fetchval("SELECT count(*) FROM catalog.numbers") == 41
 
     on(connect, migrated, scenario)

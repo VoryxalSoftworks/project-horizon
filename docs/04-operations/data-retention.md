@@ -78,7 +78,7 @@ Nobody has to enrol a tenant: the daily audit and the daily usage job do it, fiv
 
 - **Audit log.** One month a day at most, for all tenants at once. `audit.dropped_months` lists what went, and when. A dropped month comes back only from a backup of the database.
 - **Addresses.** The IP address and the browser of an event go 6 months after it, tenant by tenant, with the daily audit (`audit.addresses.clear`). The rest of the event stays. The first ones, of December 2026, are due in June 2027. What was cleared comes back only from a backup, for 35 days.
-- **Usage.** `usage.expired` in the tenant's audit log has how many days and warnings went.
+- **Usage.** `usage.expired` in the tenant's audit log has how many days, warnings and invoices went. An invoice goes 5 years after the month it was due in.
 - **During an incident** that concerns old events, put any one tenant on hold first (§2): it stops every drop.
 
 **A hold that lasts.** Digests of the audit log are deleted 6 years after the seal, whatever is on hold, and one that was written again loses its locked first version after 5. Before a hold keeps a month of the log past its 5 years, turn off the lifecycle rule of the audit bucket (`digests` on AWS, `digests-delete` on OCI, in `audit.tf`), and turn it on again after the release. Without its digests a month cannot be checked: `audit-check` reports `no-digest`.

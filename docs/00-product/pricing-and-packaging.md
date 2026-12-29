@@ -97,3 +97,15 @@ These requirements feed the [metering design](../01-architecture/08-multi-tenanc
 - Brazil: invoices in BRL with **NFS-e** (electronic service invoice) issued for every charge; payment by **boleto** or **Pix**, or card for small tiers. A Brazilian billing provider that issues NFS-e is required. The choice of provider is an open decision. Candidates are evaluated against: NFS-e coverage for our municipality, Pix / boleto support, API quality and reconciliation exports.
 - Other markets: Stripe Billing in USD.
 - Horizon owns the **subscription and usage model** internally (PostgreSQL `billing` module) and pushes invoice lines to the provider. The provider is a payment and invoicing rail, not the source of truth for entitlements.
+
+How the platform calculates a month (#572). The prices are §3's until others are agreed with the customer:
+
+| Part | Rule |
+|---|---|
+| Month | A calendar month in UTC, invoiced on the 1st of the next one, from the first month agreed with the customer |
+| Plan's fee | By day. An upgrade counts from its day. A downgrade counts from the next month |
+| Extra active series | The month's peak above the limit, in blocks of 1,000. A started block is charged whole, for the whole month. The limit is the largest one of the month |
+| Extra planner seats | By day: the seats sold beyond the plan's, at the price agreed. Going over the limit charges nothing by itself |
+| Customer who leaves | The last month is charged whole, as with a downgrade |
+| Due date | 15 days after the invoice, or what was agreed |
+| No price, no plan or no count of the month | The invoice waits for a person, without an amount |
