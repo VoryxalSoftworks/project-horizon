@@ -167,8 +167,12 @@ async def _complete(
     today: date,
     actor: audit.Actor,
 ) -> bool:
+    calculation_id, attempt, asked_by = claimed
+    # Before the lock, which every decision waits for: this takes seconds with 1,000,000 proposals. The calculation
+    # before stays the same, since one runs at a time.
     async with unit_of_work.transaction(context) as connection:
-        calculation_id, attempt, asked_by = claimed
+        urgent = await table.has_new_urgent(connection, calculation_id)
+    async with unit_of_work.transaction(context) as connection:
         await table.lock_recommendations(connection, context.tenant_id)
         if not await table.still_ours(connection, calculation_id, attempt):
             return False
@@ -204,7 +208,7 @@ async def _complete(
                     "skipped": dict(skipped),
                 },
             )
-            if await table.has_new_urgent(connection, calculation_id):
+            if urgent:
                 payload = {"calculation_id": str(calculation_id), "requested_by": asked_by}
                 event_id = uuid.uuid5(_EVENTS, str(calculation_id))
                 await write_event(connection, context, event_id, URGENT_TOPIC, payload)

@@ -130,7 +130,7 @@ Measured on 2026-12-28 (UTC) on a shared PC, on 52 weeks of one series per item-
 | Accepting 500 | 1.7 s | 0.5 s |
 | Releasing 50,000 | 1.8 s | 1.5 s |
 
-A calculation reads the plan in blocks of about 5,000,000 numbers and adds its proposals 10,000 at a time. An attempt has 30 minutes. Three calculations of 1,000,000 proposals leave 1.6 GB in PostgreSQL.
+A calculation reads the plan in blocks of about 5,000,000 numbers and adds its proposals 10,000 at a time. An attempt has 30 minutes. Three calculations of 1,000,000 proposals leave 1.6 GB in PostgreSQL. Finding what is newly urgent took 2.9 to 4.7 s between two calculations of 1,000,000 proposals each, all urgent and none new (2026-12-29, a runner of `ci`). It runs before the calculation takes the tenant's lock, so no decision waits for it.
 
 ## 7. Policy simulation
 

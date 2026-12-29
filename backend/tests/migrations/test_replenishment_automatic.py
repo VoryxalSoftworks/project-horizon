@@ -95,7 +95,7 @@ class Clockwork:
         found: datetime = await self.admin.fetchval("SELECT now()")
         return found
 
-    async def look(self, tenant: TenantContext | None = None) -> datetime | None:
+    async def look(self, tenant: TenantContext | None = None, now: datetime | None = None) -> datetime | None:
         """The scheduler looks at the tenant once. The plan is not ready while `loading`."""
 
         async def start(_: TenantContext, calculation_id: uuid.UUID) -> None:
@@ -106,12 +106,12 @@ class Clockwork:
 
         async def find_plan(context: TenantContext, version_id: uuid.UUID) -> tuple[uuid.UUID, int]:
             if self.loading:
-                raise planning.GridNotReady("not yet")
+                raise planning.GridNotReady("not yet", retry_after=1)
             return await planning.published_plan(database, None)(context, version_id)
 
         async with runtime(API) as (database, _):
             return await automatic.advance(
-                database, tenant or self.acme, await self.now(), find_plan=find_plan, start=start
+                database, tenant or self.acme, now or await self.now(), find_plan=find_plan, start=start
             )
 
     async def calculations(self) -> list[dict[str, Any]]:
@@ -333,7 +333,8 @@ def test_two_schedulers_start_one(clockwork: Scenario) -> None:
     async def scenario(c: Clockwork) -> None:
         await c.stock()
         await c.pass_(11)
-        await asyncio.gather(c.look(), c.look(), c.look())
+        now = await c.now()  # the connection it asks on takes one question at a time
+        await asyncio.gather(*(c.look(now=now) for _ in range(3)))
         assert len(set(c.started)) == len(await c.calculations()) == 1
 
     clockwork(scenario)

@@ -204,8 +204,8 @@ async def end_calculation(connection: AsyncConnection, id_: UUID, status: Calcul
 
 
 async def has_new_urgent(connection: AsyncConnection, calculation_id: UUID) -> bool:
-    """Whether the calculation, which has completed, has a proposal below the reorder point for an item-location that
-    had none in the one completed before it, whatever was decided on that one. The last statement of a transaction.
+    """Whether the calculation, whose proposals are all there, has one below the reorder point for an item-location that
+    had none in the one completed before it, whatever was decided on that one. In a transaction of its own.
 
     The rows of the calculation were just added, so the database does not know how many there are: without nested loops
     it reads each side once, whatever it guesses."""
