@@ -14,6 +14,8 @@ export function apiTarget(env: Record<string, string | undefined>): string {
 
 export default defineConfig({
   plugins: [react(), tailwindcss(), apiContract()],
+  // The app, and what runs inside Excel (src/excel): two pages of their own, which alone load Office.js.
+  build: { rolldownOptions: { input: ["index.html", "excel/index.html", "excel/dialog.html"] } },
   server: {
     host: "127.0.0.1",
     proxy: {

@@ -1,0 +1,89 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- What Excel needs to know of the add-in (docs/04-operations/excel-add-in.md). nginx puts the address that the file was
+     asked at in place of https://horizon.example, so each environment gives its own (infra/docker/web/nginx.conf). -->
+<OfficeApp
+  xmlns="http://schemas.microsoft.com/office/appforoffice/1.1"
+  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+  xmlns:bt="http://schemas.microsoft.com/office/officeappbasictypes/1.0"
+  xsi:type="TaskPaneApp">
+  <Id>6f0a4c1e-93d7-4b58-8a26-d1c5e7b20f43</Id>
+  <Version>1.0.0.0</Version>
+  <ProviderName>Horizon</ProviderName>
+  <DefaultLocale>pt-BR</DefaultLocale>
+  <DisplayName DefaultValue="Horizon" />
+  <Description DefaultValue="Leia um plano de demanda do Horizon em uma planilha e envie as mudanças de volta.">
+    <Override Locale="en-US" Value="Read a Horizon demand plan into a sheet and send the changes back." />
+    <Override Locale="es-MX" Value="Lea un plan de demanda de Horizon en una hoja y envíe los cambios de vuelta." />
+  </Description>
+  <IconUrl DefaultValue="https://horizon.example/excel/icon-32.png" />
+  <HighResolutionIconUrl DefaultValue="https://horizon.example/excel/icon-64.png" />
+  <SupportUrl DefaultValue="https://horizon.example/" />
+  <Hosts>
+    <Host Name="Workbook" />
+  </Hosts>
+  <Requirements>
+    <Sets DefaultMinVersion="1.1">
+      <Set Name="ExcelApi" MinVersion="1.5" />
+      <Set Name="DialogApi" MinVersion="1.1" />
+    </Sets>
+  </Requirements>
+  <DefaultSettings>
+    <SourceLocation DefaultValue="https://horizon.example/excel/index.html" />
+  </DefaultSettings>
+  <Permissions>ReadWriteDocument</Permissions>
+  <VersionOverrides xmlns="http://schemas.microsoft.com/office/taskpaneappversionoverrides" xsi:type="VersionOverridesV1_0">
+    <Hosts>
+      <Host xsi:type="Workbook">
+        <DesktopFormFactor>
+          <ExtensionPoint xsi:type="PrimaryCommandSurface">
+            <OfficeTab id="TabHome">
+              <Group id="Horizon.Group">
+                <Label resid="Horizon.Name" />
+                <Icon>
+                  <bt:Image size="16" resid="Horizon.Icon16" />
+                  <bt:Image size="32" resid="Horizon.Icon32" />
+                  <bt:Image size="80" resid="Horizon.Icon80" />
+                </Icon>
+                <Control xsi:type="Button" id="Horizon.Open">
+                  <Label resid="Horizon.Name" />
+                  <Supertip>
+                    <Title resid="Horizon.Name" />
+                    <Description resid="Horizon.Tip" />
+                  </Supertip>
+                  <Icon>
+                    <bt:Image size="16" resid="Horizon.Icon16" />
+                    <bt:Image size="32" resid="Horizon.Icon32" />
+                    <bt:Image size="80" resid="Horizon.Icon80" />
+                  </Icon>
+                  <Action xsi:type="ShowTaskpane">
+                    <TaskpaneId>Horizon.Pane</TaskpaneId>
+                    <SourceLocation resid="Horizon.Url" />
+                  </Action>
+                </Control>
+              </Group>
+            </OfficeTab>
+          </ExtensionPoint>
+        </DesktopFormFactor>
+      </Host>
+    </Hosts>
+    <Resources>
+      <bt:Images>
+        <bt:Image id="Horizon.Icon16" DefaultValue="https://horizon.example/excel/icon-16.png" />
+        <bt:Image id="Horizon.Icon32" DefaultValue="https://horizon.example/excel/icon-32.png" />
+        <bt:Image id="Horizon.Icon80" DefaultValue="https://horizon.example/excel/icon-80.png" />
+      </bt:Images>
+      <bt:Urls>
+        <bt:Url id="Horizon.Url" DefaultValue="https://horizon.example/excel/index.html" />
+      </bt:Urls>
+      <bt:ShortStrings>
+        <bt:String id="Horizon.Name" DefaultValue="Horizon" />
+      </bt:ShortStrings>
+      <bt:LongStrings>
+        <bt:String id="Horizon.Tip" DefaultValue="Ler um plano e enviar as mudanças da planilha.">
+          <bt:Override Locale="en-US" Value="Read a plan and send the changes of the sheet." />
+          <bt:Override Locale="es-MX" Value="Leer un plan y enviar los cambios de la hoja." />
+        </bt:String>
+      </bt:LongStrings>
+    </Resources>
+  </VersionOverrides>
+</OfficeApp>
