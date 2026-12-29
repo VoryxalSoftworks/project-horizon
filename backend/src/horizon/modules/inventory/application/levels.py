@@ -115,7 +115,7 @@ async def compute_levels(
             selection=await forecasting.read_selection(storage, context, run_id),
             bucket=snapshot.grain.bucket,
             horizon=run.horizon,
-            backtest_horizon=forecasting.RunSettings.from_configuration(run.configuration).backtest.horizon,
+            backtest_horizon=forecasting.RunSettings.recorded(run.configuration).backtest.horizon,
         )
         table = await asyncio.to_thread(levels_of, stored, policies)
         await tables.write(POLICIES, table)
