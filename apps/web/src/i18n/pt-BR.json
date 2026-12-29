@@ -721,6 +721,7 @@
   "admin.action.recommendation.reopened": "Sugestão de compra: reaberta",
   "admin.action.purchase_release.created": "Liberação de compras: criada",
   "admin.action.feature_flag.changed": "Recurso opcional: ligado ou desligado",
+  "admin.action.platform_flag.changed": "Recurso opcional: decidido pela equipe do Horizon",
   "admin.action.forecast_run.requested": "Previsão: pedida",
   "admin.action.forecast_run.registered": "Previsão: registrada",
   "admin.action.forecast_run.completed": "Previsão: concluída",
