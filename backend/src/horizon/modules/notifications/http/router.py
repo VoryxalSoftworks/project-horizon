@@ -51,6 +51,9 @@ class NotificationOut(_Model):
     comment_id: UUID | None = Field(
         description="The comment, which may have been deleted since; null for the other kinds"
     )
+    sop_cycle_id: UUID | None = Field(description="The S&OP cycle whose deadline it is; null for the other kinds")
+    sop_stage: str | None = Field(description="The stage of the cycle; null without one")
+    sop_task_id: UUID | None = Field(description="The task of the stage, when the deadline is a task's")
     scope: str = Field(
         description="The scope of the run or of the plan version. For `sso_ending`, the last day (ISO 8601); "
         "for `support_requested` and `support_opened`, `support`"
@@ -110,6 +113,9 @@ async def list_notifications(
                 run_id=one.about.run_id,
                 plan_version_id=one.about.plan_version_id,
                 comment_id=one.about.comment_id,
+                sop_cycle_id=one.about.sop_cycle_id,
+                sop_stage=one.about.sop_stage,
+                sop_task_id=one.about.sop_task_id,
                 scope=one.scope,
                 created_at=one.created_at,
                 read_at=one.read_at,

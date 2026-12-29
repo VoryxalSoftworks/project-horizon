@@ -108,6 +108,9 @@ UPLOAD = {"filename": "sales.csv", "content_type": CSV, "size": 10}
 ITEM = {"description": "Anvil", "uom": "UN"}
 LOCATION = {"name": "Plant 1", "location_type": "plant"}
 SOON = (datetime.now(UTC) + timedelta(days=9)).isoformat()  # a deadline
+FIRST_STAGE, STAGES = "demand", ("demand", "supply", "pre_sop", "executive", "publish")
+STAGE = {"owners": ["user-8"], "due_at": SOON}
+CYCLE = {"scope": "default", "month": "2031-01", "stages": dict.fromkeys(STAGES, STAGE)}
 EDIT = {"operation": "scale", "value": 2, "scope": []}
 INVITATION = {"email": "ana@example.test", "roles": ["viewer"]}
 # Open to a key, but no key can succeed there: an invitation is a user's.
@@ -127,6 +130,8 @@ REFUSE_KEYS = {
     "DELETE /v1/plan-versions/{plan_version_id}/comments/{comment_id}",
     "POST /v1/plan-versions/{plan_version_id}/grid:comments",
     "GET /v1/plan-versions/{plan_version_id}/demand-review",
+    "GET /v1/sop-cycles",
+    "GET /v1/sop-cycles/{cycle_id}",
 }
 STOCK_ITEMS = {
     "source": "erp",
@@ -186,6 +191,15 @@ BODIES: dict[str, dict[str, Any]] = {
     "POST /v1/plan-versions/{plan_version_id}/adjustments:preview": EDIT,
     "POST /v1/plan-versions/{plan_version_id}/adjustments/{adjustment_id}:undo": {"reason": "A test"},
     **{f"POST /v1/plan-versions/{{plan_version_id}}:{move}": {} for move in ("freeze", "publish", "reopen", "submit")},
+    "POST /v1/sop-cycles": CYCLE,
+    "PUT /v1/sop-cycles/{cycle_id}/plan": {"plan_version_id": "{cycle_plan_version_id}"},
+    "PUT /v1/sop-cycles/{cycle_id}/stages/{stage}": STAGE,
+    "POST /v1/sop-cycles/{cycle_id}/stages/{stage}:reopen": {"reason": "A test"},
+    "POST /v1/sop-cycles/{cycle_id}:cancel": {},
+    "POST /v1/sop-cycles/{cycle_id}/tasks": {"stage": FIRST_STAGE, "title": "A test", "assignee": "user-8"},
+    "PATCH /v1/sop-cycles/{cycle_id}/tasks/{task_id}": {"title": "Another"},
+    "POST /v1/sop-cycles/{cycle_id}/tasks/{task_id}:reopen": {},
+    "POST /v1/sop-cycles/{cycle_id}/tasks/{task_id}:cancel": {},
     "POST /v1/items": {"item_code": "A", **ITEM},
     "POST /v1/locations": {"location_code": "L1", **LOCATION},
     "POST /v1/customers": {"customer_code": "C1", "name": "Customer"},
@@ -688,6 +702,48 @@ async def gateway_surface(acme: TenantContext, globex: TenantContext) -> AsyncIt
         yield Surface("gateway", app, http, headers)
 
 
+async def cycles(world: World, plans: str) -> None:
+    """acme's S&OP cycles: one for each route that moves one, and one with a task for each route of a task."""
+    api, acme, route = world.surfaces[0], world.acme, "POST /v1/sop-cycles"
+
+    async def ask(route: str, body: dict[str, Any] | None = None) -> Any:  # noqa: ANN401
+        method, path = route.split(" ", 1)
+        path = re.sub(r"\{(\w+)\}", lambda found: world.ids[found.group(1)], path)
+        headers = {**api.headers[acme], "Idempotency-Key": uuid.uuid4().hex, "If-Match": "*"}
+        answer = await api.http.request(method, path, json=body, headers=headers)
+        assert answer.status_code < 300, answer.text
+        return answer.json()
+
+    world.ids["stage"] = FIRST_STAGE
+    world.ids["cycle_plan_version_id"] = world.ids[f"{plans}:planned plan_version_id"]
+    one = f"{route}/{{cycle_id}}"
+    # The caller owns their stages, as who passes one does. The last one made is that of the other routes.
+    for month, (moved, plan) in enumerate(
+        ((f"{one}/stages/{{stage}}:complete", "cycled"), (f"{one}/stages/{{stage}}:reopen", "recycled"))
+        + ((f"{one}:cancel", ""), ("", "")),
+        start=1,
+    ):
+        world.ids["cycle_id"] = (await ask(route, {**CYCLE, "month": f"2030-{month:02}"}))["id"]
+        await world.admin.execute(
+            "INSERT INTO sop.stage_owners (tenant_id, cycle_id, stage, user_id) VALUES ($1, $2, $3, 'user-1')",
+            *(acme.tenant_id, uuid.UUID(world.ids["cycle_id"]), FIRST_STAGE),
+        )
+        if plan:
+            plan_id = world.ids[f"{plans}:{plan} plan_version_id"]
+            await ask("PUT /v1/sop-cycles/{cycle_id}/plan", {"plan_version_id": plan_id})
+        if plan == "recycled":
+            await ask(f"{one}/stages/{{stage}}:complete")
+        if moved:
+            world.ids[f"{moved} cycle_id"] = world.ids["cycle_id"]
+    for task_route in ("complete", "cancel", "reopen", ""):
+        made = await ask(f"{one}/tasks", BODIES[f"{one}/tasks"])
+        world.ids["task_id"] = made["tasks"][-1]["id"]
+        if task_route:
+            world.ids[f"{one}/tasks/{{task_id}}:{task_route} task_id"] = world.ids["task_id"]
+        if task_route == "reopen":
+            await ask(f"{one}/tasks/{{task_id}}:complete")
+
+
 async def fill(world: World) -> None:
     """One of everything for acme, through the API's routes and the worker's activities. No worker polls: each
     activity runs here, in the order its workflow would run it."""
@@ -807,6 +863,9 @@ async def fill(world: World) -> None:
         ("lock", ()),  # and one with a lock, away from the edits that the sweep makes
         ("sign", ()),  # and one with a demand review to sign off
         ("review", ()),  # and one with a demand review to read and change
+        ("cycled", ("submit",)),  # and one in an S&OP cycle that passes its demand stage
+        ("recycled", ("submit",)),  # and one in a cycle that has passed it
+        ("planned", ()),  # and one for a cycle to take
         ("edit", ()),  # and one to edit
     ):
         made = await ask("POST /v1/plan-versions", 201, {"run_id": world.ids["run_id"], "name": f"Before {last}"})
@@ -837,13 +896,15 @@ async def fill(world: World) -> None:
                 acme.tenant_id,
                 uuid.UUID(ready[f"{move}:{version} plan_version_id"]),
             )
-    await world.admin.execute(
-        "INSERT INTO tenancy.members (tenant_id, id, user_id, roles, state) "
-        "VALUES ($1, $2, 'user-8', '{approver}', 'active')",
-        acme.tenant_id,
-        uuid.uuid4(),
-    )
+    for tenant in (acme, world.globex):  # and who may own the stages of a cycle, which each makes of its own
+        await world.admin.execute(
+            "INSERT INTO tenancy.members (tenant_id, id, user_id, roles, state) "
+            "VALUES ($1, $2, 'user-8', '{approver}', 'active')",
+            tenant.tenant_id,
+            uuid.uuid4(),
+        )
     world.ids |= ready
+    await cycles(world, move)
     # A support access in the state each step starts from, each asked for by a platform admin of its own.
     step = "POST /v1/support-accesses/{access_id}"
     async with runtime(CONSOLE) as (console, _):

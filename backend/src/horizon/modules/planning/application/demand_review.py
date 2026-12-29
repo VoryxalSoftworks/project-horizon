@@ -32,6 +32,7 @@ from horizon.modules.planning.domain.errors import (
 )
 from horizon.modules.planning.domain.versions import Move, PlanStatus, PlanVersion
 from horizon.modules.planning.infrastructure import adjustments_table, demand_reviews_table, versions_table
+from horizon.modules.planning.infrastructure.review_due import put_review_reminder
 from horizon.modules.tenancy import api as tenancy
 
 
@@ -77,6 +78,7 @@ async def set_review(
         else:
             return await _reviewed(connection, version, review)
         now = await _existing(connection, version_id)
+        await put_review_reminder(connection, context.tenant_id, version_id, now.due_at)
         more: dict[str, int | str] = {"owners": len(owners), "due_at": now.due_at.astimezone(UTC).isoformat()}
         await _record(connection, context, actor, "demand_review.set", version, now, more)
         return await _reviewed(connection, version, now)

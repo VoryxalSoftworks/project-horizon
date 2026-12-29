@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Mapping, Sequence
-from datetime import UTC, timedelta
+from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncConnection
 
+from horizon.core.deadlines import Phase
 from horizon.core.http.pagination import PageParams
 from horizon.core.ids import uuid7
 from horizon.core.outbox import Consumer, Event, first_delivery
@@ -26,9 +27,12 @@ from horizon.modules.notifications.domain.notices import (
 )
 from horizon.modules.notifications.infrastructure import tables
 from horizon.modules.planning import api as planning
+from horizon.modules.sop import api as sop
 from horizon.modules.tenancy import api as tenancy
 
 logger = logging.getLogger("horizon.notifications")
+
+_DEADLINES = {Phase.SOON: NoticeKind.DEADLINE_SOON, Phase.PASSED: NoticeKind.DEADLINE_PASSED}
 
 
 def consumers(unit_of_work: UnitOfWork) -> Sequence[Consumer]:
@@ -43,6 +47,8 @@ def consumers(unit_of_work: UnitOfWork) -> Sequence[Consumer]:
         *runs,
         _comment_consumer(unit_of_work),
         _sso_consumer(unit_of_work),
+        _sop_deadline_consumer(unit_of_work),
+        _review_deadline_consumer(unit_of_work),
         *(_support_consumer(unit_of_work, topic, kind) for topic, kind in support),
     ]
 
@@ -102,6 +108,51 @@ def _sso_consumer(unit_of_work: UnitOfWork) -> Consumer:
         _log(NoticeKind.SSO_ENDING, made)
 
     consumer = Consumer("notifications.on_sso_ending", tenancy.SSO_ENDING_TOPIC, handle)
+    return consumer
+
+
+def _sop_deadline_consumer(unit_of_work: UnitOfWork) -> Consumer:
+    """Whom a deadline of an S&OP cycle tells is read now: nobody, when its stage was passed or its task ended."""
+
+    async def handle(context: TenantContext, event: Event) -> None:
+        kind = _DEADLINES[Phase(str(event.payload["phase"]))]
+        async with unit_of_work.transaction(context) as connection:
+            if not await first_delivery(connection, context, consumer, event):
+                return
+            told = await sop.told_of(connection, event.payload)
+            if told is None:
+                return
+            about = About(
+                plan_version_id=told.plan_version_id,
+                sop_cycle_id=told.cycle_id,
+                sop_stage=told.stage,
+                sop_task_id=told.task_id,
+            )
+            made = await _tell(connection, context, told.user_ids, kind, about, told.scope)
+        _log(kind, made)
+
+    consumer = Consumer("notifications.on_sop_deadline", sop.SOP_DEADLINE_TOPIC, handle)
+    return consumer
+
+
+def _review_deadline_consumer(unit_of_work: UnitOfWork) -> Consumer:
+    """The owners of a plan's demand review who have yet to sign, read now."""
+
+    async def handle(context: TenantContext, event: Event) -> None:
+        kind = _DEADLINES[Phase(str(event.payload["phase"]))]
+        version_id, due_at = UUID(str(event.payload["plan_version_id"])), str(event.payload["due_at"])
+        async with unit_of_work.transaction(context) as connection:
+            if not await first_delivery(connection, context, consumer, event):
+                return
+            told = await planning.review_told(
+                connection, version_id, int(event.payload["round"] or 0), datetime.fromisoformat(due_at)
+            )
+            if told is None:
+                return
+            made = await _tell(connection, context, told.user_ids, kind, About(plan_version_id=version_id), told.scope)
+        _log(kind, made)
+
+    consumer = Consumer("notifications.on_review_deadline", planning.REVIEW_DEADLINE_TOPIC, handle)
     return consumer
 
 

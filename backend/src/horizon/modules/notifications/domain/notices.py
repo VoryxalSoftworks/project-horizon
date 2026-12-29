@@ -1,4 +1,4 @@
-"""What a user is told, where, and how often its mail is tried (issues #115, #108, #546 and #551)."""
+"""What a user is told, where, and how often its mail is tried (issues #115, #108, #546, #551 and #45)."""
 
 from __future__ import annotations
 
@@ -18,6 +18,8 @@ class NoticeKind(StrEnum):
     SSO_ENDING = "sso_ending"  # a certificate or the client secret of the company's sign-in ends: for tenant admins
     SUPPORT_REQUESTED = "support_requested"  # the Horizon team asks to see the tenant's data: for tenant admins
     SUPPORT_OPENED = "support_opened"  # one of them approved it: for all of them
+    DEADLINE_SOON = "deadline_soon"  # a day before: for the owners of an S&OP stage or a demand review, or an assignee
+    DEADLINE_PASSED = "deadline_passed"  # and as it passes, while the stage, the review or the task is still open
 
 
 # Kinds that nobody can switch off: an admin who did not see them could not say no to somebody looking at the data.
@@ -43,12 +45,16 @@ class Channels:
 
 @dataclass(frozen=True, slots=True)
 class About:
-    """What a notice is of: a forecast run, a comment on a plan version, or an access of support. Ids only. None: the
-    company's sign-in."""
+    """What a notice is of: a forecast run, a comment on a plan version, an access of support, or the deadline of a
+    stage or a task of an S&OP cycle or of the demand review of a plan version. Ids only. None: the company's
+    sign-in."""
 
     run_id: UUID | None = None
     plan_version_id: UUID | None = None
     comment_id: UUID | None = None
+    sop_cycle_id: UUID | None = None
+    sop_stage: str | None = None
+    sop_task_id: UUID | None = None
     support: bool = False
 
     @property
@@ -58,6 +64,10 @@ class About:
             return f"/forecast-runs/{self.run_id}"
         if self.support:
             return "/admin/support-access"
+        if self.comment_id is None and self.plan_version_id is not None:  # a deadline, of a cycle or a demand review
+            return f"/plans/{self.plan_version_id}"
+        if self.sop_cycle_id is not None:  # that has no plan yet
+            return "/plans"
         if self.comment_id is None:
             return "/admin/sso"
         return f"/plans/{self.plan_version_id}?comment={self.comment_id}"

@@ -68,6 +68,7 @@ from horizon.modules.forecasting.workflows.starter import start_forecast_run
 from horizon.modules.ingestion import api as ingestion
 from horizon.modules.notifications import api as notifications
 from horizon.modules.planning import api as planning
+from horizon.modules.sop import api as sop
 from horizon.modules.tenancy import api as tenancy
 from horizon.modules.trials import api as trials
 from horizon.modules.webhooks import api as webhooks
@@ -116,6 +117,14 @@ def starters(unit_of_work: UnitOfWork, client: Client, grants: TenantGrants) -> 
     async def plan_accuracy(context: TenantContext, item_id: str, due_at: datetime, now: datetime) -> datetime | None:
         del item_id  # a tenant has one row
         return await planning.start_due_accuracy(client, grants, runs, context, due_at, now)
+
+    async def review_deadline(context: TenantContext, item_id: str, due_at: datetime, now: datetime) -> datetime | None:
+        del due_at  # the starter reads the deadline
+        return await planning.remind_of_review(unit_of_work, context, item_id, now)
+
+    async def sop_deadline(context: TenantContext, item_id: str, due_at: datetime, now: datetime) -> datetime | None:
+        del due_at  # the starter reads the deadline
+        return await sop.remind(unit_of_work, context, item_id, now)
 
     async def daily_audit(context: TenantContext, item_id: str, due_at: datetime, now: datetime) -> datetime | None:
         return await audit.start_due_audit(client, grants, runs, context, item_id, due_at, now)
@@ -170,6 +179,8 @@ def starters(unit_of_work: UnitOfWork, client: Client, grants: TenantGrants) -> 
         planning.PLAN_RETENTION_KIND: plan_retention,
         planning.FREEZE_KIND: plan_freeze,
         planning.ACCURACY_KIND: plan_accuracy,
+        planning.REVIEW_KIND: review_deadline,
+        sop.SOP_DEADLINE_KIND: sop_deadline,
         notifications.MAIL_KIND: notification_mail,
         webhooks.WEBHOOK_KIND: webhook_delivery,
         tenancy.SYNC_KIND: members_sync,
