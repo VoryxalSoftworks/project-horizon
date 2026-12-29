@@ -21,6 +21,7 @@ from horizon.modules.ingestion import api as ingestion
 from horizon.modules.notifications import api as notifications
 from horizon.modules.tenancy import api as tenancy
 from horizon.modules.tenancy.workflows.members_sync import MembersSyncWorkflow
+from horizon.modules.trials import api as trials
 from horizon.modules.webhooks import api as webhooks
 
 
@@ -295,8 +296,9 @@ def test_the_ingest_worker_takes_few_files_at_once(
 def test_the_ingest_task_queue_runs_the_upload_workflows_with_resources() -> None:
     registration = REGISTRY[ingestion.INGEST_TASK_QUEUE]
 
-    assert set(registration.workflows) == set(ingestion.WORKFLOWS)
-    assert registration.activities == () and registration.activity_factories == [ingestion.worker_activities]
+    assert set(registration.workflows) == {*ingestion.WORKFLOWS, *trials.WORKFLOWS}
+    assert registration.activities == ()
+    assert registration.activity_factories == [ingestion.worker_activities, trials.worker_activities]
 
 
 def test_the_worker_connects_with_the_telemetry_runtime(monkeypatch: pytest.MonkeyPatch) -> None:

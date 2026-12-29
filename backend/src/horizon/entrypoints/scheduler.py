@@ -62,11 +62,14 @@ from horizon.modules.forecasting.domain.retention import RETENTION_KIND
 from horizon.modules.forecasting.domain.run_retention import RUN_RETENTION_KIND
 from horizon.modules.forecasting.domain.runs import RunManifest
 from horizon.modules.forecasting.domain.schedules import SCHEDULE_KIND
+from horizon.modules.forecasting.workflows.first_run import FirstRuns
 from horizon.modules.forecasting.workflows.retention_starter import start_due_retention, start_due_run_retention
 from horizon.modules.forecasting.workflows.starter import start_forecast_run
+from horizon.modules.ingestion import api as ingestion
 from horizon.modules.notifications import api as notifications
 from horizon.modules.planning import api as planning
 from horizon.modules.tenancy import api as tenancy
+from horizon.modules.trials import api as trials
 from horizon.modules.webhooks import api as webhooks
 
 logger = logging.getLogger("horizon.scheduler")
@@ -137,6 +140,14 @@ def starters(unit_of_work: UnitOfWork, client: Client, grants: TenantGrants) -> 
         del due_at  # it reads what ends
         return await tenancy.remind_of_sso(unit_of_work, context, item_id, now)
 
+    uploads = ingestion.TemporalStarter(client, grants, runs)
+    sample_files = trials.TemporalSampleFiles(client, grants, runs)
+    first_runs = FirstRuns(unit_of_work, client, grants, runs)
+
+    async def sample_load(context: TenantContext, item_id: str, due_at: datetime, now: datetime) -> datetime | None:
+        del item_id, due_at  # one row a tenant; each step reads what the tenant has
+        return await trials.advance_sample(unit_of_work, uploads, sample_files, first_runs, context, now)
+
     return {
         SCHEDULE_KIND: forecast_run,
         billing.DAILY_KIND: daily_usage,
@@ -151,6 +162,7 @@ def starters(unit_of_work: UnitOfWork, client: Client, grants: TenantGrants) -> 
         tenancy.SYNC_KIND: members_sync,
         tenancy.ERASED_RECORDS_KIND: erased_records,
         tenancy.REMINDER_KIND: sso_reminder,
+        trials.SAMPLE_KIND: sample_load,
         idempotency_purge.KIND: idempotency_purge.purge_starter(unit_of_work, client, grants),
         grant_runs_purge.KIND: grant_runs_purge.purge_starter(unit_of_work, client, grants),
         outbox_dispatch.KIND: outbox_dispatch.dispatch_starter(unit_of_work, client, grants),
