@@ -1,7 +1,7 @@
 /** The end-to-end test of the admin console: a real browser, Keycloak, the console's service and PostgreSQL. */
 import { defineConfig } from "@playwright/test";
 
-import { APP, CHANNEL, SERVICE } from "./e2e/environment.ts";
+import { APP, CHANNEL, DEPLOYED, SERVICE } from "./e2e/environment.ts";
 
 export default defineConfig({
   testDir: "e2e",
@@ -22,17 +22,19 @@ export default defineConfig({
     trace: "retain-on-failure", // everything in it is synthetic: e2e/person.ts takes a local Keycloak only
     screenshot: "only-on-failure",
   },
-  webServer: [
-    {
-      command: `uv run --project ../../backend --no-sync uvicorn horizon_console.app:app --port ${new URL(SERVICE).port}`,
-      url: `${SERVICE}/readyz`,
-      timeout: 90_000,
-    },
-    {
-      // The production build, as an image would hold it, under the policy of a deployed one (vite.config.ts).
-      command: "vite build && node e2e/writeConfig.ts && vite preview",
-      url: APP,
-      timeout: 90_000,
-    },
-  ],
+  webServer: DEPLOYED
+    ? undefined
+    : [
+        {
+          command: `uv run --project ../../backend --no-sync uvicorn horizon_console.app:app --port ${new URL(SERVICE).port}`,
+          url: `${SERVICE}/readyz`,
+          timeout: 90_000,
+        },
+        {
+          // The production build, as an image would hold it, under the policy of a deployed one (vite.config.ts).
+          command: "vite build && node e2e/writeConfig.ts && vite preview",
+          url: APP,
+          timeout: 90_000,
+        },
+      ],
 });
