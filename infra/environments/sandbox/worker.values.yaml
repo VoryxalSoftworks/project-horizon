@@ -6,7 +6,12 @@ worker:
   queues:
     - { name: horizon-ingest }
     - { name: horizon-forecast }
-    - { name: horizon-forecast-compute }
+    # PyTorch and Chronos-Bolt take about 500 MB, and 130 MB more while they forecast (04-forecasting-engine §5). The
+    # request is that of the others, since its row of the budget is full: a run may need memory that the node lacks.
+    - name: horizon-forecast-compute
+      resources:
+        requests: { cpu: 40m, memory: 256Mi }
+        limits: { memory: 2Gi }
     - { name: horizon-forecast-export }
   # Within the Horizon row of the capacity budget (13-hosting-substrates-and-sandbox §5.1) with the api and web.
   defaultResources:

@@ -330,3 +330,24 @@ def test_local_audit_digests_are_locked_for_a_day() -> None:
     settings = load_settings(local_database_role=AUDITOR)
     assert settings.audit_lock_days == 1
     assert settings.s3_bucket == LOCAL_AUDIT_BUCKET
+
+
+@pytest.mark.parametrize(
+    ("environment", "on"),
+    [
+        ("sandbox", True),
+        ("dev", True),
+        ("staging", True),
+        ("production", True),
+        ("local", False),
+        ("ci", False),
+        ("preview", False),
+    ],
+)
+def test_runs_have_the_pretrained_models_where_the_lake_has_their_weights(
+    deployed: None, monkeypatch: pytest.MonkeyPatch, environment: str, on: bool
+) -> None:
+    monkeypatch.setenv("HORIZON_ENVIRONMENT", environment)
+    assert load_settings().runs_pretrained_models is on
+    monkeypatch.setenv("HORIZON_PRETRAINED_MODELS", str(not on).lower())  # a person decides otherwise
+    assert load_settings().runs_pretrained_models is not on
