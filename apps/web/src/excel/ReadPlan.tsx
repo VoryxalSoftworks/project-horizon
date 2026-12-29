@@ -25,12 +25,19 @@ import {
   type Levels,
   type View,
 } from "../features/planning/view";
+import { describeView } from "./describe";
 import { failureOf } from "./failure";
 import { readAll, type Rows } from "./reading";
 import { codesOf, rowKey, type Snapshot } from "./snapshot";
 import { writeSheet } from "./workbook";
 
-export function ReadPlan({ onWritten }: { onWritten: () => void }) {
+export interface ReadPlanProps {
+  onWritten: () => void;
+  /** Changes are being sent: another sheet now would leave them behind. */
+  disabled: boolean;
+}
+
+export function ReadPlan({ onWritten, disabled }: ReadPlanProps) {
   const intl = useIntl();
   const [tries, setTries] = useState(0);
   const plans = usePages(listPlans, String(tries));
@@ -68,7 +75,9 @@ export function ReadPlan({ onWritten }: { onWritten: () => void }) {
           </SelectField>
         )}
         <MoreButton pages={plans} message={errorMessage} />
-        {chosen !== "" && <WhatToRead key={chosen} planId={chosen} onWritten={onWritten} />}
+        {chosen !== "" && (
+          <WhatToRead key={chosen} planId={chosen} onWritten={onWritten} disabled={disabled} />
+        )}
       </div>
     </Card>
   );
@@ -79,7 +88,7 @@ export function planName(intl: IntlShape, { name, scope, version }: Plan): strin
   return name === "" ? place : `${name} (${place})`;
 }
 
-function WhatToRead({ planId, onWritten }: { planId: string; onWritten: () => void }) {
+function WhatToRead({ planId, ...props }: ReadPlanProps & { planId: string }) {
   const intl = useIntl();
   const [tries, setTries] = useState(0);
   const found = useLoad(() => getPlan(planId), `${planId} ${String(tries)}`);
@@ -95,18 +104,15 @@ function WhatToRead({ planId, onWritten }: { planId: string; onWritten: () => vo
         }}
       />
     );
-  return <Choices {...found.value} onWritten={onWritten} />;
+  return <Choices {...found.value} {...props} />;
 }
 
 function Choices({
   plan,
   levels,
   onWritten,
-}: {
-  plan: Plan;
-  levels: Levels;
-  onWritten: () => void;
-}) {
+  disabled,
+}: ReadPlanProps & { plan: Plan; levels: Levels }) {
   const intl = useIntl();
   const [types, setTypes] = useState(typesOf(plan));
   const [view, setView] = useState<View>(() => {
@@ -138,7 +144,11 @@ function Choices({
         return;
       }
       const { snapshot, names } = sheetOf(intl, plan, levels, view, rows);
-      await writeSheet(snapshot, rows.names, { sheet: planName(intl, plan), names });
+      await writeSheet(snapshot, rows.names, {
+        sheet: planName(intl, plan),
+        view: describeView(intl, view, levels),
+        names,
+      });
       setNow({ busy: false });
       onWritten();
     } catch (error) {
@@ -237,7 +247,7 @@ function Choices({
       )}
       <Button
         type="submit"
-        disabled={now.busy || (level !== "" && view.filters[level] === undefined)}
+        disabled={disabled || now.busy || (level !== "" && view.filters[level] === undefined)}
       >
         {intl.formatMessage({ id: "excel.read.do" })}
       </Button>

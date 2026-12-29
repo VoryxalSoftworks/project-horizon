@@ -1,12 +1,12 @@
 /** The sheets of the workbook: the only file that talks to Excel (ExcelApi 1.5, as the manifest asks for). */
 import { changesOf, type Changes, type Table } from "./changes";
 import type { Rows } from "./reading";
-import { codesOf, fromXml, toXml, type Snapshot } from "./snapshot";
+import { cellKey, codesOf, fromXml, seenAt, toXml, type Seen, type Snapshot } from "./snapshot";
 
 /** The workbook's settings name the part that a table's snapshot is in. */
 const settingOf = (tableId: string) => `horizon.table.${tableId}`;
 
-const TITLES_AT = 2; // under a line that says which plan it is, and an empty one
+const TITLES_AT = 2; // under the two lines that say what it is of
 const PAGE = 200; // Excel on the web takes 5 MB a call
 const COLUMNS = 10;
 
@@ -25,8 +25,9 @@ function area(
 }
 
 export interface Titles {
-  /** What the sheet is of, above the table. */
+  /** What the sheet is of, above the table: the plan, and what of it. */
   sheet: string;
+  view: string;
   /** Of the columns with the names, one for each level. */
   names: string[];
 }
@@ -42,7 +43,7 @@ export async function writeSheet(
     const labels = snapshot.codes.flatMap((title, level) => [title, titles.names[level] ?? ""]);
     const width = labels.length + snapshot.titles.length;
     const height = snapshot.paths.length;
-    area(sheet, 0, 0, 1, 1).values = [[asText(titles.sheet)]];
+    area(sheet, 0, 0, 2, 1).values = [[asText(titles.sheet)], [asText(titles.view)]];
     const head = area(sheet, TITLES_AT, 0, 1, width);
     head.values = [[...labels, ...snapshot.titles].map(asText)];
     // One format for all, which Excel takes in place of a table of them.
@@ -127,21 +128,25 @@ export function readSheet(): Promise<Sheet | undefined> {
   });
 }
 
-/** Puts newer numbers in a plan's table. `sent`: the cells whose change is in them, with the number
- * and the `seq` of its edit. A cell with another change stays as the person left it, and goes on being one over the
- * number that they saw. False when the table is not there any more. */
+/** How an update of a sheet ended: `unreadable` when no row can be told by its codes any more. */
+export type Refreshed = "done" | "gone" | "unreadable";
+
+/** Puts newer numbers in a plan's table. `sent`: the cells whose change is in them, with the number and the `seq` of its
+ * edit. Only what is written here has the new numbers behind it. Every other cell keeps the number that the person saw
+ * and its `seq`: one with a change that was not sent, one with a formula, and one whose row or column is not there now.
+ * Otherwise an edit that somebody made meanwhile would pass for seen, and be undone without a word. */
 export function refreshSheet(
   { tableId, snapshot: before }: Pick<Sheet, "tableId" | "snapshot">,
   rows: Rows,
-  sent: ReadonlyMap<string, { number: number; seq: number }>,
-): Promise<boolean> {
+  sent: ReadonlyMap<string, Seen>,
+): Promise<Refreshed> {
   return Excel.run(async (context) => {
     const table = context.workbook.tables.getItemOrNullObject(tableId);
     table.load("id");
     await context.sync();
     const found = table.isNullObject ? undefined : await planOf(context, table);
     if (found === undefined || JSON.stringify(found.snapshot) !== JSON.stringify(before))
-      return false;
+      return "gone";
     const { part } = found;
     const known: Snapshot = { ...before, held: { ...before.held, ...Object.fromEntries(sent) } };
     const {
@@ -150,43 +155,50 @@ export function refreshSheet(
       rows: places,
       columns,
     } = changesOf(known, await tableOf(context, table));
+    if (places.size === 0) return "unreadable";
+    const kept = new Set([...changes, ...problems].map(({ key }) => key));
     const newest = new Map(rows.paths.map((path, row) => [JSON.stringify(path), row]));
-    const numbers = before.paths.map(
-      (path, row) =>
-        rows.numbers[newest.get(JSON.stringify(path)) ?? -1] ?? before.numbers[row] ?? [],
+    const newRows = before.paths.map(
+      (path) => rows.numbers[newest.get(JSON.stringify(path)) ?? -1],
     );
-    const held: Snapshot["held"] = {};
-    for (const { key } of [...changes, ...problems]) {
-      const [row, period] = key.split(":").map(Number);
-      if (row !== undefined && period !== undefined && !Number.isNaN(row))
-        held[key] = known.held[key] ?? {
-          number: before.numbers[row]?.[period] ?? 0,
-          seq: before.seq,
-        };
-    }
+    const written = new Set<string>();
 
     const body = table.getDataBodyRange();
     const all = [...columns];
     for (let from = 0; from < all.length; from += COLUMNS) {
       const some = all.slice(from, from + COLUMNS).map(([period, at]) => {
         const range = body.getColumn(at);
-        range.load("formulas"); // a formula that is kept stays one
+        range.load("formulas");
         return { period, range };
       });
       await context.sync();
       for (const { period, range } of some) {
         const cells = range.formulas as unknown[][];
         for (const [row, place] of places) {
-          const number = numbers[row]?.[period];
-          if (number !== undefined && held[`${String(row)}:${String(period)}`] === undefined)
-            cells[place] = [number];
+          const key = cellKey(row, period);
+          const number = newRows[row]?.[period];
+          const now = cells[place]?.[0];
+          if (number === undefined || kept.has(key)) continue;
+          if (typeof now === "string" && now.startsWith("=")) continue; // the person's own
+          cells[place] = [number];
+          written.add(key);
         }
         range.formulas = cells;
       }
       await context.sync();
     }
+
+    const held: Snapshot["held"] = {};
+    const numbers = before.numbers.map((line, row) =>
+      line.map((number, period) => {
+        const key = cellKey(row, period);
+        if (written.has(key)) return newRows[row]?.[period] ?? number;
+        held[key] = seenAt(known, row, period);
+        return number;
+      }),
+    );
     part.setXml(toXml({ ...before, numbers, held, seq: rows.seq }));
     await context.sync();
-    return true;
+    return "done";
   });
 }

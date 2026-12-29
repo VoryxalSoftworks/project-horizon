@@ -93,6 +93,13 @@ export class Review {
   /** The edits are not looked at any more, until `look`. */
   readonly stopped = (): boolean => this.#stopped;
 
+  /** Leaving now would drop cells that were to be sent, or the key that makes sending one again safe. */
+  readonly isSending = (): boolean =>
+    this.#lines.some(
+      ({ state: { kind } }) =>
+        kind === "sending" || kind === "unknown" || (kind === "applying" && !this.#stopped),
+    );
+
   close(): void {
     this.#closed = true;
   }
@@ -131,6 +138,7 @@ export class Review {
       return [{ line, sending }];
     });
     const stale: string[] = [];
+    const waiting: string[] = [];
     await inPairs(taken, async ({ line: { change }, sending }) => {
       if (this.#closed) return;
       const { key } = change;
@@ -151,10 +159,11 @@ export class Review {
         this.#set(key, { state: ended(edit) });
       } catch (error) {
         const code = codeOf(error);
-        if (code === "adjustment_stale" || code === "adjustments_pending") {
+        if (code === "adjustments_pending") waiting.push(key);
+        else if (code === "adjustment_stale") {
           const line = this.#line(key);
           // From here, what is new is what came after the preview; the preview says what it is.
-          if (code === "adjustment_stale" && line !== undefined)
+          if (line !== undefined)
             this.#set(key, {
               seen: { number: sending.before ?? line.seen.number, seq: sending.baseSeq },
             });
@@ -172,7 +181,7 @@ export class Review {
       }
     });
     void this.look();
-    await this.#preview(stale, true);
+    await Promise.all([this.#preview(stale, true), this.#preview(waiting)]);
   }
 
   /** Reads the plan's edits until those that are waited for have ended. */

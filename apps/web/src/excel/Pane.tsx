@@ -36,6 +36,7 @@ export function Pane({ pane }: { pane: PaneSession }) {
   const [now, setNow] = useState<Now>({ kind: "out" });
   /** Goes up when a sheet was made, so that it is looked at. */
   const [sheets, setSheets] = useState(0);
+  const [sending, setSending] = useState(false);
 
   useEffect(
     () =>
@@ -90,8 +91,9 @@ export function Pane({ pane }: { pane: PaneSession }) {
               {intl.formatMessage({ id: "auth.signOut" })}
             </Button>
           </header>
-          <SheetChanges key={sheets} me={now.me} />
+          <SheetChanges key={sheets} me={now.me} onSending={setSending} />
           <ReadPlan
+            disabled={sending}
             onWritten={() => {
               setSheets((before) => before + 1);
             }}
