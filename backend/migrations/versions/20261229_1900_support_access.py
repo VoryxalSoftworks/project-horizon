@@ -219,6 +219,10 @@ $$
 # What support may look at. Every column is chosen: no id of a user, no key or place of a file, no hash. The condition
 # is a query of its own, so the database asks it once a statement and reads no table when it is false.
 #
+# The lists are ordered inside, as they are read: a view that is a barrier is planned by itself, and without its order
+# each page would read and sort every row of the tenant. For the same reason the batch of an upload, at most one, is
+# looked up for each upload shown (`LATERAL … LIMIT 1`), and not joined for all of them.
+#
 # A run that still runs after 12 hours and 40 minutes was lost (`RUN_LIFETIME`; a test compares the two).
 VIEWS = {
     "forecast_runs": """
@@ -237,11 +241,19 @@ VIEWS = {
                b.id AS batch_id, b.dataset, b.status AS batch_status, b.rows, b.problems,
                b.window_first, b.window_last, b.created_at AS batch_created_at, b.finished_at AS batch_finished_at
         FROM ingestion.uploads u
-        LEFT JOIN ingestion.batches b ON b.tenant_id = u.tenant_id AND b.upload_id = u.id
+        LEFT JOIN LATERAL (
+            SELECT * FROM ingestion.batches one WHERE one.tenant_id = u.tenant_id AND one.upload_id = u.id LIMIT 1
+        ) b ON true
     """,
     "data_quality": """
         SELECT q.batch_id, q.grain, q.rows, q.findings, q.totals, q.created_at FROM ingestion.dq_reports q
     """,
+}
+
+
+ORDERS = {
+    "forecast_runs": "ORDER BY r.created_at DESC, r.id DESC",  # the index runs_by_creation
+    "data_loads": "ORDER BY u.id DESC",  # the primary key; an upload's id is made of its time
 }
 
 
@@ -292,7 +304,8 @@ def upgrade() -> None:
     op.execute("GRANT EXECUTE ON FUNCTION support.reading(text) TO console_rt")
     for name, query in VIEWS.items():
         op.execute(
-            f"CREATE VIEW support.{name} WITH (security_barrier) AS {query} WHERE (SELECT support.reading('{name}'))"
+            f"CREATE VIEW support.{name} WITH (security_barrier) AS {query} "
+            f"WHERE (SELECT support.reading('{name}')) {ORDERS.get(name, '')}"
         )
         op.execute(f"GRANT SELECT ON support.{name} TO console_rt")
 

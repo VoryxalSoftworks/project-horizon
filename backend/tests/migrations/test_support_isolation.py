@@ -411,3 +411,22 @@ def test_no_statement_of_the_api_role_makes_a_request(migrated: str, connect: Co
 
     assert API != CONSOLE
     attacked(migrated, connect, attack)
+
+
+@pytest.mark.parametrize(
+    ("view", "order", "index"),
+    [("forecast_runs", "created_at DESC, id DESC", "runs_by_creation"), ("data_loads", "id DESC", "uploads_pkey")],
+)
+def test_a_page_reads_its_own_rows_only(migrated: str, connect: Connect, view: str, order: str, index: str) -> None:
+    """A barrier view is planned by itself: it has to say its order, or each page sorts every row of the tenant."""
+
+    async def attack(console: Attacker, _: UUID, views: list[str]) -> None:
+        async with console.connection.transaction():
+            await console.bind()
+            await console.connection.execute("SET LOCAL enable_seqscan = off")  # the tables are nearly empty here
+            sql = f"EXPLAIN SELECT * FROM support.{view} ORDER BY {order} LIMIT 51"  # noqa: S608 - the cases above
+            plan = "\n".join(row[0] for row in await console.connection.fetch(sql))
+        assert index in plan
+        assert "Sort" not in plan and "Hash" not in plan, plan
+
+    attacked(migrated, connect, attack)
