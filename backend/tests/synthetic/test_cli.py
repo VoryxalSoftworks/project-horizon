@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 
 import pytest
@@ -51,3 +52,10 @@ def test_rejects_out_of_bounds_settings(tmp_path: Path, capsys: pytest.CaptureFi
     assert main(["--series", "999999", "--out", str(tmp_path)]) == 2
     assert "series must be between" in capsys.readouterr().err
     assert not any(tmp_path.iterdir())
+
+
+def test_until_ends_the_history_the_week_before(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    assert main(["--profile", "sample", "--until", "2026-12-28", "--out", str(tmp_path)]) == 0
+    assert "500 series x 156 weeks" in capsys.readouterr().out
+    manifest = json.loads((tmp_path / "manifest.json").read_text(encoding="utf-8"))
+    assert (manifest["last_period"], manifest["profile"]["until"]) == ("2026-12-21", "2026-12-28")

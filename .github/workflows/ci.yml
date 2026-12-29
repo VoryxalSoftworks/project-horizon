@@ -507,9 +507,9 @@ jobs:
         run: |
           for env in preview sandbox dev staging production; do
             files=()
-            for name in horizon api worker web; do files+=(-f "infra/environments/$env/$name.values.yaml"); done
+            for name in horizon api worker web console; do files+=(-f "infra/environments/$env/$name.values.yaml"); done
             digests=()
-            [ "$env" = preview ] || for role in api worker web; do digests+=(--set "$role.image.digest=sha256:$(printf '0%.0s' {1..64})"); done
+            [ "$env" = preview ] || for image in api.image worker.image web.image console.image console.webImage; do digests+=(--set "$image.digest=sha256:$(printf '0%.0s' {1..64})"); done
             helm lint --strict infra/helm/horizon "${files[@]}" "${digests[@]}"
             helm template horizon infra/helm/horizon "${files[@]}" "${digests[@]}" >/dev/null
           done
@@ -518,7 +518,7 @@ jobs:
           HORIZON_REQUIRE_HELM: "1"
         run: |
           pip install pytest==8.3.4
-          python -m pytest -q tools/tests/test_helm_values.py tools/tests/test_web_headers.py
+          python -m pytest -q tools/tests/test_helm_values.py tools/tests/test_console_deployment.py tools/tests/test_web_headers.py
       - name: alert rules fire when they should
         run: |
           docker run --rm --entrypoint sh -v "$PWD/infra/observability/alerts:/rules:ro" \
@@ -569,7 +569,7 @@ jobs:
             { SECONDS=0; "$@" && echo "$name: ${SECONDS}s" >> "$RUNNER_TEMP/preview-times"; } > "$RUNNER_TEMP/$name.log" 2>&1 &
             running[$name]=$!
           }
-          for role in api worker gateway web; do
+          for role in api worker gateway web console console-web; do
             start "$role" docker build -f "infra/docker/$role.Dockerfile" --build-arg HORIZON_COMMIT=${{ github.sha }} \
               -t "horizon-$role:ci" .
           done
@@ -593,7 +593,13 @@ jobs:
             http://127.0.0.1:8001/agent/v1/heartbeat)
           test "$code" = 401 || { docker logs gateway; exit 1; }
           docker rm -f gateway
-      - run: kind load docker-image horizon-api:ci horizon-worker:ci horizon-web:ci --name preview
+      - name: The worker's image can run the pretrained model  # preview has no weights, so no run there loads it (#298)
+        run: |
+          docker run --rm --network none --read-only --tmpfs /tmp --entrypoint python horizon-worker:ci \
+            -c 'import horizon.ml.foundation.chronos'
+      - name: Only the admin console's images contain it, and it refuses other processes' credentials (#571)
+        run: bash infra/scripts/console-images.sh
+      - run: kind load docker-image horizon-api:ci horizon-worker:ci horizon-web:ci horizon-console:ci horizon-console-web:ci --name preview
       - run: bash infra/scripts/preview-workflow.sh join
       - uses: azure/setup-helm@v4  # hosted images ship helm; a self-hosted runner may not
         with:
@@ -607,6 +613,7 @@ jobs:
             -f infra/environments/preview/api.values.yaml \
             -f infra/environments/preview/worker.values.yaml \
             -f infra/environments/preview/web.values.yaml \
+            -f infra/environments/preview/console.values.yaml \
             --force-conflicts --atomic --wait --timeout 6m
       - run: bash infra/scripts/smoke.sh horizon horizon preview ${{ github.sha }}
       - name: The webhooks worker's network policy holds (#510)
@@ -618,8 +625,8 @@ jobs:
         run: bash infra/scripts/preview-workflow.sh schedule horizon horizon-api
       - name: The Phase 0 path in a browser
         run: bash infra/scripts/preview-workflow.sh browser horizon
-      - name: The internal admin console in a browser, with a virtual security key (#548)
-        run: bash infra/scripts/preview-workflow.sh console
+      - name: The internal admin console, closed to the network and in a browser with a virtual security key (#548, #571)
+        run: bash infra/scripts/preview-workflow.sh console horizon
       - name: The scheduler started the run at its time
         run: bash infra/scripts/preview-workflow.sh scheduled horizon horizon-api
       - name: A workflow of each queue with a worker of its own has ended (#510)

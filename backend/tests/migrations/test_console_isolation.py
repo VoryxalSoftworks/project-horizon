@@ -19,7 +19,7 @@ pytestmark = pytest.mark.integration
 Connect = Callable[[str, str], Awaitable[asyncpg.Connection]]  # the `connect` fixture
 
 READABLE = {"tenancy.tenants", "billing.subscriptions", "billing.usage_daily", "billing.usage_warnings"}
-WRITABLE = {"billing.subscriptions", "audit.events"}
+WRITABLE = {"billing.subscriptions", "billing.plan_changes", "audit.events"}
 # Support access: its requests, and views that answer only while a tenant admin allows it (test_support_isolation.py).
 SUPPORT = {"tenancy.support_accesses", "support.forecast_runs", "support.data_loads", "support.data_quality"}
 

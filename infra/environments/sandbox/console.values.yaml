@@ -1,0 +1,10 @@
+# sandbox: the internal admin console is off, since the capacity budget has no room for it
+# (13-hosting-substrates-and-sandbox §5.1; test_helm_values.py fails if it is turned on before there is).
+# Turning it on takes the steps of docs/04-operations/admin-console.md §2 first: its Secret, `signIn.issuer` and the
+# addresses of the identity provider. Without them the chart does not render.
+console:
+  enabled: false
+  network:
+    destinations:
+      postgres: { cidrs: [10.244.0.0/16] }
+      collector: { cidrs: [10.244.0.0/16] }

@@ -23,7 +23,7 @@ from horizon.synthetic import canonical, erp_export
 from horizon.synthetic.demand import block_count, generate_block
 from horizon.synthetic.hierarchies import build_master_data
 from horizon.synthetic.inventory import inventory_block
-from horizon.synthetic.periods import build_calendar
+from horizon.synthetic.periods import ANCHOR, build_calendar
 from horizon.synthetic.profiles import RNG_BLOCK, Profile
 
 FORMAT_VERSION = 1
@@ -151,7 +151,7 @@ def write_dataset(profile: Profile, out_dir: Path, *, overwrite: bool = False) -
     """Generate the dataset for a profile into out_dir and return its manifest."""
     profile = profile.validated()
     out_dir = prepare_output(out_dir, overwrite=overwrite)
-    calendar = build_calendar(profile.bucket, profile.years)
+    calendar = build_calendar(profile.bucket, profile.years, profile.until or ANCHOR)
     master = build_master_data(profile.series, len(calendar.starts), profile.seed)
     counts: dict[str, int] = {}
 
@@ -199,6 +199,10 @@ def write_dataset(profile: Profile, out_dir: Path, *, overwrite: bool = False) -
     }
     settings = asdict(profile)
     del settings["chunk_size"]  # does not change the output
+    if profile.until is None:
+        del settings["until"]
+    else:
+        settings["until"] = profile.until.isoformat()
     manifest: dict[str, object] = {
         "generator": "horizon.synthetic",
         "generator_version": __version__,

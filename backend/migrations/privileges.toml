@@ -136,6 +136,10 @@
 "ingestion.agents(enrolment_expires_at)" = ["INSERT"]
 "billing.subscriptions" = ["INSERT", "SELECT", "UPDATE"]
 "billing.usage_daily" = ["SELECT"]
+"billing.terms" = ["INSERT", "SELECT", "UPDATE"]  # what an operator's command records
+"billing.plan_changes" = ["INSERT"]  # by the trigger of billing.subscriptions
+"billing.invoices" = ["SELECT"]
+"billing.invoice_lines" = ["SELECT"]
 "planning.expired_plans" = ["SELECT"]  # the numbers of deleted versions stay used
 "tenancy.retention_holds" = ["DELETE", "INSERT", "SELECT"]
 "billing.usage_warnings" = ["SELECT"]
@@ -317,6 +321,19 @@
 "forecasting.run_pins" = ["SELECT"]
 "audit.events" = ["INSERT"]
 "billing.subscriptions" = ["SELECT"]
+"billing.terms" = ["SELECT"]
+"billing.plan_changes" = ["SELECT"]
+"billing.invoices" = ["INSERT", "SELECT"]
+"billing.invoices(status)" = ["UPDATE"]
+"billing.invoices(review_reason)" = ["UPDATE"]
+"billing.invoices(plan)" = ["UPDATE"]
+"billing.invoices(series_peak)" = ["UPDATE"]
+"billing.invoices(series_limit)" = ["UPDATE"]
+"billing.invoices(seats_limit)" = ["UPDATE"]
+"billing.invoices(total)" = ["UPDATE"]
+"billing.invoices(issued_at)" = ["UPDATE"]
+"billing.invoices(due_on)" = ["UPDATE"]
+"billing.invoice_lines" = ["INSERT", "SELECT"]
 "billing.usage_daily" = ["INSERT", "SELECT"]
 "billing.usage_warnings" = ["INSERT", "SELECT"]
 "platform.grant_runs" = ["DELETE", "INSERT", "SELECT"]
@@ -518,6 +535,7 @@
 [console_rt]  # the internal admin console (ADR-0031): who the tenants are, their plans and usage counts
 "audit.events" = ["INSERT"]
 "billing.subscriptions" = ["INSERT", "SELECT", "UPDATE"]
+"billing.plan_changes" = ["INSERT"]  # by the trigger of billing.subscriptions
 "billing.usage_daily" = ["SELECT"]
 "billing.usage_warnings" = ["SELECT"]
 "tenancy.tenants(id)" = ["SELECT"]

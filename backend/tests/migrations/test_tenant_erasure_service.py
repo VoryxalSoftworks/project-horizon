@@ -234,7 +234,13 @@ def test_the_stores_go_in_order_and_the_users_of_another_tenant_stay(
         done = await case.erase()
 
         assert case.log == ["workflows", "clickhouse", "lake"]
-        assert done.now == {"workflows": 1, "clickhouse": 3, "lake": 3, "identity_provider": 3, "postgresql": 1}
+        assert done.now == {
+            "workflows": 1,
+            "clickhouse": 3,
+            "lake": 3,
+            "identity_provider": 3,
+            "postgresql": 2,  # the plan and its history
+        }
         assert done.erasure.erased_at is not None
         assert done.erasure.held["clickhouse"] == {"things": 3}
         assert {user.email for user in case.directory.users.values()} == {"both@acme.test", "g@globex.test"}

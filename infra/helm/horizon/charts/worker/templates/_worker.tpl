@@ -28,7 +28,8 @@ shared pod and for a worker of its own. Takes root, queue, container, envFrom, r
   envFrom: {{- toYaml . | nindent 4 }}
   {{- end }}
   # Ready once it has used the grant key, reached Temporal and run a query as its database role (ready_file of
-  # horizon.entrypoints.worker), so a deploy whose Secret is wrong in one of these rolls back. No liveness probe: a
+  # horizon.entrypoints.worker), so a deploy whose Secret is wrong in one of these rolls back. The compute queue's worker
+  # also waits for the pretrained models' weights in the lake (docs/04-operations/workers.md §4). No liveness probe: a
   # restart cures none of them, and the alert WorkerQueueUnserved covers a process that is stuck.
   readinessProbe:
     exec: { command: ["test", "-f", {{ printf "/tmp/horizon-worker-ready-%s" .queue | quote }}] }

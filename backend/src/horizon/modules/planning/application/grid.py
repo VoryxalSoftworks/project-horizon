@@ -7,7 +7,7 @@ run or hierarchy versions are not loaded yet has its load started, and the calle
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, replace
 from datetime import timedelta
 from typing import NoReturn
@@ -59,8 +59,25 @@ TestedPeriods = Callable[[AsyncConnection, UUID], Awaitable[int]]
 
 
 @dataclass(frozen=True, slots=True)
-class Ready:
+class Loaded:
     """What a plan version is made of, once all of it is loaded."""
+
+    run_id: UUID
+    status: PlanStatus
+    progress: Progress  # of its edits
+    versions: dict[Hierarchy, UUID]
+    run: grid_loads_table.RunPeriods
+    tested: int  # periods ahead; 0 when nobody asked
+    since_failure: timedelta | None  # how long ago a load of it last failed for good
+
+    @property
+    def source(self) -> grid_reads.Run:
+        return grid_reads.Run(self.run_id, self.run.forecast_table, self.run.by_code)
+
+
+@dataclass(frozen=True, slots=True)
+class Ready:
+    """The same, for a query of the grid."""
 
     run_id: UUID
     status: PlanStatus
@@ -214,6 +231,34 @@ async def ready(
 ) -> Ready:
     """The plan version, if it has the levels asked for and all of it is loaded. Raises PlanVersionNotFound,
     InvalidGridQuery, DemandTypeRequired, GridNotReady, after starting the load, or GridLoadFailed."""
+    made = await loaded(unit_of_work, context, version_id, query.check_levels, start_load, tested_periods)
+    types = made.run.demand_types
+    demand_type = demand_type_of(types, query.demand_type)
+    query = replace(query, demand_type=demand_type if len(types) > 1 else None)
+    return Ready(
+        made.run_id,
+        made.status,
+        made.progress,
+        made.versions,
+        made.run,
+        made.tested,
+        demand_type,
+        query,
+        made.since_failure,
+    )
+
+
+async def loaded(
+    unit_of_work: UnitOfWork,
+    context: TenantContext,
+    version_id: UUID,
+    check: Callable[[Mapping[Hierarchy, int]], None],
+    start_load: StartLoad,
+    tested_periods: TestedPeriods | None = None,
+) -> Loaded:
+    """The plan version, if all of it is loaded. `check` gets how many levels each of its hierarchies has, and refuses
+    what they lack before anything is loaded. Raises PlanVersionNotFound, GridNotReady, after starting the load, or
+    GridLoadFailed."""
     async with unit_of_work.transaction(context) as connection:
         version = await versions_table.get_version(connection, version_id)
         if version is None:
@@ -222,16 +267,14 @@ async def ready(
         versions = {Hierarchy(name): id_ for name, id_ in made_with.items()}
         counts = await read_hierarchy_level_counts_in(connection, versions.values())
         run = await grid_loads_table.get_run_periods(connection, version.run_id)
-        loaded = await grid_loads_table.loaded_hierarchies(connection, versions.values())
+        hierarchies = await grid_loads_table.loaded_hierarchies(connection, versions.values())
         since_failure = await grid_loads_table.since_failure(connection, version_id)
         progress = await adjustments_table.progress(connection, version_id)
         tested = 0 if tested_periods is None else await tested_periods(connection, version.run_id)
-    query.check_levels({name: counts[id_] for name, id_ in versions.items()})
-    if run is None or loaded != set(versions.values()):
+    check({name: counts[id_] for name, id_ in versions.items()})
+    if run is None or hierarchies != set(versions.values()):
         await ask_for_load(context, version_id, since_failure, start_load)
-    demand_type = demand_type_of(run.demand_types, query.demand_type)
-    query = replace(query, demand_type=demand_type if len(run.demand_types) > 1 else None)
-    return Ready(version.run_id, version.status, progress, versions, run, tested, demand_type, query, since_failure)
+    return Loaded(version.run_id, version.status, progress, versions, run, tested, since_failure)
 
 
 async def ask_for_load(

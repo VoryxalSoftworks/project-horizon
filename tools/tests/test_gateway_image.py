@@ -22,7 +22,7 @@ def test_the_gateway_has_its_own_image_that_runs_only_the_gateway() -> None:
 def test_ci_builds_the_gateway_image_and_smoke_checks_it() -> None:
     workflow = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
 
-    assert re.search(r"for role in [\w ]*\bgateway\b[\w ]*; do\n\s+start \"\$role\" docker build -f \"infra/docker/\$role\.Dockerfile\"", workflow)
+    assert re.search(r"for role in [\w -]*\bgateway\b[\w -]*; do\n\s+start \"\$role\" docker build -f \"infra/docker/\$role\.Dockerfile\"", workflow)
     assert "/agent/v1/heartbeat" in workflow  # refused without a certificate
     assert "--read-only" in workflow
 
@@ -34,12 +34,15 @@ def test_the_wheel_ships_the_gateway_package() -> None:
     assert "gateway-imports-core-and-ingestion" in {one["id"] for one in pyproject["tool"]["importlinter"]["contracts"]}
 
 
-def test_no_image_ships_or_starts_the_admin_console() -> None:
+def test_no_other_image_ships_or_starts_the_admin_console() -> None:
     """The images copy all of `backend/src`, so the console stays out of the build context (ADR-0031)."""
     context = (ROOT / ".dockerignore").read_text(encoding="utf-8").splitlines()
 
     # The last matching line decides.
     assert context.index("backend/src/horizon_console") > context.index("!backend/src/**")
     assert not [line for line in context if line.startswith("!") and "horizon_console" in line]
+    # Its own two have ignore files of their own (test_console_deployment.py).
     for dockerfile in (ROOT / "infra/docker").glob("*.Dockerfile"):
-        assert "horizon_console" not in dockerfile.read_text(encoding="utf-8"), dockerfile.name
+        if not dockerfile.name.startswith("console"):
+            assert "horizon_console" not in dockerfile.read_text(encoding="utf-8"), dockerfile.name
+            assert not dockerfile.with_name(f"{dockerfile.name}.dockerignore").exists(), dockerfile.name

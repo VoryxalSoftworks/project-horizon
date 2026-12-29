@@ -7,6 +7,8 @@ here (issue #314), and `published_plan` and `read_plan_demand` what a purchase c
 which. `PlanFreezeWorkflow` freezes a published plan as its first period begins, and
 `PlanAccuracyWorkflow` compares the frozen ones with what was sold every day (issue #32).
 
+`plan_metrics` is what a metric query reads a plan's numbers with (issue #563): it answers a `Question`.
+
 `told_of` says whom a comment tells, for the notifications (issue #108), whose event is `ADDED_TOPIC`.
 `PlanTopic` is what people who have a version open see live (issue #109).
 
@@ -19,10 +21,18 @@ from collections.abc import Sequence
 from horizon.modules.planning.application.comments import ADDED_TOPIC, told_of
 from horizon.modules.planning.application.export_rows import read_plan_rows
 from horizon.modules.planning.application.plan_demand import PlanItems, read_plan_demand
+from horizon.modules.planning.application.plan_metrics import PlanAnswer
 from horizon.modules.planning.application.plan_retention import enroll_plan_retention, preview_plans
 from horizon.modules.planning.application.versions import PUBLISHED_TOPIC
-from horizon.modules.planning.domain.errors import PlanningError, PlanVersionNotFound, PlanVersionWrongState
+from horizon.modules.planning.domain.errors import (
+    InvalidGridQuery,
+    PlanningError,
+    PlanVersionNotFound,
+    PlanVersionWrongState,
+)
 from horizon.modules.planning.domain.fva import ACCURACY_KIND, FREEZE_KIND
+from horizon.modules.planning.domain.grid import Bucket, Filter, Hierarchy, Level
+from horizon.modules.planning.domain.plan_metrics import AnswerRow, Key, Measure, Question
 from horizon.modules.planning.domain.plan_retention import PLAN_RETENTION_KIND
 from horizon.modules.planning.domain.versions import PlanStatus, PlanVersion
 from horizon.modules.planning.http.comments import router as comments_router
@@ -34,6 +44,7 @@ from horizon.modules.planning.http.grid import ranges_router
 from horizon.modules.planning.http.grid import router as grid_router
 from horizon.modules.planning.http.live import PlanTopic
 from horizon.modules.planning.http.locks import router as locks_router
+from horizon.modules.planning.http.metrics import PlanMetrics, plan_metrics
 from horizon.modules.planning.http.router import creation_router, router
 from horizon.modules.planning.workflows.accuracy import PlanAccuracyWorkflow
 from horizon.modules.planning.workflows.edits import PlanEditsWorkflow
@@ -59,14 +70,25 @@ __all__: list[str] = [
     "GRID_WORKFLOWS",
     "PLAN_RETENTION_KIND",
     "PUBLISHED_TOPIC",
+    "AnswerRow",
+    "Bucket",
+    "Filter",
     "GridActivities",
+    "Hierarchy",
+    "InvalidGridQuery",
+    "Key",
+    "Level",
+    "Measure",
+    "PlanAnswer",
     "PlanItems",
+    "PlanMetrics",
     "PlanStatus",
     "PlanTopic",
     "PlanVersion",
     "PlanVersionNotFound",
     "PlanVersionWrongState",
     "PlanningError",
+    "Question",
     "comments_router",
     "creation_router",
     "demand_review_router",
@@ -76,6 +98,7 @@ __all__: list[str] = [
     "fva_router",
     "grid_router",
     "locks_router",
+    "plan_metrics",
     "preview_plans",
     "ranges_router",
     "published_plan",

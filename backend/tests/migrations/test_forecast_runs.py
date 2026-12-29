@@ -45,10 +45,10 @@ from horizon.core.workflows.runs import GrantRuns, StartedRuns
 from horizon.ml.calibration import Calibration
 from horizon.modules.audit import api as audit
 from horizon.modules.forecasting import api as forecasting
-from horizon.modules.forecasting.application import review, runs
+from horizon.modules.forecasting.application import export_files, review, runs
 from horizon.modules.forecasting.application.run_tables import read_run_table
 from horizon.modules.forecasting.domain.errors import HistoryTooShort
-from horizon.modules.forecasting.domain.runs import RUN_LIFETIME, Pin, RunFailure, compared_with
+from horizon.modules.forecasting.domain.runs import RUN_LIFETIME, Pin, RunFailure, RunRequest, compared_with
 from horizon.modules.forecasting.infrastructure import accuracy_table, runs_table
 from horizon.modules.forecasting.workflows.forecast_run import CompleteInput, ForecastActivities
 from horizon.modules.forecasting.workflows.run_input import RunInput
@@ -58,7 +58,8 @@ from horizon.modules.inventory import api as inventory
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("local_lake")]
 
 ACTOR = audit.Actor.system("t-test:forecast-run:test")
-EVERY_MODEL = forecasting.RunSettings(window=WEEKS, backtest=SETTINGS)
+# Every default model but the pretrained ones, which need their weights in the lake.
+EVERY_MODEL = forecasting.RunSettings(window=WEEKS, backtest=SETTINGS, challengers=tuple(forecasting.CHALLENGERS))
 # One challenger where a test is not about the models: every model makes a run take three times as long.
 RUN_SETTINGS = replace(EVERY_MODEL, challengers=("ets",))
 HORIZON = 6
@@ -812,6 +813,65 @@ def test_a_run_makes_calendar_features_for_its_window_and_horizon(migrated: str,
         again = await runs.compute_run(work, storage, acme, run_id)  # a retry keeps the table
         assert again == tables
         assert (await forecasting.read_calendar_features(storage, acme, run_id)).equals(features)
+
+
+def test_a_default_run_scores_the_pretrained_model(
+    migrated: str,
+    tenants: list[TenantContext],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    small_chronos: Callable[[Path], Weights],
+) -> None:
+    """A run asked for through the API, from its request to its published result. Then the code pins newer weights: the
+    finished run stays readable, and is never computed again."""
+    from horizon.core import model_weights
+    from horizon.core.db_roles import ADMIN
+    from horizon.ml.foundation import PRETRAINED
+
+    weights = replace(small_chronos(tmp_path / "model"), revision=uuid.uuid4().hex + "0" * 8)
+    monkeypatch.setitem(PRETRAINED, "chronos_bolt_small", weights)
+
+    async def scenario(work: UnitOfWork, storage: ObjectStorage, acme: TenantContext, snapshot: Any) -> None:
+        operator = ObjectStorage.from_settings(load_settings(local_database_role=ADMIN))
+        try:
+            await model_weights.publish(operator, weights, tmp_path / "model")
+        finally:
+            operator.close()
+        request = RunRequest(
+            scope="default",
+            snapshot_id=snapshot.id,
+            as_of=AS_OF,
+            horizon=HORIZON,
+            window=WEEKS,
+            backtest_horizon=SETTINGS.horizon,
+            step=SETTINGS.step,
+            decision_lag=SETTINGS.decision_lag,
+            origins=SETTINGS.origins,
+        )
+        run_id = uuid.uuid4()
+        plan = runs.manifest_of(request, pretrained=True)
+        await runs.register_run(work, acme, run_id, plan, code_version="test", actor=ACTOR)
+        tables = await runs.compute_run(work, storage, acme, run_id, model_cache=tmp_path / "cache")
+        digest = await runs.verify_run(storage, acme, run_id, tables)
+
+        run = await forecasting.get_run(work, acme, run_id)
+        assert run.configuration["models"] == ["seasonal_naive", *forecasting.CHALLENGERS, "chronos_bolt_small"]
+        assert run.configuration["weights"] == {"chronos_bolt_small": weights.sha256}
+        scores = (await read_run_table(storage, acme, run_id, "backtest_scores")).to_pylist()
+        assert {"seasonal_naive", *forecasting.CHALLENGERS, "chronos_bolt_small"} <= {r["model"] for r in scores}
+        rows = (await forecasting.read_forecast(storage, acme, run_id)).to_pylist()
+        assert len(rows) == 3 * HORIZON and all(0 <= r["p10"] <= r["p50"] <= r["p90"] for r in rows)
+
+        monkeypatch.setitem(PRETRAINED, "chronos_bolt_small", replace(weights, revision="1" * 40))
+        assert await export_files.holdout_accuracy(work, storage, acme, run_id) is not None
+        assert (await forecasting.run_history(work, storage, acme, run_id)).panel.series.num_rows == 3
+        await inventory.segment_run(work, storage, acme, run_id)
+        assert await inventory.compute_levels(work, storage, acme, run_id) == [inventory.POLICIES]
+        await runs.complete_run(work, acme, run_id, digest, actor=ACTOR)
+        with pytest.raises(forecasting.RunInputsChanged):
+            await runs.compute_run(work, storage, acme, run_id, model_cache=tmp_path / "cache")
+
+    scenario_with(tenants, scenario)
 
 
 def test_a_run_with_a_pretrained_model_fetches_its_weights_and_scores_it(
