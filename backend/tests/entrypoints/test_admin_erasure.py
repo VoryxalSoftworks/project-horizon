@@ -117,7 +117,8 @@ def test_a_certificate_is_written_to_a_new_file_and_never_over_another(
 def _document() -> bytes:
     held = {"clickhouse": {"forecast": 7, "plan_edits": 0}, "lake": {"raw": {"objects": 2, "bytes": 10}}}
     kept = {"audit.events": 3, "billing.usage_daily": 2, "tenancy.retention_holds": 1, "tenancy.closings": 0}
-    facts = Facts(kept, date(2026, 12, 31), datetime(2027, 7, 15, tzinfo=UTC), "CASE-1")
+    kept |= {"billing.invoices": 1}
+    facts = Facts(kept, date(2026, 12, 31), date(2027, 1, 16), datetime(2027, 7, 15, tzinfo=UTC), "CASE-1")
     return certificate(
         tenancy.Tenant(TENANT, "acme", "Acme", "erasing", AT),
         tenancy.Closing(CLOSING, "REQ-1", AT, AT, None),
@@ -132,6 +133,7 @@ def test_a_certificate_dates_the_end_of_each_thing_kept() -> None:
     until = {each["what"]: each["until"] for each in said["kept"]}
     assert until == {
         "audit.events": "2032-02-01",  # 5 years after the end of January 2027, the month of its last event
+        "billing.invoices": "2032-02-01",  # that of December, due in January
         "billing.usage_daily": "2032-01-01",  # and of December 2026
         "tenancy.retention_holds": None,
     }
@@ -152,6 +154,8 @@ def test_an_erasure_never_skips_a_store_that_is_not_set(
     ("command", "function"),
     [
         (["set-plan", "--tenant", str(TENANT), "--plan", "enterprise"], "_set_plan"),
+        (["set-billing-terms", "--tenant", str(TENANT), "--first-month", "2027-01"], "_set_terms"),
+        (["invoice-final", "--tenant", str(TENANT), "--last-month", "2027-01"], "_final_invoice"),
         (["billing-enroll", "--tenant", str(TENANT)], "_enroll"),
         (["projection-retention-enroll", "--tenant", str(TENANT)], "_enroll_retention"),
         (["projection-redrive", "--tenant", str(TENANT), "--run", str(CLOSING)], "_redrive"),

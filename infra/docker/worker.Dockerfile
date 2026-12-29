@@ -1,6 +1,7 @@
 # syntax=docker/dockerfile:1.7
 # Image for the `worker` runtime role: the API's dependencies plus the `ml` group (numpy, polars, statsforecast,
-# LightGBM, xlsxwriter), which the forecast, compute, export and projection queues import. One process per task queue:
+# LightGBM, xlsxwriter), which the forecast, compute, export and projection queues import, and the `foundation` group
+# (PyTorch for the CPU, about 250 MB to download), which the compute queue alone loads. One process per task queue:
 #   python -m horizon.entrypoints.worker --task-queue <queue>
 # Dependencies come only from backend/uv.lock (--locked fails if it is out of date).
 FROM python:3.12-slim AS build
@@ -11,9 +12,9 @@ ENV UV_PROJECT_ENVIRONMENT=/opt/venv \
     UV_PYTHON_DOWNLOADS=never
 WORKDIR /app
 COPY backend/pyproject.toml backend/uv.lock ./
-RUN uv sync --locked --no-dev --group ml --no-install-project
+RUN uv sync --locked --no-dev --group ml --group foundation --no-install-project
 COPY backend/src ./src
-RUN uv sync --locked --no-dev --group ml --no-editable
+RUN uv sync --locked --no-dev --group ml --group foundation --no-editable
 # The sample data of a trial tenant (horizon.modules.trials): synthetic, up to the Monday of the week of the build. A
 # cached layer keeps the week it was made in.
 RUN monday=$(date -u -d "$(( $(date -u +%u) - 1 )) days ago" +%F) \

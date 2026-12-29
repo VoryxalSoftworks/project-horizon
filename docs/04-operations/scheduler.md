@@ -19,7 +19,7 @@ Starting is not doing: each kind of work runs on a worker of its queue. The kind
 | `forecast-run` | `horizon-forecast` |
 | `projection-retention`, `run-retention`, `plan-retention`, `plan-freeze`, `plan-accuracy` | `horizon-projection-load` |
 | `outbox-dispatch`, `idempotency-purge`, `grant-runs-purge` | `horizon-default` |
-| `daily-usage` | `horizon-billing` |
+| `daily-usage`, `monthly-invoice` | `horizon-billing` |
 | `daily-audit` | `horizon-audit` |
 | `notification-mail` | `horizon-notifications` |
 | `webhook-delivery` | `horizon-webhooks` |

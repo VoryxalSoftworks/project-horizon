@@ -32,11 +32,13 @@ async def with_previous_run(
     """`request` with the run it is compared with, and with the pins of its scope's published run unless it says which
     it has. From then on they are the request's: a later publication does not change them, nor does asking again for
     `run_id` once it is registered. Raises `InvalidRunRequest` for a pin by a key that the data does not have; one of
-    the published run's pins may have such a key when the data has changed, and then pins nothing. In its own short
-    transactions, as `run_requests.check_snapshot`."""
+    the published run's pins may have such a key when the data has changed, and then pins nothing. The same goes for a
+    pinned model that cannot make a run this long: refused in the request, left out of the published run's pins. In its
+    own short transactions, as `run_requests.check_snapshot`."""
     snapshot = await ingestion.get_snapshot(unit_of_work, context, request.snapshot_id)
     if unknown := {key for pin in request.pins or () for key in pin.codes} - snapshot.grain.keys:
         raise InvalidRunRequest(f"the data has no {', '.join(sorted(unknown))} to pin a model by")
+    request.check_pins()
     async with unit_of_work.transaction(context) as connection:
         registered = await runs_table.get_run(connection, run_id)
         if registered is not None:
@@ -51,5 +53,5 @@ async def with_previous_run(
     return replace(
         request,
         previous_run_id=before.id if same else None,
-        pins=before.pins if request.pins is None else request.pins,
+        pins=request.pins_of_published(before.pins) if request.pins is None else request.pins,
     )
