@@ -216,7 +216,7 @@ async def holdout_accuracy(
     run = await get_run(unit_of_work, context, run_id)
     scores = await read_run_table(storage, context, run.id, SCORES)
     return accuracy_at_decision_lag(
-        holdout_report(scores, RunSettings.from_configuration(run.configuration).backtest.decision_lag)
+        holdout_report(scores, RunSettings.recorded(run.configuration).backtest.decision_lag)
     )
 
 

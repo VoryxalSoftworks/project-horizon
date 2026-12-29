@@ -701,6 +701,13 @@ async def fill(world: World) -> None:
         await write_event(connection, acme, uuid.UUID(world.inputs["event_id"]), "tests.happened", {})
     for meter in ("record", "record_seats", "record_storage"):
         await run(f"billing.usage.{meter}")
+    await world.admin.execute(
+        "INSERT INTO billing.terms (tenant_id, first_month, last_month, payment_days) "
+        "VALUES ($1, '2026-01-01', '2026-01-01', 15)",
+        acme.tenant_id,
+    )
+    assert await run("billing.invoices.make") == [0, 1]  # held: acme had no plan then
+    world.ids["invoice_id"] = (await ask("GET /v1/invoices", 200))["items"][0]["id"]
     world.ids["agent_id"] = (await ask("POST /v1/agents", 201))["agent_id"]
     world.ids["reading_agent_id"] = (await ask("POST /v1/agents", 201))[
         "agent_id"

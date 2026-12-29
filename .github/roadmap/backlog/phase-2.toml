@@ -274,13 +274,43 @@ acceptance = ["Trial tenant provisioning is automatic", "Sample data from the sy
 prereqs = ["p1-admin-console", "p0-synthetic-data"]
 
 [[issue]]
+key = "p2-invoices"
+milestone = "m2-gtm"
+area = "platform"
+title = "platform: monthly invoices from usage and plan"
+outcome = "Each month Horizon calculates and keeps one invoice per customer with recorded billing terms, from the plan and the metered usage. Nothing is sent or charged."
+acceptance = [
+  "An invoice is the plan's fee plus the metered peak above what the plan includes, and the extra seats sold",
+  "A change of plan inside a month is charged by day when it is an upgrade, and from the next month when it is a downgrade",
+  "A month has one invoice however often the job runs, and an issued invoice cannot be changed",
+  "A tenant without billing terms is never invoiced, and an invoice with a missing price is held for review",
+  "Only who holds `billing.manage` in the tenant reads its invoices",
+  "A customer who leaves gets a last invoice before the tenant is closed",
+]
+prereqs = ["p1-metering"]
+
+[[issue]]
+key = "p2-billing-port"
+milestone = "m2-gtm"
+area = "platform"
+title = "platform: collection, NFS-e and reminders behind a provider port"
+outcome = "Invoices go through collection, an NFS-e each and reminders against a fake provider, so that a real provider is only an adapter."
+acceptance = [
+  "An ADR with the status Proposed names the recommended provider and what must be known before it is accepted",
+  "Each issued invoice asks the provider for one charge and one NFS-e, and a repeat asks for no second one",
+  "A payment, a refusal and a cancelled NFS-e at the provider reach the invoice",
+  "Tenant admins are reminded 3 days before the due date and 1, 7 and 15 days after; after 30 days the team is told, and nothing is blocked",
+]
+prereqs = ["p2-invoices"]
+
+[[issue]]
 key = "p2-billing"
 milestone = "m2-gtm"
 area = "platform"
 title = "platform: billing integration"
 outcome = "Customers are invoiced from metered usage and their plan, with Brazilian invoicing requirements met."
 acceptance = ["Billing reflects metered usage", "NFS-e issued per invoice", "Dunning and plan changes"]
-prereqs = ["p1-metering"]
+prereqs = ["p1-metering", "p2-invoices", "p2-billing-port", "p0-company-cnpj"]
 
 [[issue]]
 key = "p2-es419"

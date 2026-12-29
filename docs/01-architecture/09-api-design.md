@@ -73,6 +73,7 @@ One API serves our own web app, customer integrations and partners. **The web ap
 ├── /exports, /imports
 ├── /webhooks, /webhooks/{id}          (POST, GET list; GET, DELETE; /{id}:rotate-secret, /{id}:enable)
 ├── /webhook-deliveries              (GET list)
+├── /invoices, /invoices/{id}       (GET list by month, GET with its lines; tenant admins)
 ├── /audit-events                   (GET, tenant admins)
 └── /jobs/{id}
 ```
@@ -173,6 +174,8 @@ The contract declares them (`horizon.core.http.contract`). Each `/v1` operation 
 | `invalid_data_scope` | 422 | Invalid data scope | `core.data_scope` |
 | `invitation_not_found` | 404 | Invitation not found | `modules.tenancy.domain.errors` |
 | `invitation_not_possible` | 409 | Invitation not possible | `modules.tenancy.domain.errors` |
+| `invalid_billing_terms` | 422 | Invalid billing terms | `modules.billing.domain.prices` |
+| `invoice_not_found` | 404 | Invoice not found | `modules.billing.domain.invoices` |
 | `invalid_agent` | 422 | Invalid agent | `modules.ingestion.domain.agents` |
 | `invalid_api_key` | 422 | Invalid API key | `modules.identity.domain.keys` |
 | `invalid_attributes` | 422 | Invalid attributes | `modules.catalog.domain.errors` |
@@ -474,7 +477,7 @@ Metric queries ([AI copilot §2.2](07-ai-copilot.md#22-semantic-layer-the-key-sa
 - `plan_version_id`: the plan version that plan metrics are read of, in any state; without it, the one of the `default` scope that was published last. Only they have the levels of the hierarchies as dimensions, such as `location_level_3`.
 - `order_by`, a metric, the largest first, and `limit` (100, at most 1,000). There is no cursor: `truncated` says that rows were left out.
 
-The answer names the `run_id`, the `snapshot_id` and the day of the balances that it was read from, and the unit of each metric. For a plan it also has the `plan_version_id`, `edits_seq` and `edits_pending`, as `seq` and `pending` in the grid, and a dimension is `null` for the series under no node of its level, or that have no such member: as in the grid, a plan whose data has no customer has one row by customer. A name or a combination that the version or the data does not have is `422 invalid_metric_query`, and so are demand types that would add up. A query that would read too much is `422 metric_query_too_large`. The rest is as for the reads of a run: `404 run_not_found`, `409 run_not_projected`, `409 inventory_balances_missing`, `503 serving_busy`; and for a plan, as in the grid: `404 plan_version_not_found`, `409 grid_not_ready`, `409 grid_load_failed`.
+The answer names the `run_id`, the `snapshot_id` and the day of the balances that it was read from, and the unit of each metric. For a plan it also has the `plan_version_id`, `edits_seq` and `edits_pending`, as `seq` and `pending` in the grid, and a dimension is `null` for the series under no node of its level, or that have no such member: as in the grid, a plan whose data has no customer has one row by customer, and none for a filter on one. A name or a combination that the version or the data does not have is `422 invalid_metric_query`, and so are demand types that would add up. A query that would read too much is `422 metric_query_too_large`. The rest is as for the reads of a run: `404 run_not_found`, `409 run_not_projected`, `409 inventory_balances_missing`, `503 serving_busy`; and for a plan, as in the grid: `404 plan_version_not_found`, `409 grid_not_ready`, `409 grid_load_failed`.
 
 The edits of a plan version ([planning engine §3](05-planning-engine.md#3-event-sourced-adjustments), #431, #31) need `consensus.edit` and a draft; any role lists them:
 
