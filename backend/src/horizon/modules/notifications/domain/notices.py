@@ -1,4 +1,4 @@
-"""What a user is told, where, and how often its mail is tried (issues #115, #108, #546 and #551)."""
+"""What a user is told, where, and how often its mail is tried (issues #115, #108, #546, #551 and #553)."""
 
 from __future__ import annotations
 
@@ -18,11 +18,13 @@ class NoticeKind(StrEnum):
     SSO_ENDING = "sso_ending"  # a certificate or the client secret of the company's sign-in ends: for tenant admins
     SUPPORT_REQUESTED = "support_requested"  # the Horizon team asks to see the tenant's data: for tenant admins
     SUPPORT_OPENED = "support_opened"  # one of them approved it: for all of them
+    URGENT_PURCHASES = "urgent_purchases"  # a calculation has new urgent suggestions: for supply planners
 
 
 # Kinds that nobody can switch off: an admin who did not see them could not say no to somebody looking at the data.
 ALWAYS_TOLD = frozenset({NoticeKind.SUPPORT_REQUESTED, NoticeKind.SUPPORT_OPENED})
 SUPPORT_SCOPE = "support"  # their scope: a notice has one, and these are of the whole tenant
+PURCHASES_SCOPE = "purchases"  # likewise: a purchase calculation is of the whole tenant
 
 
 # The outbox topics of the forecasting module, whose `api` needs the `ml` group (a test keeps the names equal).
@@ -30,6 +32,8 @@ TOPICS = {
     "forecasting.run_completed": NoticeKind.RUN_COMPLETED,
     "forecasting.run_failed": NoticeKind.RUN_FAILED,
 }
+URGENT_TOPIC = "inventory.urgent_purchases_found"  # the inventory module's, for the same reason
+MOST_TOLD = 200  # supply planners told of one calculation: the planners of the scale envelope
 RETENTION = timedelta(days=90)  # notices and the log of their deliveries
 
 
@@ -43,12 +47,13 @@ class Channels:
 
 @dataclass(frozen=True, slots=True)
 class About:
-    """What a notice is of: a forecast run, a comment on a plan version, or an access of support. Ids only. None: the
-    company's sign-in."""
+    """What a notice is of: a forecast run, a comment on a plan version, an access of support, or a purchase
+    calculation. Ids only. None: the company's sign-in."""
 
     run_id: UUID | None = None
     plan_version_id: UUID | None = None
     comment_id: UUID | None = None
+    calculation_id: UUID | None = None
     support: bool = False
 
     @property
@@ -56,6 +61,8 @@ class About:
         """Where the web app shows it."""
         if self.run_id is not None:
             return f"/forecast-runs/{self.run_id}"
+        if self.calculation_id is not None:
+            return "/purchases"
         if self.support:
             return "/admin/support-access"
         if self.comment_id is None:

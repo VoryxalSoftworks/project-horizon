@@ -37,6 +37,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from horizon.core.http.pagination import PageParams, paginate, query_digest
+from horizon.modules.inventory.domain.automatic import Inputs
 from horizon.modules.inventory.domain.recommendations import (
     Calculation,
     CalculationStatus,
@@ -171,6 +172,14 @@ async def newest_calculation(connection: AsyncConnection) -> UUID | None:
     return found
 
 
+async def last_inputs(connection: AsyncConnection) -> Inputs | None:
+    """What the last calculation that completed was made from."""
+    table = calculations.c
+    query = select(table.plan_version_id, table.edits_seq, table.balance_snapshot_id, table.balance_day)
+    row = (await connection.execute(query.where(table.id.in_(_newest())))).first()
+    return None if row is None else Inputs(*row)
+
+
 async def claim_calculation(connection: AsyncConnection, id_: UUID, attempt: UUID) -> bool:
     """Whether it was running: from now on only `attempt` writes it. Waits for a write of the attempt before."""
     statement = update(calculations).where(calculations.c.id == id_, _RUNNING).values(attempt=attempt)
@@ -192,6 +201,31 @@ async def end_calculation(connection: AsyncConnection, id_: UUID, status: Calcul
         .values(status=status.value, finished_at=func.greatest(func.now(), calculations.c.created_at), **facts)
     )
     return (await connection.execute(statement)).rowcount == 1
+
+
+async def has_new_urgent(connection: AsyncConnection, calculation_id: UUID) -> bool:
+    """Whether the calculation, which has completed, has a proposal below the reorder point for an item-location that
+    had none in the one completed before it, whatever was decided on that one. The last statement of a transaction.
+
+    The rows of the calculation were just added, so the database does not know how many there are: without nested loops
+    it reads each side once, whatever it guesses."""
+    await connection.execute(text("SET LOCAL enable_nestloop = off"))
+    statement = text(
+        """
+        SELECT EXISTS (
+            SELECT 1 FROM inventory.recommendations r
+            WHERE r.calculation_id = :id AND r.state = 'proposed' AND r.below_reorder_point AND NOT EXISTS (
+                SELECT 1 FROM inventory.recommendations p
+                WHERE p.calculation_id = :before AND p.below_reorder_point
+                    AND p.tenant_id = r.tenant_id AND p.item_code = r.item_code AND p.location_code = r.location_code
+            )
+        )
+        """
+    )
+    newest = list((await connection.execute(_newest(2))).scalars())
+    before = next((one for one in newest if one != calculation_id), None)
+    found = await connection.execute(statement, {"id": calculation_id, "before": before})
+    return bool(found.scalar_one())
 
 
 def _calculation(row: RowMapping) -> Calculation:

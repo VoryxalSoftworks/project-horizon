@@ -60,6 +60,7 @@ from horizon.core.workflows.sample import SampleWorkflow, greet
 from horizon.modules.audit import api as audit
 from horizon.modules.billing import api as billing
 from horizon.modules.ingestion import api as ingestion
+from horizon.modules.inventory.application import automatic  # not its `api`, which needs the ml group
 from horizon.modules.notifications import api as notifications
 from horizon.modules.planning import api as planning
 from horizon.modules.tenancy import api as tenancy
@@ -147,7 +148,8 @@ class Registration:
 def _outbox_activities(resources: Resources) -> Sequence[Callable[..., Any]]:
     """The dispatcher's, with every consumer of outbox events: modules add theirs here as they gain them."""
     work = resources.unit_of_work
-    return dispatch_activities(work, [*notifications.consumers(work), *webhooks.consumers(work)])
+    consumers = [*notifications.consumers(work), *webhooks.consumers(work), *automatic.consumers(work)]
+    return dispatch_activities(work, consumers)
 
 
 def _billing_activities(resources: Resources) -> Sequence[Callable[..., Any]]:
