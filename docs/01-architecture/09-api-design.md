@@ -73,6 +73,7 @@ One API serves our own web app, customer integrations and partners. **The web ap
 ├── /exports, /imports
 ├── /webhooks, /webhooks/{id}          (POST, GET list; GET, DELETE; /{id}:rotate-secret, /{id}:enable)
 ├── /webhook-deliveries              (GET list)
+├── /invoices, /invoices/{id}       (GET list by month, GET with its lines; tenant admins)
 ├── /audit-events                   (GET, tenant admins)
 └── /jobs/{id}
 ```
@@ -169,6 +170,8 @@ The contract declares them (`horizon.core.http.contract`). Each `/v1` operation 
 | `internal_error` | 500 | Internal error | `core.errors` |
 | `invitation_not_found` | 404 | Invitation not found | `modules.tenancy.domain.errors` |
 | `invitation_not_possible` | 409 | Invitation not possible | `modules.tenancy.domain.errors` |
+| `invalid_billing_terms` | 422 | Invalid billing terms | `modules.billing.domain.prices` |
+| `invoice_not_found` | 404 | Invoice not found | `modules.billing.domain.invoices` |
 | `invalid_agent` | 422 | Invalid agent | `modules.ingestion.domain.agents` |
 | `invalid_api_key` | 422 | Invalid API key | `modules.identity.domain.keys` |
 | `invalid_attributes` | 422 | Invalid attributes | `modules.catalog.domain.errors` |

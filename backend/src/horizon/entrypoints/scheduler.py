@@ -91,6 +91,10 @@ def starters(unit_of_work: UnitOfWork, client: Client, grants: TenantGrants) -> 
         del item_id  # a tenant has one daily usage row
         return await billing.start_due_usage(client, grants, runs, context, due_at, now)
 
+    async def monthly_invoice(context: TenantContext, item_id: str, due_at: datetime, now: datetime) -> datetime | None:
+        del item_id  # a tenant has one row, once it has billing terms
+        return await billing.start_due_invoices(client, grants, runs, context, due_at, now)
+
     async def retention(context: TenantContext, item_id: str, due_at: datetime, now: datetime) -> datetime | None:
         del item_id  # a tenant has one retention row
         return await start_due_retention(client, grants, runs, context, due_at, now)
@@ -140,6 +144,7 @@ def starters(unit_of_work: UnitOfWork, client: Client, grants: TenantGrants) -> 
     return {
         SCHEDULE_KIND: forecast_run,
         billing.DAILY_KIND: daily_usage,
+        billing.INVOICE_KIND: monthly_invoice,
         audit.AUDIT_KIND: daily_audit,
         RETENTION_KIND: retention,
         RUN_RETENTION_KIND: run_retention,

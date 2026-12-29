@@ -472,6 +472,48 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/invoices": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Invoices
+         * @description The tenant's invoices, the newest month first: one a month since the first month of its billing terms. A tenant
+         *     without terms has none.
+         */
+        get: operations["list_invoices_v1_invoices_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/invoices/{invoice_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read Invoice
+         * @description An invoice with what it is made of: the plan's fee by day, the active series above the limit, in blocks of
+         *     1,000, and the planner seats sold beyond the plan's.
+         */
+        get: operations["read_invoice_v1_invoices__invoice_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/items": {
         parameters: {
             query?: never;
@@ -3826,6 +3868,13 @@ export interface components {
             /** Next Cursor */
             next_cursor: string | null;
         };
+        /** CursorPage[InvoiceOut] */
+        CursorPage_InvoiceOut_: {
+            /** Items */
+            items: components["schemas"]["InvoiceOut"][];
+            /** Next Cursor */
+            next_cursor: string | null;
+        };
         /** CursorPage[ItemLocationPolicyBody] */
         CursorPage_ItemLocationPolicyBody_: {
             /** Items */
@@ -5247,6 +5296,109 @@ export interface components {
              */
             locale: "pt-BR" | "en";
         };
+        /** InvoiceDetailOut */
+        InvoiceDetailOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Month
+             * @description YYYY-MM, in UTC
+             * @example 2027-04
+             */
+            month: string;
+            /** @description An issued invoice never changes; one that needs review has no total yet */
+            status: components["schemas"]["InvoiceStatus"];
+            review_reason: components["schemas"]["ReviewReason"] | null;
+            /**
+             * Plan
+             * @description At the end of the month
+             */
+            plan: string | null;
+            total: components["schemas"]["MoneyOut"] | null;
+            /** Issued At */
+            issued_at: string | null;
+            /** Due On */
+            due_on: string | null;
+            /**
+             * Active Series Peak
+             * @description The month's largest daily count
+             */
+            active_series_peak: number | null;
+            /**
+             * Active Series Limit
+             * @description The month's largest limit: what the peak is compared with
+             */
+            active_series_limit: number | null;
+            /**
+             * Planner Seats Limit
+             * @description With the seats sold beyond the plan's
+             */
+            planner_seats_limit: number | null;
+            /**
+             * Lines
+             * @description They add up to the total
+             */
+            lines: components["schemas"]["InvoiceLineOut"][];
+        };
+        /** InvoiceLineOut */
+        InvoiceLineOut: {
+            kind: components["schemas"]["LineKind"];
+            /** Plan */
+            plan: string;
+            /**
+             * First Day
+             * Format: date
+             */
+            first_day: string;
+            /**
+             * Last Day
+             * Format: date
+             */
+            last_day: string;
+            /**
+             * Quantity
+             * @description Blocks of 1,000 active series, or planner seats; 1 for the plan's fee
+             */
+            quantity: number;
+            /** @description Of a whole month */
+            unit_price: components["schemas"]["MoneyOut"];
+            amount: components["schemas"]["MoneyOut"];
+        };
+        /** InvoiceOut */
+        InvoiceOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Month
+             * @description YYYY-MM, in UTC
+             * @example 2027-04
+             */
+            month: string;
+            /** @description An issued invoice never changes; one that needs review has no total yet */
+            status: components["schemas"]["InvoiceStatus"];
+            review_reason: components["schemas"]["ReviewReason"] | null;
+            /**
+             * Plan
+             * @description At the end of the month
+             */
+            plan: string | null;
+            total: components["schemas"]["MoneyOut"] | null;
+            /** Issued At */
+            issued_at: string | null;
+            /** Due On */
+            due_on: string | null;
+        };
+        /**
+         * InvoiceStatus
+         * @enum {string}
+         */
+        InvoiceStatus: "issued" | "needs_review";
         /** ItemIn */
         ItemIn: {
             /**
@@ -5606,6 +5758,11 @@ export interface components {
          * @enum {string}
          */
         LimitState: "ok" | "warning" | "limit_reached" | "blocked";
+        /**
+         * LineKind
+         * @enum {string}
+         */
+        LineKind: "plan_fee" | "extra_series" | "extra_seats";
         /** LocaleChoice */
         LocaleChoice: {
             /**
@@ -6180,6 +6337,20 @@ export interface components {
              */
             amount: string;
         };
+        /** MoneyOut */
+        MoneyOut: {
+            /**
+             * Amount
+             * @description A decimal string
+             * @example 4900.00
+             */
+            amount: string;
+            /**
+             * Currency
+             * @constant
+             */
+            currency: "BRL";
+        };
         /** NewAgentOut */
         NewAgentOut: {
             /**
@@ -6437,7 +6608,7 @@ export interface components {
              * @description The only model of those series
              * @enum {string}
              */
-            model: "seasonal_naive" | "ets" | "tsb" | "croston" | "sba" | "adida" | "theta" | "naive" | "drift" | "mean" | "window_mean" | "lgbm";
+            model: "seasonal_naive" | "ets" | "tsb" | "croston" | "sba" | "adida" | "theta" | "naive" | "drift" | "mean" | "window_mean" | "lgbm" | "chronos_bolt_small";
             item_code?: components["schemas"]["Code"] | null;
             location_code?: components["schemas"]["Code"] | null;
             customer_code?: components["schemas"]["Code"] | null;
@@ -7036,6 +7207,11 @@ export interface components {
              */
             signed_at: string | null;
         };
+        /**
+         * ReviewReason
+         * @enum {string}
+         */
+        ReviewReason: "plan_missing" | "usage_not_counted" | "plan_price_missing" | "series_price_missing" | "seat_price_missing";
         /** RolesIn */
         RolesIn: {
             /**
@@ -7368,7 +7544,7 @@ export interface components {
             backtest: components["schemas"]["BacktestRequest"];
             /**
              * Pins
-             * @description Models chosen by hand. The pin with the most codes wins, then the first. Without this field the run has the pins of its scope's published run; an empty list removes them. A code that no series has pins nothing
+             * @description Models chosen by hand. The pin with the most codes wins, then the first. Without this field the run has the pins of its scope's published run; an empty list removes them. A code that no series has pins nothing. A pretrained model cannot be pinned in a run of more than 64 periods, and such a run leaves it out of the published run's pins
              */
             pins?: components["schemas"]["PinModel"][] | null;
         };
@@ -11589,6 +11765,243 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
                         code?: "forbidden";
+                    };
+                };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "request_too_large";
+                    };
+                };
+            };
+            /** @description Request validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "validation_failed";
+                    };
+                };
+            };
+            /** @description Too many requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "rate_limited";
+                    };
+                };
+            };
+            /** @description Tenant context missing */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "tenant_context_missing";
+                    };
+                };
+            };
+            /** @description Identity provider unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "identity_unavailable";
+                    };
+                };
+            };
+        };
+    };
+    list_invoices_v1_invoices_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CursorPage_InvoiceOut_"];
+                };
+            };
+            /** @description Invalid cursor */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "invalid_cursor";
+                    };
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "unauthenticated";
+                    };
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "forbidden";
+                    };
+                };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "request_too_large";
+                    };
+                };
+            };
+            /** @description Request validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "validation_failed";
+                    };
+                };
+            };
+            /** @description Too many requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "rate_limited";
+                    };
+                };
+            };
+            /** @description Tenant context missing */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "tenant_context_missing";
+                    };
+                };
+            };
+            /** @description Identity provider unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "identity_unavailable";
+                    };
+                };
+            };
+        };
+    };
+    read_invoice_v1_invoices__invoice_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                invoice_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvoiceDetailOut"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "unauthenticated";
+                    };
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "forbidden";
+                    };
+                };
+            };
+            /** @description Invoice not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "invoice_not_found";
                     };
                 };
             };

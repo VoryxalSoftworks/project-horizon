@@ -26,6 +26,8 @@ NOT_PROVED = (
 
 _KEPT_PT = {
     "audit.events": "Registro de auditoria: quem fez o quê e quando, com ids e sem nomes",
+    "billing.invoice_lines": "Itens das faturas",
+    "billing.invoices": "Faturas: o que foi cobrado e o vencimento",
     "billing.usage_daily": "Uso diário, que sustenta o que foi cobrado",
     "billing.usage_warnings": "Avisos de uso, que sustentam o que foi cobrado",
     "core.due_work": "Data da próxima verificação do que é guardado",
@@ -55,15 +57,17 @@ class Facts:
 
     kept: Mapping[str, int]  # rows by table
     last_usage: date | None
+    last_invoice: date | None  # when the last one was due
     addresses_until: datetime | None  # None: no event has an address or a browser
     held_by: str | None  # the reference of a retention hold, which keeps all of it longer
 
     @classmethod
     def of(cls, found: Mapping[str, Any]) -> Facts:
-        usage, addresses = found["last_usage"], found["addresses_until"]
+        usage, invoice, addresses = found["last_usage"], found["last_invoice"], found["addresses_until"]
         return cls(
             found["kept"],
             None if usage is None else date.fromisoformat(usage),
+            None if invoice is None else date.fromisoformat(invoice),
             None if addresses is None else datetime.fromisoformat(addresses),
             found["held_by"],
         )
@@ -74,6 +78,8 @@ def certificate(tenant: Tenant, closing: Closing, erasure: Erasure, facts: Facts
     assert erasure.erased_at is not None, "the database refuses a certificate of an erasure that is not over"
     until = {
         "audit.events": _years_after_month(issued_at.date()),  # the certificate's own event is the last one
+        "billing.invoice_lines": _years_after_month(facts.last_invoice),
+        "billing.invoices": _years_after_month(facts.last_invoice),
         "billing.usage_daily": _years_after_month(facts.last_usage),
         "billing.usage_warnings": _years_after_month(facts.last_usage),
         "core.due_work": _years_after(issued_at),
