@@ -56,3 +56,18 @@ export function reasonName(intl: IntlShape, reason: Reason): string {
 export function unitsOf({ number }: Formatters, value: number): string {
   return number(value, { maximumFractionDigits: 6 });
 }
+
+/** The same on the screens of the policy simulations. */
+export function simulationError(code: string): MessageId {
+  return known("simulations.error", code) ?? errorMessage(code);
+}
+
+/** Why a simulation failed, and what to do about it. */
+export function simulationFailure(code: string): MessageId {
+  return known("simulations.failed", code) ?? "simulations.failed.simulation_failed";
+}
+
+/** Why item-locations were left out of a simulation; a reason this app does not know is still said to be one. */
+export function skippedMessage(reason: string): MessageId {
+  return known("simulations.skipped", reason) ?? "simulations.skipped.other";
+}
