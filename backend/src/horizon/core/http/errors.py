@@ -47,6 +47,14 @@ class MethodNotAllowed(HorizonError):
     title = "Method not allowed"
 
 
+class NotImplementedHere(HorizonError):
+    """A part of SCIM that Horizon does not have (`horizon.core.http.scim`). Not a fault: it answers with its title."""
+
+    code = "not_supported"
+    status = 501
+    title = "Not supported"
+
+
 class RequestRejected(HorizonError):
     """A framework error the conventions do not map to a more specific code; it keeps the framework's status."""
 

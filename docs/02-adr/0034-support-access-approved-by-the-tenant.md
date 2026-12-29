@@ -5,7 +5,7 @@
 | **Status** | Accepted. Amends [ADR-0016](0016-tenant-context-and-least-privilege-credentials.md) and [ADR-0031](0031-platform-admins-and-the-admin-console.md) |
 | **Date** | 2026-12-29 |
 | **Deciders** | Recorded in [#551](https://github.com/VoryxalSoftworks/project-horizon/issues/551) |
-| **Related** | [08 §2.2, §4, §10](../01-architecture/08-multi-tenancy-and-security.md#22-support-access) · [ADR-0016](0016-tenant-context-and-least-privilege-credentials.md) · [ADR-0021](0021-operator-tenant-context.md) · [ADR-0024](0024-api-keys-as-a-second-credential.md) · [ADR-0031](0031-platform-admins-and-the-admin-console.md) |
+| **Related** | [08 §2.3, §4, §10](../01-architecture/08-multi-tenancy-and-security.md#23-support-access) · [ADR-0016](0016-tenant-context-and-least-privilege-credentials.md) · [ADR-0021](0021-operator-tenant-context.md) · [ADR-0024](0024-api-keys-as-a-second-credential.md) · [ADR-0031](0031-platform-admins-and-the-admin-console.md) |
 
 ## Context
 

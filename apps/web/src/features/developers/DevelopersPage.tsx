@@ -11,6 +11,7 @@ const permissionNames: Record<string, MessageId | undefined> = {
   "data.read": "developers.permission.data.read",
   "data.ingest": "developers.permission.data.ingest",
   "forecast_runs.start": "developers.permission.forecast_runs.start",
+  "scim.provision": "developers.permission.scim.provision",
 };
 
 const errors: readonly { status: string; code?: string; meaning: MessageId }[] = [

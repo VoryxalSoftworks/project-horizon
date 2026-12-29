@@ -105,8 +105,11 @@ async def update_my_locale(body: LocaleChoice, identity: Identity, database: Dat
 
 class ApiKeyIn(_Model):
     name: str = Field(min_length=1, max_length=MAX_NAME, description="Which system uses the key, for the admins")
-    permissions: list[Literal["data.read", "data.ingest", "forecast_runs.start"]] = Field(
-        min_length=1, max_length=3, description="What the key may do; only permissions you hold"
+    permissions: list[Literal["data.read", "data.ingest", "forecast_runs.start", "scim.provision"]] = Field(
+        min_length=1,
+        max_length=3,
+        description="What the key may do; only permissions you hold. `scim.provision` goes alone: it is for the "
+        "company's directory, which provisions people over SCIM, and takes `users.manage` and `sso.manage` to give",
     )
     expires_in_days: int = Field(default=MAX_DAYS, ge=1, le=MAX_DAYS, description="When the key stops working")
 
@@ -153,7 +156,7 @@ MANAGE = Depends(require_permission(Permission.API_KEYS_MANAGE))
 @raises(InvalidApiKey, ApiKeyLimitReached)
 async def create_api_key(body: ApiKeyIn, identity: Identity, actor: Caller, database: Database) -> Response:
     """An API key for one of the tenant's own systems, shown in this answer only. It acts for this tenant, with the
-    permissions given here, until it expires or is revoked. At most 20 keys work at a time."""
+    permissions given here, until it expires or is revoked. At most 20 keys work at a time, 2 of them for SCIM."""
     new = await keys.create_key(
         database,
         identity.tenant,

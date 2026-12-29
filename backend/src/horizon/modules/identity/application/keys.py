@@ -14,6 +14,8 @@ from horizon.core.unit_of_work import UnitOfWork
 from horizon.modules.audit.api import Actor, record
 from horizon.modules.identity.domain.keys import (
     MAX_ACTIVE,
+    MAX_PROVISIONING,
+    PROVISIONING,
     ApiKeyLimitReached,
     ApiKeyNotFound,
     KeyInfo,
@@ -45,6 +47,8 @@ async def create_key(
         await keys_table.lock_keys(connection, context.tenant_id)
         if await keys_table.count_active(connection) >= MAX_ACTIVE:
             raise ApiKeyLimitReached(f"a tenant has at most {MAX_ACTIVE} working keys: revoke one first")
+        if granted == PROVISIONING and await keys_table.count_active(connection, holding=granted) >= MAX_PROVISIONING:
+            raise ApiKeyLimitReached(f"at most {MAX_PROVISIONING} provisioning keys work at a time: revoke one first")
         info = await keys_table.insert_key(
             connection,
             context.tenant_id,

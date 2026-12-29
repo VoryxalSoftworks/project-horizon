@@ -45,7 +45,12 @@ describe("the published contract", () => {
 
   it("names what a key can be given, and every operation that needs it", () => {
     const contract = readContract(source);
-    expect(contract.permissions).toEqual(["data.read", "data.ingest", "forecast_runs.start"]);
+    expect(contract.permissions).toEqual([
+      "data.read",
+      "data.ingest",
+      "forecast_runs.start",
+      "scim.provision",
+    ]);
     const named = contract.operations.map(({ method, path }) => `${method} ${path}`);
     // Counted in the text, so an operation the reader misses is noticed.
     const declared = contract.permissions.flatMap((permission) =>

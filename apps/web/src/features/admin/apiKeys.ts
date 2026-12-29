@@ -12,7 +12,7 @@ export type NewApiKey = components["schemas"]["ApiKeyIn"];
 export type KeyPermission = NewApiKey["permissions"][number];
 export type KeyState = "active" | "expired" | "revoked";
 
-/** What the API lets a key hold. */
+/** What this screen lets a key hold. The key of a company's directory (SCIM) is made through the API. */
 export const KEY_PERMISSIONS: readonly KeyPermission[] = [
   "data.read",
   "data.ingest",
@@ -54,7 +54,7 @@ export function keyState(key: ApiKey, now: number): KeyState {
 }
 
 export function isKeyPermission(name: Permission): name is KeyPermission {
-  return (KEY_PERMISSIONS as readonly string[]).includes(name);
+  return name === "scim.provision" || (KEY_PERMISSIONS as readonly string[]).includes(name);
 }
 
 /** The message for a problem code of these calls. */

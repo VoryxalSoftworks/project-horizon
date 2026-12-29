@@ -548,5 +548,5 @@ def test_a_notice_of_support_access_cannot_be_switched_off(
 
 
 def test_the_migration_goes_back_and_forth(migrated: str) -> None:
-    command.downgrade(alembic_config(), "4b9e7d1c6a52")
+    command.downgrade(alembic_config(), "5b8d1f6a3c97")
     command.upgrade(alembic_config(), "head")

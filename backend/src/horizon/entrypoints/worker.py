@@ -185,6 +185,7 @@ def _identity_activities(resources: Resources) -> Sequence[Callable[..., Any]]:
         *tenancy.member_activities(work, members),
         *tenancy.members_sync_activities(work, members),
         *tenancy.sso_activities(sso),
+        *tenancy.scim_activities(work, members),
     ]
 
 

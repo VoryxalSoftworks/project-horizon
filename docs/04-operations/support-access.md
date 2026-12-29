@@ -1,6 +1,6 @@
 # Support access
 
-How the Horizon team looks into a customer's problem with the customer's approval. The rules are in [security §2.2](../01-architecture/08-multi-tenancy-and-security.md#22-support-access), the reasons in [ADR-0034](../02-adr/0034-support-access-approved-by-the-tenant.md).
+How the Horizon team looks into a customer's problem with the customer's approval. The rules are in [security §2.3](../01-architecture/08-multi-tenancy-and-security.md#23-support-access), the reasons in [ADR-0034](../02-adr/0034-support-access-approved-by-the-tenant.md).
 
 ## Before you ask
 

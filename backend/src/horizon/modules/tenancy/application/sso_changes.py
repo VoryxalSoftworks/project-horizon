@@ -25,6 +25,7 @@ from horizon.core.unit_of_work import UnitOfWork
 from horizon.core.workflows.codec import TenantKeys
 from horizon.modules.audit.api import Actor, record
 from horizon.modules.tenancy.application.organizations import Organization
+from horizon.modules.tenancy.application.scim_access import ScimDirectory
 from horizon.modules.tenancy.application.sso_outsiders import OutsiderDirectory, proven_domains
 from horizon.modules.tenancy.application.tenant_admins import has_admin
 from horizon.modules.tenancy.domain.errors import (
@@ -48,7 +49,7 @@ from horizon.modules.tenancy.domain.sso import (
     endpoints_of,
     federation_of,
 )
-from horizon.modules.tenancy.infrastructure import sso_table
+from horizon.modules.tenancy.infrastructure import scim_table, sso_table
 from horizon.modules.tenancy.infrastructure.member_lock import lock_admins, lock_sso
 from horizon.modules.tenancy.infrastructure.sso_secrets import unseal
 
@@ -60,7 +61,7 @@ _AT_ONCE = 8
 LookUp = Callable[[str], Awaitable[frozenset[str]]]  # the TXT records of a name; empty when there are none
 
 
-class SsoDirectory(OutsiderDirectory, Protocol):
+class SsoDirectory(OutsiderDirectory, ScimDirectory, Protocol):
     """The identity provider's organizations and its connections to tenants' own providers."""
 
     @property
@@ -162,6 +163,7 @@ class SsoWorker:
             # Keycloak looks at the domain at a first sign-in only, and not at all over SAML.
             accounts = await self.directory.came_through(organization.alias)
             theirs = [each.id for each in accounts if each.is_of(domain.name)]
+            await scim_table.clear_marks(connection, [str(each) for each in theirs])  # SCIM lets none of them back in
             await self._each(theirs, self._disable)
             await sso_table.delete_domain(connection, domain.id)
             target = ("sso_domain", domain.id)
