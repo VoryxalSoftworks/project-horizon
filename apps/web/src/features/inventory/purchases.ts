@@ -1,5 +1,5 @@
 /** Purchase suggestions, the decisions on them and their releases: what the screens show, and the calls behind them. */
-import type { components } from "@horizon/api-client-ts";
+import type { components, paths } from "@horizon/api-client-ts";
 
 import { api } from "../../api/client";
 import { ApiError, body, type Page } from "../../lib/apiError";
@@ -103,9 +103,13 @@ export function changeQuantity(
   );
 }
 
+/** What the API answers when a suggestion is not as it was on screen. */
+type Refusal =
+  paths["/v1/recommendations:accept"]["post"]["responses"][409]["content"]["application/problem+json"];
+
 /** Of a decision that was refused: the suggestions that are not as they were on screen, as they are now. */
 export function changedIn(error: ApiError): Suggestion[] {
-  return (error.problem as { recommendations?: Suggestion[] } | undefined)?.recommendations ?? [];
+  return (error.problem as Refusal | undefined)?.recommendations ?? [];
 }
 
 const LOST = new Set(["unreachable", "unexpected", "internal_error"]);
@@ -133,17 +137,22 @@ export function isDecided(
   }
 }
 
-/** For good: the chosen ones, or all that are accepted. Sent again with the same key, it makes one release. */
-export function makeRelease(
+/** For good: the chosen ones, or all that are accepted. Sent again with the same key, it makes one release: `replayed`
+ * says that an earlier request made it, and then what it says is as it was at that time. */
+export async function makeRelease(
   chosen: readonly Suggestion[] | undefined,
   key: string,
-): Promise<ReleaseMade> {
-  return body(
-    api.POST("/v1/purchase-releases", {
+): Promise<{ release: ReleaseMade; replayed: boolean }> {
+  let replayed = false;
+  const call = async () => {
+    const answer = await api.POST("/v1/purchase-releases", {
       params: { header: { "Idempotency-Key": key } },
       body: chosen === undefined ? {} : { recommendations: seen(chosen) },
-    }),
-  );
+    });
+    replayed = answer.response.headers.has("Idempotent-Replayed");
+    return answer;
+  };
+  return { release: await body(call()), replayed };
 }
 
 export function listReleases(cursor?: string): Promise<Page<Release>> {

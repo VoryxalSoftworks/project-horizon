@@ -32,6 +32,7 @@ from horizon.modules.inventory.domain.errors import (
 )
 from horizon.modules.inventory.domain.recommendations import Kind, Recommendation, Seen
 from horizon.modules.inventory.http.replenishment import (
+    CHANGED,
     ReleaseIn,
     ReleaseLine,
     ReleaseMade,
@@ -59,7 +60,7 @@ class TransferLine(ReleaseLine):
 
 @router.post("/transfer-releases", status_code=201, response_model=ReleaseMade, dependencies=[MANAGE])
 @audited("transfer_release.created")
-@raises(NothingToRelease, RecommendationNotFound, RecommendationChanged)
+@raises(NothingToRelease, RecommendationNotFound, RecommendationChanged, adds=CHANGED)
 async def create_transfer_release(
     body: ReleaseIn,
     request: Request,
