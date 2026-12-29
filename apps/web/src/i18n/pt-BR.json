@@ -762,6 +762,7 @@
   "admin.action.replenishment_calculation.requested": "Cálculo de compras: solicitado",
   "admin.action.replenishment_calculation.completed": "Cálculo de compras: concluído",
   "admin.action.replenishment_calculation.failed": "Cálculo de compras: falhou",
+  "admin.action.replenishment_settings.changed": "Cálculo automático de compras: alterado",
   "admin.action.policy_simulation.requested": "Simulação de políticas: solicitada",
   "admin.action.policy_simulation.completed": "Simulação de políticas: concluída",
   "admin.action.policy_simulation.failed": "Simulação de políticas: falhou",

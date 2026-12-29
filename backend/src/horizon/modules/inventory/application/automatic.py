@@ -127,7 +127,7 @@ async def advance(
         return at
 
     plan = await planning.plan_to_buy_from(unit_of_work, context, None if last is None else last.plan_version_id)
-    if plan is None or not await ingestion.list_inventory_versions(unit_of_work, context):
+    if plan is None or not await ingestion.has_inventory(unit_of_work, context):
         await _drop(unit_of_work, context, row.wanted)  # the event that brings the missing one asks again
         return None
     try:

@@ -50,6 +50,7 @@ class Clockwork:
     def __init__(self, s: Shop) -> None:
         self.shop, self.admin, self.acme = s, s.grid.admin, s.grid.acme
         self.started: list[uuid.UUID] = []  # the workflows that were started
+        self.loading = False
         self.refused = 0  # of the next starts, how many Temporal refuses
 
     async def publish(self, tenant: TenantContext | None = None) -> None:
@@ -95,7 +96,7 @@ class Clockwork:
         return found
 
     async def look(self, tenant: TenantContext | None = None) -> datetime | None:
-        """The scheduler looks at the tenant once."""
+        """The scheduler looks at the tenant once. The plan is not ready while `loading`."""
 
         async def start(_: TenantContext, calculation_id: uuid.UUID) -> None:
             if self.refused:
@@ -104,6 +105,8 @@ class Clockwork:
             self.started.append(calculation_id)
 
         async def find_plan(context: TenantContext, version_id: uuid.UUID) -> tuple[uuid.UUID, int]:
+            if self.loading:
+                raise planning.GridNotReady("not yet")
             return await planning.published_plan(database, None)(context, version_id)
 
         async with runtime(API) as (database, _):
@@ -161,7 +164,10 @@ def test_a_publication_starts_one_calculation(clockwork: Scenario) -> None:
 
     async def scenario(c: Clockwork) -> None:
         s = c.shop
-        await s.stock(NONE_LEFT)
+        await c.stock()
+        await c.pass_(11)
+        await c.look()
+        await c.finish()
         s.plan = await published(s.grid)
         assert await c.deliver(planning.PUBLISHED_TOPIC) == 1
         async with runtime(API) as (database, _), working(s):
@@ -177,10 +183,12 @@ def test_a_publication_starts_one_calculation(clockwork: Scenario) -> None:
             ended = await until(newest, lambda one: one["status"] != "running")
             assert ended["plan_version_id"] == s.plan.id  # it ran; the balances of this file may be old by now
             assert (await run_due(database.engine, only)).started == 0
-        (made,) = await c.calculations()
+        made, _ = await c.calculations()
         (requested, *_) = await s.events(made["id"])
         assert requested[0] == "replenishment_calculation.requested"
-        actor = await c.admin.fetchval("SELECT created_by FROM inventory.replenishment_calculations")
+        actor = await c.admin.fetchval(
+            "SELECT created_by FROM inventory.replenishment_calculations WHERE id = $1", uuid.UUID(made["id"])
+        )
         assert START_KIND in actor
 
     clockwork(scenario)
@@ -206,11 +214,12 @@ def test_newer_balances_start_one_on_the_published_plan(clockwork: Scenario) -> 
 def test_older_balances_and_a_repeated_event_start_none(clockwork: Scenario) -> None:
     async def scenario(c: Clockwork) -> None:
         await c.stock()
+        await c.publish()
         await c.pass_(11)
         await c.look()
         await c.finish()
         for topic in (ingestion.BALANCES_LOADED_TOPIC, planning.PUBLISHED_TOPIC):
-            await c.deliver(topic, again=True)
+            assert await c.deliver(topic, again=True) == 1
         assert not await c.wanted()  # each has one effect
         older: dict[str, str | int] = {"snapshot_id": str(uuid.uuid4()), "last_day": str(BALANCE - timedelta(days=1))}
         await c.happen(ingestion.BALANCES_LOADED_TOPIC, older)
@@ -280,6 +289,26 @@ def test_an_event_of_one_tenant_starts_nothing_for_another(clockwork: Scenario) 
     clockwork(scenario)
 
 
+def test_a_plan_that_is_not_loaded_is_tried_again_for_a_day(clockwork: Scenario) -> None:
+    async def scenario(c: Clockwork) -> None:
+        await c.stock()
+        await c.pass_(11)
+        c.loading = True
+        at = await c.look()
+        assert at is not None and at - await c.now() <= LOOK
+        assert await c.wanted() and c.started == []
+        await c.pass_(24 * 60)
+        assert await c.look() is None
+        assert not await c.wanted()
+        c.loading = False
+        await c.publish()  # the next event wants one again
+        await c.pass_(11)
+        assert await c.look() is None
+        assert len(c.started) == 1
+
+    clockwork(scenario)
+
+
 # ---- one at a time ----------------------------------------------------------------------------------------- #
 
 
@@ -338,14 +367,14 @@ def test_an_event_during_the_start_is_not_lost(clockwork: Scenario, monkeypatch:
     async def scenario(c: Clockwork) -> None:
         await c.stock()
         await c.pass_(70)  # past the hour, so that the new event alone does not hold it back
-        read = ingestion.list_inventory_versions
+        read = ingestion.has_inventory
 
         async def then_published(*args: Any) -> Any:  # noqa: ANN401
             await c.publish()
             return await read(*args)
 
         with monkeypatch.context() as patched:
-            patched.setattr(ingestion, "list_inventory_versions", then_published)
+            patched.setattr(ingestion, "has_inventory", then_published)
             at = await c.look()
         assert at is not None and c.started == []
         assert await c.wanted()

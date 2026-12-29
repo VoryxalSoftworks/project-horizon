@@ -42,6 +42,12 @@ async def list_inventory_versions(unit_of_work: UnitOfWork, context: TenantConte
         return await snapshot_tables.list_versions(conn, snapshot_tables.INVENTORY)
 
 
+async def has_inventory(unit_of_work: UnitOfWork, context: TenantContext) -> bool:
+    """Whether the tenant has stock balances, of any grain."""
+    async with unit_of_work.transaction(context) as conn:
+        return await snapshot_tables.has_versions(conn, snapshot_tables.INVENTORY)
+
+
 async def load_balances(
     storage: ObjectStorage,
     clickhouse: ClickHouse,

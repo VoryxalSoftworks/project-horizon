@@ -61,6 +61,7 @@ from horizon.modules.ingestion.application.agents import (
     rotate_certificate,
 )
 from horizon.modules.ingestion.application.balances import (
+    has_inventory,
     list_inventory_versions,
     load_balances,
     load_newest_balances,
@@ -340,6 +341,7 @@ __all__ = [
     "latest_inventory_snapshot",
     "get_upload",
     "list_demand_snapshots",
+    "has_inventory",
     "list_inventory_versions",
     "list_series",
     "load_balances",
