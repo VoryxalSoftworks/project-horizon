@@ -53,6 +53,18 @@ spec:
           env:
             - name: HORIZON_ENVIRONMENT
               value: {{ $environment | quote }}
+            {{- /* The api's workload caps: a scheduled forecast run is held to the same ones. */}}
+            {{- $limits := .Values.api.limits | default dict }}
+            {{- range $name := list "series_per_run" "run_concurrency" "tenants" "upload_mb" }}
+            {{- $value := index $limits $name }}
+            {{- if not $local }}
+            {{- $value = required (printf "api.limits.%s is required in a deployed environment" $name) $value }}
+            {{- end }}
+            {{- if $value }}
+            - name: HORIZON_LIMITS_{{ upper $name }}
+              value: {{ $value | int64 | quote }}  {{- /* YAML numbers are floats: never 2e+06 */}}
+            {{- end }}
+            {{- end }}
             {{- with .Values.api.tenantKeyPattern }}
             - name: HORIZON_TENANT_KEY_PATTERN
               value: {{ . | quote }}

@@ -18,6 +18,7 @@ from horizon.modules.forecasting.domain.errors import (
     InvalidRunRequest,
     ModelWeightsUnavailable,
     RunInputsChanged,
+    TooManySeries,
 )
 
 RUN = "forecast_run"  # the audit log's target type
@@ -88,10 +89,11 @@ class OutputsInvalid(ForecastingError):
 
 
 class RunFailure(StrEnum):
-    """Why a run failed: every reason there is, so nothing else of an error is kept or shown. The first three have
+    """Why a run failed: every reason there is, so nothing else of an error is kept or shown. The first four have
     words of their own for whoever started the run; the others are for support, with the worker's log."""
 
     HISTORY_TOO_SHORT = HistoryTooShort.code
+    TOO_MANY_SERIES = TooManySeries.code
     TIMED_OUT = "run_timed_out"  # it, or one of its steps, did not end in the time it has
     LOST = "run_lost"  # nobody marked its end (`RunRecord.seen_at`)
     INPUTS_CHANGED = RunInputsChanged.code

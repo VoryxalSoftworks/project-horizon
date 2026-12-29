@@ -37,12 +37,13 @@ with workflow.unsafe.imports_passed_through():
         PROJECTION_TASK_QUEUE,
     )
     from horizon.modules.audit.api import Actor
-    from horizon.modules.forecasting.application import export_files, runs
+    from horizon.modules.forecasting.application import export_files, run_places, runs
     from horizon.modules.forecasting.domain.errors import ForecastingError
-    from horizon.modules.forecasting.domain.runs import RunFailure, RunStatus
+    from horizon.modules.forecasting.domain.runs import RunFailure, RunNotFound, RunStatus
     from horizon.modules.forecasting.workflows.run_input import (
         COMPUTE_ATTEMPT,
         COMPUTE_WINDOW,
+        END_WINDOW,
         PROJECT,
         PUBLISH_WINDOW,
         RUN_KIND,
@@ -67,6 +68,7 @@ SEGMENT_RETRY = RetryPolicy(maximum_interval=timedelta(minutes=1), maximum_attem
 # The failures that are errors of the module; the others are what the workflow or the reader makes of a run.
 _FAILURES = frozenset(RunFailure)
 _OWN_ERRORS = _FAILURES - {RunFailure.TIMED_OUT, RunFailure.LOST, RunFailure.FAILED}
+END_RETRY = RetryPolicy(maximum_interval=timedelta(minutes=1))  # as often as `END_WINDOW` holds
 PUBLISH_RETRY = RetryPolicy(initial_interval=timedelta(seconds=5), maximum_interval=timedelta(minutes=1))
 
 
@@ -163,6 +165,7 @@ class ForecastActivities:
                 requested_by=arg.requested_by or None,
                 actor=_actor(),
             )
+            await runs.refuse_too_many_series(self._unit_of_work, _tenant(), UUID(arg.run_id), arg.max_series)
         except (ForecastingError, IngestionError) as error:
             raise _final(error) from None
         return run.status.value
@@ -172,6 +175,10 @@ class ForecastActivities:
     async def compute(self, arg: RunInput) -> list[str]:
         beating = asyncio.create_task(_heartbeat())
         try:
+            # A snapshot that nobody counted is counted here, where reading a whole one has the time and the heartbeats.
+            await runs.refuse_too_many_series(
+                self._unit_of_work, _tenant(), UUID(arg.run_id), arg.max_series, storage=self._storage
+            )
             return await runs.compute_run(
                 self._unit_of_work, self._storage, _tenant(), UUID(arg.run_id), model_cache=self._model_cache
             )
@@ -234,6 +241,9 @@ class ForecastActivities:
             status = await runs.end_run(
                 self._unit_of_work, _tenant(), UUID(arg.run_id), RunStatus(arg.status), actor=_actor(), failure=failure
             )
+        except RunNotFound as error:
+            await run_places.free_place(self._unit_of_work, _tenant(), UUID(arg.run_id))
+            raise _final(error) from None
         except ForecastingError as error:
             raise _final(error) from None
         return status.value
@@ -317,6 +327,12 @@ class ForecastRunWorkflow:
         workflow fails with: the caller re-raises it."""
         try:
             ended = EndInput(grant=arg.grant, run_id=arg.run_id, status=status.value, failure=failure)
-            await self._step(ForecastActivities.end, ended)
+            await workflow.execute_activity_method(
+                ForecastActivities.end,
+                ended,
+                start_to_close_timeout=ACTIVITY_TIMEOUT,
+                schedule_to_close_timeout=END_WINDOW,
+                retry_policy=END_RETRY,
+            )
         except ActivityError:
             workflow.logger.warning("the run could not be marked", extra={"status": status.value})

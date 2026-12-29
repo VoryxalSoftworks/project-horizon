@@ -32,6 +32,12 @@ from horizon.modules.forecasting.http import router
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("local_lake")]
 
 
+@pytest.fixture(autouse=True)
+def many_places(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No worker ends the runs that these tests start; test_run_caps.py is about the cap."""
+    monkeypatch.setenv("HORIZON_LIMITS_RUN_CONCURRENCY", "100")
+
+
 def body(snapshot_id: str, sd2: bytes, **changes: Any) -> dict[str, Any]:  # noqa: ANN401
     return {
         "snapshot_id": snapshot_id,
@@ -192,8 +198,10 @@ def test_pins_are_kept_by_the_next_run_until_removed(
 ) -> None:
     asked: list[RunRequest] = []
 
-    async def start(*args: Any, run_id: uuid.UUID, **_: Any) -> uuid.UUID:  # noqa: ANN401
-        asked.append(args[-1])
+    async def start(*args: Any, **_: Any) -> uuid.UUID:  # noqa: ANN401
+        *_before, request, place = args
+        asked.append(request)
+        run_id: uuid.UUID = place.run_id
         return run_id
 
     monkeypatch.setattr(router, "start_forecast_run", start)

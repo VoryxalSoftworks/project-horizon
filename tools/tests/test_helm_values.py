@@ -202,9 +202,10 @@ def test_a_deployed_environment_without_a_digest_does_not_render(env: str) -> No
     assert "image.digest is required" in result.stderr
 
 
+@pytest.mark.parametrize("role", ("api", "scheduler"))  # both start forecast runs, held to the same caps
 @pytest.mark.parametrize("env", DEPLOYED)
-def test_every_deployed_environment_renders_every_limit_as_an_integer(env: str) -> None:
-    limits = _rendered_limits(rendered(env)[("Deployment", "horizon-api")])
+def test_every_deployed_environment_renders_every_limit_as_an_integer(env: str, role: str) -> None:
+    limits = _rendered_limits(rendered(env)[("Deployment", f"horizon-{role}")])
 
     assert set(limits) == _settings_limit_variables()
     for name, value in _declared_limits(env).items():

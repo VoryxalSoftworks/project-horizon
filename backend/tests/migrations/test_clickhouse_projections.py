@@ -19,7 +19,7 @@ from temporalio.client import WorkflowFailureError
 from temporalio.worker import Worker
 from test_backtest_runs import WEEKS, history, week
 from test_demand_snapshots import committed
-from test_forecast_runs import ACTOR, COMPUTE, manifest, produced
+from test_forecast_runs import ACTOR, COMPUTE, manifest, place, produced
 from test_ingestion import grants, new_tenant, runtime
 
 from horizon.core.clickhouse import (
@@ -564,6 +564,7 @@ def test_a_run_is_loaded_then_published_by_its_workflow(
             StartedRuns.in_postgres(x.work),
             x.acme,
             manifest(x.snapshot.id),
+            place(),
             task_queue=queue,
             compute_queue=queue + COMPUTE,
         )
@@ -588,6 +589,7 @@ def test_a_failed_load_leaves_the_pointer_where_it_was(
             StartedRuns.in_postgres(x.work),
             x.acme,
             manifest(x.snapshot.id),
+            place(),
             task_queue=queue,
             compute_queue=queue + COMPUTE,
         )

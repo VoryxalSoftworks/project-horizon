@@ -11,15 +11,17 @@ from __future__ import annotations
 import logging
 from collections.abc import Awaitable, Callable
 from datetime import datetime, timedelta
-from uuid import UUID
 
 from horizon.core.http.pagination import PageParams
 from horizon.core.recurrence import Recurrence
-from horizon.core.schedules import drop_due, put_due
+from horizon.core.schedules import StartLater, drop_due, put_due
 from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
 from horizon.modules.audit import api as audit
 from horizon.modules.forecasting.application.comparison import comparable
+from horizon.modules.forecasting.application.run_places import start_in_place
+from horizon.modules.forecasting.domain.errors import RunLimitReached
+from horizon.modules.forecasting.domain.run_places import WAIT_FOR_PLACE, RunCaps, RunPlace
 from horizon.modules.forecasting.domain.runs import SCOPE, RunManifest, compared_with
 from horizon.modules.forecasting.domain.schedules import (
     MAX_SCHEDULES,
@@ -38,8 +40,10 @@ logger = logging.getLogger("horizon.forecasting")
 
 SCHEDULE = "forecast_schedule"  # the audit target type
 _INSTANT = timedelta(microseconds=1)
+_LOOK_BACK = timedelta(days=8)  # longer than between two due times of any schedule
+_SCHEDULER = audit.Actor.system(SCHEDULE_KIND)
 # The last argument is the user who last saved the schedule, None when it is not known.
-type StartRun = Callable[[TenantContext, RunManifest, UUID, str | None], Awaitable[None]]
+type StartRun = Callable[[TenantContext, RunManifest, RunPlace, str | None], Awaitable[None]]
 
 
 async def save_schedule(
@@ -67,6 +71,7 @@ async def save_schedule(
         if paused:
             await drop_due(connection, context.tenant_id, SCHEDULE_KIND, scope)
         elif not unchanged:
+            await drop_due(connection, context.tenant_id, SCHEDULE_KIND, scope)  # with its wait for a place
             await put_due(connection, context.tenant_id, SCHEDULE_KIND, scope, recurrence.next_after(now))
         details = {
             "every": recurrence.every,
@@ -96,6 +101,14 @@ async def delete_schedule(unit_of_work: UnitOfWork, context: TenantContext, scop
         await audit.record(connection, context.tenant_id, actor, "forecast_schedule.deleted", target=(SCHEDULE, scope))
 
 
+def newest_due(recurrence: Recurrence, due_at: datetime, now: datetime) -> datetime:
+    """The due time that takes over from `due_at`: the last one up to `now`, however many were missed, or the next."""
+    newest = recurrence.next_after(max(due_at, now - _LOOK_BACK))
+    while (later := recurrence.next_after(newest)) <= now:
+        newest = later
+    return newest
+
+
 async def start_scheduled_run(
     unit_of_work: UnitOfWork,
     start: StartRun,
@@ -103,6 +116,7 @@ async def start_scheduled_run(
     scope: str,
     due_at: datetime,
     now: datetime,
+    caps: RunCaps,
 ) -> datetime | None:
     """Start the scope's run due at `due_at`, and return when the schedule is due next (None: not any more).
 
@@ -111,7 +125,11 @@ async def start_scheduled_run(
     has the newest of its grain; when it had none, this one has none. Its models are compared with the published
     run's (#402), so its configuration names that run. Nothing is started, and the schedule stays, when
     the scope has no published run (nothing to repeat), when that run exists already (a daily schedule on weekly
-    data, say: same snapshots, same as-of date), or when `due_at` is not one of the schedule's due times."""
+    data, say: same snapshots, same as-of date), or when `due_at` is not one of the schedule's due times.
+
+    While the tenant has no free place (`start_in_place`), the start waits (`StartLater`) and takes the newest snapshot
+    when it is looked at again. It is given up, and recorded, when the schedule's next due time comes first. A snapshot
+    past the series cap is the worker's to refuse, so that the run is there as failed and `saved_by` is told."""
     async with unit_of_work.transaction(context) as connection:
         schedule = await schedules_table.get_schedule(connection, scope)
         published = await runs_table.published_run_id(connection, scope)
@@ -154,5 +172,25 @@ async def start_scheduled_run(
     if same is not None:
         logger.info("scheduled forecast run skipped: the same run exists", extra={"scope": scope})
         return following
-    await start(context, manifest, scheduled_run_id(context.tenant_id, scope, due_at), schedule.saved_by)
+    run_id = scheduled_run_id(context.tenant_id, scope, due_at)
+    try:
+        async with unit_of_work.transaction(context) as connection:
+            await start_in_place(
+                connection, context, run_id, caps, lambda place: start(context, manifest, place, schedule.saved_by)
+            )
+    except RunLimitReached:
+        later = schedule.recurrence.next_after(due_at)
+        if now + WAIT_FOR_PLACE < later:
+            raise StartLater(WAIT_FOR_PLACE) from None
+        logger.warning("scheduled forecast run given up: no place was free", extra={"scope": scope})
+        async with unit_of_work.transaction(context) as connection:
+            await audit.record(
+                connection,
+                context.tenant_id,
+                _SCHEDULER,
+                "forecast_schedule.missed",
+                target=(SCHEDULE, scope),
+                details={"due_at": due_at.isoformat()},
+            )
+        return newest_due(schedule.recurrence, due_at, now)
     return following

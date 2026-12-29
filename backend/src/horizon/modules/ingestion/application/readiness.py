@@ -10,6 +10,8 @@ from dataclasses import dataclass
 from datetime import date
 from uuid import UUID
 
+from sqlalchemy.ext.asyncio import AsyncConnection
+
 from horizon.core.platform.object_storage import ObjectStorage
 from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
@@ -54,6 +56,12 @@ async def profile_snapshot(
     async with unit_of_work.transaction(context) as conn:
         await history_tables.insert_readiness(conn, context.tenant_id, snapshot.id, stats)
     logger.info("snapshot profiled", extra={"snapshot_id": str(snapshot.id), "series": stats.series})
+
+
+async def series_count(connection: AsyncConnection, snapshot_id: UUID) -> int | None:
+    """How many series the tenant's demand snapshot has; None while nobody counted them: `profile_snapshot` does, after
+    the commit."""
+    return await history_tables.read_series_count(connection, snapshot_id)
 
 
 async def get_readiness(unit_of_work: UnitOfWork, context: TenantContext, *, today: date) -> list[GrainReadiness]:

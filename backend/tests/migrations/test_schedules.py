@@ -36,12 +36,14 @@ from horizon.entrypoints.scheduler import starters
 from horizon.modules.audit import api as audit
 from horizon.modules.forecasting import api as forecasting
 from horizon.modules.forecasting.application import schedules
+from horizon.modules.forecasting.domain.run_places import RunCaps, RunPlace
 from horizon.modules.forecasting.domain.runs import RunManifest, compared_with
 from horizon.modules.forecasting.domain.schedules import SCHEDULE_KIND, scheduled_run_id
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("local_lake")]
 
 ACTOR = audit.Actor.system("t-test:schedules:test")
+CAPS = RunCaps(series_per_run=5000, run_concurrency=100)  # the starts here end nowhere; test_run_caps.py has one place
 MONDAYS = Recurrence("weekly", time(6), "America/Sao_Paulo", weekday=0)
 NOW = datetime(2026, 12, 13, 12, tzinfo=UTC)  # a Sunday
 FIRST_DUE = datetime(2026, 12, 14, 9, tzinfo=UTC)  # Monday 06:00 in São Paulo
@@ -55,10 +57,8 @@ class Started:
 
     asked_by: list[str | None] = field(default_factory=list)
 
-    async def __call__(
-        self, context: TenantContext, plan: RunManifest, run_id: uuid.UUID, saved_by: str | None
-    ) -> None:
-        self.runs.append((context.tenant_id, plan, run_id))
+    async def __call__(self, context: TenantContext, plan: RunManifest, place: RunPlace, saved_by: str | None) -> None:
+        self.runs.append((context.tenant_id, plan, place.run_id))
         self.asked_by.append(saved_by)
 
 
@@ -71,10 +71,13 @@ class Scheduling:
     tenants: list[TenantContext]
     published: uuid.UUID | None = None
     started: Started = field(default_factory=Started)
+    caps: RunCaps = CAPS
 
     def kinds(self) -> dict[str, Any]:
         async def start(context: TenantContext, scope: str, due_at: datetime, now: datetime) -> datetime | None:
-            return await schedules.start_scheduled_run(self.api_work, self.started, context, scope, due_at, now)
+            return await schedules.start_scheduled_run(
+                self.api_work, self.started, context, scope, due_at, now, self.caps
+            )
 
         return {SCHEDULE_KIND: start}
 
@@ -364,7 +367,9 @@ def test_a_scheduled_start_has_its_own_workflow_and_a_grant_for_the_runs_budget(
         monkeypatch.setattr(type(issuer), "issue", spy)
         client = await connect(load_settings())
         await s.save()
-        await run_due(s.api_work.engine, starters(s.api_work, client, issuer), now=FIRST_DUE + timedelta(seconds=1))
+        await run_due(
+            s.api_work.engine, starters(s.api_work, client, issuer, caps=CAPS), now=FIRST_DUE + timedelta(seconds=1)
+        )
         run_id = scheduled_run_id(s.acme.tenant_id, "default", FIRST_DUE)
         expected = workflow_id(str(s.acme.tenant_id), forecasting.RUN_KIND, str(run_id))
         handle = client.get_workflow_handle(expected)

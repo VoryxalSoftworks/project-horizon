@@ -41,7 +41,7 @@ from horizon.core.http.idempotency import IdempotentRequest, idempotency, not_id
 from horizon.core.http.identity import Identity
 from horizon.core.http.pagination import CursorPage, PageParams, page_params
 from horizon.core.http.permissions import require_permission
-from horizon.core.http.resources import Database, Lake, ServingStore, Workflows
+from horizon.core.http.resources import Database, Lake, RuntimeSettings, ServingStore, Workflows
 from horizon.core.ids import uuid7
 from horizon.core.permissions import Permission
 from horizon.core.recurrence import Every, Recurrence
@@ -50,11 +50,14 @@ from horizon.modules.audit.api import Caller
 from horizon.modules.forecasting.application import comparison, inventory_health, review, run_requests, schedules
 from horizon.modules.forecasting.application import events as event_service
 from horizon.modules.forecasting.application import exports as service
+from horizon.modules.forecasting.application.run_places import caps_of
 from horizon.modules.forecasting.domain.errors import (
     EventNotFound,
     InvalidEvent,
     InvalidRunRequest,
+    RunLimitReached,
     TooManyEvents,
+    TooManySeries,
     UnknownLocations,
 )
 from horizon.modules.forecasting.domain.events import MAX_LOCATIONS, MAX_NAME, EventKind, EventRecord
@@ -79,6 +82,7 @@ from horizon.modules.forecasting.domain.inventory_health import (
 )
 from horizon.modules.forecasting.domain.ranges import GroupKey, GroupRange, RunWithoutRanges, UnknownGrouping
 from horizon.modules.forecasting.domain.review import RunNotProjected, SeriesChart, SeriesKeys, SeriesNotFound
+from horizon.modules.forecasting.domain.run_places import RunCaps, RunPlace
 from horizon.modules.forecasting.domain.run_policies import RunPolicy, RunWithoutPolicies
 from horizon.modules.forecasting.domain.runs import (
     MODELS,
@@ -115,21 +119,26 @@ Starter = Annotated[service.StartExport, Depends(_starter)]
 
 
 def _run_starter(workflows: Workflows) -> run_requests.StartRun:
-    async def start(context: TenantContext, request: RunRequest, run_id: UUID, requested_by: str | None) -> UUID:
+    async def start(context: TenantContext, request: RunRequest, place: RunPlace, requested_by: str | None) -> UUID:
         return await start_forecast_run(
             workflows.client,
             workflows.grants,
             workflows.runs,
             context,
             request,
-            run_id=run_id,
+            place,
             requested_by=requested_by,
         )
 
     return start
 
 
+def _run_caps(settings: RuntimeSettings) -> RunCaps:
+    return caps_of(settings.limits)
+
+
 RunStarter = Annotated[run_requests.StartRun, Depends(_run_starter)]
+Caps = Annotated[RunCaps, Depends(_run_caps)]
 _RUN_IDS = uuid.UUID("0b4f6c2e-1f9d-4c3a-9e4b-5a7d2c8e1f60")  # namespace of run ids made from Idempotency-Keys
 
 
@@ -271,7 +280,7 @@ class RunStartedOut(_Model):
     dependencies=[Depends(require_permission(Permission.FORECAST_RUNS_START))],
 )
 @audited("forecast_run.requested")
-@raises(SnapshotNotFound, InventorySnapshotNotFound, InvalidRunRequest)
+@raises(SnapshotNotFound, InventorySnapshotNotFound, InvalidRunRequest, TooManySeries, RunLimitReached)
 async def start_run(
     body: RunStartRequest,
     identity: Identity,
@@ -279,10 +288,12 @@ async def start_run(
     idempotent: Annotated[IdempotentRequest, Depends(idempotency)],
     database: Database,
     starter: RunStarter,
+    caps: Caps,
 ) -> Response:
     """Start a forecast run of a committed snapshot. The run computes in the background: poll
     `GET /v1/forecast-runs/{id}` (404 until the worker registers it, then `running`, then `completed` or
-    `failed`, with its `error_code`). A request that can never make a run of its data is refused."""
+    `failed`, with its `error_code`). A request that can never make a run of its data is refused, and so is one for
+    more series than a run may have, or while the tenant has as many unfinished runs as it may."""
     request = RunRequest(
         scope=body.scope,
         snapshot_id=body.snapshot_id,
@@ -302,12 +313,12 @@ async def start_run(
     key = idempotent.workflow_key
     digest = hashlib.sha256(request_json(request).encode()).hexdigest()
     run_id = uuid.uuid5(_RUN_IDS, f"{tenant.tenant_id}:{key}:{digest}") if key is not None else uuid7()
-    await run_requests.check_snapshot(database, tenant, request)
+    snapshot = await run_requests.check_snapshot(database, tenant, request)
     resolved = await comparison.with_previous_run(database, tenant, request, run_id)
     async with database.transaction(tenant) as connection:
 
         async def create() -> Response:
-            await run_requests.request_run(connection, starter, tenant, resolved, run_id, actor=actor)
+            await run_requests.request_run(connection, starter, tenant, resolved, run_id, snapshot, caps, actor=actor)
             out = RunStartedOut(
                 id=run_id,
                 scope=request.scope,
@@ -694,9 +705,10 @@ class RunOut(_Model):
     created_at: datetime
     finished_at: datetime | None
     error_code: str | None = Field(
-        description="Why it failed: `history_too_short`, `run_timed_out`, `run_lost` (it stopped before its end and "
-        "nobody marked it), `run_inputs_changed`, `run_outputs_invalid`, `model_weights_unavailable`, or `run_failed` "
-        "for anything else. Null for a run that did not fail, or failed before reasons were kept"
+        description="Why it failed: `history_too_short`, `too_many_series`, `run_timed_out`, `run_lost` (it stopped "
+        "before its end and nobody marked it), `run_inputs_changed`, `run_outputs_invalid`, "
+        "`model_weights_unavailable`, or `run_failed` for anything else. Null for a run that did not fail, or failed "
+        "before reasons were kept"
     )
     published_at: datetime | None = Field(
         description="When it first became its scope's published run; kept when a newer run supersedes it"

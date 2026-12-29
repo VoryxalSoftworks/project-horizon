@@ -22,7 +22,10 @@ RUN_KIND = "forecast-run"  # the workflow's type and the `kind` of its id
 # Every step has a window, retries included, and the grant covers their sum, so a run that fails is still marked
 # failed under a valid grant. A run that needs more compute is started again as a new run, or moves to the cluster
 # runner (§12).
-STEP_WINDOW = timedelta(minutes=10)  # register, verify, complete, end
+STEP_WINDOW = timedelta(minutes=10)  # register, verify, complete
+# The step that marks a run that did not complete goes on for longer: until it is done, the run holds one of its
+# tenant's places (#284). After the grant's end it can do nothing, and the place is free by then.
+END_WINDOW = timedelta(hours=2)
 COMPUTE_ATTEMPT = timedelta(hours=2)
 COMPUTE_WINDOW = timedelta(hours=5)  # waiting for a compute worker included
 PUBLISH_WINDOW = timedelta(minutes=30)  # publication waits for projections that may still be loading
@@ -51,6 +54,8 @@ class RunInput(TenantScoped):
     # Whether the run has the step of the segments. A run started before the step existed has a grant for the time
     # without it, so it goes on without.
     segments: bool = False
+    # The most series its snapshot may have; 0 for a run started before the cap was enforced.
+    max_series: int = 0
 
 
 @dataclass(frozen=True, kw_only=True)

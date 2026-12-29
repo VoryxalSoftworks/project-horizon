@@ -40,6 +40,7 @@ from horizon.entrypoints import admin
 from horizon.entrypoints import worker as entrypoint
 from horizon.entrypoints.scheduler import starters
 from horizon.modules.catalog.application.entities import create_entity_in
+from horizon.modules.forecasting.domain.run_places import RunCaps
 from horizon.modules.forecasting.domain.runs import RunStatus
 from horizon.modules.forecasting.infrastructure import runs_table
 from horizon.modules.forecasting.workflows.first_run import FirstRuns
@@ -58,6 +59,7 @@ UNTIL = date(2026, 12, 28)  # a Monday
 INGEST = (ingestion.INGEST_TASK_QUEUE,)
 EVERY_QUEUE = (*INGEST, entrypoint.FORECAST_TASK_QUEUE, entrypoint.FORECAST_COMPUTE_QUEUE)
 PAGE = PageParams(100, None)
+CAPS = RunCaps(series_per_run=5000, run_concurrency=1)
 
 
 @pytest.fixture(scope="module")
@@ -90,7 +92,7 @@ class Loading:
 
     async def tick(self) -> int:
         """One tick of the scheduler's own starter, a step later than the one before. Returns the failures."""
-        kinds = {trials.SAMPLE_KIND: starters(self.api_work, self.client, grants())[trials.SAMPLE_KIND]}
+        kinds = {trials.SAMPLE_KIND: starters(self.api_work, self.client, grants(), caps=CAPS)[trials.SAMPLE_KIND]}
         self.ticks += 1
         now = datetime.now(UTC) + self.ticks * timedelta(seconds=6)
         return (await run_due(self.api_work.engine, kinds, now=now)).failed
@@ -438,7 +440,7 @@ def test_a_first_run_that_ends_badly_is_told_and_not_started_again(
         acme = await new_tenant(tenants, "acme")
         run_id = sample_of.run_id(acme.tenant_id)
         async with loading(sample) as made:  # no forecast worker: the run waits
-            runs = FirstRuns(made.api_work, made.client, grants(), StartedRuns.in_postgres(made.api_work))
+            runs = FirstRuns(made.api_work, made.client, grants(), StartedRuns.in_postgres(made.api_work), CAPS)
             deadline = time.monotonic() + 120
             while await runs.progress(acme, run_id, datetime.now(UTC)) == "absent":
                 assert time.monotonic() < deadline, "the sample was not loaded in time"

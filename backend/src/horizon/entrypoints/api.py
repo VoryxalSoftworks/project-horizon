@@ -50,7 +50,7 @@ from horizon.core.temporal import connect, tenant_keys
 from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
 from horizon.core.workflows.conventions import TenantWorkflows
-from horizon.core.workflows.runs import StartedRuns
+from horizon.core.workflows.runs import START_RECORDS_POOL, StartedRuns
 from horizon.modules.audit import api as audit
 from horizon.modules.billing import api as billing
 from horizon.modules.catalog import api as catalog
@@ -71,11 +71,6 @@ from horizon.modules.tenancy import api as tenancy
 from horizon.modules.webhooks import api as webhooks
 
 logger = logging.getLogger("horizon.api")
-
-
-# The records of started runs have a pool of their own: a request may start its workflow while it holds a connection
-# of the main pool, and must not wait for a second one there (enough such requests would all wait for each other).
-START_RECORDS_POOL = {"pg_pool_size": 2, "pg_pool_max_overflow": 0}
 
 
 @asynccontextmanager

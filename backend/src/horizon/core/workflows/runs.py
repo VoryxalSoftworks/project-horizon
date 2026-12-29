@@ -53,6 +53,10 @@ RECORD_TIMEOUT = timedelta(
     seconds=2
 )  # how long a start waits for its record; closing a stalled connection can add as much
 
+# The pool settings of a process that starts a workflow while it holds a connection of its main pool: the records get a
+# pool of their own, or enough such starts would all wait for each other.
+START_RECORDS_POOL = {"pg_pool_size": 2, "pg_pool_max_overflow": 0}
+
 logger = logging.getLogger("horizon.workflows.grants")
 
 _CLAIM = text(

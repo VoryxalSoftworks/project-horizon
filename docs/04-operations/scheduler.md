@@ -42,10 +42,10 @@ The charts deploy a worker for each queue ([the workers](workers.md)). Work of a
    | `HORIZON_KEY_SERVICE`, `HORIZON_GRANT_KEY` | As the api's; `HORIZON_KMS_REGION` where the pod's region is another |
    | `HORIZON_OTLP_ENDPOINT` | The collector. Without it no alert of §5 can work |
 
-   Nothing else. It refuses to start with the api's other secrets (the lake, the cache, ClickHouse), and names them. `HORIZON_TENANT_KEY_PATTERN` comes from the api's values.
+   Nothing else. It refuses to start with the api's other secrets (the lake, the cache, ClickHouse), and names them. `HORIZON_TENANT_KEY_PATTERN` and the caps `HORIZON_LIMITS_*` come from the api's values.
 2. **On AWS**, the scheduler's pods use the api's workload role: it is the only one that issues grants (ADR-0020).
 3. **On sandbox**, the key service comes first ([#166](https://github.com/VoryxalSoftworks/project-horizon/issues/166)): without one, neither the scheduler nor a worker starts.
-4. **Database connections**: up to 15 for each replica (`HORIZON_PG_POOL_SIZE` and its overflow), on top of the api's.
+4. **Database connections**: up to 17 for each replica (`HORIZON_PG_POOL_SIZE` and its overflow, and 2 for the records of started runs), on top of the api's.
 5. **The alerts**: load `infra/observability/alerts/scheduler.yaml` into the environment's Prometheus.
 
 ## 3. Replicas, stopping and losing one
@@ -54,6 +54,7 @@ The charts deploy a worker for each queue ([the workers](workers.md)). Work of a
 - **A normal stop** (a deploy, a drained node): the starts in progress finish, the other rows are given back, and the pod ends, usually in seconds. It has 120 seconds before it is killed.
 - **A replica that dies**: the rows it had taken wait until their lease ends, 10 minutes at most, and then the other replica starts them. A start that is repeated has the same workflow id, and Temporal refuses the second one.
 - **Pods not ready**: a pod is ready once it has reached Temporal, used the grant key and finished a tick on the database. It stays ready after that: the alerts tell of a later outage, not the pod's state. A pod that restarts misses a setting, Temporal or the grant key; one that runs and is not ready misses the database. Its log says which. The tenants' keys are first used by a start, so a wrong pattern shows in `SchedulerStartsFailing`.
+- **A forecast run whose tenant has no free place** ([limits](../01-architecture/13-hosting-substrates-and-sandbox.md#53-workload-limits)) waits: its row is on hold (`held_until`) for 15 minutes at a time, and counts neither as late nor as stuck.
 - **A slow Temporal or key service**: a tick begins starts for 2 minutes at most and gives the other rows back, so it ends, and reports its failures, within about 3.
 
 ## 4. Looking at what is due
