@@ -3,16 +3,26 @@ work is in tests/migrations/test_tenant_requests.py."""
 
 from __future__ import annotations
 
-from collections.abc import Callable
+import asyncio
+import re
+import time
+from collections.abc import Callable, Iterator
+from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
+from uuid import uuid4
 
 import pytest
+from opentelemetry import metrics
+from opentelemetry.sdk.metrics import MeterProvider
+from opentelemetry.sdk.metrics.export import InMemoryMetricReader
 from pydantic import SecretStr
 
 from horizon.core.db_roles import API, PROVISIONER, WORKER
 from horizon.core.settings import Settings, SettingsError, load_settings
 from horizon.entrypoints import provisioner, scheduler, worker
 from horizon.entrypoints.api import create_app as create_api
+from horizon.modules.tenancy import api as tenancy
 from horizon_console.app import create_app as create_console
 from horizon_gateway.app import create_app as create_gateway
 
@@ -30,6 +40,7 @@ OWN = {
     "HORIZON_CH_KEY": "alias/horizon-production-clickhouse",
     "HORIZON_CH_PROVISIONER_PASSWORD": "synthetic",
 }
+CHART = Path(__file__).resolve().parents[3] / "infra/helm/horizon/templates/provisioner.yaml"
 OTHERS = {
     "cache_url": "redis://cache.example.test:6379/0",
     "ch_admin_user": "admin",
@@ -69,6 +80,14 @@ def deployed(monkeypatch: pytest.MonkeyPatch) -> Load:
 
 def test_its_own_secret_is_enough(deployed: Load) -> None:
     provisioner.check_credentials(deployed())
+
+
+def test_what_the_chart_gives_is_enough_to_start(deployed: Load) -> None:
+    """Each setting that the process needs is one that the chart names (tools/tests/test_provisioner_deployment.py)."""
+    named = set(re.findall(r'(?:name: |")(HORIZON_[A-Z_]+)', CHART.read_text(encoding="utf-8")))
+
+    assert set(OWN) <= named
+    assert not {f"HORIZON_{name.upper()}" for name in OTHERS} & named
 
 
 @pytest.mark.parametrize("name", OTHERS)
@@ -147,3 +166,80 @@ def test_every_other_process_refuses_the_provisioners(process: str, credential: 
 
     with pytest.raises(SettingsError, match=f"HORIZON_{credential.upper()}"):
         _process(process)(settings)
+
+
+# ---- its metrics (issue #589) ------------------------------------------------------------------------------- #
+
+
+class Engine:
+    async def dispose(self) -> None:
+        pass
+
+
+@pytest.fixture
+def reader(monkeypatch: pytest.MonkeyPatch) -> Iterator[InMemoryMetricReader]:
+    reader = InMemoryMetricReader()
+    provider = MeterProvider(metric_readers=[reader])
+    monkeypatch.setattr(metrics, "get_meter", provider.get_meter)
+    yield reader
+    provider.shutdown()
+
+
+def points(reader: InMemoryMetricReader) -> dict[tuple[str, str], float]:
+    data = reader.get_metrics_data()
+    return {
+        (metric.name.removeprefix("horizon.provisioner."), str((point.attributes or {}).get("state", ""))): point.value
+        for resource in (data.resource_metrics if data is not None else [])
+        for scope in resource.scope_metrics
+        for metric in scope.metrics
+        for point in metric.data.data_points
+        if hasattr(point, "value")
+    }
+
+
+def test_a_long_queue_does_not_look_like_a_process_that_stopped(
+    reader: InMemoryMetricReader, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Three requests in one look: what the alerts read is fresh after each attempt, not only after the last."""
+    ready = tmp_path / "ready"
+    clock = iter(range(1_000, 9_000, 100))  # each look at the clock is 100 s after the one before
+    stop = asyncio.Event()
+    left = ["done", "waiting", "failed"]
+    seen: list[dict[tuple[str, str], float]] = []
+
+    async def take(unit_of_work: object) -> object | None:
+        seen.append(points(reader))
+        if len(seen) == 1:
+            raise ConnectionError("the database is down")
+        if not left:
+            stop.set()
+            return None
+        return SimpleNamespace(id=uuid4())
+
+    async def attempt(*_: object) -> str:
+        return left.pop(0)
+
+    async def backlog(unit_of_work: object) -> tenancy.Backlog:
+        return tenancy.Backlog(lag=10.0 * len(left), waiting=100.0 * len(left))
+
+    async def forget(unit_of_work: object) -> int:
+        return 0
+
+    monkeypatch.setattr(provisioner, "READY_FILE", ready)
+    monkeypatch.setattr(provisioner, "TICK_SECONDS", 0.01)
+    monkeypatch.setattr(provisioner, "create_database_engine", lambda settings: Engine())
+    monkeypatch.setattr(provisioner, "carry_out", attempt)
+    # Its own clock only: the log reads the real one.
+    monkeypatch.setattr(provisioner, "time", SimpleNamespace(time=lambda: float(next(clock)), monotonic=time.monotonic))
+    monkeypatch.setattr(tenancy, "take_request", take)
+    monkeypatch.setattr(tenancy, "request_backlog", backlog)
+    monkeypatch.setattr(tenancy, "forget_requests", forget)
+    asyncio.run(provisioner.run_provisioner(load_settings(local_database_role=PROVISIONER), stop))
+
+    _, failed, first, second, third = seen
+    assert ("last_tick", "") not in failed  # a look that did not work is none
+    assert [each["last_tick", ""] for each in (first, second, third)] == [1_000, 1_100, 1_200]
+    assert [each["lag", ""] for each in (first, second, third)] == [20, 10, 0]
+    assert [each["waiting", ""] for each in (first, second, third)] == [200, 100, 0]
+    assert (third["requests", "done"], third["requests", "waiting"], third["requests", "failed"]) == (1, 1, 1)
+    assert ready.exists()

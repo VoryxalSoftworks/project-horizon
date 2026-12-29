@@ -109,7 +109,7 @@ from horizon.modules.tenancy.application.tenant_requests import (
     forget_requests,
     get_tenant_request,
     list_tenant_requests,
-    request_lag,
+    request_backlog,
     request_tenant,
     settle_request,
     take_request,
@@ -155,7 +155,7 @@ from horizon.modules.tenancy.domain.members_sync import SYNC_KIND
 from horizon.modules.tenancy.domain.scim import SCIM_KIND
 from horizon.modules.tenancy.domain.sso_reminders import REMINDER_KIND, SSO_ENDING_TOPIC
 from horizon.modules.tenancy.domain.tenant import Tenant, TenantStatus
-from horizon.modules.tenancy.domain.tenant_requests import ATTEMPT_TIMEOUT, Reason, RequestState, TenantRequest
+from horizon.modules.tenancy.domain.tenant_requests import ATTEMPT_TIMEOUT, Backlog, Reason, RequestState, TenantRequest
 from horizon.modules.tenancy.http.members import router as members_router
 from horizon.modules.tenancy.http.router import router
 from horizon.modules.tenancy.http.scim import router as scim_router
@@ -180,6 +180,7 @@ WORKFLOWS: list[type] = [MemberChangeWorkflow, MembersSyncWorkflow, ScimApplyWor
 
 __all__: list[str] = [
     "ATTEMPT_TIMEOUT",
+    "Backlog",
     "LeaseLost",
     "Reason",
     "RequestState",
@@ -191,7 +192,7 @@ __all__: list[str] = [
     "forget_requests",
     "get_tenant_request",
     "list_tenant_requests",
-    "request_lag",
+    "request_backlog",
     "request_tenant",
     "settle_request",
     "take_request",
