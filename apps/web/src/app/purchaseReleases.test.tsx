@@ -110,7 +110,8 @@ describe("a release of purchases", () => {
     press(ptBR["purchases.releaseAll"]);
     await screen.findByRole("dialog");
     press(confirmAll);
-    await screen.findByText(/^Liberação feita com 3 linhas\./);
+    // Not "none is left": P4 was accepted after it.
+    await screen.findByText(/^Esta é a liberação que já tinha sido feita, com 3 linhas:/);
     expect(shop.releases).toHaveLength(1);
     expect(new Set(shop.sent.map(({ key }) => key)).size).toBe(1);
     expect(shop.rows.at(-1)?.state).toBe("accepted");

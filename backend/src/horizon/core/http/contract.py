@@ -4,7 +4,8 @@ FastAPI's schema knows the success responses. `install_contract` adds the rest f
 - each `/v1` operation's errors, as `application/problem+json` (`Problem`), one response per status. Their `code`
   is an enum of the codes that can answer it, so a generated client branches on typed codes. The errors come
   from the operation's dependencies (identity, rate limits, roles, idempotency, pages, workflows) and from the
-  route's own `raises(...)`, whose `adds` names the members an error adds to its problem. They replace FastAPI's default `422`, whose shape the API never answers;
+  route's own `raises(...)`, whose `adds` names the members that an error adds to its problem. They replace FastAPI's
+  default `422`, whose shape the API never answers;
   The routes of SCIM answer in SCIM's shape (`ScimError`), which has no `code`;
 - the bearer token every `/v1` operation needs, and the permission, as `x-permission` (absent from an operation open
   to every signed-in caller). The developer portal lists what an API key can call from it;

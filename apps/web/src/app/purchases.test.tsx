@@ -482,6 +482,45 @@ describe("how an action ended", () => {
     },
   );
 
+  it("keeps what is chosen in another filter when an answer arrives", async () => {
+    const router = open();
+    await listed(["P9", "P1", "P5"]);
+    fireEvent.click(box("P9"));
+    const answer = shop.hold();
+    press(ptBR["purchases.accept"]);
+    await router.navigate({ to: "/purchases", search: { item: "P5" } });
+    await listed(["P5"]);
+    fireEvent.click(box("P5"));
+    const field = screen.getByLabelText(ptBR["purchases.find.item"]);
+    field.focus();
+    const reads = shop.asked.length;
+    answer();
+    await says("1 sugestão aceita.");
+    await waitFor(() => {
+      expect(shop.asked).toHaveLength(reads + 1);
+    });
+    await listed(["P5"]);
+    expect(box("P5")).toBeChecked();
+    expect(field).toHaveFocus();
+  });
+
+  it("takes the focus of a row that a late answer reads again", async () => {
+    shop.rows = [...shop.rows, suggestion({ item_code: "A1", state: "accepted" })];
+    open();
+    await listed(["P9", "P1", "P5"]);
+    fireEvent.click(box("P9"));
+    const answer = shop.hold();
+    press(ptBR["purchases.accept"]);
+    press(ptBR["purchases.list.accepted"]);
+    await listed(["A1"]);
+    box("A1").focus();
+    answer();
+    const words = await says("1 sugestão aceita.");
+    await waitFor(() => {
+      expect(words).toHaveFocus();
+    });
+  });
+
   it("shows an answer on the way back to its list, without the choice that is gone", async () => {
     open();
     await listed(["P9", "P1", "P5"]);

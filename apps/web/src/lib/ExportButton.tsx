@@ -78,6 +78,7 @@ export function ExportButton({ request, action, of, message }: ExportButtonProps
         size="sm"
         aria-label={of === undefined ? undefined : `${label}: ${of}`}
         onClick={() => void start()}
+        className="aria-disabled:opacity-50"
         aria-disabled={state.kind === "working"} // and not disabled, which would lose the focus
       >
         {label}

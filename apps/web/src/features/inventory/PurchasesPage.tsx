@@ -232,6 +232,11 @@ function Said({ outcome, away }: { outcome: Outcome; away: boolean }) {
     case "done":
       return intl.formatMessage({ id: `purchases.done.${outcome.what}` }, { count: outcome.count });
     case "released":
+      if (outcome.earlier)
+        return intl.formatMessage(
+          { id: "purchases.done.release.earlier" },
+          { lines: outcome.release.lines },
+        );
       return intl.formatMessage(
         { id: "purchases.done.release" },
         { lines: outcome.release.lines, left: outcome.release.left },

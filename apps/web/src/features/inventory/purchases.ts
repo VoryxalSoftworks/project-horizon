@@ -137,17 +137,22 @@ export function isDecided(
   }
 }
 
-/** For good: the chosen ones, or all that are accepted. Sent again with the same key, it makes one release. */
-export function makeRelease(
+/** For good: the chosen ones, or all that are accepted. Sent again with the same key, it makes one release: `replayed`
+ * says that an earlier request made it, and then what it says is as it was at that time. */
+export async function makeRelease(
   chosen: readonly Suggestion[] | undefined,
   key: string,
-): Promise<ReleaseMade> {
-  return body(
-    api.POST("/v1/purchase-releases", {
+): Promise<{ release: ReleaseMade; replayed: boolean }> {
+  let replayed = false;
+  const call = async () => {
+    const answer = await api.POST("/v1/purchase-releases", {
       params: { header: { "Idempotency-Key": key } },
       body: chosen === undefined ? {} : { recommendations: seen(chosen) },
-    }),
-  );
+    });
+    replayed = answer.response.headers.has("Idempotent-Replayed");
+    return answer;
+  };
+  return { release: await body(call()), replayed };
 }
 
 export function listReleases(cursor?: string): Promise<Page<Release>> {

@@ -19,7 +19,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from horizon.core.auditing import audited
 from horizon.core.http.contract import raises
 from horizon.core.http.conventions import api_router
-from horizon.core.http.errors import WorkflowsUnavailable
+from horizon.core.http.errors import Additions, WorkflowsUnavailable
 from horizon.core.http.idempotency import IdempotentRequest, idempotency, not_idempotent
 from horizon.core.http.identity import Identity
 from horizon.core.http.pagination import CursorPage, PageParams, page_params
@@ -200,7 +200,7 @@ class ReleaseLine(_Model):
         )
 
 
-CHANGED = {RecommendationChanged: {"recommendations": list[RecommendationOut]}}  # what `_changed_problem` adds
+CHANGED: Additions = {RecommendationChanged: {"recommendations": list[RecommendationOut]}}  # by `_changed_problem`
 
 
 def _changed_problem(refused: RecommendationChanged, request: Request) -> Response:

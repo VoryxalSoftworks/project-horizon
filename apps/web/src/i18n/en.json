@@ -1455,6 +1455,7 @@
   "purchases.done.reopen": "{count, plural, one {# decision taken back.} other {# decisions taken back.}} What is of the newest calculation is proposed again.",
   "purchases.done.quantity": "Quantity changed.",
   "purchases.done.release": "Release made with {lines, plural, one {# line} other {# lines}}. {left, plural, =0 {No accepted one is left.} other {# accepted are still in no release.}}",
+  "purchases.done.release.earlier": "This is the release that had already been made, with {lines, plural, one {# line} other {# lines}}: its answer had not arrived. Nothing else was released now: what was accepted after it is still in the list.",
   "purchases.changed": "Nothing was written: {count, plural, one {# suggestion} other {# suggestions}} changed since you read the list. The others are still chosen.",
   "purchases.changed.away": "Nothing was written: {count, plural, one {# suggestion} other {# suggestions}} changed since you read the list.",
   "purchases.changed.title": "What changed",

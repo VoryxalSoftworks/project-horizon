@@ -7,14 +7,14 @@ from typing import Any
 
 from horizon.core.errors import HorizonError, RetryLater
 
-
-type Additions = Mapping[type[HorizonError], Mapping[str, Any]]
+Additions = Mapping[type[HorizonError], Mapping[str, Any]]
 
 
 def raises[F: Callable[..., object]](*errors: type[HorizonError], adds: Additions | None = None) -> Callable[[F], F]:
     """Mark a route, or a dependency of routes, with the errors it answers; the API contract declares them
-    (horizon.core.http.contract). A route that answers none of its own says so with `raises()`. `adds` has the members
-    that an error adds to its problem (`extra` of `problem`), each with its type."""
+    (horizon.core.http.contract). A route that answers none of its own says so with `raises()`. `adds`, of a
+    route and not of a dependency, has the members that an error adds to its problem (`extra` of `problem`), each with
+    its type."""
 
     if not all(isinstance(error, type) and issubclass(error, HorizonError) for error in errors):
         raise TypeError("raises takes HorizonError subclasses")

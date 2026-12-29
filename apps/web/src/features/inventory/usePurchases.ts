@@ -27,7 +27,8 @@ export interface Change {
 /** How the last action ended. */
 export type Outcome =
   | { kind: "done"; what: Decision["kind"] | "quantity"; count: number }
-  | { kind: "released"; release: ReleaseMade }
+  /** `earlier`: a request of a dialog that was closed made it, so it has nothing that was accepted since. */
+  | { kind: "released"; release: ReleaseMade; earlier: boolean }
   /** Nothing was written. */
   | { kind: "changed"; changes: Change[] }
   /** Some were deleted: the list was read again. */
@@ -80,7 +81,9 @@ export function usePurchases(view: PurchaseView): Purchases {
   const [round, setRound] = useState(0);
   const shown = JSON.stringify([state, item, location]);
   const key = `${shown} ${String(round)}`;
-  const pages = usePages((cursor) => listSuggestions(view, cursor), key);
+  /** How many times it was read again for the end of an action on another list: what is chosen here stays. */
+  const [renewed, setRenewed] = useState(0);
+  const pages = usePages((cursor) => listSuggestions(view, cursor), `${key} ${String(renewed)}`);
   const [kept, setKept] = useState<Local>({ key, now: new Map(), chosen: new Set() });
   const [ended, setEnded] = useState<{ away: boolean; outcome: Outcome }>();
   const [visit, setVisit] = useState({ shown, count: 0 });
@@ -95,10 +98,12 @@ export function usePurchases(view: PurchaseView): Purchases {
   /** Of the release of all that nobody has seen made: it names no revision, so only its key tells it from a second. */
   const allKey = useRef<string>(undefined);
   const reading = `${key} ${String(visit.count)}`;
-  const current = useRef(reading);
+  const current = useRef({ reading, shown });
   useEffect(() => {
-    current.current = reading;
-  }, [reading]);
+    current.current = { reading, shown };
+  }, [reading, shown]);
+  /** Whether what this render shows is still on screen. */
+  const isHere = () => current.current.reading === reading;
 
   const local =
     kept.key === key
@@ -117,13 +122,15 @@ export function usePurchases(view: PurchaseView): Purchases {
   };
   /** Says how an action ended where the person is now. The list there is read again, unless nothing can be new. */
   const end = (outcome: Outcome) => {
-    const away = current.current !== reading;
+    const away = !isHere();
     setEnded({ away, outcome });
-    if (away && !(outcome.kind === "failed" && !maybeMade(outcome.code))) readAgain();
+    if (!away || (outcome.kind === "failed" && !maybeMade(outcome.code))) return;
+    if (current.current.shown === shown) readAgain();
+    else setRenewed((before) => before + 1);
   };
   /** Shows suggestions as they are now. Those that left the list make room; when none is left, the next are read. */
   const settle = (found: readonly Suggestion[], unchoose = true) => {
-    if (current.current !== reading) return; // another list is on screen
+    if (!isHere()) return; // another list is on screen
     const now = new Map(found.map((one) => [one.id, one]));
     setKept((before) => {
       const base = before.key === key ? before : local;
@@ -173,7 +180,7 @@ export function usePurchases(view: PurchaseView): Purchases {
         return undefined;
       }
       if (code === "recommendation_not_found") {
-        readAgain();
+        if (isHere()) readAgain();
         end({ kind: "gone" });
         return undefined;
       }
@@ -222,10 +229,10 @@ export function usePurchases(view: PurchaseView): Purchases {
       idempotencyKey,
       of ?? [],
       async () => {
-        const release = await makeRelease(of, idempotencyKey);
+        const { release, replayed } = await makeRelease(of, idempotencyKey);
         if (of === undefined) allKey.current = undefined;
-        readAgain();
-        end({ kind: "released", release });
+        if (isHere()) readAgain();
+        end({ kind: "released", release, earlier: replayed && idempotencyKey !== dialogKey });
       },
       () => false, // the key makes a repeated request answer with the release
       () => undefined,
@@ -268,6 +275,6 @@ export function usePurchases(view: PurchaseView): Purchases {
       end({ kind: "failed", code });
     },
     onReadAgain: readAgain,
-    round,
+    round: round + renewed,
   };
 }

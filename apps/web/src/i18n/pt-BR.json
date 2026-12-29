@@ -1455,6 +1455,7 @@
   "purchases.done.reopen": "{count, plural, one {# decisão desfeita.} other {# decisões desfeitas.}} O que é do cálculo mais novo voltou às propostas.",
   "purchases.done.quantity": "Quantidade mudada.",
   "purchases.done.release": "Liberação feita com {lines, plural, one {# linha} other {# linhas}}. {left, plural, =0 {Nenhuma aceita ficou de fora.} one {# aceita ainda está sem liberação.} other {# aceitas ainda estão sem liberação.}}",
+  "purchases.done.release.earlier": "Esta é a liberação que já tinha sido feita, com {lines, plural, one {# linha} other {# linhas}}: antes, a resposta não chegou. Nada mais foi liberado agora: o que foi aceito depois dela continua na lista.",
   "purchases.changed": "Nada foi gravado: {count, plural, one {# sugestão mudou} other {# sugestões mudaram}} desde que você leu a lista. As outras continuam escolhidas.",
   "purchases.changed.away": "Nada foi gravado: {count, plural, one {# sugestão mudou} other {# sugestões mudaram}} desde que você leu a lista.",
   "purchases.changed.title": "O que mudou",
