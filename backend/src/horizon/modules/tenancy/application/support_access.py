@@ -104,13 +104,15 @@ async def withdraw_or_end(
         if found.state not in _GOING_ON:
             raise SupportAccessWrongState("the access is over")
         await table.take_step(connection, access_id, ended_by_platform=actor.id)
-        details: dict[str, str | int | None] = {}
-        if found.state is SupportAccessState.WAITING:
-            action = "support_access.withdrawn"
-        else:
-            action = "support_access.ended"
-            details = {"by": "platform", "reads": found.reads}
-        await record(connection, context.tenant_id, actor, action, target=(_TARGET, access_id), details=details)
+        waited = found.state is SupportAccessState.WAITING
+        await record(
+            connection,
+            context.tenant_id,
+            actor,
+            "support_access.withdrawn" if waited else "support_access.ended",
+            target=(_TARGET, access_id),
+            details={} if waited else {"by": "platform", "reads": found.reads},
+        )
     return await read_access(unit_of_work, context, access_id)
 
 
@@ -175,7 +177,7 @@ async def answer(
             connection,
             context.tenant_id,
             actor,
-            f"support_access.{said}",
+            "support_access.approved" if approve else "support_access.declined",
             target=(_TARGET, access_id),
             details={"hours": found.hours} if approve else {},
         )
@@ -217,12 +219,13 @@ async def lapse(unit_of_work: UnitOfWork, context: TenantContext, item_id: str) 
         if found.state in _GOING_ON:  # looked at early
             return found.ends_at or found.answer_by
         await table.take_step(connection, access_id, lapsed=True)
-        actor = Actor.system(f"{_TARGET}:{access_id}")
-        details: dict[str, str | int | None] = {}
-        if found.ends_at is None:
-            action = "support_access.unanswered"
-        else:
-            action = "support_access.ended"
-            details = {"by": "time", "reads": found.reads}
-        await record(connection, context.tenant_id, actor, action, target=(_TARGET, access_id), details=details)
+        unanswered = found.ends_at is None
+        await record(
+            connection,
+            context.tenant_id,
+            Actor.system(f"{_TARGET}:{access_id}"),
+            "support_access.unanswered" if unanswered else "support_access.ended",
+            target=(_TARGET, access_id),
+            details={} if unanswered else {"by": "time", "reads": found.reads},
+        )
     return None

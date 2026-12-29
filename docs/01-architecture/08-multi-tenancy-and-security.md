@@ -279,9 +279,9 @@ Horizon processes mostly **business data**. Personal data is limited to: users o
 | planning.fva_results: What the user's plan edits did to the accuracy | As long as the record | The customer's business record. Without the account and the member row, the id leads to nobody |
 | identity.api_keys: API keys the user created | As long as the record | The customer's business record. Without the account and the member row, the id leads to nobody |
 | webhooks.endpoints: Webhook endpoints the user created | As long as the record | The customer's business record. Without the account and the member row, the id leads to nobody |
+| tenancy.member_changes: Membership changes the user asked for | As long as the record | The customer's business record. Without the account and the member row, the id leads to nobody |
 | tenancy.support_accesses: Support accesses the user answered | As long as the record | The customer's business record. Without the account and the member row, the id leads to nobody |
 | tenancy.support_accesses: Support accesses the user ended | As long as the record | The customer's business record. Without the account and the member row, the id leads to nobody |
-| tenancy.member_changes: Membership changes the user asked for | As long as the record | The customer's business record. Without the account and the member row, the id leads to nobody |
 | audit.events: What the user did, and what was done to their account | 5 years; address and browser, 6 months | Append-only and sealed: removing an event would look like tampering. It holds ids, never a name |
 | core.outbox: The id of who asked for a run, until its notice is made | Until it is delivered and purged | Technical: an event on its way to a worker, with ids only |
 | platform.idempotency_keys: The stored answer of a request, for one that is repeated | 24 hours, then purged daily | Technical: it can hold an invited address, and nothing in it says whose it is |
