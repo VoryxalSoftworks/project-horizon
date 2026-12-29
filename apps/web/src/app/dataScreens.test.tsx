@@ -2,9 +2,10 @@
 import { RouterProvider, createMemoryHistory } from "@tanstack/react-router";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { Session } from "@horizon/web-kit/session";
+import { axeViolations, fakeProvider, type FakeProvider } from "@horizon/web-kit/testing";
 
 import { AuthProvider } from "../auth/AuthProvider";
-import { Session } from "../auth/session";
 import type { Batch, Upload } from "../features/data/api";
 import {
   BATCH_ID,
@@ -20,10 +21,8 @@ import { LATE_MS } from "../features/data/UploadPage";
 import { POLL_LIMIT, POLL_MS } from "../features/data/usePolled";
 import { I18nProvider } from "../i18n/I18nProvider";
 import { LOCALE_STORAGE_KEY } from "../i18n/locales";
-import { axeViolations } from "../test/axe";
 import { ptBR } from "../test/intl";
 import { apiFor, meFixture } from "../test/me";
-import { fakeProvider, type FakeProvider } from "../test/provider";
 import { createAppRouter } from "./router";
 
 const viewer = meFixture();

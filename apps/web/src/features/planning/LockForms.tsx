@@ -1,10 +1,10 @@
 /** The dialogs of the locks: to lock cells, and to take a lock away. */
 import { useEffect, useRef, useState } from "react";
 import { useIntl } from "react-intl";
+import { Button } from "@horizon/web-kit/design-system";
+import { useFormat } from "@horizon/web-kit/lib";
 
-import { Button } from "../../design-system";
 import type { MessageId } from "../../i18n/locales";
-import { useFormat } from "../../lib/format";
 import { ChangedMeanwhile, ReasonDialog, type FormProps } from "./EditForms";
 import { EditLines } from "./EditLines";
 import type { Cell, Edit } from "./edits";

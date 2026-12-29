@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { useIntl } from "react-intl";
+import { ApiError } from "@horizon/web-kit/lib";
+import { Button } from "@horizon/web-kit/design-system";
 
 import { useAccount } from "../../auth/AuthProvider";
-import { Button } from "../../design-system";
-import { ApiError } from "../../lib/apiError";
 import { acceptInvitation } from "./api";
 import { errorMessage } from "./messages";
 import { pause } from "./pause";

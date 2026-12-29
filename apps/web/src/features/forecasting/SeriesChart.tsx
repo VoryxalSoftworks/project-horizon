@@ -4,8 +4,8 @@ import * as echarts from "echarts/core";
 import { SVGRenderer } from "echarts/renderers";
 import { useEffect, useId, useMemo, useRef } from "react";
 import { useIntl } from "react-intl";
+import { useFormat } from "@horizon/web-kit/lib";
 
-import { useFormat } from "../../lib/format";
 import type { Chart } from "./api";
 import { chartOption, chartRows, type ChartColors } from "./chart";
 

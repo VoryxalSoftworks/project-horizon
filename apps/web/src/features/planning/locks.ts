@@ -1,9 +1,9 @@
 /** The locks of a plan (05-planning-engine §5.6): the calls behind the screens, and what a cell of the grid has of
  * them. */
 import type { components } from "@horizon/api-client-ts";
+import { ApiError, body } from "@horizon/web-kit/lib";
 
 import { api } from "../../api/client";
-import { ApiError, body } from "../../lib/apiError";
 import { pageOf } from "./api";
 import type { Cell, Edit } from "./edits";
 import type { Path, View } from "./view";

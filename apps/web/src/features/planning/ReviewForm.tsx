@@ -1,8 +1,8 @@
 import { useId, useRef, useState, type KeyboardEvent } from "react";
 import { useIntl } from "react-intl";
+import { ActionForm } from "@horizon/web-kit/lib";
+import { Button, TextField } from "@horizon/web-kit/design-system";
 
-import { Button, TextField } from "../../design-system";
-import { ActionForm } from "../../lib/ActionForm";
 import {
   deadlineOf,
   fieldOf,

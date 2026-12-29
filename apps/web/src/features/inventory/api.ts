@@ -1,8 +1,8 @@
 /** The calls of the inventory health screen, through the client generated from `api/openapi.yaml`. */
 import type { components } from "@horizon/api-client-ts";
+import { body, type Page } from "@horizon/web-kit/lib";
 
 import { api } from "../../api/client";
-import { body, type Page } from "../../lib/apiError";
 import { currentByScope } from "../../lib/runs";
 import type { Picked, View } from "./view";
 

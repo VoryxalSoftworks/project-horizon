@@ -1,8 +1,8 @@
 import { useIntl } from "react-intl";
+import type { SessionEnd, SignInFailure } from "@horizon/web-kit/session";
+import { Button, Card } from "@horizon/web-kit/design-system";
 
-import { Button, Card } from "../design-system";
 import type { MessageId } from "../i18n/locales";
-import type { SessionEnd, SignInFailure } from "./session";
 
 export type AuthPageKind =
   "starting" | SignInFailure | SessionEnd | "no_organization" | "organization_not_set_up";

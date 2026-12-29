@@ -74,9 +74,11 @@ check-changed: ## Before a push: only what this branch changes; CI runs the rest
 check: ## Every check, quiet, failures only (AREA=backend|tools|web|infra|docs for one)
 	$(UV) tools/check.py $(AREA)
 
-openapi: ## Regenerate api/openapi.yaml from the API, then the TypeScript client's types
+openapi: ## Regenerate the contracts in api/ from the API and the admin console, then the types of their clients
 	$(UV) python -m horizon.entrypoints.openapi
 	pnpm --filter @horizon/api-client-ts run generate
+	$(UV) python -m horizon_console.openapi
+	pnpm --filter @horizon/console run generate
 
 api: ## Run the API with reload on http://localhost:8000
 	$(UV) uvicorn horizon.entrypoints.api:app --reload --app-dir backend/src

@@ -1,14 +1,13 @@
 /** A plan that others change and look at while it is open (issue #109): the server's side of the socket is the test. */
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { Session } from "@horizon/web-kit/session";
+import { axeViolations, fakeProvider, type FakeProvider } from "@horizon/web-kit/testing";
 
-import { Session } from "../../auth/session";
 import { LOCALE_STORAGE_KEY } from "../../i18n/locales";
 import { live } from "../../lib/live";
 import { openApp } from "../../test/app";
-import { axeViolations } from "../../test/axe";
 import { apiFor, meFixture } from "../../test/me";
-import { fakeProvider, type FakeProvider } from "../../test/provider";
 import { FakeSocket } from "../../test/socket";
 import type { Plan } from "./api";
 import type { Edit } from "./edits";

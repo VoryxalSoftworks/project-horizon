@@ -12,6 +12,8 @@ FastAPI's schema knows the success responses. `install_contract` adds the rest f
 
 `contract_violations(app)` lists the operations that miss any of this. A test runs it on the real app, so a new
 route that does not declare its errors fails CI.
+
+The internal admin console has a contract of its own, `api/console.openapi.yaml`, made the same way for its `prefix`.
 """
 
 from __future__ import annotations
@@ -76,11 +78,7 @@ _SCIM_ERROR: dict[str, Any] = {
         "detail": {"type": "string"},
     },
 }
-_CREDENTIAL: dict[str, Any] = {
-    "type": "http",
-    "scheme": "bearer",
-    "description": "A user's access token (a JWT), or an API key of the tenant (`hzk_...`, 08 §2)",
-}
+_CREDENTIAL = "A user's access token (a JWT), or an API key of the tenant (`hzk_...`, 08 §2)"
 _IDEMPOTENCY_HEADER: dict[str, Any] = {
     "name": IDEMPOTENCY_KEY,
     "in": "header",
@@ -90,8 +88,9 @@ _IDEMPOTENCY_HEADER: dict[str, Any] = {
 }
 
 
-def install_contract(app: FastAPI) -> None:
-    """Make `app.openapi()` the contract: FastAPI's schema with the declarations above."""
+def install_contract(app: FastAPI, *, prefix: str = PREFIX, credential: str = _CREDENTIAL) -> None:
+    """Make `app.openapi()` the contract of the operations under `prefix`: FastAPI's schema with the declarations above.
+    `credential` says in words what the bearer token is."""
 
     schema = app.openapi  # FastAPI's: every argument of the app, rebuilt when routes are added
     declared: list[int] = []  # the id of the schema the declarations were added to
@@ -99,26 +98,26 @@ def install_contract(app: FastAPI) -> None:
     def openapi() -> dict[str, Any]:
         spec = schema()
         if declared != [id(spec)]:
-            _declare(app, spec)
+            _declare(app, spec, prefix, credential)
             declared[:] = [id(spec)]
         return spec
 
     app.openapi = openapi  # type: ignore[method-assign]
 
 
-def _routes(app: FastAPI) -> Iterator[tuple[str, str, APIRoute, set[Callable[..., Any]]]]:
-    """`(method, path, route, dependency calls)` of every `/v1` operation."""
+def _routes(app: FastAPI, prefix: str) -> Iterator[tuple[str, str, APIRoute, set[Callable[..., Any]]]]:
+    """`(method, path, route, dependency calls)` of every operation under `prefix`."""
     for context in iter_route_contexts(app.routes):
         route, path = context.original_route, context.path_format or ""
-        if not isinstance(route, APIRoute) or not path.startswith(PREFIX + "/"):
+        if not isinstance(route, APIRoute) or not path.startswith(prefix + "/"):
             continue
         found = set(calls(context.dependant))
         for method in sorted(context.methods or ()):
             yield method.lower(), path, route, found
 
 
-def _declare(app: FastAPI, spec: dict[str, Any]) -> None:
-    for method, path, route, found in _routes(app):
+def _declare(app: FastAPI, spec: dict[str, Any], prefix: str, credential: str) -> None:
+    for method, path, route, found in _routes(app, prefix):
         operation = spec["paths"][path][method]
         operation["security"] = [{BEARER: []}]
         for call in found:
@@ -140,9 +139,11 @@ def _declare(app: FastAPI, spec: dict[str, Any]) -> None:
     schemas = components.setdefault("schemas", {})
     for name in _FASTAPI_SCHEMAS:
         schemas.pop(name, None)
-    schemas.update({"Problem": _PROBLEM, "ProblemFieldError": _FIELD_ERROR, "ScimError": _SCIM_ERROR})
+    schemas.update({"Problem": _PROBLEM, "ProblemFieldError": _FIELD_ERROR})
+    if any(is_scim(path) for path in spec["paths"]):
+        schemas["ScimError"] = _SCIM_ERROR
     components["schemas"] = dict(sorted(schemas.items()))
-    components["securitySchemes"] = {BEARER: _CREDENTIAL}
+    components["securitySchemes"] = {BEARER: {"type": "http", "scheme": "bearer", "description": credential}}
 
 
 def _validated(operation: dict[str, Any]) -> bool:
@@ -174,11 +175,11 @@ def _scim_errors(errors: set[type[HorizonError]]) -> dict[str, Any]:
     return {str(s): {"description": "; ".join(sorted(found)), "content": content} for s, found in titles.items()}
 
 
-def contract_violations(app: FastAPI) -> list[str]:
-    """`METHOD path: what is missing`, for every `/v1` operation the contract does not fully declare."""
+def contract_violations(app: FastAPI, *, prefix: str = PREFIX) -> list[str]:
+    """`METHOD path: what is missing`, for every operation under `prefix` the contract does not fully declare."""
     spec = app.openapi()
     problems: list[str] = []
-    for method, path, route, found in _routes(app):
+    for method, path, route, found in _routes(app, prefix):
         where = f"{method.upper()} {path}"
         operation = spec["paths"][path][method]
         if declared_errors(route.endpoint) is None:

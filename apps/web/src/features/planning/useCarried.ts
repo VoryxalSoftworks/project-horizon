@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from "react";
+import { ApiError, type Pages, usePages } from "@horizon/web-kit/lib";
 
-import { ApiError } from "../../lib/apiError";
-import { usePages, type Pages } from "../../lib/usePages";
 import { listCarried, type CarriedEdit } from "./edits";
 import { FOLLOW_MS } from "./useEdits";
 

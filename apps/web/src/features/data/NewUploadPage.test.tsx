@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { axeViolations } from "@horizon/web-kit/testing";
 
-import { axeViolations } from "../../test/axe";
 import { ptBR, withIntl } from "../../test/intl";
 import { FakeXhr, stubXhr } from "../../test/xhr";
 import { ticket, upload, UPLOAD_ID } from "./fixtures";

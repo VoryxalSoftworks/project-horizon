@@ -1,9 +1,9 @@
 /** The planning screens' calls, through the client generated from `api/openapi.yaml`. Each returns the body or throws
  * an `ApiError` with the problem's `code`. */
 import type { components } from "@horizon/api-client-ts";
+import { body, type Page } from "@horizon/web-kit/lib";
 
 import { api } from "../../api/client";
-import { body, type Page } from "../../lib/apiError";
 import {
   HIERARCHIES,
   rowsOf,

@@ -1,8 +1,8 @@
 /** The demand review of a plan (05-planning-engine §2.1): the calls behind its card, and the times of its form. */
 import type { components } from "@horizon/api-client-ts";
+import { ApiError, body } from "@horizon/web-kit/lib";
 
 import { api } from "../../api/client";
-import { ApiError, body } from "../../lib/apiError";
 
 export type DemandReview = components["schemas"]["DemandReviewOut"];
 export type ReviewOwner = components["schemas"]["ReviewOwnerOut"];

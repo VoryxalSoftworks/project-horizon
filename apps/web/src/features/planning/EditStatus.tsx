@@ -1,6 +1,6 @@
 import { useIntl } from "react-intl";
+import { Button } from "@horizon/web-kit/design-system";
 
-import { Button } from "../../design-system";
 import type { Edit } from "./edits";
 import { errorMessage, refusalMessage } from "./messages";
 import type { Edits } from "./useEdits";

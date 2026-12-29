@@ -1,8 +1,8 @@
 /** The calls for the signed-in user's own notifications. Each returns the body or throws an `ApiError`. */
 import type { components } from "@horizon/api-client-ts";
+import { ApiError, body, type Page } from "@horizon/web-kit/lib";
 
 import { api } from "../../api/client";
-import { ApiError, body, type Page } from "../../lib/apiError";
 
 export type Notification = components["schemas"]["NotificationOut"];
 export type Preference = components["schemas"]["Preference"];

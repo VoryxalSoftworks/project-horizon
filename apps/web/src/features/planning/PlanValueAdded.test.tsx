@@ -3,12 +3,11 @@ import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/re
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Me } from "../../auth/me";
-import { Session } from "../../auth/session";
+import { Session } from "@horizon/web-kit/session";
 import { catalogues, LOCALE_STORAGE_KEY, LOCALES, type Locale } from "../../i18n/locales";
 import { openApp } from "../../test/app";
-import { axeViolations } from "../../test/axe";
+import { axeViolations, fakeProvider, type FakeProvider } from "@horizon/web-kit/testing";
 import { apiFor, meFixture } from "../../test/me";
-import { fakeProvider, type FakeProvider } from "../../test/provider";
 import type { Plan } from "./api";
 import { answer, plan, planApi, PLAN_ID, uncompared, type GridQuery } from "./fixtures";
 import { coverageOf, directionOf, thinness, type Adjuster, type ValueAdded } from "./valueAdded";

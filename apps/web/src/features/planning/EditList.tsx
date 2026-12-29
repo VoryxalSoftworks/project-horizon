@@ -1,9 +1,8 @@
 import type { Ref } from "react";
 import { useIntl } from "react-intl";
+import { Badge, Button, Card, focusRing } from "@horizon/web-kit/design-system";
+import { Failure, MoreButton } from "@horizon/web-kit/lib";
 
-import { Badge, Button, Card, focusRing } from "../../design-system";
-import { Failure } from "../../lib/Failure";
-import { MoreButton } from "../../lib/MoreButton";
 import { moves, undone, type Edit } from "./edits";
 import { useEditWords } from "./EditLines";
 import { errorMessage, refusalMessage } from "./messages";

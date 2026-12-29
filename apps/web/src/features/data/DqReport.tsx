@@ -1,11 +1,9 @@
 import { Link } from "@tanstack/react-router";
 import { useState } from "react";
 import { useIntl } from "react-intl";
+import { Badge, type BadgeTone, Card } from "@horizon/web-kit/design-system";
+import { Failure, MoreButton, useFormat, useLoad, usePages } from "@horizon/web-kit/lib";
 
-import { Badge, Card, type BadgeTone } from "../../design-system";
-import { useFormat } from "../../lib/format";
-import { useLoad } from "../../lib/useLoad";
-import { usePages } from "../../lib/usePages";
 import {
   getDqReport,
   listDqSeries,
@@ -15,9 +13,7 @@ import {
   type SeriesCounts,
 } from "./api";
 import { CodesTable } from "./CodesTable";
-import { Failure } from "../../lib/Failure";
 import { columnName, lineList, ruleMessage, errorMessage } from "./messages";
-import { MoreButton } from "../../lib/MoreButton";
 
 const TONES: Record<Finding["severity"], BadgeTone> = {
   blocking: "danger",
