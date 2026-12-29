@@ -1,4 +1,4 @@
-"""TEMPORARY (issue #563): times metric queries on 2 million series on CI's machine, and always fails with the report. It
+"""TEMPORARY (issue #563): times metric queries on 2 million series in CI, and always fails with the report. It
 is removed before the pull request is ready."""
 
 from __future__ import annotations
@@ -32,7 +32,7 @@ def test_measure_two_million_series() -> None:
                 "SELECT toString(type) AS t, count() AS n, max(memory_usage) AS m, max(read_rows) AS r, "
                 "max(query_duration_ms) AS d, any(substring(exception, 1, 200)) AS e FROM system.query_log "
                 "WHERE current_database LIKE 'horizon_grid_%' AND query LIKE '%SETTINGS max_rows_to_read%' "
-                "AND query NOT LIKE '%query_log%' AND type != 'QueryStart' GROUP BY t, normalized_query_hash ORDER BY m",
+                "AND query NOT LIKE '%query_log%' AND type != 'QueryStart' GROUP BY t, normalized_query_hash",
             )
             return [str(row) for row in rows]
         finally:
