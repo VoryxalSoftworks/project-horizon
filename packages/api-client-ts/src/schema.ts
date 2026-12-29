@@ -20084,6 +20084,8 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
                         code?: "recommendation_changed";
+                        /** @description Only for recommendation_changed */
+                        recommendations?: components["schemas"]["RecommendationOut"][];
                     };
                 };
             };
@@ -20216,6 +20218,8 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
                         code?: "recommendation_changed";
+                        /** @description Only for recommendation_changed */
+                        recommendations?: components["schemas"]["RecommendationOut"][];
                     };
                 };
             };
@@ -20348,6 +20352,8 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
                         code?: "recommendation_changed";
+                        /** @description Only for recommendation_changed */
+                        recommendations?: components["schemas"]["RecommendationOut"][];
                     };
                 };
             };
@@ -20480,6 +20486,8 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
                         code?: "recommendation_changed";
+                        /** @description Only for recommendation_changed */
+                        recommendations?: components["schemas"]["RecommendationOut"][];
                     };
                 };
             };
@@ -20746,6 +20754,8 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
                         code?: "idempotency_key_in_use" | "nothing_to_release" | "recommendation_changed";
+                        /** @description Only for recommendation_changed */
+                        recommendations?: components["schemas"]["RecommendationOut"][];
                     };
                 };
             };

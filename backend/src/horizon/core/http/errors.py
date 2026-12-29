@@ -2,20 +2,29 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
+from typing import Any
 
 from horizon.core.errors import HorizonError, RetryLater
 
 
-def raises[F: Callable[..., object]](*errors: type[HorizonError]) -> Callable[[F], F]:
+type Additions = Mapping[type[HorizonError], Mapping[str, Any]]
+
+
+def raises[F: Callable[..., object]](*errors: type[HorizonError], adds: Additions | None = None) -> Callable[[F], F]:
     """Mark a route, or a dependency of routes, with the errors it answers; the API contract declares them
-    (horizon.core.http.contract). A route that answers none of its own says so with `raises()`."""
+    (horizon.core.http.contract). A route that answers none of its own says so with `raises()`. `adds` has the members
+    that an error adds to its problem (`extra` of `problem`), each with its type."""
 
     if not all(isinstance(error, type) and issubclass(error, HorizonError) for error in errors):
         raise TypeError("raises takes HorizonError subclasses")
+    additions = dict(adds or {})
+    if not additions.keys() <= set(errors):
+        raise TypeError("adds names an error that raises does not declare")
 
     def mark(function: F) -> F:
         function.__horizon_raises__ = tuple(errors)  # type: ignore[attr-defined]
+        function.__horizon_adds__ = additions  # type: ignore[attr-defined]
         return function
 
     return mark
@@ -25,6 +34,12 @@ def declared_errors(function: object) -> tuple[type[HorizonError], ...] | None:
     """The errors `function` is marked with, () for `raises()`, None without a mark."""
     marked: tuple[type[HorizonError], ...] | None = getattr(function, "__horizon_raises__", None)
     return marked
+
+
+def declared_additions(function: object) -> Additions:
+    """What the errors of `function` add to their problems."""
+    additions: Additions = getattr(function, "__horizon_adds__", {})
+    return additions
 
 
 class ValidationFailed(HorizonError):
