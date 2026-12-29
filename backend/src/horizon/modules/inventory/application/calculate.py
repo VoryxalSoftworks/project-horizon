@@ -169,7 +169,8 @@ async def _complete(
 ) -> bool:
     calculation_id, attempt, asked_by = claimed
     # Before the lock, which every decision waits for: this takes seconds with 1,000,000 proposals. The calculation
-    # before stays the same, since one runs at a time.
+    # before stays the same, since one runs at a time. A proposal that `drop_accepted_meanwhile` takes out below still
+    # counts here, so a notice may come of a purchase that somebody has just accepted.
     async with unit_of_work.transaction(context) as connection:
         urgent = await table.has_new_urgent(connection, calculation_id)
     async with unit_of_work.transaction(context) as connection:
