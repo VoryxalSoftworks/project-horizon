@@ -1476,6 +1476,7 @@ acceptance = [
   "`infra-sandbox` workflow succeeds: terraform apply + nodes Ready + `horizon` namespace + deploy role binding",
   "Node pool is 2 × A1.Flex (2 OCPU, 12 GB); block storage totals ≤ 200 GB",
   "The OCI invoice for the month of provisioning is US$ 0.00",
+  "The pinned weights of the pretrained forecasting models are published to the sandbox lake before the first deploy (`admin publish-weights`, docs/04-operations/workers.md §4)",
 ]
 prereqs = ["p0-oci-bootstrap"]
 evidence = "workflow-run"

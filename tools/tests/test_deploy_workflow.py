@@ -22,6 +22,7 @@ STOP = ROOT / "infra/scripts/stop-workers.sh"
 BASH = None if sys.platform == "win32" else shutil.which("bash")
 needs_bash = pytest.mark.skipif(BASH is None, reason="needs bash (the CI workbot job runs these)")
 ROLES = ("api", "worker", "web")
+IMAGES = (*ROLES, "console", "console-web")  # the admin console has two, its service and its app
 
 
 def text(name: str) -> str:
@@ -31,10 +32,10 @@ def text(name: str) -> str:
 def test_every_role_is_built_once_per_commit_for_both_architectures() -> None:
     deploy = text("deploy.yml")
 
-    for role in ROLES:
+    for role in IMAGES:
         assert f"file: infra/docker/{role}.Dockerfile" in deploy, role
         assert f"ghcr.io/voryxalsoftworks/horizon-{role}:${{{{ github.sha }}}}" in deploy, role
-    assert deploy.count("platforms: linux/amd64,linux/arm64") == len(ROLES)
+    assert deploy.count("platforms: linux/amd64,linux/arm64") == len(IMAGES)
 
 
 def test_every_environment_deploys_the_digest_of_every_role() -> None:
@@ -43,7 +44,7 @@ def test_every_environment_deploys_the_digest_of_every_role() -> None:
     for job in ("sandbox", "dev", "staging", "production"):
         block = re.search(rf"^  {job}:\n((?:    .*\n|\n)+)", deploy, re.MULTILINE)
         assert block, job
-        for role in ROLES:
+        for role in (image.replace("-", "_") for image in IMAGES):
             assert re.search(rf"{role}_digest: \$\{{\{{ needs\.\w+\.outputs\.{role}_digest \}}\}}", block.group(1)), (
                 job,
                 role,
@@ -54,9 +55,10 @@ def test_production_promotes_the_images_built_for_the_commit() -> None:
     promote = re.search(r"^  promote:\n((?:    .*\n|\n)+)", text("deploy.yml"), re.MULTILINE)
     assert promote
 
-    assert "for role in api worker web; do" in promote.group(1)
+    assert f"for role in {' '.join(IMAGES)}; do" in promote.group(1)
+    assert 'echo "${role//-/_}_digest=$digest"' in promote.group(1)
     assert 'image="ghcr.io/voryxalsoftworks/horizon-${role}:${{ github.sha }}"' in promote.group(1)
-    for role in ROLES:
+    for role in (image.replace("-", "_") for image in IMAGES):
         assert f"{role}_digest: ${{{{ steps.resolve.outputs.{role}_digest }}}}" in promote.group(1), role
     assert "build-push-action" not in promote.group(1)
 
@@ -67,10 +69,12 @@ def test_deploy_upgrades_every_role_in_one_atomic_release() -> None:
     upgrades = re.findall(r"helm upgrade --install (\S+) (\S+)", deploy)
     assert upgrades == [("horizon", "infra/helm/horizon")]
     assert "--atomic" in deploy and "--wait" in deploy
-    for name in ("horizon", *ROLES):
+    for name in ("horizon", *ROLES, "console"):
         assert f'infra/environments/${{{{ inputs.environment }}}}/{name}.values.yaml"' in deploy, name
     for role in ROLES:
         assert f'--set {role}.image.digest="${{{{ inputs.{role}_digest }}}}"' in deploy, role
+    for value, name in (("image", "console"), ("webImage", "console_web")):
+        assert f'--set console.{value}.digest="${{{{ inputs.{name}_digest }}}}"' in deploy, name
 
 
 def test_deploy_smoke_checks_every_role() -> None:
@@ -80,6 +84,7 @@ def test_deploy_smoke_checks_every_role() -> None:
     assert 'rollout status "deploy/$release-$role"' in smoke
     assert 'forward "$release-api"' in smoke and 'forward "$release-web"' in smoke
     assert 'for role in "${workers[@]}" scheduler; do' in smoke and "app.kubernetes.io/name=horizon-$role" in smoke
+    assert 'forward "$release-console" 18082 deploy 8080' in smoke  # where the release has it
     assert "bash infra/scripts/smoke.sh horizon horizon " in text("_deploy.yml")
 
 
@@ -223,14 +228,14 @@ def test_the_preview_deploys_the_same_chart() -> None:
 
     assert re.search(r"helm upgrade --install horizon infra/helm/horizon\b", ci)
     assert "bash infra/scripts/smoke.sh horizon horizon preview" in ci
-    built = re.search(r"for role in ([\w ]+); do\n\s+start \"\$role\" docker build -f \"infra/docker/\$role\.Dockerfile\"", ci)
-    assert built and set(ROLES) <= set(built[1].split())
+    built = re.search(r"for role in ([\w -]+); do\n\s+start \"\$role\" docker build -f \"infra/docker/\$role\.Dockerfile\"", ci)
+    assert built and set(IMAGES) <= set(built[1].split())
 
 
 def test_every_role_chart_shares_the_same_conventions() -> None:
     """Helm templates are global to a release: the roles define the same helpers, byte for byte."""
     charts = ROOT / "infra/helm/horizon/charts"
-    helpers = {(charts / role / "templates/_helpers.tpl").read_text(encoding="utf-8") for role in ROLES}
+    helpers = {(charts / role / "templates/_helpers.tpl").read_text(encoding="utf-8") for role in (*ROLES, "console")}
 
     assert len(helpers) == 1
 

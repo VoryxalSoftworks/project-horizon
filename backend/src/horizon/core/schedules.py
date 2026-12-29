@@ -71,6 +71,19 @@ async def put_due(connection: AsyncConnection, tenant_id: UUID, kind: str, item_
     )
 
 
+async def enrol_due(connection: AsyncConnection, tenant_id: UUID, kind: str, item_id: str, due_at: datetime) -> None:
+    """Make the item due at `due_at`, unless it has a row already: that one keeps its time, its lease and its failures.
+    For the enrolment of a tenant, which may be repeated. It needs no right to change a row, so the provisioner, whose
+    role reaches this table of all tenants, cannot postpone another tenant's work."""
+    await connection.execute(
+        text(
+            "INSERT INTO core.due_work (tenant_id, kind, item_id, due_at) VALUES (:tenant, :kind, :item, :due) "
+            "ON CONFLICT (tenant_id, kind, item_id) DO NOTHING"
+        ),
+        {"tenant": tenant_id, "kind": kind, "item": item_id, "due": due_at},
+    )
+
+
 async def drop_due(connection: AsyncConnection, tenant_id: UUID, kind: str, item_id: str) -> None:
     """The item is not due any more (a paused or deleted schedule)."""
     await connection.execute(

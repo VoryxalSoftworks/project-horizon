@@ -62,6 +62,7 @@ async def update_feature_flag(
     key: FlagKey, body: FlagChoice, identity: Identity, actor: Caller, database: Database, cache: Cache
 ) -> FlagOut:
     """Turn a flag on or off for the tenant. Only a tenant admin, and only for a flag that is a tenant's choice:
-    `404 flag_not_found` for an unknown key, `409 flag_not_tenant_choice` for one set per environment."""
+    `404 flag_not_found` for an unknown key, `409 flag_not_tenant_choice` for one set per environment, or while the
+    Horizon team decides it for the tenant."""
     await service.set_flag(database, identity.tenant, key, body.enabled, actor=actor, cache=cache)
     return FlagOut(key=key, enabled=body.enabled)

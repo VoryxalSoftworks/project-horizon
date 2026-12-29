@@ -4,8 +4,8 @@ Run it with `uvicorn horizon_console.app:app`, as the PostgreSQL role `console_r
 probes. It imports only `horizon.core` and the public files of tenancy, billing and audit (an import-linter contract).
 
 It reaches PostgreSQL and the signing keys of the platform admins' realm, and nothing else. Outside the local
-environments it refuses to start with a credential of another process: whoever takes this one over gets no Keycloak
-administrator, ClickHouse, lake, Temporal or grant key.
+environments it refuses to start with a credential of another process, or as another database role: whoever takes this
+one over gets no Keycloak administrator, ClickHouse, lake, Temporal or grant key.
 """
 
 from __future__ import annotations
@@ -28,6 +28,7 @@ from horizon.core.readiness import OK, CheckOutcome, ReadinessCheck, database_ch
 from horizon.core.settings import ENV_PREFIX, Settings, SettingsError, load_settings, refuse_job_credentials
 from horizon.core.telemetry import configure_telemetry, instrument_app
 from horizon.core.unit_of_work import UnitOfWork
+from horizon_console import flags, tenant_requests
 from horizon_console.identity import PlatformTokenVerifier
 from horizon_console.routes import PREFIX, router
 
@@ -54,6 +55,8 @@ def refuse_other_credentials(settings: Settings) -> None:
     held = [f"{ENV_PREFIX}{name.upper()}" for name in _NOT_ITS_OWN if getattr(settings, name) is not None]
     if held:
         raise SettingsError(f"the admin console holds no credential of another process; unset {', '.join(held)}")
+    if settings.pg_user != CONSOLE:
+        raise SettingsError(f"the admin console connects as {CONSOLE}; {ENV_PREFIX}PG_USER is not that role")
 
 
 def _identity_check(verifier: PlatformTokenVerifier) -> ReadinessCheck:
@@ -121,6 +124,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.add_middleware(RequestContextMiddleware)
     instrument_app(app, telemetry)
     app.include_router(router)
+    app.include_router(flags.router)
+    app.include_router(tenant_requests.router)
 
     @app.get("/healthz")
     async def healthz() -> dict[str, str]:

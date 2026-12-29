@@ -106,6 +106,8 @@ OF_SSO = {
 }
 # Codes of SCIM (#134), which only a company's directory gets.
 OF_SCIM = {"scim_busy", "scim_invalid", "scim_user_exists", "scim_user_not_found"}
+# Codes only the internal admin console answers, whose app has its own words (ADR-0031).
+OF_CONSOLE = {"tenant_request_not_found", "tenant_request_open", "tenant_requests_full"}
 # Codes only operator commands answer, on a terminal: tenant-close and tenant-reopen (ADR-0026), user-export,
 # user-correct and user-delete (ADR-0027), tenant-erase and the commands that refuse an erased tenant (ADR-0028). The
 # test checks that no route and no workflow reaches the services that raise them.
@@ -130,7 +132,7 @@ def test_the_web_app_has_words_for_why_a_member_change_failed() -> None:
     lost = re.findall(r'^CHANGE_LOST = "(\w+)"', source(f"{tenancy}/domain/members.py"), re.MULTILINE)
     not_made = re.findall(r'^NOT_MADE = "(\w+)"', source(f"{tenancy}/workflows/member_activities.py"), re.MULTILINE)
     assert "last_tenant_admin" in refusals and lost and not_made, "the scan finds every code"
-    assert NOT_OF_MEMBERS | OF_OPERATORS | OF_SSO | OF_SCIM <= refusals
+    assert NOT_OF_MEMBERS | OF_OPERATORS | OF_SSO | OF_SCIM | OF_CONSOLE <= refusals
     reached = [path for part in ("http", "workflows") for path in (BACKEND / tenancy / part).rglob("*.py")]
     closing = re.compile(
         r"\b(?:closing|data_subjects|erasure|refuse_erased)\b"
@@ -138,7 +140,7 @@ def test_the_web_app_has_words_for_why_a_member_change_failed() -> None:
     )
     assert reached and not [path.name for path in reached if closing.search(path.read_text(encoding="utf-8"))]
 
-    elsewhere = NOT_OF_MEMBERS | OF_OPERATORS | OF_SSO | OF_SCIM
+    elsewhere = NOT_OF_MEMBERS | OF_OPERATORS | OF_SSO | OF_SCIM | OF_CONSOLE
     needed = {f"admin.error.{code}" for code in (refusals - elsewhere) | {*lost, *not_made}}
     assert unlabelled(needed) == set()
 

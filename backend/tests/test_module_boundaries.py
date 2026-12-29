@@ -224,7 +224,7 @@ def test_tenant_creation_may_bind_the_new_tenant(src: Path, where: str) -> None:
     assert result.returncode == 0, result.stdout + result.stderr
 
 
-OPERATOR = "Only commands and the console make an operator's tenant context"
+OPERATOR = "Only commands, console, provisioner make an operator's context"
 
 
 @pytest.mark.parametrize(

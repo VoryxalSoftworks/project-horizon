@@ -1,0 +1,20 @@
+# preview: on, so that every pull request signs in to it with a virtual security key (infra/scripts/preview-workflow.sh).
+console:
+  enabled: true
+  image:
+    repository: horizon-console
+    tag: ci
+    pullPolicy: Never
+  webImage:
+    repository: horizon-console-web
+    tag: ci
+    pullPolicy: Never
+  signIn:
+    # As the runner's browser reaches it: by a name, since no browser takes a security key from a page at an IP address.
+    issuer: http://localhost:8080/realms/horizon-platform
+    jwksUrl: http://keycloak:8080/realms/horizon-platform/protocol/openid-connect/certs
+  # The services are containers on kind's Docker network, whose range Docker picks. There is no collector.
+  network:
+    destinations:
+      postgres: { cidrs: [172.16.0.0/12] }
+      identityProvider: { port: 8080, cidrs: [172.16.0.0/12] }

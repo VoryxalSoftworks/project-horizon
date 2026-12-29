@@ -92,6 +92,7 @@ class ProjectionsNotReady(RunNotCompleted):
 
 BEST_MODEL = rule_name(backtest.choose_lowest_error)  # the rule before #28, for the runs registered with it
 TOP_MODELS = rule_name(selection.choose_top_k)
+DEFAULT_CHALLENGERS = (*CHALLENGERS, *PRETRAINED)
 
 
 @dataclass(frozen=True, slots=True)
@@ -101,7 +102,7 @@ class RunSettings:
     window: int  # periods of history, with the backtest's holdout
     backtest: BacktestSettings
     cleansing: CleansingSettings = field(default_factory=CleansingSettings)
-    challengers: tuple[str, ...] = tuple(CHALLENGERS)
+    challengers: tuple[str, ...] = DEFAULT_CHALLENGERS
     rule: str = TOP_MODELS  # what chooses the models of each series
     inventory: bool = False  # whether the run has an inventory snapshot; its manifest says which
     stability: Stability | None = None  # the run its models are compared with; None for a scope's first
@@ -258,9 +259,19 @@ def _lags(value: Json) -> tuple[int, int]:
     return _int(first), _int(last)
 
 
-def manifest_of(request: RunRequest) -> RunManifest:
+def _challengers_of(request: RunRequest, pretrained: bool) -> tuple[str, ...]:
+    """The default challengers, without the pretrained models where the environment has them off or the run is longer
+    than they forecast in one pass (`MAX_HORIZON`). One that is pinned stays: a run without its weights says why it
+    fails."""
+    has_them = pretrained and max(request.horizon, request.backtest_horizon) <= MAX_HORIZON
+    pinned = {pin.model for pin in request.pins or ()}
+    return tuple(name for name in DEFAULT_CHALLENGERS if name not in PRETRAINED or has_them or name in pinned)
+
+
+def manifest_of(request: RunRequest, *, pretrained: bool) -> RunManifest:
     """The manifest of a run asked for through the API: its settings with this code's models, choice rule and
-    method versions. `InvalidRunRequest` when they cannot make a run."""
+    method versions. `pretrained` is whether the environment runs the pretrained models (`HORIZON_PRETRAINED_MODELS`).
+    `InvalidRunRequest` when they cannot make a run."""
     try:
         settings = RunSettings(
             window=request.window,
@@ -270,6 +281,7 @@ def manifest_of(request: RunRequest) -> RunManifest:
                 decision_lag=request.decision_lag,
                 origins=request.origins,
             ),
+            challengers=_challengers_of(request, pretrained),
             inventory=request.inventory_snapshot_id is not None,
             stability=None if request.previous_run_id is None else Stability(request.previous_run_id),
             pins=request.pins or (),

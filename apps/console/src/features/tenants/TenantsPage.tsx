@@ -40,7 +40,19 @@ export function TenantsPage({ slug }: { slug: string }) {
 
   return (
     <div className="flex max-w-5xl flex-col gap-4">
-      <h1 className="text-2xl font-semibold">{intl.formatMessage({ id: "tenants.title" })}</h1>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h1 className="text-2xl font-semibold">{intl.formatMessage({ id: "tenants.title" })}</h1>
+        <div className="flex flex-wrap gap-3">
+          <Button asChild variant="secondary">
+            <Link to="/tenant-requests">{intl.formatMessage({ id: "tenantRequests.title" })}</Link>
+          </Button>
+          <Button asChild>
+            <Link to="/tenant-requests/new">
+              {intl.formatMessage({ id: "tenantRequests.new" })}
+            </Link>
+          </Button>
+        </div>
+      </div>
       <form
         role="search"
         noValidate

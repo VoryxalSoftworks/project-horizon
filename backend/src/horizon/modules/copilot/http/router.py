@@ -20,7 +20,7 @@ from horizon.core.http.permissions import require_permission
 from horizon.core.http.rate_limits import cost
 from horizon.core.http.resources import Database, ServingStore
 from horizon.core.permissions import Permission
-from horizon.modules.copilot.application.metrics import Answer, QuerySources, query_metrics
+from horizon.modules.copilot.application.metrics import Answer, PlanSource, QuerySources, query_metrics
 from horizon.modules.copilot.domain.errors import InvalidMetricQuery, MetricQueryTooLarge
 from horizon.modules.copilot.domain.model import Bucket, CodeFilter, MetricQuery, SemanticModels, Source, Unit
 
@@ -43,7 +43,9 @@ class MetricFilterIn(_Model):
 
 class MetricQueryIn(_Model):
     version: int = Field(description="Of the semantic model. In a version a name never changes its meaning")
-    metrics: list[Name] = Field(min_length=1, max_length=5, description="All of one source: forecast, demand or stock")
+    metrics: list[Name] = Field(
+        min_length=1, max_length=5, description="All of one source: forecast, demand, stock or plan"
+    )
     dimensions: list[Name] = Field(default=[], max_length=4, description="A row for each of their combinations")
     filters: list[MetricFilterIn] = Field(default=[], max_length=8, description="The numbers pass all of them")
     first: date | None = Field(
@@ -60,7 +62,12 @@ class MetricQueryIn(_Model):
     run_id: UUID | None = Field(
         default=None,
         description="The forecast run that forecast and demand are read of; without it, the published run of the "
-        "`default` scope. Demand is the history that the run was made from. Stock takes none",
+        "`default` scope. Demand is the history that the run was made from. Stock and a plan take none",
+    )
+    plan_version_id: UUID | None = Field(
+        default=None,
+        description="The plan version that plan metrics are read of, in any state; without it, the one of the "
+        "`default` scope that was published last. The others take none",
     )
     order_by: Name | None = Field(
         default=None, description="One of `metrics`, the largest first; without it, by the dimensions"
@@ -87,7 +94,10 @@ class MetricOut(_Model):
 
 
 class MetricRowOut(_Model):
-    dimensions: dict[str, str] = Field(description="The code or the first day of the period, by dimension")
+    dimensions: dict[str, str | None] = Field(
+        description="The code or the first day of the period, by dimension. null, for a plan: the series that are "
+        "under no node of the level, or have no such code"
+    )
     values: dict[str, float | None] = Field(description="By metric; null when the data does not say")
 
 
@@ -98,6 +108,13 @@ class MetricAnswerOut(_Model):
     run_id: UUID | None = Field(description="Null for stock")
     snapshot_id: UUID = Field(description="Of the demand history that the run was made from, or of the stock balances")
     balances_on: date | None = Field(description="The day of the stock balances; null for the rest")
+    plan_version_id: UUID | None = Field(description="The plan version that was read; null for the rest")
+    edits_seq: int | None = Field(
+        description="The last of the plan's edits that the numbers include, as `seq` in the grid; null for the rest"
+    )
+    edits_pending: bool | None = Field(
+        description="Whether later edits are still being applied: ask again to see them. null for the rest"
+    )
     bucket: Bucket | None = Field(description="The length of the periods; null for stock")
     rows: list[MetricRowOut] = Field(description="None when no row of the data matches")
     truncated: bool = Field(description="Whether `limit` left rows out")
@@ -111,6 +128,9 @@ class MetricAnswerOut(_Model):
             run_id=answer.run_id,
             snapshot_id=answer.snapshot_id,
             balances_on=answer.balances_on,
+            plan_version_id=None if answer.plan is None else answer.plan.version_id,
+            edits_seq=None if answer.plan is None else answer.plan.edits_seq,
+            edits_pending=None if answer.plan is None else answer.plan.edits_pending,
             bucket=answer.bucket,
             rows=[MetricRowOut(dimensions=dict(row.dimensions), values=dict(row.values)) for row in answer.rows],
             truncated=answer.truncated,
@@ -122,8 +142,9 @@ def _models(request: Request) -> SemanticModels:
     return found
 
 
-def metrics_router(query_sources: Callable[..., QuerySources]) -> APIRouter:
-    """The route of metric queries. `query_sources` is the forecasting module's dependency (`QuerySources`)."""
+def metrics_router(query_sources: Callable[..., QuerySources], plan_metrics: Callable[..., PlanSource]) -> APIRouter:
+    """The route of metric queries. `query_sources` is the forecasting module's dependency (`QuerySources`), and
+    `plan_metrics` the planning module's (`PlanSource`)."""
     router = api_router(tags=["copilot"])
 
     @router.post(
@@ -143,11 +164,23 @@ def metrics_router(query_sources: Callable[..., QuerySources]) -> APIRouter:
         serving: ServingStore,
         models: Annotated[SemanticModels, Depends(_models)],
         sources: QuerySources = Depends(query_sources),  # noqa: B008 - an argument, so not in the annotation
+        plans: PlanSource = Depends(plan_metrics),  # noqa: B008 - as above
     ) -> MetricAnswerOut:
         """The metrics of the semantic model (`packages/semantic-model`) by its dimensions, for the caller's tenant.
-        Each metric needs its own permission too. The answer names the run, the snapshot or the day it read."""
+        Each metric needs its own permission too. The answer names the run, the snapshot, the plan version or the day
+        it read. A plan's numbers are those of its grid, and the first query of a plan version may answer
+        `409 grid_not_ready`: ask again after `Retry-After`."""
         found = await query_metrics(
-            database, serving, identity.tenant, identity.permissions, models, sources, body.query(), body.run_id
+            database,
+            serving,
+            identity.tenant,
+            identity.permissions,
+            models,
+            sources,
+            plans,
+            body.query(),
+            body.run_id,
+            body.plan_version_id,
         )
         return MetricAnswerOut.of(found)
 

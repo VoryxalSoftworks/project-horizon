@@ -354,7 +354,7 @@ def create_app(
     app.include_router(planning.fva_router)
     app.include_router(planning.ranges_router(run_tested_periods))
     app.include_router(plan_exports_router(planning.exported_plan))
-    app.include_router(copilot.metrics_router(query_sources))
+    app.include_router(copilot.metrics_router(query_sources, planning.plan_metrics))
     app.include_router(tenancy.router)
     app.include_router(tenancy.members_router)
     app.include_router(tenancy.sso_router)

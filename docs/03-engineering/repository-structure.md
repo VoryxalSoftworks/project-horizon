@@ -36,9 +36,10 @@ Horizon is a **monorepo**. Everything that ships together lives together: backen
 │   │   │   ├── notifications/
 │   │   │   ├── webhooks/
 │   │   │   ├── billing/
+│   │   │   ├── trials/
 │   │   │   └── audit/
 │   │   ├── ml/                   # forecasting engine internals (models, backtest, selection)
-│   │   ├── synthetic/            # deterministic synthetic demand data (make seed, tests, benchmarks); never imported by production code
+│   │   ├── synthetic/            # deterministic synthetic demand data (make seed, tests, benchmarks, the sample data in the worker's image); never imported by production code
 │   │   ├── benchmarks/           # benchmark harness (make bench); never imported by production code
 │   │   ├── connectors/           # connector framework + per-ERP connectors
 │   │   └── entrypoints/          # api.py, worker.py, ml.py, copilot.py
@@ -61,7 +62,7 @@ Horizon is a **monorepo**. Everything that ships together lives together: backen
 │   │   └── envs/                 # one root module per environment (sandbox, dev, staging, production)
 │   ├── helm/                     # charts per role
 │   ├── environments/             # values per environment (sandbox, dev, staging, production…)
-│   └── docker/                   # Dockerfiles, compose for local dev
+│   └── docker/                   # Dockerfiles, compose for local dev; the admin console's two have ignore files of their own
 ├── api/
 │   ├── openapi.yaml              # committed contract, diffed in CI
 │   └── console.openapi.yaml      # the internal admin console's own contract, for its app only

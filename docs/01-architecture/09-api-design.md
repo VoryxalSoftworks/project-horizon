@@ -74,6 +74,7 @@ One API serves our own web app, customer integrations and partners. **The web ap
 ├── /exports, /imports
 ├── /webhooks, /webhooks/{id}          (POST, GET list; GET, DELETE; /{id}:rotate-secret, /{id}:enable)
 ├── /webhook-deliveries              (GET list)
+├── /invoices, /invoices/{id}       (GET list by month, GET with its lines; tenant admins)
 ├── /audit-events                   (GET, tenant admins)
 └── /jobs/{id}
 ```
@@ -82,7 +83,7 @@ One API serves our own web app, customer integrations and partners. **The web ap
 
 `GET /v1/notifications` lists the signed-in user's notifications in their active tenant, the newest first (`?unread=true` for the unread ones): the forecast runs they started or scheduled that finished (`run_completed`) or failed (`run_failed`), the comments on plans that mention or answer them and, for tenant admins, a certificate or client secret of the organization's sign-in that ends (`sso_ending`), for 90 days ([security §9.1](08-multi-tenancy-and-security.md#91-notifications)). `GET /v1/notifications/unread-count` counts the unread ones. `POST /v1/notifications/{id}:read` and `POST /v1/notifications:read-all` mark them read and answer `204`, also when they were read. `GET` and `PUT /v1/me/notification-preferences` say where the user wants each kind, `in_app` and by `mail`. A `PUT` leaves a kind it does not name as it is, and changes nothing that happened before. All need only a valid access token, take no user id, and answer `403 forbidden` to an API key.
 
-`GET /v1/feature-flags` answers every feature flag and whether it is on for the caller's tenant, for any role; the web app reads it at boot. `PUT /v1/feature-flags/{key}` with `{"enabled": true|false}` is a tenant admin's choice, only for a flag defined as a tenant's choice (`409 flag_not_tenant_choice` for one set per environment, `404 flag_not_found` for an unknown key), and is audited as `feature_flag.changed` with the new state and the choice it replaces (`default` when the tenant had made none). How flags are defined: [development workflow §1](../03-engineering/development-workflow.md).
+`GET /v1/feature-flags` answers every feature flag and whether it is on for the caller's tenant, for any role; the web app reads it at boot. `PUT /v1/feature-flags/{key}` with `{"enabled": true|false}` is a tenant admin's choice, only for a flag defined as a tenant's choice (`409 flag_not_tenant_choice` for one set per environment, or while the Horizon team decides it for the tenant; `404 flag_not_found` for an unknown key), and is audited as `feature_flag.changed` with the new state and the choice it replaces (`default` when the tenant had made none). How flags are defined: [development workflow §1](../03-engineering/development-workflow.md).
 
 Custom methods use the `:verb` suffix (Google AIP-136 style) for actions that are not CRUD.
 
@@ -93,10 +94,20 @@ A service of its own, for the Horizon team only ([ADR-0031](../02-adr/0031-platf
 ```
 /console/v1
 ├── /plans                          (GET: each plan and its limits)
+├── /tenant-requests                (GET list, the newest first; POST: ask for a tenant)
+│   └── /{id}                       (GET: how the request goes, and why it failed)
 ├── /tenants                        (GET list by slug; ?slug= for the start of one)
 └── /tenants/{id}                   (GET: plan, limits, this month's usage; its ETag is the plan's version)
-    └── /plan                       (PUT, If-Match: plan and limits; a limit of null is the plan's)
+    ├── /plan                       (PUT, If-Match: plan and limits; a limit of null is the plan's)
+    └── /feature-flags              (GET: every flag, whether it is on, who decided it, and the version of the platform's decision)
+        └── /{key}                  (PUT, If-Match: on, off, or null to give the decision back)
 ```
+
+**Feature flags of a tenant** (#549). The platform's decision wins over the tenant's choice, and that over the environment's default (`decide` in `tenancy/domain/flags.py`, which the API, the workers and the console all use). It holds for any flag, also one that a tenant may not choose. A tenant's own choice is never changed: it holds again once the decision is given back. The change is `platform_flag.changed` in the tenant's log, with the decision it replaced. A decision's version never starts again, so one that was given back is not the same as none.
+
+The API and the workers follow a decision within 60 seconds. The console holds no credential of the cache and cannot drop the API's cached answer, so the API keeps it for 25 s: with the cache's jitter and the 30 s that this read may take at most, that stays under 60. Workers ask the database each time, and so does the API while the cache is down.
+
+**Asking for a tenant** (#550). `POST /console/v1/tenant-requests` with `{slug, name}` answers `202` with the request; the provisioner creates the tenant ([security §4.5](08-multi-tenancy-and-security.md#45-creating-a-tenant-from-the-admin-console)). It takes no `Idempotency-Key`, because it needs none: the same slug and name answer the request that goes on. After one that failed they make a new request, which completes the same tenant. A slug that a tenant has is `409 tenant_slug_taken`, one that is asked for with another name `409 tenant_request_open`, and the 21st request that would wait `409 tenant_requests_full`. A request is `waiting`, `creating`, `done` or `failed`, with a `reason` from a fixed list; no message of another system is in it. `tenant_id` can be there before `done`: the tenant exists and is not complete yet. `late` says that a request has been due for 5 minutes and nobody works on it, and `repeated_by` names the last request for the same tenant when it is a later one.
 
 ## 3. Conventions
 
@@ -170,6 +181,8 @@ The contract declares them (`horizon.core.http.contract`). Each `/v1` operation 
 | `internal_error` | 500 | Internal error | `core.errors` |
 | `invitation_not_found` | 404 | Invitation not found | `modules.tenancy.domain.errors` |
 | `invitation_not_possible` | 409 | Invitation not possible | `modules.tenancy.domain.errors` |
+| `invalid_billing_terms` | 422 | Invalid billing terms | `modules.billing.domain.prices` |
+| `invoice_not_found` | 404 | Invoice not found | `modules.billing.domain.invoices` |
 | `invalid_agent` | 422 | Invalid agent | `modules.ingestion.domain.agents` |
 | `invalid_api_key` | 422 | Invalid API key | `modules.identity.domain.keys` |
 | `invalid_attributes` | 422 | Invalid attributes | `modules.catalog.domain.errors` |
@@ -199,6 +212,9 @@ The contract declares them (`horizon.core.http.contract`). Each `/v1` operation 
 | `notification_not_found` | 404 | Notification not found | `modules.notifications.domain.errors` |
 | `notifications_error` | 400 | Notifications request rejected | `modules.notifications.domain.errors` |
 | `invalid_webhook_url` | 422 | Invalid webhook URL | `modules.webhooks.domain.errors` |
+| `sample_data_refused` | 409 | Sample data refused | `modules.trials.domain.errors` |
+| `sample_load_failed` | 500 | Sample load failed | `modules.trials.domain.errors` |
+| `trials_error` | 400 | Trial request rejected | `modules.trials.domain.errors` |
 | `webhook_limit_reached` | 409 | Too many webhooks | `modules.webhooks.domain.errors` |
 | `webhook_not_found` | 404 | Webhook not found | `modules.webhooks.domain.errors` |
 | `webhooks_error` | 400 | Webhooks request rejected | `modules.webhooks.domain.errors` |
@@ -303,6 +319,9 @@ The contract declares them (`horizon.core.http.contract`). Each `/v1` operation 
 | `account_email_mismatch` | 409 | User and e-mail do not match | `modules.tenancy.domain.errors` |
 | `address_taken` | 409 | Address taken | `modules.tenancy.domain.errors` |
 | `invalid_correction` | 422 | Invalid correction | `modules.tenancy.domain.errors` |
+| `tenant_request_not_found` | 404 | Request not found | `modules.tenancy.domain.errors` |
+| `tenant_request_open` | 409 | Slug already asked for | `modules.tenancy.domain.errors` |
+| `tenant_requests_full` | 409 | Too many requests waiting | `modules.tenancy.domain.errors` |
 | `tenant_slug_taken` | 409 | Slug already taken | `modules.tenancy.domain.errors` |
 | `too_many_rows` | 422 | Too many rows | `modules.ingestion.infrastructure.parsing` |
 | `unauthenticated` | 401 | Authentication required | `core.http.errors` |
@@ -468,10 +487,11 @@ Metric queries ([AI copilot §2.2](07-ai-copilot.md#22-semantic-layer-the-key-sa
 - `version`: of the semantic model, which says what the names mean. Retiring a version is a breaking change (§6).
 - `metrics` (1 to 5, of one source), `dimensions` (up to 4) and `filters` (`dimension` and `codes`; the numbers pass all of them).
 - `first`, `last` and `bucket`: the periods, as in the grid. Demand needs both days, at most five years apart. Stock has no periods.
-- `run_id`: the run whose forecast and demand are read; without it, the published run of the `default` scope. Stock is of the newest balances.
+- `run_id`: the run whose forecast and demand are read; without it, the published run of the `default` scope. Stock is of the newest balances, and a plan has a run of its own.
+- `plan_version_id`: the plan version that plan metrics are read of, in any state; without it, the one of the `default` scope that was published last. Only they have the levels of the hierarchies as dimensions, such as `location_level_3`.
 - `order_by`, a metric, the largest first, and `limit` (100, at most 1,000). There is no cursor: `truncated` says that rows were left out.
 
-The answer names the `run_id`, the `snapshot_id` and the day of the balances that it was read from, and the unit of each metric. A name or a combination that the version or the data does not have is `422 invalid_metric_query`, and so are demand types that would add up. A query that would read too much is `422 metric_query_too_large`. The rest is as for the reads of a run: `404 run_not_found`, `409 run_not_projected`, `409 inventory_balances_missing`, `503 serving_busy`.
+The answer names the `run_id`, the `snapshot_id` and the day of the balances that it was read from, and the unit of each metric. For a plan it also has the `plan_version_id`, `edits_seq` and `edits_pending`, as `seq` and `pending` in the grid, and a dimension is `null` for the series under no node of its level, or that have no such member: as in the grid, a plan whose data has no customer has one row by customer, and none for a filter on one. A name or a combination that the version or the data does not have is `422 invalid_metric_query`, and so are demand types that would add up. A query that would read too much is `422 metric_query_too_large`. The rest is as for the reads of a run: `404 run_not_found`, `409 run_not_projected`, `409 inventory_balances_missing`, `503 serving_busy`; and for a plan, as in the grid: `404 plan_version_not_found`, `409 grid_not_ready`, `409 grid_load_failed`.
 
 The edits of a plan version ([planning engine §3](05-planning-engine.md#3-event-sourced-adjustments), #431, #31) need `consensus.edit` and a draft; any role lists them:
 

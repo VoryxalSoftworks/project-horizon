@@ -19,7 +19,7 @@ from horizon.core.clickhouse import ClickHouse, Credentials
 from horizon.core.expired import chunks, delete_rows
 from horizon.core.lake import TenantLake
 from horizon.core.platform.object_storage import ObjectStorage
-from horizon.core.schedules import put_due
+from horizon.core.schedules import enrol_due
 from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
 from horizon.modules.audit import api as audit
@@ -119,5 +119,5 @@ async def enroll_run_retention(unit_of_work: UnitOfWork, context: TenantContext,
     """Make the tenant's weekly pass due at its next start, and return when. Safe to repeat."""
     due = RUN_RETENTION_AT.next_after(now)
     async with unit_of_work.transaction(context) as connection:
-        await put_due(connection, context.tenant_id, RUN_RETENTION_KIND, RUN_RETENTION_ITEM, due)
+        await enrol_due(connection, context.tenant_id, RUN_RETENTION_KIND, RUN_RETENTION_ITEM, due)
     return due

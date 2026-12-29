@@ -4,8 +4,9 @@ This is the only file other modules may import (repository-structure §2, enforc
 Every public function takes a `TenantContext`, except `create_tenant`: the tenant it creates has none yet. It also
 makes the tenant's organization in the identity provider through an `OrganizationDirectory`: `KeycloakOrganizations`
 deployed, and a test double in tests.
-It is the admin interface for now: the operator command `python -m horizon.entrypoints.admin create-tenant`
-calls it, and the HTTP endpoint comes with authentication.
+The operator command `python -m horizon.entrypoints.admin create-tenant` calls it, and so does the provisioner
+(`horizon.entrypoints.provisioner`, ADR-0031), for each request that the admin console recorded with `request_tenant`:
+it takes one (`take_request`) and says how it went (`settle_request`).
 `deactivate_user` and `remove_member` end a user's access (`MemberDirectory`, the same adapter); the operator commands
 `deactivate-user` and `remove-member` call them. `set_member_roles` changes a member's roles (`RoleDirectory`, the
 same adapter); `set-member-roles` calls it.
@@ -37,7 +38,8 @@ which goes to the `active_tenant_admins` (issue #546).
 A tenant's directory provisions its people over SCIM through `scim_router` (issue #134, ADR-0033). The same worker ends
 and gives back their access (`scim_activities`), started by the scheduler with `start_due_scim` for a `SCIM_KIND` row.
 Feature flags (issue #80) are defined in `tenancy.domain.flags`; routes and worker activities ask
-`flag_enabled(unit_of_work, context, key, environment, cache)`.
+`flag_enabled(unit_of_work, context, key, environment, cache)`. The admin console reads who decided each with
+`read_flag_states`, and decides one for the tenant with `decide_flag` (issue #549).
 """
 
 from horizon.modules.tenancy.application.certificate import (
@@ -74,7 +76,13 @@ from horizon.modules.tenancy.application.erasure import (
     known_users,
     preview_erasure,
 )
-from horizon.modules.tenancy.application.flags import feature_flags, flag_enabled, set_flag
+from horizon.modules.tenancy.application.flags import (
+    decide_flag,
+    feature_flags,
+    flag_enabled,
+    read_flag_states,
+    set_flag,
+)
 from horizon.modules.tenancy.application.mail_contact import mail_contact
 from horizon.modules.tenancy.application.member_changes import MembersDirectory
 from horizon.modules.tenancy.application.member_count import count_active_members
@@ -95,6 +103,17 @@ from horizon.modules.tenancy.application.second_factor_reset import (
 )
 from horizon.modules.tenancy.application.sso_changes import SsoDirectory, SsoWorker
 from horizon.modules.tenancy.application.sso_reminders import remind_of_sso
+from horizon.modules.tenancy.application.tenant_requests import (
+    LeaseLost,
+    create_requested,
+    forget_requests,
+    get_tenant_request,
+    list_tenant_requests,
+    request_lag,
+    request_tenant,
+    settle_request,
+    take_request,
+)
 from horizon.modules.tenancy.application.tenants import create_tenant, get_tenant, refuse_erased, refuse_erased_in
 from horizon.modules.tenancy.domain.closing import Closing
 from horizon.modules.tenancy.domain.data_subjects import Correction, correction_of
@@ -123,16 +142,20 @@ from horizon.modules.tenancy.domain.errors import (
     TenantNotActive,
     TenantNotClosed,
     TenantNotFound,
+    TenantRequestNotFound,
+    TenantRequestOpen,
+    TenantRequestsFull,
     TenantSlugMismatch,
     TenantSlugTaken,
     UserNotFound,
 )
-from horizon.modules.tenancy.domain.flags import Flag
+from horizon.modules.tenancy.domain.flags import DecidedBy, Flag, FlagState
 from horizon.modules.tenancy.domain.members import MailContact, Member
 from horizon.modules.tenancy.domain.members_sync import SYNC_KIND
 from horizon.modules.tenancy.domain.scim import SCIM_KIND
 from horizon.modules.tenancy.domain.sso_reminders import REMINDER_KIND, SSO_ENDING_TOPIC
 from horizon.modules.tenancy.domain.tenant import Tenant, TenantStatus
+from horizon.modules.tenancy.domain.tenant_requests import ATTEMPT_TIMEOUT, Reason, RequestState, TenantRequest
 from horizon.modules.tenancy.http.members import router as members_router
 from horizon.modules.tenancy.http.router import router
 from horizon.modules.tenancy.http.scim import router as scim_router
@@ -156,6 +179,22 @@ from horizon.modules.tenancy.workflows.sso_change import SsoChangeWorkflow
 WORKFLOWS: list[type] = [MemberChangeWorkflow, MembersSyncWorkflow, ScimApplyWorkflow, SsoChangeWorkflow]
 
 __all__: list[str] = [
+    "ATTEMPT_TIMEOUT",
+    "LeaseLost",
+    "Reason",
+    "RequestState",
+    "TenantRequest",
+    "TenantRequestNotFound",
+    "TenantRequestOpen",
+    "TenantRequestsFull",
+    "create_requested",
+    "forget_requests",
+    "get_tenant_request",
+    "list_tenant_requests",
+    "request_lag",
+    "request_tenant",
+    "settle_request",
+    "take_request",
     "Certificate",
     "CertificateStore",
     "Certificates",
@@ -173,6 +212,7 @@ __all__: list[str] = [
     "ClosingDirectory",
     "Correction",
     "Deactivation",
+    "DecidedBy",
     "Deletion",
     "Erased",
     "ErasedStore",
@@ -185,6 +225,7 @@ __all__: list[str] = [
     "Flag",
     "FlagNotFound",
     "FlagNotTenantChoice",
+    "FlagState",
     "IDENTITY_TASK_QUEUE",
     "IdentityProviderRefused",
     "IdentityProviderUnavailable",
@@ -241,6 +282,7 @@ __all__: list[str] = [
     "correction_of",
     "create_tenant",
     "deactivate_user",
+    "decide_flag",
     "delete_user",
     "enroll_members_sync",
     "erase_tenant",
@@ -258,6 +300,7 @@ __all__: list[str] = [
     "members_sync_activities",
     "preview_erasure",
     "read_colleagues",
+    "read_flag_states",
     "refuse_erased",
     "refuse_erased_in",
     "release_retention",

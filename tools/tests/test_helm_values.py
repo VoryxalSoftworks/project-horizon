@@ -10,6 +10,7 @@ infra job sets it).
 
 from __future__ import annotations
 
+import functools
 import ipaddress
 import json
 import os
@@ -25,7 +26,8 @@ CHART = ROOT / "infra/helm/horizon"
 ENVIRONMENTS = ROOT / "infra/environments"
 DEPLOYED = ("sandbox", "dev", "staging", "production")
 ROLES = ("api", "worker", "web")
-DIGESTS = [f"--set={role}.image.digest=sha256:{str(i) * 64}" for i, role in enumerate(ROLES, start=1)]
+IMAGES = (*(f"{role}.image" for role in ROLES), "console.image", "console.webImage")
+DIGESTS = [f"--set={image}.digest=sha256:{str(i) * 64}" for i, image in enumerate(IMAGES, start=1)]
 
 HELM = shutil.which("helm")
 if HELM is None and os.environ.get("HORIZON_REQUIRE_HELM"):
@@ -35,9 +37,10 @@ pytestmark = pytest.mark.skipif(HELM is None, reason="helm not installed (the CI
 
 def values_files(env: str) -> list[str]:
     """The files `_deploy.yml` passes, in its order: the release's, then one per role."""
-    return [str(ENVIRONMENTS / env / f"{name}.values.yaml") for name in ("horizon", *ROLES)]
+    return [str(ENVIRONMENTS / env / f"{name}.values.yaml") for name in ("horizon", *ROLES, "console")]
 
 
+@functools.lru_cache(maxsize=None)  # the charts do not change while the tests run, and many ask for the same
 def _render(env: str, *extra: str) -> subprocess.CompletedProcess[str]:
     assert HELM is not None
     pinned = DIGESTS if env in DEPLOYED else []
@@ -58,8 +61,13 @@ def rendered(env: str, *extra: str) -> dict[tuple[str, str], str]:
     for document in re.split(r"^---\s*$", result.stdout, flags=re.MULTILINE):
         kind = re.search(r"^kind: (\w+)$", document, re.MULTILINE)
         name = re.search(r"^metadata:\n(?:  .*\n)*?  name: (\S+)$", document, re.MULTILINE)
-        if kind and name:
-            documents[(kind.group(1), name.group(1))] = document
+        if not re.sub(r"^\s*(#.*)?$", "", document, flags=re.MULTILINE).strip():
+            continue  # comments only
+        # One written in another style would be missed by every test here, those that look for what must not be there too.
+        assert kind and name, f"a document that these tests cannot read:\n{document}"
+        key = (kind.group(1), name.group(1))
+        assert key not in documents, key
+        documents[key] = document
     return documents
 
 
@@ -122,9 +130,9 @@ def test_the_web_app_learns_its_identity_provider_from_the_values(env: str) -> N
     assert checksum.findall(deployment) != checksum.findall(unset[("Deployment", "horizon-web")])  # pods restart
 
 
-def mounted_files(manifests: dict[tuple[str, str], str]) -> dict[str, str]:
-    """What the `web` pod mounts from its ConfigMap: path in the container → text."""
-    config, deployment = manifests[("ConfigMap", "horizon-web")], manifests[("Deployment", "horizon-web")]
+def mounted_files(manifests: dict[tuple[str, str], str], name: str = "horizon-web") -> dict[str, str]:
+    """What the pod of an app mounts from its ConfigMap: path in the container → text."""
+    config, deployment = manifests[("ConfigMap", name)], manifests[("Deployment", name)]
     blocks = re.findall(r"^  (\S+): \|\n((?:    .*\n?|\n)+)", config, re.MULTILINE)
     data = {name: re.sub(r"^    ", "", text, flags=re.MULTILINE) for name, text in blocks}
     mounts = re.findall(r"mountPath: ([^\s,]+), subPath: ([^\s,]+)", deployment)
@@ -229,6 +237,18 @@ def test_sandbox_requests_fit_the_capacity_budget() -> None:
     assert round(memory, 3) <= memory_budget, memory
 
 
+@pytest.mark.parametrize("env", DEPLOYED)
+def test_the_compute_worker_has_room_for_the_pretrained_model(env: str) -> None:
+    """About 630 MB above what the other queues take (04-forecasting-engine §5)."""
+    limits = {}
+    for container in re.split(r"^        - name: ", rendered(env)[("Deployment", "horizon-worker")], flags=re.MULTILINE):
+        queue = re.search(r'- "--task-queue"\n\s+- "([\w-]+)"', container)
+        limit = re.search(r"limits:\n\s+memory: (\S+)", container)
+        if queue and limit:
+            limits[queue.group(1)] = _gib(limit.group(1))
+    assert limits["horizon-forecast-compute"] >= limits["horizon-forecast"] + 1
+
+
 def test_the_budget_table_adds_up() -> None:
     doc = (ROOT / "docs/01-architecture/13-hosting-substrates-and-sandbox.md").read_text(encoding="utf-8")
     section = doc[doc.index("### 5.1 Capacity budget") : doc.index("### 5.2")]
@@ -319,7 +339,7 @@ def test_each_worker_of_its_own_has_an_identity_of_its_own(env: str) -> None:
         assert "automountServiceAccountToken: false" in manifests[("ServiceAccount", name)]
         assert f"serviceAccountName: {name}\n" in manifests[("Deployment", name)]
     accounts = {name for kind, name in manifests if kind == "ServiceAccount"}
-    assert accounts == set(DEDICATED)
+    assert accounts == set(DEDICATED) | ({"horizon-console"} if env == "preview" else set())
 
 
 # What each worker of its own reaches besides DNS and what all of them need (docs/04-operations/workers.md §3).
@@ -355,9 +375,10 @@ EVERY_ADDRESS = [
 def test_a_worker_reaches_what_it_needs_and_nothing_else(env: str) -> None:
     manifests = rendered(env, *EVERY_ADDRESS)
 
+    # Policies add up: one more, on every pod, would open what these close.
     policies = {name for kind, name in manifests if kind == "NetworkPolicy"}
-    assert policies == set(DEDICATED)
-    for name in policies:
+    assert policies == set(DEDICATED) | ({"horizon-console"} if env == "preview" else set())
+    for name in DEDICATED:
         text = manifests[("NetworkPolicy", name)]
         assert "policyTypes: [Ingress, Egress]" in text and "ingress:" not in text  # nothing connects to a worker
         assert f"podSelector:\n    matchLabels:\n      app.kubernetes.io/name: {name}\n" in text

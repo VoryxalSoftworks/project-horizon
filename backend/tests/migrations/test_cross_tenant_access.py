@@ -265,6 +265,11 @@ QUERIES: dict[str, dict[str, str]] = {
     "GET /v1/webhook-deliveries": {"webhook_id": "{webhook_id}"},
     "GET /v1/plan-versions/{plan_version_id}/people": {"q": "ze"},
 }
+# Ids that the request above cannot name besides, and the test that sends another tenant's.
+TRIED_APART = {
+    # A request names a run or a plan, never both.
+    "POST /v1/metrics:query": {"plan_version_id": "test_plan_metrics.py::test_another_tenants_plan_is_not_found"},
+}
 # Routes no tenant is signed in to, or that act on the caller's certificate alone, and what covers them.
 NOT_ATTACKED = {
     "GET /healthz": "the process is up",
@@ -406,7 +411,8 @@ class World:
                 options["json"] |= own
         if route in QUERIES:
             options["params"] = self._filled(QUERIES[route])
-        unnamed = surface.references(route) - {*options.get("json", {}), *options.get("params", {})}
+        sent = {*options.get("json", {}), *options.get("params", {}), *TRIED_APART.get(route, {})}
+        unnamed = surface.references(route) - sent
         assert not unnamed, uncovered(f"route {route}", f"send acme's {', '.join(sorted(unnamed))} (BODIES, QUERIES)")
         headers = {
             **surface.headers[tenant],
@@ -744,6 +750,13 @@ async def fill(world: World) -> None:
         await write_event(connection, acme, uuid.UUID(world.inputs["event_id"]), "tests.happened", {})
     for meter in ("record", "record_seats", "record_storage"):
         await run(f"billing.usage.{meter}")
+    await world.admin.execute(
+        "INSERT INTO billing.terms (tenant_id, first_month, last_month, payment_days) "
+        "VALUES ($1, '2026-01-01', '2026-01-01', 15)",
+        acme.tenant_id,
+    )
+    assert await run("billing.invoices.make") == [0, 1]  # held: acme had no plan then
+    world.ids["invoice_id"] = (await ask("GET /v1/invoices", 200))["items"][0]["id"]
     world.ids["agent_id"] = (await ask("POST /v1/agents", 201))["agent_id"]
     world.ids["reading_agent_id"] = (await ask("POST /v1/agents", 201))[
         "agent_id"
