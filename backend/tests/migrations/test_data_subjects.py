@@ -186,6 +186,8 @@ async def seed(root: asyncpg.Connection, tenant: UUID, user: User, other: User, 
     bought = {"plan_version_id": version, "run_id": run, "edits_seq": 0}
     calculation, day = uuid4(), date(2026, 1, 1)
     ended = {"status": "failed", "error_code": "calculation_failed", "finished_at": datetime.now(UTC)}
+    simulated = {"run_id": run, "scope": "{}", "changes": "[]"}
+    await put("inventory.policy_simulations", id=uuid4(), **simulated, **ended, created_by=me)
     await put("inventory.replenishment_calculations", id=calculation, **bought, **ended, created_by=me)
     await put(
         "inventory.recommendations",
