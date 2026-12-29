@@ -6,8 +6,8 @@ of who could see what. They are of the user and not of the membership: removing 
 still works. `seq` orders them, since the clocks of two API processes may differ.
 
 Revision ID: 9a4d7e2b6c13
-Revises: 5c1d8f3a9e60
-Create Date: 2026-12-29 14:00:00
+Revises: d4f8a1c36b72
+Create Date: 2026-12-29 16:00:00
 """
 
 from collections.abc import Sequence
@@ -17,7 +17,7 @@ from alembic import op
 from horizon.core.tenant_tables import tenant_isolation_statements
 
 revision: str = "9a4d7e2b6c13"
-down_revision: str | Sequence[str] | None = "5c1d8f3a9e60"
+down_revision: str | Sequence[str] | None = "d4f8a1c36b72"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
