@@ -85,6 +85,47 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/console/v1/tenants/{tenant_id}/feature-flags": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Flags
+         * @description Every feature flag: whether it is on for the tenant, and who decided it.
+         */
+        get: operations["list_flags_console_v1_tenants__tenant_id__feature_flags_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/console/v1/tenants/{tenant_id}/feature-flags/{key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Decide Flag
+         * @description Turn any flag on or off for the tenant, whatever it chose itself, or give the decision back. The tenant's log
+         *     records it, with the decision it replaced.
+         */
+        put: operations["decide_flag_console_v1_tenants__tenant_id__feature_flags__key__put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/healthz": {
         parameters: {
             query?: never;
@@ -129,6 +170,77 @@ export interface components {
             items: components["schemas"]["TenantOut"][];
             /** Next Cursor */
             next_cursor: string | null;
+        };
+        /**
+         * DecidedBy
+         * @enum {string}
+         */
+        DecidedBy: "environment" | "tenant" | "platform";
+        /** FlagDecisionIn */
+        FlagDecisionIn: {
+            /**
+             * Enabled
+             * @description On or off for the tenant; null gives the decision back
+             */
+            enabled: boolean | null;
+        };
+        /** FlagOut */
+        FlagOut: {
+            /**
+             * Key
+             * @description `<module>.<name>`
+             */
+            key: string;
+            /**
+             * Description
+             * @description What the flag switches, in English as the code says it
+             */
+            description: string;
+            /**
+             * Expires
+             * Format: date
+             * @description By when the flag is removed from the code, or extended
+             */
+            expires: string;
+            /**
+             * Enabled
+             * @description Whether the flag is on for the tenant
+             */
+            enabled: boolean;
+            decided_by: components["schemas"]["DecidedBy"];
+            /**
+             * Environment
+             * @description The default of this environment
+             */
+            environment: boolean;
+            /**
+             * Tenant Choice
+             * @description Whether the tenant may choose
+             */
+            tenant_choice: boolean;
+            /**
+             * Tenant
+             * @description The tenant's own choice; null: none, or it may not choose
+             */
+            tenant: boolean | null;
+            /**
+             * Platform
+             * @description The platform's decision; null: none
+             */
+            platform: boolean | null;
+            /**
+             * Version
+             * @description The platform decision's version: a change names it, quoted, in `If-Match`
+             */
+            version: string;
+        };
+        /** FlagsOut */
+        FlagsOut: {
+            /**
+             * Flags
+             * @description Every flag, in key order
+             */
+            flags: components["schemas"]["FlagOut"][];
         };
         /**
          * LimitState
@@ -665,6 +777,239 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
                         code?: "invalid_plan" | "validation_failed";
+                    };
+                };
+            };
+            /** @description If-Match required */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "precondition_required";
+                    };
+                };
+            };
+            /** @description Identity provider unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "identity_unavailable";
+                    };
+                };
+            };
+        };
+    };
+    list_flags_console_v1_tenants__tenant_id__feature_flags_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tenant_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FlagsOut"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "unauthenticated";
+                    };
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "forbidden";
+                    };
+                };
+            };
+            /** @description Tenant not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "tenant_not_found";
+                    };
+                };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "request_too_large";
+                    };
+                };
+            };
+            /** @description Request validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "validation_failed";
+                    };
+                };
+            };
+            /** @description Identity provider unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "identity_unavailable";
+                    };
+                };
+            };
+        };
+    };
+    decide_flag_console_v1_tenants__tenant_id__feature_flags__key__put: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The ETag of the version the change was made from (09-api-design §3.5) */
+                "If-Match"?: string | null;
+            };
+            path: {
+                /** @description The flag's key, `<module>.<name>` */
+                key: string;
+                tenant_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FlagDecisionIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FlagOut"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "unauthenticated";
+                    };
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "forbidden";
+                    };
+                };
+            };
+            /** @description Feature flag not found; Tenant not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "flag_not_found" | "tenant_not_found";
+                    };
+                };
+            };
+            /** @description Tenant erased */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "tenant_erased";
+                    };
+                };
+            };
+            /** @description Resource changed meanwhile */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "precondition_failed";
+                    };
+                };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "request_too_large";
+                    };
+                };
+            };
+            /** @description Request validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "validation_failed";
                     };
                 };
             };

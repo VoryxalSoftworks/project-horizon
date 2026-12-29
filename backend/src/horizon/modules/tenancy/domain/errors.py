@@ -44,7 +44,7 @@ class FlagNotFound(TenancyError):
 
 
 class FlagNotTenantChoice(TenancyError):
-    """The flag is set per environment; a tenant cannot turn it on or off."""
+    """The flag is set per environment, or the platform decides it: the tenant cannot turn it on or off."""
 
     code = "flag_not_tenant_choice"
     status = 409

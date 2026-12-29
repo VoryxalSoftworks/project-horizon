@@ -34,7 +34,7 @@ In a small team one person may hold several roles, but never IC + operations lea
 
 1. **Detect:** alert, customer report or internal discovery → open an incident in the incident channel with the `/incident` command.
 2. **Triage:** set severity, assign IC.
-3. **Mitigate first:** roll back, disable the feature flag, scale, or fail over. Root cause comes later.
+3. **Mitigate first:** roll back, disable the feature flag, scale, or fail over. Root cause comes later. A platform admin turns a flag off for one tenant in the [admin console](../01-architecture/09-api-design.md#the-internal-admin-console), followed within 60 seconds; for every tenant it takes a release.
 4. **Communicate:** status page and affected tenant admins (PT-BR and EN templates).
 5. **Resolve:** confirm recovery against SLIs.
 6. **Learn:** blameless post-incident review within 5 business days for SEV1 / SEV2, with action items tracked to completion.
