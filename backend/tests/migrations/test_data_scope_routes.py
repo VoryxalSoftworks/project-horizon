@@ -211,8 +211,9 @@ READS = {
     ),
     "GET /v1/items/{item_id}/versions": Read(
         "/items/{their_item}/versions",  # the newest first; the placeholder before it never had a cost
-        check=lambda own, full: not any(one["unit_cost"] for one in own["items"])
-        and full["items"][0]["unit_cost"] == {"amount": "2.5"},
+        check=lambda own, full: (
+            not any(one["unit_cost"] for one in own["items"]) and full["items"][0]["unit_cost"] == {"amount": "2.5"}
+        ),
         names=True,
     ),
     "GET /v1/plan-versions": Read(
