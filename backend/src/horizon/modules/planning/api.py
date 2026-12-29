@@ -9,6 +9,9 @@ which. `PlanFreezeWorkflow` freezes a published plan as its first period begins,
 
 `plan_metrics` is what a metric query reads a plan's numbers with (issue #563): it answers a `Question`.
 
+`scope_versions` finds the hierarchy versions that a member's data scope is read by where there is no plan (issue
+#562).
+
 `told_of` says whom a comment tells, for the notifications (issue #108), whose event is `ADDED_TOPIC`.
 `PlanTopic` is what people who have a version open see live (issue #109).
 
@@ -46,17 +49,19 @@ from horizon.modules.planning.http.live import PlanTopic
 from horizon.modules.planning.http.locks import router as locks_router
 from horizon.modules.planning.http.metrics import PlanMetrics, plan_metrics
 from horizon.modules.planning.http.router import creation_router, router
+from horizon.modules.planning.http.scope_versions import scope_versions
 from horizon.modules.planning.workflows.accuracy import PlanAccuracyWorkflow
 from horizon.modules.planning.workflows.edits import PlanEditsWorkflow
 from horizon.modules.planning.workflows.freeze import PlanFreezeWorkflow
 from horizon.modules.planning.workflows.fva_starter import start_due_accuracy, start_due_freeze
 from horizon.modules.planning.workflows.grid_activities import GridActivities
-from horizon.modules.planning.workflows.grid_load import PlanGridLoadWorkflow
+from horizon.modules.planning.workflows.grid_load import HierarchyLoadWorkflow, PlanGridLoadWorkflow
 from horizon.modules.planning.workflows.plan_retention import PlanRetentionWorkflow
 from horizon.modules.planning.workflows.plan_retention_starter import start_due_plan_retention
 
 GRID_WORKFLOWS: Sequence[type] = (
     PlanGridLoadWorkflow,
+    HierarchyLoadWorkflow,
     PlanEditsWorkflow,
     PlanRetentionWorkflow,
     PlanFreezeWorkflow,
@@ -105,6 +110,7 @@ __all__: list[str] = [
     "read_plan_demand",
     "read_plan_rows",
     "router",
+    "scope_versions",
     "start_due_accuracy",
     "start_due_freeze",
     "start_due_plan_retention",

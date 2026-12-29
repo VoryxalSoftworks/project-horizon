@@ -1,5 +1,6 @@
 """What an export of a plan version reads of the serving store (issue #314): the numbers of its series, a block of them
-at a time, as the tenant's reader. The SQL is put together from fixed pieces."""
+at a time, as the tenant's reader. An export for a limited caller has the part inside their data scope. The SQL is put
+together from fixed pieces."""
 
 from __future__ import annotations
 
@@ -10,6 +11,7 @@ import pyarrow.parquet as pq
 
 from horizon.core.clickhouse import Serving, Value
 from horizon.core.clickhouse_loads import COLUMNS, KEYS
+from horizon.core.data_scope import own_part
 from horizon.core.ranges import DECIMALS
 from horizon.core.tenancy import TenantContext
 from horizon.modules.planning.infrastructure.edit_reads import Numbers
@@ -32,6 +34,7 @@ async def last_of_block(
     """The codes of the last of the next `limit` series, by their codes; None when there are no more."""
     params: dict[str, Value] = {"run": numbers.run_id, "limit": limit}
     later = "" if after is None else _bound("after", ">", after, params)
+    later += "".join(f" AND {one}" for one in own_part(numbers.hierarchies, params))
     sql = (
         f"SELECT {COLUMNS} FROM (SELECT {COLUMNS} FROM {numbers.forecast_table} "  # noqa: S608 - fixed pieces
         f"WHERE run_id = {{run:UUID}} AND first_lag = 1{later} ORDER BY {COLUMNS} LIMIT {{limit:UInt32}}) "
@@ -51,6 +54,7 @@ async def read_block(
     params: dict[str, Value] = {"run": numbers.run_id, "periods": numbers.periods}
     block = "" if after is None else _bound("after", ">", after, params)
     block += _bound("last", "<=", last, params)
+    block += "".join(f" AND {one}" for one in own_part(numbers.hierarchies, params))
     edits = "".join(
         f" UNION ALL SELECT {COLUMNS}, arrayWithConstant({{periods:UInt32}}, 0.) AS forecasts, added, 1 AS edited "  # noqa: S608
         f"FROM {table} WHERE {of}{block}"
@@ -64,7 +68,7 @@ async def read_block(
         f"FROM {numbers.forecast_table} WHERE run_id = {{run:UUID}}{block}{edits}) "
         f"GROUP BY {COLUMNS} ORDER BY {COLUMNS}"
     )
-    body = await serving.clickhouse.parquet(await serving.identities.reader(context.tenant_id), sql, params)
+    body = await serving.parquet(context, sql, params)
     return pq.read_table(io.BytesIO(body))
 
 
@@ -86,5 +90,5 @@ async def read_item_locations(
         f"SELECT {keys}, forecast AS amounts, first_lag = 1 AS counted FROM {numbers.forecast_table} "
         f"WHERE run_id = {{run:UUID}}{items}{edits}) GROUP BY {keys} ORDER BY {keys}"
     )
-    body = await serving.clickhouse.parquet(await serving.identities.reader(context.tenant_id), sql, params)
+    body = await serving.parquet(context, sql, params)
     return pq.read_table(io.BytesIO(body))

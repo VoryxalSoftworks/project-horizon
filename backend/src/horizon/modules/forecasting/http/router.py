@@ -36,7 +36,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from horizon.core.auditing import audited
 from horizon.core.http.contract import raises
 from horizon.core.http.conventions import api_router
-from horizon.core.http.data_scope import no_planning_data, whole_tenant
+from horizon.core.http.data_scope import inside, no_planning_data, whole_tenant
 from horizon.core.http.errors import ServingBusy
 from horizon.core.http.idempotency import IdempotentRequest, idempotency, not_idempotent
 from horizon.core.http.identity import Identity
@@ -1023,7 +1023,7 @@ async def read_run(run_id: UUID, identity: Identity, database: Database) -> RunR
 
 @router.get(
     "/forecast-runs/{run_id}/series",
-    dependencies=[Depends(require_permission(Permission.DATA_READ)), Depends(whole_tenant)],
+    dependencies=[Depends(require_permission(Permission.DATA_READ)), Depends(inside)],
 )
 @raises(RunNotFound, RunNotProjected, ServingBusy)
 async def list_run_series(
@@ -1041,7 +1041,7 @@ async def list_run_series(
 
 @router.get(
     "/forecast-runs/{run_id}/series/{series_id}",
-    dependencies=[Depends(require_permission(Permission.DATA_READ)), Depends(whole_tenant)],
+    dependencies=[Depends(require_permission(Permission.DATA_READ)), Depends(inside)],
 )
 @raises(RunNotFound, RunNotProjected, SeriesNotFound, ServingBusy)
 async def read_series_chart(
@@ -1056,7 +1056,7 @@ async def read_series_chart(
 
 @router.get(
     "/forecast-runs/{run_id}/ranges",
-    dependencies=[Depends(require_permission(Permission.DATA_READ)), Depends(whole_tenant)],
+    dependencies=[Depends(require_permission(Permission.DATA_READ)), Depends(inside)],
 )
 @raises(RunNotFound, RunNotProjected, RunWithoutRanges, UnknownGrouping, ServingBusy)
 async def list_run_ranges(
@@ -1075,7 +1075,7 @@ async def list_run_ranges(
 
 @router.get(
     "/forecast-runs/{run_id}/inventory-policies",
-    dependencies=[Depends(require_permission(Permission.DATA_READ)), Depends(whole_tenant)],
+    dependencies=[Depends(require_permission(Permission.DATA_READ)), Depends(inside)],
 )
 @raises(RunNotFound, RunNotProjected, RunWithoutPolicies, ServingBusy)
 async def list_run_policies(
@@ -1098,7 +1098,7 @@ CodeQuery = Annotated[str | None, Query(min_length=1, max_length=256, descriptio
 
 @router.get(
     "/forecast-runs/{run_id}/inventory-health",
-    dependencies=[Depends(require_permission(Permission.DATA_READ)), Depends(whole_tenant)],
+    dependencies=[Depends(require_permission(Permission.DATA_READ)), Depends(inside)],
 )
 @raises(RunNotFound, RunNotProjected, RunWithoutPolicies, NoInventoryBalances, UnknownGrouping, ServingBusy)
 async def read_inventory_health(
@@ -1129,7 +1129,7 @@ async def read_inventory_health(
 
 @router.get(
     "/forecast-runs/{run_id}/inventory-health/item-locations",
-    dependencies=[Depends(require_permission(Permission.DATA_READ)), Depends(whole_tenant)],
+    dependencies=[Depends(require_permission(Permission.DATA_READ)), Depends(inside)],
 )
 @raises(RunNotFound, RunNotProjected, RunWithoutPolicies, NoInventoryBalances, UnknownGrouping, ServingBusy)
 async def list_inventory_health(

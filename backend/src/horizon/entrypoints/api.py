@@ -322,6 +322,7 @@ def create_app(
     app.state.semantic_models = semantic_models
     app.state.readiness_checks = None  # set by the lifespan; None means the app was not started
     app.state.find_data_scope = _find_data_scope  # what a limited member may see (08 §3)
+    app.state.find_scope_versions = planning.scope_versions
     app.state.unit_of_work = None  # set by the lifespan when the database is configured
     app.state.rate_limiter = None  # set by the lifespan when the cache is configured
     app.state.token_verifier = None  # set by the lifespan when an OIDC issuer is configured

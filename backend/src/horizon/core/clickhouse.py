@@ -275,6 +275,11 @@ class Serving:
         check_limited(sql, params or {})
         return await self.clickhouse.query(await self.identities.reader(context.tenant_id), sql, params)
 
+    async def parquet(self, context: TenantContext, sql: str, params: Mapping[str, Value]) -> bytes:
+        """The answer as a Parquet file."""
+        check_limited(sql, params)
+        return await self.clickhouse.parquet(await self.identities.reader(context.tenant_id), sql, params)
+
 
 # ---- tenant identities --------------------------------------------------------------------------------------- #
 

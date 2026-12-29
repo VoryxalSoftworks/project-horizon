@@ -13,18 +13,21 @@ keys, and a key is of the tenant.
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
+from uuid import UUID
 
 from fastapi import Request
 
-from horizon.core.data_scope import DataScope, use_scope
-from horizon.core.errors import HorizonError
-from horizon.core.http.errors import raises
+from horizon.core.data_scope import DataScope, Dimension, use_scope
+from horizon.core.errors import HorizonError, RetryLater
+from horizon.core.http.errors import WorkflowsUnavailable, raises
 from horizon.core.http.identity import Identity, RequestIdentity
 from horizon.core.unit_of_work import UnitOfWork
 
 # The tenancy module has the scopes, and `core` imports no module, so the entrypoint passes this in.
 FindScope = Callable[[UnitOfWork, RequestIdentity], Awaitable[DataScope | None]]
+# And the planning module has the hierarchy versions that are in the serving store.
+FindScopeVersions = Callable[[Request, RequestIdentity, DataScope], Awaitable[Mapping[Dimension, UUID]]]
 
 
 class OutsideDataScope(HorizonError):
@@ -33,6 +36,15 @@ class OutsideDataScope(HorizonError):
     code = "outside_data_scope"
     status = 403
     title = "Outside your data scope"
+
+
+class DataScopeNotReady(RetryLater):
+    """The newest version of a hierarchy that the caller's scope names is still being loaded; the load has been asked
+    for."""
+
+    code = "data_scope_not_ready"
+    status = 503
+    title = "Your data scope is being prepared"
 
 
 async def _scope_of(request: Request, identity: RequestIdentity) -> DataScope | None:
@@ -48,11 +60,28 @@ async def _scope_of(request: Request, identity: RequestIdentity) -> DataScope | 
     return found
 
 
-@raises()
+@raises(DataScopeNotReady, WorkflowsUnavailable)
 async def inside(request: Request, identity: Identity) -> AsyncIterator[None]:
     """Binds the caller's scope for the rest of the request."""
-    with use_scope(await _scope_of(request, identity)):
+    scope = await _scope_of(request, identity)
+    found: Mapping[Dimension, UUID] | None = None
+
+    async def newest() -> Mapping[Dimension, UUID]:
+        nonlocal found
+        if found is None:  # once: every query of a request reads the same versions
+            assert scope is not None  # noqa: S101 - asked only while a scope is bound
+            found = await _versions_of(request, identity, scope)
+        return found
+
+    with use_scope(scope, newest):
         yield
+
+
+async def _versions_of(request: Request, identity: RequestIdentity, scope: DataScope) -> Mapping[Dimension, UUID]:
+    find: FindScopeVersions | None = getattr(request.app.state, "find_scope_versions", None)
+    if find is None:
+        raise RuntimeError("the API was created without a way to find the hierarchy versions of a data scope")
+    return await find(request, identity, scope)
 
 
 @raises(OutsideDataScope)

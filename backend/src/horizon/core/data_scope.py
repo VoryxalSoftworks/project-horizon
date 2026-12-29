@@ -95,11 +95,18 @@ def _name(one: Limit) -> str:
 
 
 def conditions[P](
-    scope: DataScope | None, versions: Mapping[Dimension, UUID], params: dict[str, P | Param], *, table: str = ""
+    scope: DataScope | None,
+    versions: Mapping[Dimension, UUID],
+    params: dict[str, P | Param],
+    *,
+    table: str = "",
+    stock: bool = False,
 ) -> list[str]:
     """What a row of the serving store has to pass to be inside the scope, and its parameters added to `params`. None
     for a caller without one. `versions` has the hierarchy versions to read the nodes of; a hierarchy without one there
-    matches nothing. `table` is the alias of the table with the members' codes, when the query joins others."""
+    matches nothing. `table` is the alias of the table with the members' codes, when the query joins others.
+    `stock` is for a table of item-locations: it cannot
+    say which customer or channel a quantity is for, so a scope with either sees none of it."""
     if scope is None:
         return []
     where = []
@@ -108,6 +115,9 @@ def conditions[P](
     for one in scope.limits:
         name, member = _name(one), f"{table}.{MEMBER[one.hierarchy]}" if table else MEMBER[one.hierarchy]
         params[name] = one.codes
+        if stock and one.hierarchy in (Dimension.CUSTOMER, Dimension.CHANNEL):
+            where.append(f"empty({{{name}:Array(String)}})")  # never: a limit has at least one code
+            continue
         if one.level == 1:
             where.append(f"{member} IN {{{name}:Array(String)}}")
             continue
@@ -145,9 +155,18 @@ def use_scope(scope: DataScope | None, newest: FindVersions | None = None) -> It
         _current.reset(token)
 
 
-def own_part[K: str, P](versions: Mapping[K, UUID], params: dict[str, P | Param], *, table: str = "") -> list[str]:
+def own_part[K: str, P](
+    versions: Mapping[K, UUID], params: dict[str, P | Param], *, table: str = "", stock: bool = False
+) -> list[str]:
     """`conditions` of the bound scope, by the hierarchy versions given: those that a plan was made with."""
-    return conditions(_current.get(), {Dimension(name): id_ for name, id_ in versions.items()}, params, table=table)
+    found = {Dimension(name): id_ for name, id_ in versions.items()}
+    return conditions(_current.get(), found, params, table=table, stock=stock)
+
+
+async def own_part_now[P](params: dict[str, P | Param], *, stock: bool = False) -> str:
+    """The same by the newest hierarchy versions, for what is of no plan, as the end of a query's conditions."""
+    found = conditions(_current.get(), await newest_versions(), params, stock=stock)
+    return "".join(f" AND {one}" for one in found)
 
 
 async def newest_versions() -> Mapping[Dimension, UUID]:
@@ -160,6 +179,17 @@ async def newest_versions() -> Mapping[Dimension, UUID]:
     if find is None:
         raise ScopeMissing("no way to find the hierarchy versions of the caller's data scope")
     return await find()
+
+
+@contextmanager
+def no_codes() -> Iterator[None]:
+    """For a query whose answer has nothing of any item, location, customer or channel, such as the day of the newest
+    balances: it has no conditions to keep, and is not checked for them."""
+    token = _current.set(None)
+    try:
+        yield
+    finally:
+        _current.reset(token)
 
 
 class ScopeMissing(RuntimeError):

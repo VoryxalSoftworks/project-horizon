@@ -20,7 +20,10 @@ from horizon.modules.planning.workflows.edits import PLAN_EDITS_KIND, PlanEditsI
 from horizon.modules.planning.workflows.grid_load import (
     GRID_LOAD_BUDGET,
     GRID_LOAD_KIND,
+    HIERARCHY_LOAD_KIND,
     GridLoadInput,
+    HierarchyLoadInput,
+    HierarchyLoadWorkflow,
     PlanGridLoadWorkflow,
 )
 
@@ -39,6 +42,18 @@ async def start_grid_load(workflows: TenantWorkflows | None, context: TenantCont
         lambda grant: GridLoadInput(grant=grant, plan_version_id=str(plan_version_id)),
         kind=GRID_LOAD_KIND,
         key=str(plan_version_id),
+    )
+
+
+async def start_hierarchy_load(workflows: TenantWorkflows | None, context: TenantContext, version_id: UUID) -> None:
+    """Start the load of a hierarchy version, unless it is running. Raises WorkflowsUnavailable."""
+    await _start(
+        workflows,
+        context,
+        HierarchyLoadWorkflow.run,
+        lambda grant: HierarchyLoadInput(grant=grant, hierarchy_version_id=str(version_id)),
+        kind=HIERARCHY_LOAD_KIND,
+        key=str(version_id),
     )
 
 

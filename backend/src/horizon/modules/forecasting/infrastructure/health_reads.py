@@ -21,6 +21,7 @@ import pyarrow.parquet as pq
 
 from horizon.core.canonical.contracts import Bucket
 from horizon.core.clickhouse import ClickHouseError, Row, Serving, Value
+from horizon.core.data_scope import no_codes, own_part_now
 from horizon.core.http.errors import ServingBusy
 from horizon.core.http.serving import query_serving
 from horizon.core.tenancy import TenantContext
@@ -82,13 +83,14 @@ class After:
 async def balances(serving: Serving, context: TenantContext, snapshot_id: UUID | None) -> Balances | None:
     """The balances of `snapshot_id`, or the newest: of the latest day, and of its latest version."""
     only = " WHERE snapshot_id = {snapshot:UUID}" if snapshot_id is not None else ""
-    rows = await query_serving(
-        serving,
-        context,
-        "SELECT snapshot_id, snapshot_date, bucket, toUnixTimestamp64Micro(created_at) AS created "  # noqa: S608
-        f"FROM inventory_balance_snapshots{only} ORDER BY snapshot_date DESC, created_at DESC, snapshot_id LIMIT 1",
-        {} if snapshot_id is None else {"snapshot": snapshot_id},
-    )
+    with no_codes():
+        rows = await query_serving(
+            serving,
+            context,
+            "SELECT snapshot_id, snapshot_date, bucket, toUnixTimestamp64Micro(created_at) AS created "  # noqa: S608
+            f"FROM inventory_balance_snapshots{only} ORDER BY snapshot_date DESC, created_at DESC, snapshot_id LIMIT 1",
+            {} if snapshot_id is None else {"snapshot": snapshot_id},
+        )
     if not rows:
         return None
     (row,) = rows
@@ -115,7 +117,7 @@ async def groups(
     """The total, and up to `limit` groups after `after` (how many are out of stock or at risk, code): those with the
     most of them first."""
     code = "segment" if by is HealthGroupKey.SEGMENT else "location_code"
-    source, params = _source(run_id, snapshot_id, only, locations)
+    source, params = await _source(run_id, snapshot_id, only, locations)
     counts = ", ".join(f"countIf(state = '{state.value}') AS {state.value}" for state in StockState)
     flagged = "countIf(state IN ('out_of_stock', 'at_risk'))"
     beyond = ""
@@ -151,7 +153,7 @@ async def item_locations(
 ) -> list[tuple[ItemLocationHealth, After]]:
     """Up to `limit` item-locations after `after`, by state (`StockState`), then the days of demand they lack or have
     too much, the most first."""
-    source, params = _source(run_id, snapshot_id, only, locations)
+    source, params = await _source(run_id, snapshot_id, only, locations)
     where = []
     if only.state is not None:
         where.append("state = {state:String}")
@@ -171,7 +173,7 @@ async def item_locations(
     return [(_item_location(row), _place(row)) for row in rows]
 
 
-def _source(run_id: UUID, snapshot_id: UUID, only: HealthFilter, locations: bool) -> tuple[str, dict[str, Value]]:
+async def _source(run_id: UUID, snapshot_id: UUID, only: HealthFilter, locations: bool) -> tuple[str, dict[str, Value]]:
     """Each item-location of the run or with stock, with its state. One that only the balances have counts when it has
     any stock: without demand to plan for, that is stock nobody expects to sell."""
     params: dict[str, Value] = {"run": run_id, "snapshot": snapshot_id}
@@ -180,6 +182,7 @@ def _source(run_id: UUID, snapshot_id: UUID, only: HealthFilter, locations: bool
         if value is not None:
             here += f" AND {name} = {{only_{name}:String}}"
             params[f"only_{name}"] = value
+    here += await own_part_now(params, stock=True)
     policies = _POLICIES + here
     of_snapshot = " WHERE snapshot_id = {snapshot:UUID}"
     if locations:
@@ -234,7 +237,7 @@ async def levels_and_stock(
         "ORDER BY item_code, location_code, demand_type" + _SETTINGS
     )
     params: dict[str, Value] = {"run": run_id, "snapshot": snapshot_id, "first": first, "last": last}
-    body = await serving.clickhouse.parquet(await serving.identities.reader(context.tenant_id), sql, params)
+    body = await serving.parquet(context, sql, params)
     return pq.read_table(io.BytesIO(body))
 
 

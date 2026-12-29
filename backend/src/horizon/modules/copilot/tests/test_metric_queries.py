@@ -82,7 +82,7 @@ def asked(*metrics: str, **rest: Any) -> MetricQuery:  # noqa: ANN401 - the quer
     ],
 )
 def test_a_query_compiles_to_fixed_sql_with_the_callers_tenant(query: MetricQuery, expected: str) -> None:
-    sql, params = compiled(ACME, choose(MODELS, query), RUN, Bucket.WEEK)
+    sql, params = compiled(ACME, choose(MODELS, query), RUN, Bucket.WEEK, {})
     assert sql == expected + SETTINGS
     assert (params["tenant"], params["data"], params["limit"]) == (ACME.tenant_id, RUN, 101)
     assert set(re.findall(r"\{(\w+):", sql)) == set(params), "every value is a parameter that the query uses"
@@ -105,7 +105,7 @@ def test_names_and_codes_never_reach_the_sql() -> None:
             choose(MODELS, query)
         assert HOSTILE not in str(refused.value)
     chosen = choose(MODELS, asked("forecast_quantity", filters=(CodeFilter("item", (HOSTILE,)),)))
-    sql, params = compiled(ACME, chosen, RUN, Bucket.WEEK)
+    sql, params = compiled(ACME, chosen, RUN, Bucket.WEEK, {})
     assert HOSTILE not in sql and params["f0"] == (HOSTILE,)
 
 
