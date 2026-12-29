@@ -76,7 +76,8 @@ def realm(monkeypatch: pytest.MonkeyPatch) -> Iterator[ModuleType]:
     file = json.loads(text)
     support.REALM, support.ISSUER = name, f"{support.KEYCLOAK}/realms/{name}"
     monkeypatch.setenv("HORIZON_OIDC_ISSUER", support.ISSUER)
-    keycloak_local.realm_file = lambda: file
+    original = keycloak_local.realm_file  # the platform's realm too is made from its file, by whoever comes first
+    keycloak_local.realm_file = lambda *path: original(*path) if path else file
     root = httpx.Client(base_url=f"{support.KEYCLOAK}/admin/realms", auth=support._AdminToken(), timeout=30)
     try:
         keycloak_local.bootstrap(load_settings())
