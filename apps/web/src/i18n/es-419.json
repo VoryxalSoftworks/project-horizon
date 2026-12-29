@@ -764,6 +764,7 @@
   "admin.action.projection.redrive_requested": "Datos para consulta: nueva carga solicitada",
   "admin.action.projection.reloaded": "Datos para consulta: cargados de nuevo",
   "admin.action.projection.pruned": "Datos para consulta: versiones antiguas eliminadas",
+  "admin.action.sample_data.requested": "Datos de ejemplo: solicitados",
   "admin.action.segmentation_settings.changed": "Segmentos ABC / XYZ: configuración modificada",
   "admin.action.snapshot.created": "Versión de los datos: creada",
   "admin.action.source_mapping.created": "Mapeo de origen: creado",

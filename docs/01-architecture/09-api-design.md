@@ -201,6 +201,9 @@ The contract declares them (`horizon.core.http.contract`). Each `/v1` operation 
 | `notification_not_found` | 404 | Notification not found | `modules.notifications.domain.errors` |
 | `notifications_error` | 400 | Notifications request rejected | `modules.notifications.domain.errors` |
 | `invalid_webhook_url` | 422 | Invalid webhook URL | `modules.webhooks.domain.errors` |
+| `sample_data_refused` | 409 | Sample data refused | `modules.trials.domain.errors` |
+| `sample_load_failed` | 500 | Sample load failed | `modules.trials.domain.errors` |
+| `trials_error` | 400 | Trial request rejected | `modules.trials.domain.errors` |
 | `webhook_limit_reached` | 409 | Too many webhooks | `modules.webhooks.domain.errors` |
 | `webhook_not_found` | 404 | Webhook not found | `modules.webhooks.domain.errors` |
 | `webhooks_error` | 400 | Webhooks request rejected | `modules.webhooks.domain.errors` |

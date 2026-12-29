@@ -222,6 +222,9 @@ class Settings(BaseSettings):
     # directory of its user id inside it. None: `horizon-models` in the system's temporary directory. Every file is
     # checked before use.
     model_cache_dir: Path | None = None
+    # The files of the sample data of a trial tenant (`python -m horizon.synthetic --profile sample`, its `canonical/`
+    # directory), which the ingest worker copies to the tenant's lake prefix. The worker's image sets it.
+    sample_data_dir: Path | None = None
     # Whether every forecast run has the pretrained models, and the compute worker waits for their weights before it
     # takes work. None: on, except in the local environments, whose lake has none until a developer publishes them.
     pretrained_models: bool | None = None

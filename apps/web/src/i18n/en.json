@@ -764,6 +764,7 @@
   "admin.action.projection.redrive_requested": "Data for browsing: reload requested",
   "admin.action.projection.reloaded": "Data for browsing: loaded again",
   "admin.action.projection.pruned": "Data for browsing: old versions deleted",
+  "admin.action.sample_data.requested": "Sample data: requested",
   "admin.action.segmentation_settings.changed": "ABC / XYZ segments: settings changed",
   "admin.action.snapshot.created": "Data version: created",
   "admin.action.source_mapping.created": "Source mapping: created",

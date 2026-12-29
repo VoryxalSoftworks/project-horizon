@@ -63,6 +63,7 @@ from horizon.modules.ingestion import api as ingestion
 from horizon.modules.notifications import api as notifications
 from horizon.modules.planning import api as planning
 from horizon.modules.tenancy import api as tenancy
+from horizon.modules.trials import api as trials
 from horizon.modules.webhooks import api as webhooks
 
 logger = logging.getLogger("horizon.worker")
@@ -107,6 +108,7 @@ class Resources:
     # secrets of tenants' identity providers; and what sends, on the webhooks worker only.
     tenant_keys: TenantKeys | None = None
     webhook_sender: webhooks.Sender | None = None
+    sample_data: Path | None = None  # the files of a trial's sample data (HORIZON_SAMPLE_DATA_DIR), on the ingest queue
     pretrained_models: bool = False  # whether every forecast run has them (HORIZON_PRETRAINED_MODELS)
 
     @property
@@ -256,8 +258,8 @@ REGISTRY: dict[str, Registration] = {
         sends_webhooks=True,
     ),
     ingestion.INGEST_TASK_QUEUE: Registration(
-        workflows=ingestion.WORKFLOWS,
-        activity_factories=[ingestion.worker_activities],
+        workflows=[*ingestion.WORKFLOWS, *trials.WORKFLOWS],
+        activity_factories=[ingestion.worker_activities, trials.worker_activities],
         max_concurrent_activities=ingestion.MAX_CONCURRENT_FILES,
     ),
 }
@@ -502,6 +504,7 @@ async def run_worker(settings: Settings, task_queue: str) -> None:
             settings.web_url if registration.sends_mail else None,
             tenant_keys(settings) if registration.sends_webhooks or registration.manages_members else None,
             webhooks.HttpsSender() if registration.sends_webhooks else None,
+            settings.sample_data_dir,
             settings.runs_pretrained_models,
         )
         for factory in registration.activity_factories:
