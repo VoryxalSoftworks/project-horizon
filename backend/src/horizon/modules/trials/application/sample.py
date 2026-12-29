@@ -8,7 +8,7 @@ repeated or interrupted load finds its own uploads, batches and run and makes no
 from __future__ import annotations
 
 import logging
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from datetime import datetime, timedelta
 from typing import Literal, Protocol
 from uuid import UUID
@@ -33,11 +33,6 @@ STEP = timedelta(seconds=5)  # until the next look: the scheduler's next tick
 MAX_QUIET_ATTEMPTS = 3  # of one file's workflow: a later one still runs, and also counts as a failed step
 _ACTOR = audit.Actor.system(SAMPLE_KIND)
 _PAGE = PageParams(len(sample.DATASETS) + 1, None)  # enough to see one upload that is not the sample's
-# The keys of the sample's rows. Every row has the same demand type, so it is no part of the grain.
-_KEYS = {
-    "demand_history": frozenset({"item_code", "location_code", "customer_code", "channel_code"}),
-    "inventory_snapshot": frozenset({"item_code", "location_code"}),
-}
 
 RunProgress = Literal["absent", "running", "done", "failed"]
 
@@ -161,7 +156,9 @@ async def _committed(
             continue
         if status in (ingestion.BatchStatus.QUARANTINED, ingestion.BatchStatus.FAILED):
             raise SampleLoadFailed(f"the batch of {name} is {status.value}")
-        saved = await ingestion.save_mapping(unit_of_work, context, upload.id, _mapping(name, upload), actor=_ACTOR)
+        saved = await ingestion.save_mapping(
+            unit_of_work, context, upload.id, mapping_of(name, upload.header or ()), actor=_ACTOR
+        )
         batch = await ingestion.start_ingestion(
             unit_of_work, starter, context, upload.id, dataset=name, mapping_id=saved.id, actor=_ACTOR
         )
@@ -179,13 +176,15 @@ def _check_attempts(attempts: Mapping[str, int]) -> None:
         raise SampleLoadFailed(f"the workflow of {', '.join(failing)} keeps failing")
 
 
-def _mapping(dataset: str, upload: ingestion.Upload) -> ingestion.ColumnMapping:
-    """Each column as itself: the files have the canonical names."""
-    known = set(CONTRACTS[dataset].names)
+def mapping_of(dataset: str, header: Sequence[str]) -> ingestion.ColumnMapping:
+    """Each column as itself: the files have the canonical names. A fact's grain is every key that the file has."""
+    contract = CONTRACTS[dataset]
+    columns = {name: name for name in contract.names if name in header}
+    keys = () if contract.fact is None else contract.fact.keys
     return ingestion.ColumnMapping(
         dataset=dataset,
-        columns={name: name for name in upload.header or () if name in known},
-        grain=Grain(_KEYS[dataset], "week") if dataset in _KEYS else None,
+        columns=columns,
+        grain=Grain(frozenset(keys) & columns.keys(), "week") if keys else None,
     )
 
 
