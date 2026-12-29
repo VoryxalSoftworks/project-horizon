@@ -162,8 +162,8 @@ async def warnings_of(connection: AsyncConnection, meter: Meter, month: date) ->
     ]
 
 
-async def expire(connection: AsyncConnection, clock: datetime) -> tuple[int, int]:
-    """Delete the records and warnings of the months past their retention (migration e2b7f4a91c60). How many of each."""
-    query = text("SELECT days, warnings FROM billing.expire_usage(:clock)")
+async def expire(connection: AsyncConnection, clock: datetime) -> tuple[int, int, int]:
+    """Delete the records, warnings and invoices past their retention (migration d4f8a1c36b72). How many of each."""
+    query = text("SELECT days, warnings, invoices FROM billing.expire_usage(:clock)")
     row = (await connection.execute(query, {"clock": clock})).one()
-    return int(row.days), int(row.warnings)
+    return int(row.days), int(row.warnings), int(row.invoices)

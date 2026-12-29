@@ -76,6 +76,7 @@ acceptance = [
   "ElastiCache (Valkey), S3 buckets with KMS, Temporal Cloud namespaces over PrivateLink",
   "ClickHouse on the Altinity operator, 3 replicas + Keeper in staging",
   "The same migrations and seed job run unchanged",
+  "The pinned weights of the pretrained forecasting models are published to each environment's lake before the first deploy (`admin publish-weights`, docs/04-operations/workers.md §4)",
 ]
 prereqs = ["p0-infra-dev", "p0-infra-staging", "p0-deploy-secrets", "p0-helm-platform"]
 
@@ -323,7 +324,7 @@ area = "forecasting"
 title = "forecasting: Chronos-Bolt small among the default challengers"
 outcome = "Chronos-Bolt small is one of the challengers every forecast run computes."
 acceptance = [
-  "Every environment's lake holds the pinned weights, and the worker's lake policy that reads `models/` is applied there",
+  "A deployed compute worker is not ready until its lake holds the pinned weights, and the environment items (#66, #94, #6) list the publish as a step",
   "`chronos_bolt_small` is in the default challengers, and the run tests cover a default run with it",
   "Runs registered before the change keep their configuration",
 ]
@@ -1388,6 +1389,7 @@ outcome = "The production VPC and EKS cluster exist, are managed by Terraform, a
 acceptance = [
   "`infra-production` workflow succeeds: terraform apply + nodes Ready + `horizon` namespace present",
   "NAT gateway per AZ; cluster API restricted to approved CIDRs",
+  "The pinned weights of the pretrained forecasting models are published to the production lake before the first deploy (`admin publish-weights`, docs/04-operations/workers.md §4)",
 ]
 prereqs = ["p0-infra-staging", "p1-aws-org-security"]
 evidence = "workflow-run"

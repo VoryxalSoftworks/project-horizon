@@ -1,10 +1,12 @@
-"""A metric query in ClickHouse (issue #135, ADR-0013). The SQL is put together from the fixed pieces below and the
-columns that the checked definitions name; codes, days and ids travel as parameters, and no name of the request is in
-it. The tenant is kept twice: the store shows the tenant's reader its own rows only, and every table is asked for the
-tenant of the caller's context."""
+"""A metric query in ClickHouse (issue #135, ADR-0013), but one about a plan, which the planning module reads (issue
+#563). The SQL is put together from the fixed pieces below and the columns that the checked definitions name; codes,
+days and ids travel as parameters, and no name of the request is in it. The tenant is kept twice: the store shows the
+tenant's reader its own rows only, and every table is asked for the tenant of the caller's context."""
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from uuid import UUID
 
 from horizon.core.clickhouse import ClickHouseError, Row, Serving, Value
@@ -13,7 +15,8 @@ from horizon.core.tenancy import TenantContext
 from horizon.modules.copilot.domain.errors import MetricQueryTooLarge
 from horizon.modules.copilot.domain.model import PERIOD, Bucket, Chosen, Dimension, Source
 
-MAX_ROWS_READ = 50_000_000  # a whole run of 300,000 series × 104 weeks is 31 million
+# A whole run of 300,000 series × 104 weeks is 31 million; one that a plan is built on is read by series instead.
+MAX_ROWS_READ = 50_000_000
 _TOO_LARGE = frozenset({158, 241})  # TOO_MANY_ROWS, which comes before anything is read, and MEMORY_LIMIT_EXCEEDED
 _OWN = "tenant_id = {tenant:UUID}"
 _FROM = {
@@ -63,8 +66,15 @@ def _key(dimension: Dimension, bucket: Bucket | None, own: Bucket | None) -> str
 
 async def read(serving: Serving, context: TenantContext, chosen: Chosen, data: UUID, own: Bucket | None) -> list[Row]:
     sql, params = compiled(context, chosen, data, own)
-    try:
+    with within_limits():
         return await query_serving(serving, context, sql, params)
+
+
+@contextmanager
+def within_limits() -> Iterator[None]:
+    """A query that passes the limits of what one may read is the caller's to change."""
+    try:
+        yield
     except ClickHouseError as error:
         if error.code in _TOO_LARGE:
             raise MetricQueryTooLarge("ask for fewer periods, or for the numbers in parts") from error

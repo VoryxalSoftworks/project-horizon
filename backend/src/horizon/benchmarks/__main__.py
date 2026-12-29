@@ -99,7 +99,8 @@ def _prepare_m5(args: argparse.Namespace) -> int:
 def _grid(args: argparse.Namespace) -> int:
     from horizon.benchmarks import grid  # noqa: PLC0415 - the API and its settings load only for this one
 
-    text, within = grid.report(*grid.run(args.repeats, Path(__file__).resolve().parents[3]))
+    size = grid.Size(args.millions * grid.MILLION if args.millions else 1)
+    text, within = grid.report(*grid.run(args.repeats, Path(__file__).resolve().parents[3], size), size)
     print(text)
     return 0 if within else 1
 
@@ -153,6 +154,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     grid_parser = commands.add_parser("grid", help="time the planning grid on 200,000 series, on the local stack")
     grid_parser.add_argument("--repeats", type=int, default=200, help="requests of each kind of query (default 200)")
+    grid_parser.add_argument("--millions", type=int, help="time only metric queries, on this many million series")
     grid_parser.set_defaults(handler=_grid)
 
     args = parser.parse_args(argv)

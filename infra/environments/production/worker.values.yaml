@@ -13,7 +13,11 @@ worker:
         requests: { cpu: 250m, memory: 2Gi, ephemeral-storage: 16Gi }
         limits: { memory: 6Gi, ephemeral-storage: 50Gi }
     - { name: horizon-forecast }
-    - { name: horizon-forecast-compute }
+    # PyTorch and Chronos-Bolt take about 500 MB, and 130 MB more while they forecast (04-forecasting-engine §5).
+    - name: horizon-forecast-compute
+      resources:
+        requests: { cpu: 250m, memory: 1Gi }
+        limits: { memory: 3Gi }
     - { name: horizon-forecast-export }
   defaultResources:
     requests: { cpu: 250m, memory: 512Mi }

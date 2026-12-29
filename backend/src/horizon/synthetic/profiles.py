@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
+from datetime import date
 from typing import Literal, get_args
 
 Bucket = Literal["week", "month"]
@@ -27,6 +28,7 @@ class Profile:
     bucket: Bucket = "week"
     seed: int = DEFAULT_SEED
     chunk_size: int = DEFAULT_CHUNK
+    until: date | None = None  # the Monday where the history ends; None: the fixed `periods.ANCHOR`
 
     def validated(self) -> Profile:
         """Return self, or raise ValueError listing every setting out of bounds."""
@@ -41,6 +43,8 @@ class Profile:
             errors.append(f"seed must be between 0 and 2**64 - 1, got {self.seed}")
         if self.chunk_size <= 0 or self.chunk_size % RNG_BLOCK:
             errors.append(f"chunk size must be a positive multiple of {RNG_BLOCK}, got {self.chunk_size}")
+        if self.until is not None and self.until.weekday() != 0:
+            errors.append(f"until must be a Monday, got {self.until}")
         if errors:
             raise ValueError("; ".join(errors))
         return self
@@ -48,6 +52,7 @@ class Profile:
 
 PROFILES: dict[str, Profile] = {
     "tiny": Profile("tiny", series=200, years=2),
+    "sample": Profile("sample", series=500, years=3),  # what a trial tenant starts with (horizon.modules.trials)
     "default": Profile("default", series=20_000, years=3),
     "large": Profile("large", series=MAX_SERIES, years=3),
 }
@@ -61,6 +66,7 @@ def resolve(
     bucket: str | None = None,
     seed: int | None = None,
     chunk_size: int | None = None,
+    until: date | None = None,
 ) -> Profile:
     """A named profile with optional overrides, validated."""
     if name not in PROFILES:
@@ -76,4 +82,6 @@ def resolve(
         profile = replace(profile, seed=seed)
     if chunk_size is not None:
         profile = replace(profile, chunk_size=chunk_size)
+    if until is not None:
+        profile = replace(profile, until=until)
     return profile.validated()

@@ -29,11 +29,12 @@ from horizon.modules.copilot.domain.model import (
     choose,
 )
 from horizon.modules.copilot.infrastructure.definitions import load_models
-from horizon.modules.copilot.infrastructure.metric_reads import compiled
+from horizon.modules.copilot.infrastructure.metric_reads import MAX_ROWS_READ, compiled
+from horizon.modules.planning import api as planning
 
 MODELS = load_models()
 ACME = TenantContext(uuid.UUID(int=7))
-RUN, SNAPSHOT, BALANCES = uuid.UUID(int=1), uuid.UUID(int=2), uuid.UUID(int=3)
+RUN, SNAPSHOT, BALANCES, PLAN = (uuid.UUID(int=number) for number in range(1, 5))
 JANUARY, JUNE = date(2026, 1, 1), date(2026, 6, 30)
 READER = frozenset({Permission.DATA_READ})
 SETTINGS = "LIMIT {limit:UInt32} SETTINGS max_rows_to_read = 50000000, read_overflow_mode = 'throw'"
@@ -96,6 +97,8 @@ def test_names_and_codes_never_reach_the_sql() -> None:
         asked("forecast_quantity", dimensions=(HOSTILE,)),
         asked("forecast_quantity", dimensions=("tenant_id",)),
         asked("forecast_quantity", filters=(CodeFilter(HOSTILE, ("A",)),)),
+        asked("plan_quantity", dimensions=(f"product_level_{HOSTILE}",)),
+        asked("plan_quantity", filters=(CodeFilter("region", ("South",)),)),  # a tenant's own word for a level
         asked("forecast_quantity", order_by=HOSTILE),
     ):
         with pytest.raises(InvalidMetricQuery) as refused:
@@ -117,6 +120,10 @@ def test_a_query_names_a_served_version() -> None:
         asked(),
         asked("forecast_quantity", "forecast_quantity"),
         asked("forecast_quantity", "stock_on_hand"),  # two sources
+        asked("forecast_quantity", "plan_quantity"),
+        asked("forecast_quantity", dimensions=("location_level_2",)),  # a run is of no version of a hierarchy
+        asked("demand_quantity", first=JANUARY, last=JUNE, filters=(CodeFilter("product_level_3", ("P",)),)),
+        asked("stock_on_hand", dimensions=("product_level_2",)),
         asked("stock_on_hand", dimensions=("customer",)),
         asked("stock_on_hand", dimensions=("period",)),
         asked("stock_on_hand", first=JANUARY),
@@ -184,6 +191,34 @@ class Sources:
     async def still_listed(self, _: Serving, context: TenantContext, snapshot_id: uuid.UUID) -> bool:
         return self.listed and snapshot_id == BALANCES
 
+    async def snapshot_of(self, _: UnitOfWork, context: TenantContext, run_id: uuid.UUID) -> uuid.UUID:
+        assert (context, run_id) == (ACME, RUN)
+        return SNAPSHOT
+
+
+class Plans:
+    """Answers `rows` for a plan, and for a run that one is built on when there are `run_rows`."""
+
+    def __init__(self, *rows: planning.AnswerRow, run_rows: tuple[planning.AnswerRow, ...] | None = None) -> None:
+        self.rows, self.run_rows = rows, run_rows
+        self.asked: list[tuple[uuid.UUID | None, planning.Question]] = []
+
+    async def plan(
+        self, _: UnitOfWork, serving: Serving, context: TenantContext, version: uuid.UUID | None, of: planning.Question
+    ) -> planning.PlanAnswer:
+        assert context == ACME
+        if any(one.level > 5 for one in of.levels):
+            raise planning.InvalidGridQuery("the plan's hierarchy has no level that high")
+        self.asked.append((version, of))
+        return planning.PlanAnswer(version or PLAN, RUN, of.bucket or planning.Bucket.WEEK, self.rows, 4, pending=True)
+
+    async def run(
+        self, _: UnitOfWork, serving: Serving, context: TenantContext, run_id: uuid.UUID, of: planning.Question
+    ) -> tuple[planning.AnswerRow, ...] | None:
+        assert (context, run_id) == (ACME, RUN)
+        self.asked.append((None, of))
+        return self.run_rows
+
 
 class Store:
     """Answers `rows`, or refuses with a ClickHouse code."""
@@ -207,10 +242,13 @@ def answer(
     permissions: frozenset[Permission] = READER,
     models: SemanticModels = MODELS,
     sources: Sources | None = None,
+    plans: Plans | None = None,
     run_id: uuid.UUID | None = None,
+    plan_version_id: uuid.UUID | None = None,
 ) -> Answer:
     work, serving = cast("UnitOfWork", None), cast("Serving", store)
-    return asyncio.run(query_metrics(work, serving, ACME, permissions, models, sources or Sources(), query, run_id))
+    read = (sources or Sources(), plans or Plans())
+    return asyncio.run(query_metrics(work, serving, ACME, permissions, models, *read, query, run_id, plan_version_id))
 
 
 def test_a_metric_needs_its_own_permission() -> None:
@@ -246,6 +284,86 @@ def test_an_answer_says_what_it_was_read_from() -> None:
 
     stock = answer(asked("stock_on_hand"), Store({"m0": 1}))
     assert (stock.run_id, stock.snapshot_id, stock.balances_on, stock.bucket) == (None, BALANCES, JANUARY, None)
+
+
+def test_a_plan_is_asked_for_its_levels_and_answers_with_its_edits() -> None:
+    plans = Plans(
+        planning.AnswerRow(("South", "2026-01-01"), (5.0, 4.0)),
+        planning.AnswerRow((None, "2026-01-01"), (1.0, 1.0)),
+        planning.AnswerRow((None, "2026-02-01"), (1.0, 1.0)),
+    )
+    query = asked(
+        "plan_quantity",
+        "plan_forecast_quantity",
+        dimensions=("location_level_3", "period"),
+        filters=(
+            CodeFilter("item", ("A",)),
+            CodeFilter("product_level_5", ("P",)),
+            CodeFilter("demand_type", ("pos",)),
+        ),
+        bucket=Bucket.MONTH,
+        order_by="plan_forecast_quantity",
+        limit=2,
+    )
+    found = answer(query, Store(), plans=plans)
+
+    product, location = planning.Hierarchy.PRODUCT, planning.Hierarchy.LOCATION
+    assert plans.asked == [
+        (
+            None,
+            planning.Question(
+                measures=(planning.Measure.CONSENSUS, planning.Measure.STATISTICAL),
+                by=(planning.Level(location, 3), planning.Key.PERIOD),
+                filters=(
+                    planning.Filter(planning.Level(product, 1), ("A",)),
+                    planning.Filter(planning.Level(product, 5), ("P",)),
+                ),
+                demand_types=("pos",),
+                bucket=planning.Bucket.MONTH,
+                first=None,
+                last=None,
+                order_by=1,
+                limit=3,  # one more, to tell whether there are more
+                max_rows_read=MAX_ROWS_READ,
+            ),
+        )
+    ]
+    assert [(dict(row.dimensions), dict(row.values)) for row in found.rows] == [
+        ({"location_level_3": "South", "period": "2026-01-01"}, {"plan_quantity": 5, "plan_forecast_quantity": 4}),
+        ({"location_level_3": None, "period": "2026-01-01"}, {"plan_quantity": 1, "plan_forecast_quantity": 1}),
+    ]
+    assert found.truncated and found.plan is not None
+    assert (found.plan.version_id, found.plan.edits_seq, found.plan.edits_pending) == (PLAN, 4, True)
+    assert (found.run_id, found.snapshot_id, found.bucket) == (RUN, SNAPSHOT, Bucket.MONTH)
+
+
+def test_a_level_the_plan_lacks_is_refused() -> None:
+    assert answer(asked("plan_quantity", dimensions=("product_level_5",)), Store()).rows == ()
+    for beyond in ({"dimensions": ("product_level_6",)}, {"filters": (CodeFilter("channel_level_8", ("H",)),)}):
+        with pytest.raises(InvalidMetricQuery, match="has no level"):
+            answer(asked("plan_quantity", **beyond), Store())
+
+
+def test_a_plan_and_a_run_are_not_named_for_each_other() -> None:
+    with pytest.raises(InvalidMetricQuery, match="run_id"):
+        answer(asked("plan_quantity"), Store(), run_id=RUN)
+    for metric in ("forecast_quantity", "stock_on_hand"):
+        with pytest.raises(InvalidMetricQuery, match="plan_version_id"):
+            answer(asked(metric), Store({"m0": 1}), plan_version_id=PLAN)
+    named = Plans()
+    assert answer(asked("plan_quantity"), Store(), plans=named, plan_version_id=RUN).plan is not None
+    assert named.asked[0][0] == RUN
+
+
+def test_the_forecast_of_a_planned_run_is_read_by_series() -> None:
+    store = Store({"m0": 9})
+    planned = Plans(run_rows=(planning.AnswerRow(("A",), (9.0,)), planning.AnswerRow((None,), (2.0,))))
+    found = answer(asked("forecast_quantity", dimensions=("item",)), store, plans=planned)
+    assert not store.params and planned.asked[0][1].measures == (planning.Measure.STATISTICAL,)
+    # An empty code stays what the rows by period have for it.
+    assert [(row.dimensions["item"], row.values["forecast_quantity"]) for row in found.rows] == [("A", 9), ("", 2)]
+    assert (found.run_id, found.plan) == (RUN, None)
+    assert answer(asked("forecast_quantity"), store).rows and store.params  # a run without a plan
 
 
 def test_balances_that_went_meanwhile_are_not_an_answer() -> None:
