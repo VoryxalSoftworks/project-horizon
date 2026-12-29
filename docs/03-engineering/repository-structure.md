@@ -62,7 +62,7 @@ Horizon is a **monorepo**. Everything that ships together lives together: backen
 │   │   └── envs/                 # one root module per environment (sandbox, dev, staging, production)
 │   ├── helm/                     # charts per role
 │   ├── environments/             # values per environment (sandbox, dev, staging, production…)
-│   └── docker/                   # Dockerfiles, compose for local dev
+│   └── docker/                   # Dockerfiles, compose for local dev; the admin console's two have ignore files of their own
 ├── api/
 │   ├── openapi.yaml              # committed contract, diffed in CI
 │   └── console.openapi.yaml      # the internal admin console's own contract, for its app only

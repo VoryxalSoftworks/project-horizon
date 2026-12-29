@@ -152,7 +152,7 @@ The nodes provide 4 OCPU (4 vCPU on Ampere, which has no SMT) and 24 GB. About 3
 | Valkey | 1 | 0.05 | 0.25 GiB | Cache only |
 | Temporal (frontend, history, matching, worker) | 1 each | 0.30 | 1.25 GiB | |
 | Keycloak | 1 | 0.20 | 1.0 GiB | |
-| Horizon `api`, `worker`, `web`, `scheduler`, `ingest-gateway`, `copilot` | 1 each | 0.40 | 2.8 GiB | Today 0.40 vCPU and 2.78 GiB: api 0.10 + eleven worker queues (the shared pod's four and `projection` at 0.04, the other six at 0.01) + web 0.01 + scheduler 2 × 0.015 vCPU (two replicas, so that one can be lost). **The row and the table are full**: the gateway and the copilot are not deployed, and need room from another row. `tools/tests/test_helm_values.py` keeps the chart within this row and the rows within the total. The migration Job (0.10, 0.25 GiB, minutes per deploy) and rollout surge pods use the 20 % headroom; a worker with a pod of its own has no surge pod |
+| Horizon `api`, `worker`, `web`, `scheduler`, `ingest-gateway`, `copilot` | 1 each | 0.40 | 2.8 GiB | Today 0.40 vCPU and 2.78 GiB: api 0.10 + eleven worker queues (the shared pod's four and `projection` at 0.04, the other six at 0.01) + web 0.01 + scheduler 2 × 0.015 vCPU (two replicas, so that one can be lost). **The row and the table are full**: the gateway and the copilot are not deployed, and need room from another row. So does the internal admin console (0.025 vCPU, 0.22 GiB), which is off here until then. `tools/tests/test_helm_values.py` keeps the chart within this row and the rows within the total. The migration Job (0.10, 0.25 GiB, minutes per deploy) and rollout surge pods use the 20 % headroom; a worker with a pod of its own has no surge pod |
 | Forecast run: `RayJob` head + 1 worker | 0–1 run | 0.50 | 4.0 GiB | Serialised by Temporal (§5.3) |
 | **Total** | | **2.85** | **16.8 GiB** | ≤ 80 % of allocatable |
 
@@ -231,7 +231,7 @@ If spending is acceptable but AWS is premature, `oci-compact` can also grow in p
 - Nodes sit in a private subnet with egress through a NAT gateway.
 - Users reach the cluster only through the Network Load Balancer, which accepts ports 80 and 443 and forwards them to Envoy Gateway. Port 80 only redirects to HTTPS.
 - The OKE API endpoint is public, the same posture as the EKS public endpoint in `dev`. Anonymous access is disabled and every call needs an OCI-signed token. `api_allowed_cidrs` can narrow it.
-- **Debt:** no NetworkPolicy has an effect here. OKE's flannel plugin does not enforce them, and Calico beside it does not fit the budget of §5.1. The charts install the policies of the workers all the same. What a worker connects to is limited by its code only: the webhooks sender refuses private addresses itself ([08 §9.2](08-multi-tenancy-and-security.md#92-webhooks)). This is acceptable because sandbox holds synthetic data only.
+- **Debt:** no NetworkPolicy has an effect here. OKE's flannel plugin does not enforce them, and Calico beside it does not fit the budget of §5.1. The charts install the policies of the workers, and the admin console's, all the same. What a worker connects to is limited by its code only: the webhooks sender refuses private addresses itself ([08 §9.2](08-multi-tenancy-and-security.md#92-webhooks)). This is acceptable because sandbox holds synthetic data only.
 
 ### 8.3 Secrets and keys
 

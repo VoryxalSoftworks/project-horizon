@@ -2,7 +2,8 @@
 !backend/pyproject.toml
 !backend/uv.lock
 !backend/src/**
-# No image here runs the internal admin console (ADR-0031); one that does gets its own Dockerfile and ignore file.
+# The internal admin console (ADR-0031) is in its own two images only: infra/docker/console*.Dockerfile, each with an
+# ignore file of its own beside it, which Docker reads instead of this one.
 backend/src/horizon_console
 !backend/migrations/**
 !package.json

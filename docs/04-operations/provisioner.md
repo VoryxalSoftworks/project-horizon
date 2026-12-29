@@ -12,7 +12,7 @@
 
 A platform admin asks for a tenant in the admin console. The console only records the request, in `tenancy.tenant_requests`. The provisioner (`python -m horizon.entrypoints.provisioner`, with the api's image) looks there every 5 seconds and creates the tenant: its organization in Keycloak, its row and its key, its scheduled work, and its two ClickHouse users.
 
-It opens no port and nothing can call it. No chart deploys it yet: until its deployment ([roadmap](../../.github/roadmap/backlog/phase-1.toml), `p1-admin-console-provisioner-deploy`), a deployed environment creates tenants with the command `admin create-tenant`, which takes the same steps. Locally: `make provisioner`.
+It opens no port and nothing can call it. No chart deploys it yet: until its deployment ([roadmap](../../.github/roadmap/backlog/phase-1.toml), `p1-admin-console-provisioner-deploy`), a deployed environment creates tenants with the command `admin create-tenant`, which takes the same steps. A request made in its console waits, and says after 5 minutes that nothing works on it. Locally: `make provisioner`.
 
 ## 2. What it holds
 
