@@ -6,15 +6,13 @@
 import { useEffect, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 import { Card, SelectField, TextField } from "@horizon/web-kit/design-system";
-import { ActionForm, ApiError, useFormat } from "@horizon/web-kit/lib";
+import { ActionForm, useFormat } from "@horizon/web-kit/lib";
 
+import { sendConfirmed, type Made } from "../../api/confirmed";
 import { useConsole } from "../../auth/SignIn";
 import { changePlan, readTenant, type PlanChange, type TenantRead } from "./api";
 import { isSame, keepsLess, LIMITED, LIMITS, overLimit, parseLimit, planOf } from "./plan";
 import { changeError, LimitText, planName } from "./words";
-
-/** Who made the plan what was asked for: this change, or one before it. */
-export type Made = "here" | "before";
 
 export interface ChangePlanProps {
   /** The tenant as it is now, as far as this page knows. */
@@ -199,30 +197,19 @@ function Review({
 
   const send = async () => {
     setStopped(undefined);
-    let refused: ApiError | undefined;
-    try {
-      await changePlan(api, tenant.id, version, wanted);
-    } catch (error) {
-      refused = error instanceof ApiError ? error : new ApiError("unexpected");
-    }
-    // Read it again whatever the answer was: for the usage against the new limits, for what somebody else made of the
-    // plan, or to learn whether a change whose answer was lost is there.
-    let latest: TenantRead;
-    try {
-      latest = await readTenant(api, tenant.id);
-    } catch {
-      if (refused === undefined) onMade("here");
-      else setStopped({ kind: "error", code: codeOf(refused) });
-      return;
-    }
-    const isThere = isSame(planOf(latest.tenant), wanted);
-    if (refused === undefined || isThere) {
-      onMade(refused === undefined ? "here" : "before", latest);
-    } else if (latest.version !== version) {
-      onRead(latest);
-      setStopped({ kind: "conflict", isCertain: isCertain(refused) });
+    const outcome = await sendConfirmed({
+      send: () => changePlan(api, tenant.id, version, wanted),
+      read: () => readTenant(api, tenant.id), // also for the usage against the new limits
+      isThere: (latest) => isSame(planOf(latest.tenant), wanted),
+      isUnmoved: (latest) => latest.version === version,
+    });
+    if (outcome.kind === "made") {
+      onMade(outcome.by, outcome.latest);
+    } else if (outcome.kind === "conflict") {
+      onRead(outcome.latest);
+      setStopped({ kind: "conflict", isCertain: outcome.isCertain });
     } else {
-      setStopped({ kind: "error", code: codeOf(refused) }); // one without an answer can still be under way
+      setStopped({ kind: "error", code: outcome.code });
     }
   };
 
@@ -312,15 +299,4 @@ function Review({
       <p className="text-fg-muted">{intl.formatMessage({ id: "change.audited" })}</p>
     </ActionForm>
   );
-}
-
-/** Whether the service itself refused, so that nothing was changed. Anything else can have come after the change. */
-function isCertain({ problem }: ApiError): boolean {
-  const { status } = (problem ?? {}) as { status?: unknown };
-  return typeof status === "number" && status >= 400 && status < 500;
-}
-
-/** What to say of a change that did not come back as made. */
-function codeOf(refused: ApiError): string {
-  return isCertain(refused) ? refused.code : "unknown";
 }

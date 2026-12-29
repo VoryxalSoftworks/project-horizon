@@ -21,11 +21,19 @@ Connect = Callable[[str, str], Awaitable[asyncpg.Connection]]  # the `connect` f
 READABLE = {
     "tenancy.tenants",
     "tenancy.tenant_requests",
+    "tenancy.feature_flags",
+    "tenancy.platform_flags",
     "billing.subscriptions",
     "billing.usage_daily",
     "billing.usage_warnings",
 }
-WRITABLE = {"billing.subscriptions", "billing.plan_changes", "tenancy.tenant_requests", "audit.events"}
+WRITABLE = {
+    "billing.subscriptions",
+    "billing.plan_changes",
+    "tenancy.platform_flags",
+    "tenancy.tenant_requests",
+    "audit.events",
+}
 
 
 def test_the_role_reads_only_what_is_declared(migrated: str, connect: Connect) -> None:

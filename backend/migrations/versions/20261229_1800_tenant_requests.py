@@ -11,7 +11,7 @@
 - Row-level security is forced and has a policy for each of these, so no other role sees a row, whatever is granted.
 
 Revision ID: 4b9e7d1c6a52
-Revises: d4f8a1c36b72
+Revises: 9b4e7d2c6a15
 Create Date: 2026-12-29 18:00:00
 """
 
@@ -20,7 +20,7 @@ from collections.abc import Sequence
 from alembic import op
 
 revision: str = "4b9e7d1c6a52"
-down_revision: str | Sequence[str] | None = "d4f8a1c36b72"
+down_revision: str | Sequence[str] | None = "9b4e7d2c6a15"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

@@ -44,7 +44,7 @@ apps/web/src/
 ├── lib/              # ws client and what only this app shares
 └── i18n/             # pt-BR, en, es-419 message catalogues
 
-apps/console/src/     # the internal admin console's app (§2.2): app, auth, features/tenants and tenant-requests, api, i18n
+apps/console/src/     # the internal admin console's app (§2.2): app, auth, features/{tenants,flags,tenant-requests}, api, i18n
 
 packages/web-kit/src/ # what the two apps share
 ├── design-system/    # tokens, components, their stories
@@ -147,6 +147,7 @@ The issuer is the environment's, not the build's: the app reads it from `/config
 - **`/tenants`** lists the tenants by short name (slug), 50 at a time. A search by the start of the slug is kept in the address.
 - **`/tenants/$tenantId`** shows a tenant's plan, its limits and whether each is the plan's or its own, and this month's usage.
 - **A change of plan or limits** takes two steps. The form leads to a comparison of each value before and after, which warns when this month's peak is already over a new limit, and when a smaller plan would keep frozen plans for less time. Only the comparison sends, with the version that it was made from (`If-Match`).
+- **Feature flags** (#549) are a card of the tenant's page that loads by itself: each flag, whether it is on, who decided it (the environment, the tenant or Horizon) and by when it leaves the code. A decision shows what the tenant has and will have, and is sent only when confirmed. What follows on two people at once and on a lost answer holds for it too (`api/confirmed.ts`).
 - **Two people at once.** When somebody else changed the plan meanwhile, nothing is written. The screen shows what the plan was when it was opened, what it is now and what was asked for, and sends that only after another confirmation, against the new version.
 - **A lost answer:** the screen reads the tenant again. When the change is there, it says so. When it is not, it does not claim that nothing was saved, since the request may still be under way. Confirming again is safe: the version has moved if the change was made.
 - **Asking for a tenant** (#550). `/tenant-requests/new` takes a name and a slug, then shows both and says that the slug stays for good; only that second step sends. `/tenant-requests/$requestId` reads the request again every 3 seconds until it ends. It says in words why one failed or when the next attempt is, and warns when nobody has worked on it for 5 minutes. A failed one can be asked for again there, or leads to the one that repeated it. `/tenant-requests` lists them.

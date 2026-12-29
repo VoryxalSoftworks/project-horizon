@@ -5,6 +5,8 @@ import type { Session } from "@horizon/web-kit/session";
 
 import { App } from "../app/App";
 import { consoleSession } from "../auth/session";
+import type { Flag, PlatformDecision } from "../features/flags/api";
+import { heldAfter } from "../features/flags/words";
 import type { TenantRequest, Wanted } from "../features/tenant-requests/api";
 import type { Plan, PlanChange, Tenant, TenantDetail } from "../features/tenants/api";
 import { catalogues } from "../i18n/locales";
@@ -24,6 +26,20 @@ export const PROFISSIONAL: PlanChange = {
   active_series_limit: null,
   planner_seats_limit: 12,
 };
+
+/** A flag that the tenant may choose, and that nobody decided yet. */
+export function flag(key: string, over: Partial<Flag> = {}): Flag {
+  const said = { environment: false, tenant: null, platform: null, ...over };
+  return {
+    key,
+    description: `what ${key} switches`,
+    expires: "2027-03-31",
+    tenant_choice: true,
+    version: "none",
+    ...said,
+    ...heldAfter(said, said.platform),
+  };
+}
 
 /** A request for a tenant that was just recorded. */
 export function request(over: Partial<TenantRequest> = {}): TenantRequest {
@@ -72,6 +88,9 @@ export class FakeService {
   requests: TenantRequest[] = [];
   /** Tenants that were asked for. */
   readonly wanted: Wanted[] = [];
+  flags: Flag[] = [];
+  /** Decisions on flags that were sent: the flag, the version they named and what they asked for. */
+  readonly decided: { key: string; version: string | null; enabled: PlatformDecision }[] = [];
   /** Answers in the place of the service, for the next requests that it says something about. */
   instead: (request: Request) => Response | Promise<Response> | undefined = () => undefined;
 
@@ -81,10 +100,44 @@ export class FakeService {
     this.version += 1;
   }
 
+  /** What somebody else decides of a flag. */
+  decideByOther(key: string, platform: PlatformDecision): void {
+    this.flags = this.flags.map((one) =>
+      one.key === key
+        ? {
+            ...one,
+            platform,
+            ...heldAfter(one, platform),
+            version: String(one.version === "none" ? 1 : Number(one.version) + 1),
+          }
+        : one,
+    );
+  }
+
+  private async answerFlags(request: Request, pathname: string): Promise<Response> {
+    const key = pathname.split("/feature-flags/")[1];
+    const version = request.headers.get("if-match");
+    const wanted =
+      key === undefined
+        ? undefined
+        : ((await request.clone().json()) as { enabled: PlatformDecision }).enabled;
+    if (key !== undefined && wanted !== undefined)
+      this.decided.push({ key, version, enabled: wanted });
+    const other = this.instead(request);
+    if (other !== undefined) return other;
+    if (key === undefined || wanted === undefined) return Response.json({ flags: this.flags });
+    const found = this.flags.find((one) => one.key === key);
+    if (found === undefined) return problem(404, "flag_not_found");
+    if (version !== `"${found.version}"`) return problem(412, "precondition_failed");
+    this.decideByOther(key, wanted);
+    return Response.json(this.flags.find((one) => one.key === key));
+  }
+
   readonly answer = async (request: Request): Promise<Response> => {
     const { pathname, search } = new URL(request.url);
     this.asked.push(`${request.method} ${pathname}${search}`);
     if (pathname.startsWith("/console/v1/tenant-requests")) return this.answerRequests(request);
+    if (pathname.includes("/feature-flags")) return this.answerFlags(request, pathname);
     const put = request.method === "PUT" ? ((await request.clone().json()) as PlanChange) : null;
     if (put !== null) this.sent.push({ version: request.headers.get("if-match"), change: put });
     const other = this.instead(request);

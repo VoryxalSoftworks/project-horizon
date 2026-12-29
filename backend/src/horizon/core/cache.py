@@ -60,6 +60,7 @@ from horizon.core.valkey import CommandBatcher, Script, ValkeyUnavailable
 
 DEFAULT_TTL = 60.0  # seconds
 MAX_TTL = 3600.0  # seconds; longer is refused
+JITTER = 0.1  # the share of its TTL by which a value lives shorter or longer
 MAX_VALUE = 256 * 1024  # bytes of envelope
 TIMEOUT = 0.05  # seconds Valkey has to answer a pipeline; then its requests load from the source
 TRIP_AFTER = 3  # failed pipelines in a row that open the breaker
@@ -202,7 +203,7 @@ class TenantCache:
         if len(envelope) > MAX_VALUE:
             span.set_attribute("cache.outcome", "skipped")
             return value
-        ttl_ms = int(resource.ttl * random.uniform(0.9, 1.1) * 1000)  # noqa: S311 - jitter, not a secret
+        ttl_ms = int(resource.ttl * random.uniform(1 - JITTER, 1 + JITTER) * 1000)  # noqa: S311 - jitter, not a secret
         key = prefix + _text(generation) + suffix
         await self._answer(commands.evalsha(_STORE, [prefix + "gen"], [_text(generation), key, envelope, ttl_ms]))
         span.set_attribute("cache.outcome", "miss")

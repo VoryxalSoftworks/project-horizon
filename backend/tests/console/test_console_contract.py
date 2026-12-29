@@ -42,6 +42,8 @@ def test_every_route_declares_what_it_answers() -> None:
         "/tenants",
         "/tenants/{tenant_id}",
         "/tenants/{tenant_id}/plan",
+        "/tenants/{tenant_id}/feature-flags",
+        "/tenants/{tenant_id}/feature-flags/{key}",
         "/tenant-requests",
         "/tenant-requests/{request_id}",
     }
