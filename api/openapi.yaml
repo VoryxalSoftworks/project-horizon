@@ -3868,6 +3868,280 @@ paths:
       security:
       - bearerAuth: []
       x-permission: usage.read
+  /v1/invoices:
+    get:
+      tags:
+      - billing
+      summary: List Invoices
+      description: 'The tenant''s invoices, the newest month first: one a month since the first month of its billing terms. A tenant
+
+        without terms has none.'
+      operationId: list_invoices_v1_invoices_get
+      parameters:
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 1000
+          minimum: 1
+          default: 100
+          title: Limit
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            minLength: 1
+            maxLength: 1024
+          - type: 'null'
+          title: Cursor
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CursorPage_InvoiceOut_'
+        '400':
+          description: Invalid cursor
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - invalid_cursor
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - validation_failed
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+      security:
+      - bearerAuth: []
+      x-permission: billing.manage
+  /v1/invoices/{invoice_id}:
+    get:
+      tags:
+      - billing
+      summary: Read Invoice
+      description: 'An invoice with what it is made of: the plan''s fee by day, the active series above the limit, in blocks of
+
+        1,000, and the planner seats sold beyond the plan''s.'
+      operationId: read_invoice_v1_invoices__invoice_id__get
+      parameters:
+      - name: invoice_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Invoice Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InvoiceDetailOut'
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '404':
+          description: Invoice not found
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - invoice_not_found
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - validation_failed
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+      security:
+      - bearerAuth: []
+      x-permission: billing.manage
   /v1/items:
     post:
       tags:
@@ -25699,6 +25973,23 @@ components:
       - items
       - next_cursor
       title: CursorPage[InventorySnapshotOut]
+    CursorPage_InvoiceOut_:
+      properties:
+        items:
+          items:
+            $ref: '#/components/schemas/InvoiceOut'
+          type: array
+          title: Items
+        next_cursor:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Next Cursor
+      type: object
+      required:
+      - items
+      - next_cursor
+      title: CursorPage[InvoiceOut]
     CursorPage_ItemLocationPolicyBody_:
       properties:
         items:
@@ -28086,6 +28377,181 @@ components:
       - email
       - roles
       title: InvitationIn
+    InvoiceDetailOut:
+      properties:
+        id:
+          type: string
+          format: uuid
+          title: Id
+        month:
+          type: string
+          title: Month
+          description: YYYY-MM, in UTC
+          examples:
+          - 2027-04
+        status:
+          $ref: '#/components/schemas/InvoiceStatus'
+          description: An issued invoice never changes; one that needs review has no total yet
+        review_reason:
+          anyOf:
+          - $ref: '#/components/schemas/ReviewReason'
+          - type: 'null'
+        plan:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Plan
+          description: At the end of the month
+        total:
+          anyOf:
+          - $ref: '#/components/schemas/MoneyOut'
+          - type: 'null'
+        issued_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Issued At
+        due_on:
+          anyOf:
+          - type: string
+            format: date
+          - type: 'null'
+          title: Due On
+        active_series_peak:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Active Series Peak
+          description: The month's largest daily count
+        active_series_limit:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Active Series Limit
+          description: 'The month''s largest limit: what the peak is compared with'
+        planner_seats_limit:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Planner Seats Limit
+          description: With the seats sold beyond the plan's
+        lines:
+          items:
+            $ref: '#/components/schemas/InvoiceLineOut'
+          type: array
+          title: Lines
+          description: They add up to the total
+      additionalProperties: false
+      type: object
+      required:
+      - id
+      - month
+      - status
+      - review_reason
+      - plan
+      - total
+      - issued_at
+      - due_on
+      - active_series_peak
+      - active_series_limit
+      - planner_seats_limit
+      - lines
+      title: InvoiceDetailOut
+    InvoiceLineOut:
+      properties:
+        kind:
+          $ref: '#/components/schemas/LineKind'
+        plan:
+          type: string
+          title: Plan
+        first_day:
+          type: string
+          format: date
+          title: First Day
+        last_day:
+          type: string
+          format: date
+          title: Last Day
+        quantity:
+          type: integer
+          title: Quantity
+          description: Blocks of 1,000 active series, or planner seats; 1 for the plan's fee
+        unit_price:
+          $ref: '#/components/schemas/MoneyOut'
+          description: Of a whole month
+        amount:
+          $ref: '#/components/schemas/MoneyOut'
+      additionalProperties: false
+      type: object
+      required:
+      - kind
+      - plan
+      - first_day
+      - last_day
+      - quantity
+      - unit_price
+      - amount
+      title: InvoiceLineOut
+    InvoiceOut:
+      properties:
+        id:
+          type: string
+          format: uuid
+          title: Id
+        month:
+          type: string
+          title: Month
+          description: YYYY-MM, in UTC
+          examples:
+          - 2027-04
+        status:
+          $ref: '#/components/schemas/InvoiceStatus'
+          description: An issued invoice never changes; one that needs review has no total yet
+        review_reason:
+          anyOf:
+          - $ref: '#/components/schemas/ReviewReason'
+          - type: 'null'
+        plan:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Plan
+          description: At the end of the month
+        total:
+          anyOf:
+          - $ref: '#/components/schemas/MoneyOut'
+          - type: 'null'
+        issued_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Issued At
+        due_on:
+          anyOf:
+          - type: string
+            format: date
+          - type: 'null'
+          title: Due On
+      additionalProperties: false
+      type: object
+      required:
+      - id
+      - month
+      - status
+      - review_reason
+      - plan
+      - total
+      - issued_at
+      - due_on
+      title: InvoiceOut
+    InvoiceStatus:
+      type: string
+      enum:
+      - issued
+      - needs_review
+      title: InvoiceStatus
     ItemIn:
       properties:
         attributes:
@@ -28658,6 +29124,13 @@ components:
       - limit_reached
       - blocked
       title: LimitState
+    LineKind:
+      type: string
+      enum:
+      - plan_fee
+      - extra_series
+      - extra_seats
+      title: LineKind
     LocaleChoice:
       properties:
         locale:
@@ -29537,6 +30010,24 @@ components:
       - amount
       title: Money
       description: An amount in the tenant's currency.
+    MoneyOut:
+      properties:
+        amount:
+          type: string
+          title: Amount
+          description: A decimal string
+          examples:
+          - '4900.00'
+        currency:
+          type: string
+          const: BRL
+          title: Currency
+      additionalProperties: false
+      type: object
+      required:
+      - amount
+      - currency
+      title: MoneyOut
     NewAgentOut:
       properties:
         agent_id:
@@ -30914,6 +31405,15 @@ components:
       - email
       - signed_at
       title: ReviewOwnerOut
+    ReviewReason:
+      type: string
+      enum:
+      - plan_missing
+      - usage_not_counted
+      - plan_price_missing
+      - series_price_missing
+      - seat_price_missing
+      title: ReviewReason
     RolesIn:
       properties:
         roles:
