@@ -95,6 +95,15 @@ async def same_as_the_grid(g: Grid, version: str) -> None:
             for metric, field in (("plan_quantity", "consensus"), ("plan_forecast_quantity", "values")):
                 wanted = await of_grid(g, version, hierarchy, level, field, **bucket)
                 assert equal(sums(answer, metric), wanted), (hierarchy, level, metric, bucket)
+    # A filter also cuts what the edits add, and their fold.
+    for (hierarchy, level, code), by in every(
+        (("product", 1, "I0"), ("location", 2, "LO2-0"), ("customer", 3, "CU3-0")), (("channel", 1), ("product", 2))
+    ):
+        inside = [{"hierarchy": hierarchy, "level": level, "codes": [code]}]
+        wanted = await of_grid(g, version, *by, "consensus", filters=inside)
+        filters = [{"dimension": named(hierarchy, level), "codes": [code]}]
+        answer = await metrics(g, "plan_quantity", version=version, dimensions=[named(*by), "period"], filters=filters)
+        assert wanted and equal(sums(answer), wanted), (hierarchy, level, by)
     whole = await of_grid(g, version, "product", 8, "consensus")
     assert equal(sums(await metrics(g, "plan_quantity", version=version)), {(): sum(whole.values())})
 
@@ -319,6 +328,8 @@ def test_demand_types_are_never_added(grid: Run) -> None:
         for one in TYPES:
             only = {"filters": [{"dimension": "demand_type", "codes": [one]}]}
             assert sums(await metrics(g, "plan_quantity", version=version, **only)) == {(): pytest.approx(each[one,])}
+            of_type = await metrics(g, "plan_quantity", version=version, dimensions=["item", "period"], **only)
+            assert equal(sums(of_type), await of_grid(g, version, "product", 1, "consensus", demand_type=one))
         without = await metrics(g, "plan_quantity", version=g.version, dimensions=["demand_type"])
         refused(without, 422, "invalid_metric_query")
 
@@ -328,7 +339,8 @@ def test_demand_types_are_never_added(grid: Run) -> None:
 @pytest.mark.parametrize("periods", [4, 52])
 def test_a_question_reads_one_row_per_series(grid: Run, monkeypatch: pytest.MonkeyPatch, periods: int) -> None:
     """How long 2 million series take is not judged in CI. What it follows from is: a question reads the series, not
-    series × periods, and the members of the hierarchies it names."""
+    series × periods, and the members of the hierarchies it names. ClickHouse counts whole granules, before the
+    conditions, and merges the parts of other runs when it likes, so the bound is what the tables hold."""
     monkeypatch.setattr(test_plan_grid, "WEEKS", [FIRST + timedelta(weeks=n) for n in range(periods)])
     monkeypatch.setattr(test_plan_grid, "manifest", lambda *of, **more: replace(manifest(*of, **more), horizon=periods))
 
@@ -343,7 +355,10 @@ def test_a_question_reads_one_row_per_series(grid: Run, monkeypatch: pytest.Monk
         count = f"SELECT count() AS n FROM forecast_series_by_code WHERE run_id = '{run_id}'"  # noqa: S608
         most = await g.serving.count(g.acme.tenant_id, count)
         assert len(series()) <= most < len(series()) * 1.5  # a few cut by the end of a part
-        members = sum(len(one) for one in test_plan_grid.MEMBERS.values())
+        held = await g.serving.count(g.acme.tenant_id, "SELECT count() AS n FROM forecast_series_by_code")
+        members = await g.serving.count(g.acme.tenant_id, "SELECT count() AS n FROM hierarchy_members")
+        if periods == 52:
+            assert held + 2 * members < len(series()) * periods  # so reading every period would be seen
         shapes: list[dict[str, Any]] = [
             {},
             {"dimensions": ["period"], "bucket": "month"},
@@ -353,9 +368,9 @@ def test_a_question_reads_one_row_per_series(grid: Run, monkeypatch: pytest.Monk
         ]
         for shape in shapes:
             assert (await metrics(g, "plan_quantity", version=version, **shape)).status_code == 200
-            assert await last_read(g) <= most + 2 * members + 1, shape
+            assert await last_read(g) <= held + 2 * members + 1, shape
         by_run = await metrics(g, "forecast_quantity", run_id=str(run_id))
-        assert by_run.status_code == 200 and await last_read(g) <= most + 1
+        assert by_run.status_code == 200 and await last_read(g) <= held + 1
 
     grid(scenario)
 

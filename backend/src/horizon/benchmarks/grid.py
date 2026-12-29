@@ -236,11 +236,15 @@ async def _with_clickhouse(work: Callable[[ClickHouse], Awaitable[None]]) -> Non
 
 async def _prepare(name: str, tenant: uuid.UUID, version: uuid.UUID, edited: uuid.UUID, size: Size) -> None:
     """The two plan versions, their trees and what the grid reads, as the loads and the edits leave them. The
-    benchmark's own database, so the keys to tables it does not read (runs, snapshots) are not checked."""
+    benchmark's own database, so the keys to tables it does not read (snapshots) are not checked."""
     run_id = uuid.uuid4()
     trees = {hierarchy: uuid.uuid4() for hierarchy in FANOUT}
     statements = [
         "SET session_replication_role = replica",
+        "INSERT INTO forecasting.runs (tenant_id, id, scope, snapshot_id, as_of, horizon, configuration, "  # noqa: S608
+        "configuration_sha256, code_version, status, output_manifest_sha256, finished_at) "
+        f"VALUES ('{tenant}', '{run_id}', 'default', gen_random_uuid(), '2026-01-01', {PERIODS}, '{{}}', "
+        f"'{'0' * 64}', 'benchmark', 'completed', '{'0' * 64}', now())",
         "INSERT INTO planning.plan_versions (tenant_id, id, scope, version, name, run_id, created_by) "  # noqa: S608
         f"VALUES ('{tenant}', '{version}', 'default', 1, 'Benchmark', '{run_id}', 'benchmark'), "
         f"('{tenant}', '{edited}', 'default', 2, 'With edits', '{run_id}', 'benchmark')",

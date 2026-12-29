@@ -117,7 +117,8 @@ def _keys(
         params[f"{name}_version"] = versions[hierarchy]
         joins += (
             f" ANY LEFT JOIN (SELECT member_code AS {name}_member, {', '.join(chosen)} FROM hierarchy_members "  # noqa: S608
-            f"WHERE hierarchy_version_id = {{{name}_version:UUID}}) AS {name} ON {name}_member = {MEMBER[hierarchy]}"
+            f"WHERE tenant_id = {{tenant:UUID}} AND hierarchy_version_id = {{{name}_version:UUID}}) AS {name} "
+            f"ON {name}_member = {MEMBER[hierarchy]}"
         )
     return joins, keys
 
