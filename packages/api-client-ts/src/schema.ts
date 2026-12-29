@@ -7346,7 +7346,7 @@ export interface components {
             backtest: components["schemas"]["BacktestRequest"];
             /**
              * Pins
-             * @description Models chosen by hand. The pin with the most codes wins, then the first. Without this field the run has the pins of its scope's published run; an empty list removes them. A code that no series has pins nothing
+             * @description Models chosen by hand. The pin with the most codes wins, then the first. Without this field the run has the pins of its scope's published run; an empty list removes them. A code that no series has pins nothing. A pretrained model cannot be pinned in a run of more than 64 periods, and such a run leaves it out of the published run's pins
              */
             pins?: components["schemas"]["PinModel"][] | null;
         };

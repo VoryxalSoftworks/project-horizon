@@ -219,10 +219,19 @@ class RunRequest:
         """Raise `InvalidRunRequest` for a pretrained model pinned in a run too long for it: accepted, the run could
         not be registered."""
         pinned = sorted({pin.model for pin in self.pins or ()} & set(PRETRAINED_MODELS))
-        if pinned and max(self.horizon, self.backtest_horizon) > PRETRAINED_HORIZON:
+        if pinned and not self._pretrained_reach:
             raise InvalidRunRequest(
                 f"{', '.join(pinned)} forecasts at most {PRETRAINED_HORIZON} periods: unpin it or shorten the run"
             )
+
+    def pins_of_published(self, pins: tuple[Pin, ...]) -> tuple[Pin, ...]:
+        """The published run's `pins` that this run takes: one of a pretrained model pins nothing in a run too long for
+        it, since whoever asks for the run may not know of the pin."""
+        return tuple(pin for pin in pins if self._pretrained_reach or pin.model not in PRETRAINED_MODELS)
+
+    @property
+    def _pretrained_reach(self) -> bool:
+        return max(self.horizon, self.backtest_horizon) <= PRETRAINED_HORIZON
 
     def check_history(self, bucket: Bucket, periods: Iterable[tuple[date, date]]) -> None:
         """Raise `InvalidRunRequest` for a request that can never make a run. `periods` are the first and the last

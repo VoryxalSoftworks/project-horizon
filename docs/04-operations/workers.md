@@ -85,7 +85,7 @@ The chart gives each worker of its own a NetworkPolicy: nothing connects to it, 
 uv run --project backend python -m horizon.entrypoints.admin publish-weights chronos_bolt_small --from <directory>
 ```
 
-The compute worker fetches them when it starts, about 200 MB for each pod, and is ready only then. Without them it takes no work and the deploy rolls back. Its log says `not ready: a model's weights are not there`, with the command. If they cannot be published yet, set `HORIZON_PRETRAINED_MODELS` to `false` in the Secret `horizon-worker`: runs then go without the model.
+The compute worker fetches them when it starts, about 200 MB for each pod, and is ready only then. Without them it takes no work and the deploy rolls back. Its log says `not ready: a model's weights are not there`, with the command. While a deploy with a new pin waits like that, runs that start can fail with `run_inputs_changed`, since the old compute worker still takes them: so publish first. If they cannot be published yet, set `HORIZON_PRETRAINED_MODELS` to `false` in the Secret `horizon-worker`: runs then go without the model.
 
 `_deploy.yml` does this on every deploy, to every environment:
 

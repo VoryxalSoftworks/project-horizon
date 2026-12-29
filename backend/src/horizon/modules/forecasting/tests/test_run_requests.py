@@ -8,6 +8,7 @@ import json
 import uuid
 from dataclasses import fields, replace
 from datetime import date
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -16,10 +17,11 @@ from horizon.core.tenancy import TenantContext
 from horizon.ml.backtest import BacktestSettings
 from horizon.ml.challengers import CHALLENGERS
 from horizon.modules.audit import api as audit
-from horizon.modules.forecasting.application import run_requests
+from horizon.modules.forecasting.application import run_requests, runs
 from horizon.modules.forecasting.application.runs import RunSettings, manifest_of
 from horizon.modules.forecasting.domain.errors import InvalidRunRequest
-from horizon.modules.forecasting.domain.runs import Pin, RunRequest, Stability
+from horizon.modules.forecasting.domain.runs import Pin, RunManifest, RunRequest, Stability
+from horizon.modules.forecasting.workflows import forecast_run
 from horizon.modules.forecasting.workflows.run_input import (
     COMPUTE_WINDOW,
     RUN_BUDGET,
@@ -86,6 +88,36 @@ def test_a_pretrained_model_cannot_be_pinned_past_64_periods() -> None:
     for change in ({"horizon": 65}, {"backtest_horizon": 65}):
         with pytest.raises(InvalidRunRequest, match="chronos_bolt_small forecasts at most 64 periods"):
             replace(REQUEST, pins=(CHRONOS_PIN,), **change).check_pins()  # type: ignore[arg-type]
+
+
+def test_a_long_run_leaves_the_pretrained_model_out_of_the_published_runs_pins() -> None:
+    """Whoever asks for it may not know of the pin, and the web app has no way to remove one."""
+    ets = Pin(model="ets", item_code="B")
+    assert REQUEST.pins_of_published((CHRONOS_PIN, ets)) == (CHRONOS_PIN, ets)
+    assert replace(REQUEST, horizon=65).pins_of_published((CHRONOS_PIN, ets)) == (ets,)
+
+
+@pytest.mark.parametrize("on", [True, False])
+def test_the_worker_registers_a_request_with_the_models_of_its_environment(
+    monkeypatch: pytest.MonkeyPatch, on: bool
+) -> None:
+    registered: list[RunManifest] = []
+
+    async def register(*args: Any, **_: object) -> SimpleNamespace:
+        registered.append(args[3])
+        return SimpleNamespace(status=SimpleNamespace(value="running"))
+
+    monkeypatch.setattr(runs, "register_run", register)
+    monkeypatch.setattr(forecast_run, "_tenant", lambda: TenantContext(uuid.uuid4()))
+    monkeypatch.setattr(forecast_run, "_actor", lambda: audit.Actor.system("test"))
+    asked: Any = SimpleNamespace(
+        run_id=str(uuid.uuid4()), manifest="", request=request_json(REQUEST), requested_by=None
+    )
+    made = forecast_run.ForecastActivities(None, None, "test", pretrained=on)  # type: ignore[arg-type]
+    asyncio.run(made.register(asked))
+
+    models = registered[0].configuration["models"]
+    assert isinstance(models, list) and ("chronos_bolt_small" in models) is on
 
 
 def test_a_request_survives_the_workflow_input() -> None:
