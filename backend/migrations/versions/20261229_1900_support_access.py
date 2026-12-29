@@ -279,6 +279,11 @@ def upgrade() -> None:
         "INSERT (tenant_id, id, requested_by, reason, hours), UPDATE (ended_by_platform, reads) "
         "ON tenancy.support_accesses TO console_rt"
     )
+    # An export of a user's data says which accesses they answered or ended, and not what was asked (ADR-0027).
+    op.execute(
+        "GRANT SELECT (tenant_id, id, answered_by, answered_at, ended_by_user, ended_at) "
+        "ON tenancy.support_accesses TO subject_rt"
+    )
     _notice_kinds(f"'sso_ending', {SUPPORT_KINDS}")
     op.execute("CREATE SCHEMA support")
     op.execute(READING)

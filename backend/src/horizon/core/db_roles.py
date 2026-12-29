@@ -12,7 +12,8 @@
 - `subject_rt`, the operator commands that export, correct and delete a user's personal data (ADR-0027). No running
   process holds it.
 - `console_rt`, the internal admin console (ADR-0031): the one role that lists tenants; it reads their plans and usage
-  and changes plans, one tenant at a time. It has no grant on business data.
+  and changes plans, one tenant at a time. It has no grant on a table with business data, only on the views of support
+  access (ADR-0034), which are empty unless a tenant admin allows it.
 
 Roles belong to the cluster, not to the schema, so migrations never create them (that would put passwords in the
 history). `bootstrap_statements` creates or updates them and prepares one database: locally and in CI through

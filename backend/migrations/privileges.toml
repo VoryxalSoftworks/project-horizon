@@ -426,6 +426,12 @@
 "tenancy.closings(reopened_at)" = ["UPDATE"]  # the times and the tenant's status are the triggers'
 
 [subject_rt]  # of a business record: ids, times and who made it, never its content
+"tenancy.support_accesses(tenant_id)" = ["SELECT"]
+"tenancy.support_accesses(id)" = ["SELECT"]
+"tenancy.support_accesses(answered_by)" = ["SELECT"]
+"tenancy.support_accesses(answered_at)" = ["SELECT"]
+"tenancy.support_accesses(ended_by_user)" = ["SELECT"]
+"tenancy.support_accesses(ended_at)" = ["SELECT"]
 "planning.comments(tenant_id)" = ["SELECT"]
 "planning.comments(id)" = ["SELECT"]
 "planning.comments(plan_version_id)" = ["SELECT"]

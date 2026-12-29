@@ -137,6 +137,10 @@ def starters(unit_of_work: UnitOfWork, client: Client, grants: TenantGrants) -> 
         del due_at  # it reads what ends
         return await tenancy.remind_of_sso(unit_of_work, context, item_id, now)
 
+    async def support_access(context: TenantContext, item_id: str, due_at: datetime, now: datetime) -> datetime | None:
+        del due_at, now  # an access ends by the database's clock
+        return await tenancy.lapse_support_access(unit_of_work, context, item_id)
+
     return {
         SCHEDULE_KIND: forecast_run,
         billing.DAILY_KIND: daily_usage,
@@ -151,6 +155,7 @@ def starters(unit_of_work: UnitOfWork, client: Client, grants: TenantGrants) -> 
         tenancy.SYNC_KIND: members_sync,
         tenancy.ERASED_RECORDS_KIND: erased_records,
         tenancy.REMINDER_KIND: sso_reminder,
+        tenancy.SUPPORT_KIND: support_access,
         idempotency_purge.KIND: idempotency_purge.purge_starter(unit_of_work, client, grants),
         grant_runs_purge.KIND: grant_runs_purge.purge_starter(unit_of_work, client, grants),
         outbox_dispatch.KIND: outbox_dispatch.dispatch_starter(unit_of_work, client, grants),

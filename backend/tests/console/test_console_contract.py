@@ -38,8 +38,8 @@ def test_every_route_declares_what_it_answers() -> None:
 
     assert contract_violations(app, prefix=PREFIX) == []
     assert {"/plans", "/tenants", "/tenants/{tenant_id}", "/tenants/{tenant_id}/plan"} == {
-        path.removeprefix(PREFIX) for path in paths if path.startswith(PREFIX)
-    }
+        path.removeprefix(PREFIX) for path in paths if path.startswith(PREFIX) and "/support-accesses" not in path
+    }  # those of support access are in test_support_routes.py
 
 
 def test_the_customers_contract_does_not_name_the_console() -> None:

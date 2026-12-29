@@ -31,6 +31,7 @@ class Permission(StrEnum):
     USERS_MANAGE = "users.manage"
     API_KEYS_MANAGE = "api_keys.manage"
     SSO_MANAGE = "sso.manage"
+    SUPPORT_ACCESS_MANAGE = "support_access.manage"
     CONNECTORS_MANAGE = "connectors.manage"
     BILLING_MANAGE = "billing.manage"
     AUDIT_READ = "audit.read"
@@ -70,6 +71,7 @@ MATRIX: Mapping[str, frozenset[Permission]] = MappingProxyType(
                 P.USERS_MANAGE,
                 P.API_KEYS_MANAGE,
                 P.SSO_MANAGE,
+                P.SUPPORT_ACCESS_MANAGE,
                 P.CONNECTORS_MANAGE,
                 P.BILLING_MANAGE,
                 P.AUDIT_READ,

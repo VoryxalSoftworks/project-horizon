@@ -166,6 +166,8 @@ USER_DATA: tuple[UserData, ...] = (
     _author("identity.api_keys", "created_by", "API keys the user created"),
     _author("webhooks.endpoints", "created_by", "Webhook endpoints the user created"),
     _author("tenancy.member_changes", "requested_by", "Membership changes the user asked for"),
+    _author("tenancy.support_accesses", "answered_by", "Support accesses the user answered", at="answered_at"),
+    _author("tenancy.support_accesses", "ended_by_user", "Support accesses the user ended", at="ended_at"),
     UserData(
         "audit.events",
         ("actor_id", "target_id", "details", "ip", "user_agent"),
@@ -326,6 +328,8 @@ OTHER_COLUMNS: Mapping[str, tuple[str, ...]] = {
         "reminded",
     ),
     "tenancy.sso_domains": ("name", "token", "state", "error_code"),
+    # `requested_by` and `ended_by_platform` are of the Horizon team, in a realm of their own: no user of a tenant.
+    "tenancy.support_accesses": ("requested_by", "reason", "answer", "ended_by_platform"),
     "tenancy.tenants": ("slug", "name", "status"),
     "webhooks.deliveries": ("event_type", "data", "status", "error_code"),
     "webhooks.endpoints": ("url", "events", "secret", "secret_key", "previous_secret", "previous_secret_key"),

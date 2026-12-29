@@ -28,6 +28,7 @@ from horizon.core.readiness import OK, CheckOutcome, ReadinessCheck, database_ch
 from horizon.core.settings import ENV_PREFIX, Settings, SettingsError, load_settings, refuse_job_credentials
 from horizon.core.telemetry import configure_telemetry, instrument_app
 from horizon.core.unit_of_work import UnitOfWork
+from horizon_console import support
 from horizon_console.identity import PlatformTokenVerifier
 from horizon_console.routes import PREFIX, router
 
@@ -121,6 +122,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.add_middleware(RequestContextMiddleware)
     instrument_app(app, telemetry)
     app.include_router(router)
+    app.include_router(support.router)
 
     @app.get("/healthz")
     async def healthz() -> dict[str, str]:
