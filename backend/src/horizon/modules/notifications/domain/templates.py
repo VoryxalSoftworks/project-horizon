@@ -15,7 +15,7 @@ DEFAULT_LANGUAGE: MailLanguage = "pt-BR"
 @dataclass(frozen=True, slots=True)
 class Template:
     subject: str
-    body: str  # with {link} and, but for a comment, {scope} (`shown`)
+    body: str  # with {link} and, but for a comment and support access, {scope} (`shown`)
 
 
 TEMPLATES: dict[NoticeKind, dict[MailLanguage, Template]] = {
@@ -104,6 +104,45 @@ TEMPLATES: dict[NoticeKind, dict[MailLanguage, Template]] = {
             "day:\n\n"
             "{link}\n\n"
             "You received this e-mail because you are an administrator of your company in Horizon.\n",
+        ),
+    },
+    # No reason, no person and no access: the screen has them, behind the sign-in.
+    NoticeKind.SUPPORT_REQUESTED: {
+        "pt-BR": Template(
+            "O suporte do Horizon pede acesso aos dados da sua empresa",
+            "Olá,\n\n"
+            "A equipe do Horizon pediu para ver dados da sua empresa, só para leitura e por no máximo 4 horas. Nada "
+            "é mostrado antes que um administrador aprove. Veja o motivo e responda:\n\n"
+            "{link}\n\n"
+            "Você recebeu este e-mail porque administra a sua empresa no Horizon. Este aviso não pode ser desligado.\n",
+        ),
+        "en": Template(
+            "Horizon support asks for access to your company's data",
+            "Hello,\n\n"
+            "The Horizon team asked to see data of your company, read-only and for at most 4 hours. Nothing is shown "
+            "before an administrator approves. See the reason and answer:\n\n"
+            "{link}\n\n"
+            "You received this e-mail because you are an administrator of your company in Horizon. This notice cannot "
+            "be switched off.\n",
+        ),
+    },
+    NoticeKind.SUPPORT_OPENED: {
+        "pt-BR": Template(
+            "O suporte do Horizon pode ver dados da sua empresa",
+            "Olá,\n\n"
+            "Um administrador da sua empresa aprovou o acesso da equipe do Horizon aos dados dela, só para leitura e "
+            "por no máximo 4 horas. Veja o que foi consultado, ou encerre o acesso:\n\n"
+            "{link}\n\n"
+            "Você recebeu este e-mail porque administra a sua empresa no Horizon. Este aviso não pode ser desligado.\n",
+        ),
+        "en": Template(
+            "Horizon support can see data of your company",
+            "Hello,\n\n"
+            "An administrator of your company approved the Horizon team's access to its data, read-only and for at "
+            "most 4 hours. See what was looked at, or end the access:\n\n"
+            "{link}\n\n"
+            "You received this e-mail because you are an administrator of your company in Horizon. This notice cannot "
+            "be switched off.\n",
         ),
     },
 }

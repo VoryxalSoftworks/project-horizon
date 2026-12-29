@@ -10,22 +10,28 @@ import { usePages } from "../../lib/usePages";
 import { listNotifications, markRead, type Notification } from "./api";
 import { errorMessage, kindName } from "./messages";
 
-/** What a notification opens: its forecast run, the comment on its plan, or the settings of the company's sign-in. */
+const isSupport = (kind: Notification["kind"]) =>
+  kind === "support_requested" || kind === "support_opened";
+
+/** What a notification opens: its forecast run, the comment on its plan, the settings of the company's sign-in, or the
+ * accesses of the Horizon team. */
 const targetOf = ({
   kind,
   run_id: runId,
   plan_version_id: planId,
   comment_id: comment,
 }: Notification) =>
-  kind === "sso_ending"
-    ? ({ to: "/admin/sso" } as const)
-    : runId !== null
-      ? ({ to: "/forecast-runs/$runId", params: { runId } } as const)
-      : ({
-          to: "/plans/$planId",
-          params: { planId: planId ?? "" },
-          search: { comment: comment ?? undefined },
-        } as const);
+  isSupport(kind)
+    ? ({ to: "/admin/support-access" } as const)
+    : kind === "sso_ending"
+      ? ({ to: "/admin/sso" } as const)
+      : runId !== null
+        ? ({ to: "/forecast-runs/$runId", params: { runId } } as const)
+        : ({
+            to: "/plans/$planId",
+            params: { planId: planId ?? "" },
+            search: { comment: comment ?? undefined },
+          } as const);
 
 export interface NotificationsPageProps {
   /** A notification was marked read: the unread count changed. */
@@ -106,8 +112,9 @@ export function NotificationsPage({ onRead }: NotificationsPageProps) {
                         if (event.button === 1) opened(one); // the middle button: in a new tab
                       }}
                     >
-                      {kindName(intl, one.kind)}:{" "}
-                      {one.kind === "sso_ending" ? day(one.scope) : one.scope}
+                      {kindName(intl, one.kind)}
+                      {!isSupport(one.kind) &&
+                        `: ${one.kind === "sso_ending" ? day(one.scope) : one.scope}`}
                     </Link>
                   </th>
                   <td>

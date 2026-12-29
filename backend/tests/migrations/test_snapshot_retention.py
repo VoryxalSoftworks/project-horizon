@@ -348,7 +348,8 @@ def test_a_new_reference_to_a_snapshot_must_be_known_to_the_retention(migrated: 
         try:
             columns = await owner.fetch(
                 "SELECT table_schema || '.' || table_name || '.' || column_name AS c FROM information_schema.columns "
-                "WHERE column_name LIKE '%snapshot_id%' AND table_schema NOT IN ('pg_catalog', 'information_schema')"
+                "WHERE column_name LIKE '%snapshot_id%' "
+                "AND table_schema NOT IN ('pg_catalog', 'information_schema', 'support')"  # support: views only
             )
             references = await owner.fetch(
                 "SELECT conrelid::regclass::text AS t FROM pg_constraint "

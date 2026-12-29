@@ -159,6 +159,22 @@ describe("the notice that a certificate or a secret ends", () => {
   );
 });
 
+describe("the notices of support access", () => {
+  it.each(["support_requested", "support_opened"] as const)(
+    "%s opens the screen that answers and ends it",
+    async (kind) => {
+      list = [notification({ kind, run_id: null, scope: "support" })];
+      const router = open("/notifications", meFixture({ permissions: ["support_access.manage"] }));
+      fireEvent.click(
+        await screen.findByRole("link", { name: ptBR[`notifications.kind.${kind}`] }),
+      );
+      await waitFor(() => {
+        expect(router.state.location.pathname).toBe("/admin/support-access");
+      });
+    },
+  );
+});
+
 describe("the unread count in the shell", () => {
   it("a notice of a comment opens it, on its plan", async () => {
     list = [

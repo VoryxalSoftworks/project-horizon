@@ -163,6 +163,10 @@ def starters(
         del due_at  # it reads what ends
         return await tenancy.remind_of_sso(unit_of_work, context, item_id, now)
 
+    async def support_access(context: TenantContext, item_id: str, due_at: datetime, now: datetime) -> datetime | None:
+        del due_at, now  # an access ends by the database's clock
+        return await tenancy.lapse_support_access(unit_of_work, context, item_id)
+
     uploads = ingestion.TemporalStarter(client, grants, runs)
     sample_files = trials.TemporalSampleFiles(client, grants, runs)
     first_runs = FirstRuns(unit_of_work, client, grants, runs, caps)
@@ -187,6 +191,7 @@ def starters(
         tenancy.SCIM_KIND: scim_apply,
         tenancy.ERASED_RECORDS_KIND: erased_records,
         tenancy.REMINDER_KIND: sso_reminder,
+        tenancy.SUPPORT_KIND: support_access,
         trials.SAMPLE_KIND: sample_load,
         idempotency_purge.KIND: idempotency_purge.purge_starter(unit_of_work, client, grants),
         grant_runs_purge.KIND: grant_runs_purge.purge_starter(unit_of_work, client, grants),
@@ -194,9 +199,10 @@ def starters(
     }
 
 
-# Work that goes on while a tenant is not active: a closed one's log is sealed and checked until it is erased, and what
-# an erased one keeps is deleted when its time is over. All other work waits, also of a kind added later.
-WHILE_CLOSED = frozenset({audit.AUDIT_KIND, tenancy.ERASED_RECORDS_KIND})
+# Work that goes on while a tenant is not active: a closed one's log is sealed and checked until it is erased, and gets
+# the end of a support access; what an erased one keeps is deleted when its time is over. All other work waits, also of
+# a kind added later.
+WHILE_CLOSED = frozenset({audit.AUDIT_KIND, tenancy.ERASED_RECORDS_KIND, tenancy.SUPPORT_KIND})
 
 
 def refuse_other_credentials(settings: Settings) -> None:
