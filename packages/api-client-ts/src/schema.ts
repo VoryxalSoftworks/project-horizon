@@ -2567,6 +2567,87 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/support-accesses": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Support Accesses
+         * @description Every access the Horizon team asked for: waiting, open and past ones, the newest first.
+         */
+        get: operations["list_support_accesses_v1_support_accesses_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/support-accesses/{access_id}:approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Approve Support Access
+         * @description Let the person who asked look at the tenant's forecast runs and data loads, read-only, from now on for the hours
+         *     asked for. Each look is in the audit log, and any tenant admin can end it at once.
+         */
+        post: operations["approve_support_access_v1_support_accesses__access_id__approve_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/support-accesses/{access_id}:decline": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Decline Support Access
+         * @description Refuse the request. Nothing was shown, and nothing will be.
+         */
+        post: operations["decline_support_access_v1_support_accesses__access_id__decline_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/support-accesses/{access_id}:end": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * End Support Access
+         * @description End an open access now: the next read is refused.
+         */
+        post: operations["end_support_access_v1_support_accesses__access_id__end_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/me": {
         parameters: {
             query?: never;
@@ -2664,7 +2745,8 @@ export interface paths {
          * List Notifications
          * @description The signed-in user's notifications in their active tenant, the newest first: the forecast runs they started or
          *     scheduled that finished or failed, the comments on plans that mention or answer them and, for tenant admins,
-         *     a certificate or client secret of the organization's sign-in that ends. Kept for 90 days.
+         *     a certificate or client secret of the organization's sign-in that ends, and the Horizon team's requests to see
+         *     the tenant's data. Kept for 90 days.
          */
         get: operations["list_notifications_v1_notifications_get"];
         put?: never;
@@ -2745,6 +2827,7 @@ export interface paths {
         /**
          * Read My Notification Preferences
          * @description Where the signed-in user wants each kind of notification in their active tenant. Everywhere until they choose.
+         *     Notices of support access have no preference: tenant admins always get them.
          */
         get: operations["read_my_notification_preferences_v1_me_notification_preferences_get"];
         /**
@@ -4161,6 +4244,13 @@ export interface components {
             /** Next Cursor */
             next_cursor: string | null;
         };
+        /** CursorPage[SupportAccessOut] */
+        CursorPage_SupportAccessOut_: {
+            /** Items */
+            items: components["schemas"]["SupportAccessOut"][];
+            /** Next Cursor */
+            next_cursor: string | null;
+        };
         /** CursorPage[UploadOut] */
         CursorPage_UploadOut_: {
             /** Items */
@@ -4546,6 +4636,11 @@ export interface components {
          * @enum {string}
          */
         EditStatus: "pending" | "applied" | "failed";
+        /**
+         * EndedBy
+         * @enum {string}
+         */
+        EndedBy: "time" | "tenant" | "platform";
         /** EntraIn */
         EntraIn: {
             /** Client Id */
@@ -6622,7 +6717,7 @@ export interface components {
          * @description What happened. A kind is added with the event it comes from.
          * @enum {string}
          */
-        NoticeKind: "run_completed" | "run_failed" | "comment_mention" | "comment_reply" | "sso_ending";
+        NoticeKind: "run_completed" | "run_failed" | "comment_mention" | "comment_reply" | "sso_ending" | "support_requested" | "support_opened";
         /** NotificationOut */
         NotificationOut: {
             /**
@@ -6649,7 +6744,7 @@ export interface components {
             comment_id: string | null;
             /**
              * Scope
-             * @description The scope of the run or of the plan version. For `sso_ending`, the last day (ISO 8601)
+             * @description The scope of the run or of the plan version. For `sso_ending`, the last day (ISO 8601); for `support_requested` and `support_opened`, `support`
              */
             scope: string;
             /**
@@ -6732,7 +6827,7 @@ export interface components {
          * @description `<what>.<verb>`. Stable: the web app and API clients read them from `GET /v1/me`.
          * @enum {string}
          */
-        Permission: "users.manage" | "api_keys.manage" | "sso.manage" | "connectors.manage" | "billing.manage" | "audit.read" | "usage.read" | "feature_flags.manage" | "scim.provision" | "data.read" | "data.ingest" | "data_quality.configure" | "hierarchies.configure" | "forecast_configs.configure" | "forecast_runs.start" | "forecast_schedules.manage" | "sop_templates.configure" | "planning_policies.configure" | "overrides.edit" | "consensus.edit" | "events.manage" | "inventory_policies.manage" | "recommendations.manage" | "input_measures.edit" | "comments.write" | "stages.approve" | "plans.publish";
+        Permission: "users.manage" | "api_keys.manage" | "sso.manage" | "support_access.manage" | "connectors.manage" | "billing.manage" | "audit.read" | "usage.read" | "feature_flags.manage" | "scim.provision" | "data.read" | "data.ingest" | "data_quality.configure" | "hierarchies.configure" | "forecast_configs.configure" | "forecast_runs.start" | "forecast_schedules.manage" | "sop_templates.configure" | "planning_policies.configure" | "overrides.edit" | "consensus.edit" | "events.manage" | "inventory_policies.manage" | "recommendations.manage" | "input_measures.edit" | "comments.write" | "stages.approve" | "plans.publish";
         /** PersonOut */
         PersonOut: {
             /** User Id */
@@ -8307,6 +8402,68 @@ export interface components {
          * @enum {string}
          */
         StockState: "out_of_stock" | "at_risk" | "excess" | "no_balance" | "no_levels" | "healthy";
+        /** SupportAccessOut */
+        SupportAccessOut: {
+            /**
+             * Id
+             * Format: uuid
+             * @description Also the `target_id` of its events in `GET /v1/audit-events`
+             */
+            id: string;
+            /**
+             * Requested By
+             * @description The id of the person of the Horizon team, in their own realm
+             */
+            requested_by: string;
+            /** Reason */
+            reason: string;
+            /**
+             * Hours
+             * @description How long it lasts from the approval, 1 to 4
+             */
+            hours: number;
+            state: components["schemas"]["SupportAccessState"];
+            /**
+             * Requested At
+             * Format: date-time
+             */
+            requested_at: string;
+            /**
+             * Answer By
+             * Format: date-time
+             * @description When a request that nobody answered ends
+             */
+            answer_by: string;
+            /** Answered At */
+            answered_at: string | null;
+            /**
+             * Answered By
+             * @description The user who approved or declined it
+             */
+            answered_by: string | null;
+            /**
+             * Ends At
+             * @description Of an approved access: when it ends by itself
+             */
+            ends_at: string | null;
+            /**
+             * Ended At
+             * @description When it ended, however it did
+             */
+            ended_at: string | null;
+            /** @description What ended an access that was open */
+            ended_by: components["schemas"]["EndedBy"] | null;
+            /**
+             * Reads
+             * @description How often the Horizon team looked. Each time is in the audit log
+             */
+            reads: number;
+        };
+        /**
+         * SupportAccessState
+         * @enum {string}
+         */
+        SupportAccessState: "waiting" | "open" | "declined" | "withdrawn" | "unanswered" | "ended";
         /**
          * TotalsOut
          * @description Periods of every series, between its first and last row. observed + censored + missing = periods.
@@ -28256,6 +28413,515 @@ export interface operations {
                 };
                 content: {
                     "application/scim+json": components["schemas"]["ScimError"];
+                };
+            };
+        };
+    };
+    list_support_accesses_v1_support_accesses_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CursorPage_SupportAccessOut_"];
+                };
+            };
+            /** @description Invalid cursor */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "invalid_cursor";
+                    };
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "unauthenticated";
+                    };
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "forbidden";
+                    };
+                };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "request_too_large";
+                    };
+                };
+            };
+            /** @description Request validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "validation_failed";
+                    };
+                };
+            };
+            /** @description Too many requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "rate_limited";
+                    };
+                };
+            };
+            /** @description Tenant context missing */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "tenant_context_missing";
+                    };
+                };
+            };
+            /** @description Identity provider unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "identity_unavailable";
+                    };
+                };
+            };
+        };
+    };
+    approve_support_access_v1_support_accesses__access_id__approve_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                access_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SupportAccessOut"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "unauthenticated";
+                    };
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "forbidden";
+                    };
+                };
+            };
+            /** @description Support access not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "support_access_not_found";
+                    };
+                };
+            };
+            /** @description The support access is in another state */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "support_access_wrong_state";
+                    };
+                };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "request_too_large";
+                    };
+                };
+            };
+            /** @description Request validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "validation_failed";
+                    };
+                };
+            };
+            /** @description Too many requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "rate_limited";
+                    };
+                };
+            };
+            /** @description Tenant context missing */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "tenant_context_missing";
+                    };
+                };
+            };
+            /** @description Identity provider unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "identity_unavailable";
+                    };
+                };
+            };
+        };
+    };
+    decline_support_access_v1_support_accesses__access_id__decline_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                access_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SupportAccessOut"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "unauthenticated";
+                    };
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "forbidden";
+                    };
+                };
+            };
+            /** @description Support access not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "support_access_not_found";
+                    };
+                };
+            };
+            /** @description The support access is in another state */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "support_access_wrong_state";
+                    };
+                };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "request_too_large";
+                    };
+                };
+            };
+            /** @description Request validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "validation_failed";
+                    };
+                };
+            };
+            /** @description Too many requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "rate_limited";
+                    };
+                };
+            };
+            /** @description Tenant context missing */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "tenant_context_missing";
+                    };
+                };
+            };
+            /** @description Identity provider unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "identity_unavailable";
+                    };
+                };
+            };
+        };
+    };
+    end_support_access_v1_support_accesses__access_id__end_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                access_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SupportAccessOut"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "unauthenticated";
+                    };
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "forbidden";
+                    };
+                };
+            };
+            /** @description Support access not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "support_access_not_found";
+                    };
+                };
+            };
+            /** @description The support access is in another state */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "support_access_wrong_state";
+                    };
+                };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "request_too_large";
+                    };
+                };
+            };
+            /** @description Request validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "validation_failed";
+                    };
+                };
+            };
+            /** @description Too many requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "rate_limited";
+                    };
+                };
+            };
+            /** @description Tenant context missing */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "tenant_context_missing";
+                    };
+                };
+            };
+            /** @description Identity provider unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "identity_unavailable";
+                    };
                 };
             };
         };

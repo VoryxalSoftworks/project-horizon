@@ -2,7 +2,7 @@
 openapi: 3.1.0
 info:
   title: Horizon API
-  version: 0.40.0
+  version: 0.41.0
 paths:
   /v1/agents:
     post:
@@ -22481,6 +22481,575 @@ paths:
       security:
       - bearerAuth: []
       x-permission: scim.provision
+  /v1/support-accesses:
+    get:
+      tags:
+      - tenancy
+      summary: List Support Accesses
+      description: 'Every access the Horizon team asked for: waiting, open and past ones, the newest first.'
+      operationId: list_support_accesses_v1_support_accesses_get
+      parameters:
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 1000
+          minimum: 1
+          default: 100
+          title: Limit
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            minLength: 1
+            maxLength: 1024
+          - type: 'null'
+          title: Cursor
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CursorPage_SupportAccessOut_'
+        '400':
+          description: Invalid cursor
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - invalid_cursor
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - validation_failed
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+      security:
+      - bearerAuth: []
+      x-permission: support_access.manage
+  /v1/support-accesses/{access_id}:approve:
+    post:
+      tags:
+      - tenancy
+      summary: Approve Support Access
+      description: 'Let the person who asked look at the tenant''s forecast runs and data loads, read-only, from now on for the hours
+
+        asked for. Each look is in the audit log, and any tenant admin can end it at once.'
+      operationId: approve_support_access_v1_support_accesses__access_id__approve_post
+      parameters:
+      - name: access_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Access Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SupportAccessOut'
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '404':
+          description: Support access not found
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - support_access_not_found
+        '409':
+          description: The support access is in another state
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - support_access_wrong_state
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - validation_failed
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+      security:
+      - bearerAuth: []
+      x-permission: support_access.manage
+  /v1/support-accesses/{access_id}:decline:
+    post:
+      tags:
+      - tenancy
+      summary: Decline Support Access
+      description: Refuse the request. Nothing was shown, and nothing will be.
+      operationId: decline_support_access_v1_support_accesses__access_id__decline_post
+      parameters:
+      - name: access_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Access Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SupportAccessOut'
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '404':
+          description: Support access not found
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - support_access_not_found
+        '409':
+          description: The support access is in another state
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - support_access_wrong_state
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - validation_failed
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+      security:
+      - bearerAuth: []
+      x-permission: support_access.manage
+  /v1/support-accesses/{access_id}:end:
+    post:
+      tags:
+      - tenancy
+      summary: End Support Access
+      description: 'End an open access now: the next read is refused.'
+      operationId: end_support_access_v1_support_accesses__access_id__end_post
+      parameters:
+      - name: access_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Access Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SupportAccessOut'
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '404':
+          description: Support access not found
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - support_access_not_found
+        '409':
+          description: The support access is in another state
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - support_access_wrong_state
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - validation_failed
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+      security:
+      - bearerAuth: []
+      x-permission: support_access.manage
   /v1/me:
     get:
       tags:
@@ -23094,7 +23663,9 @@ paths:
 
         scheduled that finished or failed, the comments on plans that mention or answer them and, for tenant admins,
 
-        a certificate or client secret of the organization''s sign-in that ends. Kept for 90 days.'
+        a certificate or client secret of the organization''s sign-in that ends, and the Horizon team''s requests to see
+
+        the tenant''s data. Kept for 90 days.'
       operationId: list_notifications_v1_notifications_get
       parameters:
       - name: unread
@@ -23551,7 +24122,9 @@ paths:
       tags:
       - notifications
       summary: Read My Notification Preferences
-      description: Where the signed-in user wants each kind of notification in their active tenant. Everywhere until they choose.
+      description: 'Where the signed-in user wants each kind of notification in their active tenant. Everywhere until they choose.
+
+        Notices of support access have no preference: tenant admins always get them.'
       operationId: read_my_notification_preferences_v1_me_notification_preferences_get
       responses:
         '200':
@@ -26842,6 +27415,23 @@ components:
       - items
       - next_cursor
       title: CursorPage[SourceMappingVersionOut]
+    CursorPage_SupportAccessOut_:
+      properties:
+        items:
+          items:
+            $ref: '#/components/schemas/SupportAccessOut'
+          type: array
+          title: Items
+        next_cursor:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Next Cursor
+      type: object
+      required:
+      - items
+      - next_cursor
+      title: CursorPage[SupportAccessOut]
     CursorPage_UploadOut_:
       properties:
         items:
@@ -27463,6 +28053,13 @@ components:
       - applied
       - failed
       title: EditStatus
+    EndedBy:
+      type: string
+      enum:
+      - time
+      - tenant
+      - platform
+      title: EndedBy
     EntraIn:
       properties:
         client_id:
@@ -30751,6 +31348,8 @@ components:
       - comment_mention
       - comment_reply
       - sso_ending
+      - support_requested
+      - support_opened
       title: NoticeKind
       description: What happened. A kind is added with the event it comes from.
     NotificationOut:
@@ -30786,7 +31385,7 @@ components:
         scope:
           type: string
           title: Scope
-          description: The scope of the run or of the plan version. For `sso_ending`, the last day (ISO 8601)
+          description: The scope of the run or of the plan version. For `sso_ending`, the last day (ISO 8601); for `support_requested` and `support_opened`, `support`
         created_at:
           type: string
           format: date-time
@@ -30914,6 +31513,7 @@ components:
       - users.manage
       - api_keys.manage
       - sso.manage
+      - support_access.manage
       - connectors.manage
       - billing.manage
       - audit.read
@@ -33449,6 +34049,97 @@ components:
       description: 'One per item-location, the first that applies in this order of checks: `NO_BALANCE`, `NO_LEVELS`,
 
         `OUT_OF_STOCK`, `AT_RISK`, `EXCESS`, `HEALTHY`. Lists show them in the order below.'
+    SupportAccessOut:
+      properties:
+        id:
+          type: string
+          format: uuid
+          title: Id
+          description: Also the `target_id` of its events in `GET /v1/audit-events`
+        requested_by:
+          type: string
+          title: Requested By
+          description: The id of the person of the Horizon team, in their own realm
+        reason:
+          type: string
+          title: Reason
+        hours:
+          type: integer
+          title: Hours
+          description: How long it lasts from the approval, 1 to 4
+        state:
+          $ref: '#/components/schemas/SupportAccessState'
+        requested_at:
+          type: string
+          format: date-time
+          title: Requested At
+        answer_by:
+          type: string
+          format: date-time
+          title: Answer By
+          description: When a request that nobody answered ends
+        answered_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Answered At
+        answered_by:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Answered By
+          description: The user who approved or declined it
+        ends_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Ends At
+          description: 'Of an approved access: when it ends by itself'
+        ended_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Ended At
+          description: When it ended, however it did
+        ended_by:
+          anyOf:
+          - $ref: '#/components/schemas/EndedBy'
+          - type: 'null'
+          description: What ended an access that was open
+        reads:
+          type: integer
+          title: Reads
+          description: How often the Horizon team looked. Each time is in the audit log
+      additionalProperties: false
+      type: object
+      required:
+      - id
+      - requested_by
+      - reason
+      - hours
+      - state
+      - requested_at
+      - answer_by
+      - answered_at
+      - answered_by
+      - ends_at
+      - ended_at
+      - ended_by
+      - reads
+      title: SupportAccessOut
+    SupportAccessState:
+      type: string
+      enum:
+      - waiting
+      - open
+      - declined
+      - withdrawn
+      - unanswered
+      - ended
+      title: SupportAccessState
     TotalsOut:
       properties:
         series:

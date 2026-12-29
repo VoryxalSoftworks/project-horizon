@@ -718,6 +718,1055 @@ paths:
                       - identity_unavailable
       security:
       - bearerAuth: []
+  /console/v1/tenants/{tenant_id}/support-accesses:
+    get:
+      summary: List Support Accesses
+      description: Every access that somebody of the team asked for, the newest first.
+      operationId: list_support_accesses_console_v1_tenants__tenant_id__support_accesses_get
+      parameters:
+      - name: tenant_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Tenant Id
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 1000
+          minimum: 1
+          default: 100
+          title: Limit
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            minLength: 1
+            maxLength: 1024
+          - type: 'null'
+          title: Cursor
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CursorPage_SupportAccessOut_'
+        '400':
+          description: Invalid cursor
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - invalid_cursor
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '404':
+          description: Tenant not found
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_not_found
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - validation_failed
+        '503':
+          description: Identity provider unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+      security:
+      - bearerAuth: []
+    post:
+      summary: Ask For Support Access
+      description: Ask the tenant's admins. They are told at once, and nothing opens until one of them approves.
+      operationId: ask_for_support_access_console_v1_tenants__tenant_id__support_accesses_post
+      parameters:
+      - name: tenant_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Tenant Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SupportAccessIn'
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SupportAccessOut'
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '404':
+          description: Tenant not found
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_not_found
+        '409':
+          description: A support access waits or is open; Tenant not active
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - support_access_exists
+                      - tenant_not_active
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - validation_failed
+        '503':
+          description: Identity provider unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+      security:
+      - bearerAuth: []
+  /console/v1/tenants/{tenant_id}/support-accesses/{access_id}:
+    get:
+      summary: Read Support Access
+      operationId: read_support_access_console_v1_tenants__tenant_id__support_accesses__access_id__get
+      parameters:
+      - name: access_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Access Id
+      - name: tenant_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Tenant Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SupportAccessOut'
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '404':
+          description: Support access not found
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - support_access_not_found
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - validation_failed
+        '503':
+          description: Identity provider unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+      security:
+      - bearerAuth: []
+  /console/v1/tenants/{tenant_id}/support-accesses/{access_id}:end:
+    post:
+      summary: End Support Access
+      description: Take a request back, or end an access that is no longer needed. Only who asked for it can.
+      operationId: end_support_access_console_v1_tenants__tenant_id__support_accesses__access_id__end_post
+      parameters:
+      - name: access_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Access Id
+      - name: tenant_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Tenant Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SupportAccessOut'
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '404':
+          description: Support access not found
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - support_access_not_found
+        '409':
+          description: The support access is in another state
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - support_access_wrong_state
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - validation_failed
+        '503':
+          description: Identity provider unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+      security:
+      - bearerAuth: []
+  /console/v1/tenants/{tenant_id}/support-accesses/{access_id}/forecast-runs:
+    get:
+      summary: Look At Forecast Runs
+      description: The tenant's forecast runs, the newest first.
+      operationId: look_at_forecast_runs_console_v1_tenants__tenant_id__support_accesses__access_id__forecast_runs_get
+      parameters:
+      - name: access_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Access Id
+      - name: tenant_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Tenant Id
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 1000
+          minimum: 1
+          default: 100
+          title: Limit
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            minLength: 1
+            maxLength: 1024
+          - type: 'null'
+          title: Cursor
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CursorPage_SupportRunOut_'
+        '400':
+          description: Invalid cursor
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - invalid_cursor
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '404':
+          description: Support access not found; Tenant not found
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - support_access_not_found
+                      - tenant_not_found
+        '409':
+          description: The support access is in another state; No reads left in this support access; Tenant not active
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - support_access_wrong_state
+                      - support_reads_used
+                      - tenant_not_active
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - validation_failed
+        '503':
+          description: Identity provider unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+      security:
+      - bearerAuth: []
+  /console/v1/tenants/{tenant_id}/support-accesses/{access_id}/forecast-runs/{run_id}:
+    get:
+      summary: Look At Forecast Run
+      description: One forecast run, with its settings.
+      operationId: look_at_forecast_run_console_v1_tenants__tenant_id__support_accesses__access_id__forecast_runs__run_id__get
+      parameters:
+      - name: run_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Run Id
+      - name: access_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Access Id
+      - name: tenant_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Tenant Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SupportRunDetailOut'
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '404':
+          description: Support access not found; Not found in the tenant; Tenant not found
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - support_access_not_found
+                      - support_item_not_found
+                      - tenant_not_found
+        '409':
+          description: The support access is in another state; No reads left in this support access; Tenant not active
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - support_access_wrong_state
+                      - support_reads_used
+                      - tenant_not_active
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - validation_failed
+        '503':
+          description: Identity provider unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+      security:
+      - bearerAuth: []
+  /console/v1/tenants/{tenant_id}/support-accesses/{access_id}/data-loads:
+    get:
+      summary: Look At Data Loads
+      description: The files the tenant sent and what became of each, the newest first.
+      operationId: look_at_data_loads_console_v1_tenants__tenant_id__support_accesses__access_id__data_loads_get
+      parameters:
+      - name: access_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Access Id
+      - name: tenant_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Tenant Id
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 1000
+          minimum: 1
+          default: 100
+          title: Limit
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            minLength: 1
+            maxLength: 1024
+          - type: 'null'
+          title: Cursor
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CursorPage_SupportLoadOut_'
+        '400':
+          description: Invalid cursor
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - invalid_cursor
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '404':
+          description: Support access not found; Tenant not found
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - support_access_not_found
+                      - tenant_not_found
+        '409':
+          description: The support access is in another state; No reads left in this support access; Tenant not active
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - support_access_wrong_state
+                      - support_reads_used
+                      - tenant_not_active
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - validation_failed
+        '503':
+          description: Identity provider unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+      security:
+      - bearerAuth: []
+  /console/v1/tenants/{tenant_id}/support-accesses/{access_id}/quality-reports/{batch_id}:
+    get:
+      summary: Look At Quality Report
+      description: 'What the checks found in one load: rules, counts and row numbers, never a value.'
+      operationId: look_at_quality_report_console_v1_tenants__tenant_id__support_accesses__access_id__quality_reports__batch_id__get
+      parameters:
+      - name: batch_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Batch Id
+      - name: access_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Access Id
+      - name: tenant_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Tenant Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SupportQualityOut'
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '404':
+          description: Support access not found; Not found in the tenant; Tenant not found
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - support_access_not_found
+                      - support_item_not_found
+                      - tenant_not_found
+        '409':
+          description: The support access is in another state; No reads left in this support access; Tenant not active
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - support_access_wrong_state
+                      - support_reads_used
+                      - tenant_not_active
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - validation_failed
+        '503':
+          description: Identity provider unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+      security:
+      - bearerAuth: []
   /console/v1/tenant-requests:
     get:
       summary: List Tenant Requests
@@ -1060,6 +2109,57 @@ paths:
               schema: {}
 components:
   schemas:
+    CursorPage_SupportAccessOut_:
+      properties:
+        items:
+          items:
+            $ref: '#/components/schemas/SupportAccessOut'
+          type: array
+          title: Items
+        next_cursor:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Next Cursor
+      type: object
+      required:
+      - items
+      - next_cursor
+      title: CursorPage[SupportAccessOut]
+    CursorPage_SupportLoadOut_:
+      properties:
+        items:
+          items:
+            $ref: '#/components/schemas/SupportLoadOut'
+          type: array
+          title: Items
+        next_cursor:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Next Cursor
+      type: object
+      required:
+      - items
+      - next_cursor
+      title: CursorPage[SupportLoadOut]
+    CursorPage_SupportRunOut_:
+      properties:
+        items:
+          items:
+            $ref: '#/components/schemas/SupportRunOut'
+          type: array
+          title: Items
+        next_cursor:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Next Cursor
+      type: object
+      required:
+      - items
+      - next_cursor
+      title: CursorPage[SupportRunOut]
     CursorPage_TenantOut_:
       properties:
         items:
@@ -1101,6 +2201,13 @@ components:
       - tenant
       - platform
       title: DecidedBy
+    EndedBy:
+      type: string
+      enum:
+      - time
+      - tenant
+      - platform
+      title: EndedBy
     FlagDecisionIn:
       properties:
         enabled:
@@ -1390,6 +2497,418 @@ components:
       - unexpected
       title: Reason
       description: Why a request failed, or still waits. The console's app has words for each.
+    SupportAccessIn:
+      properties:
+        reason:
+          type: string
+          maxLength: 500
+          minLength: 10
+          pattern: ^[^\x00-\x09\x0b-\x1f\x7f]*$
+          title: Reason
+          description: Why. The tenant's admins read it before they answer
+        hours:
+          type: integer
+          maximum: 4.0
+          minimum: 1.0
+          title: Hours
+          description: How long, from the approval
+      additionalProperties: false
+      type: object
+      required:
+      - reason
+      - hours
+      title: SupportAccessIn
+    SupportAccessOut:
+      properties:
+        id:
+          type: string
+          format: uuid
+          title: Id
+        requested_by:
+          type: string
+          title: Requested By
+          description: The platform admin's id in the realm `horizon-platform`
+        mine:
+          type: boolean
+          title: Mine
+          description: Whether the caller asked for it. Nobody else can look or end it
+        reason:
+          type: string
+          title: Reason
+        hours:
+          type: integer
+          title: Hours
+        state:
+          $ref: '#/components/schemas/SupportAccessState'
+        requested_at:
+          type: string
+          format: date-time
+          title: Requested At
+        answer_by:
+          type: string
+          format: date-time
+          title: Answer By
+          description: When a request that nobody answered ends
+        answered_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Answered At
+        ends_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Ends At
+          description: 'Of an approved access: when it ends by itself'
+        ended_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Ended At
+          description: When it ended, however it did
+        ended_by:
+          anyOf:
+          - $ref: '#/components/schemas/EndedBy'
+          - type: 'null'
+          description: What ended an access that was open
+        reads:
+          type: integer
+          title: Reads
+        max_reads:
+          type: integer
+          title: Max Reads
+      additionalProperties: false
+      type: object
+      required:
+      - id
+      - requested_by
+      - mine
+      - reason
+      - hours
+      - state
+      - requested_at
+      - answer_by
+      - answered_at
+      - ends_at
+      - ended_at
+      - ended_by
+      - reads
+      - max_reads
+      title: SupportAccessOut
+    SupportAccessState:
+      type: string
+      enum:
+      - waiting
+      - open
+      - declined
+      - withdrawn
+      - unanswered
+      - ended
+      title: SupportAccessState
+    SupportLoadOut:
+      properties:
+        id:
+          type: string
+          format: uuid
+          title: Id
+          description: The upload
+        filename:
+          type: string
+          title: Filename
+        file_format:
+          type: string
+          title: File Format
+        size:
+          type: integer
+          title: Size
+          description: Bytes
+        status:
+          type: string
+          title: Status
+          description: awaiting_file, inspected or rejected
+        rejection:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Rejection
+          description: Why the file was refused
+        created_at:
+          type: string
+          format: date-time
+          title: Created At
+        batch_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Batch Id
+          description: 'Its ingestion; null: nobody has started it'
+        dataset:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Dataset
+        batch_status:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Batch Status
+        rows:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Rows
+        problems:
+          anyOf:
+          - items:
+              additionalProperties: true
+              type: object
+            type: array
+          - type: 'null'
+          title: Problems
+          description: Rules that rows broke, with counts and row numbers
+        window_first:
+          anyOf:
+          - type: string
+            format: date
+          - type: 'null'
+          title: Window First
+        window_last:
+          anyOf:
+          - type: string
+            format: date
+          - type: 'null'
+          title: Window Last
+        batch_created_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Batch Created At
+        batch_finished_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Batch Finished At
+      additionalProperties: false
+      type: object
+      required:
+      - id
+      - filename
+      - file_format
+      - size
+      - status
+      - rejection
+      - created_at
+      - batch_id
+      - dataset
+      - batch_status
+      - rows
+      - problems
+      - window_first
+      - window_last
+      - batch_created_at
+      - batch_finished_at
+      title: SupportLoadOut
+    SupportQualityOut:
+      properties:
+        batch_id:
+          type: string
+          format: uuid
+          title: Batch Id
+        grain:
+          anyOf:
+          - additionalProperties: true
+            type: object
+          - type: 'null'
+          title: Grain
+        rows:
+          type: integer
+          title: Rows
+        findings:
+          items:
+            additionalProperties: true
+            type: object
+          type: array
+          title: Findings
+          description: Each with its rule, severity, column, count and first rows
+        totals:
+          anyOf:
+          - additionalProperties: true
+            type: object
+          - type: 'null'
+          title: Totals
+          description: Of all series, without naming one
+        created_at:
+          type: string
+          format: date-time
+          title: Created At
+      additionalProperties: false
+      type: object
+      required:
+      - batch_id
+      - grain
+      - rows
+      - findings
+      - totals
+      - created_at
+      title: SupportQualityOut
+    SupportRunDetailOut:
+      properties:
+        id:
+          type: string
+          format: uuid
+          title: Id
+        scope:
+          type: string
+          title: Scope
+        status:
+          type: string
+          title: Status
+          description: running, completed, failed or cancelled
+        error_code:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Error Code
+          description: Why it failed
+        as_of:
+          type: string
+          format: date
+          title: As Of
+        horizon:
+          type: integer
+          title: Horizon
+          description: Periods ahead
+        snapshot_id:
+          type: string
+          format: uuid
+          title: Snapshot Id
+          description: The demand history it read
+        inventory_snapshot_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Inventory Snapshot Id
+        code_version:
+          type: string
+          title: Code Version
+        created_at:
+          type: string
+          format: date-time
+          title: Created At
+        finished_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Finished At
+        published_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Published At
+        configuration:
+          additionalProperties: true
+          type: object
+          title: Configuration
+          description: The settings of the run
+      additionalProperties: false
+      type: object
+      required:
+      - id
+      - scope
+      - status
+      - error_code
+      - as_of
+      - horizon
+      - snapshot_id
+      - inventory_snapshot_id
+      - code_version
+      - created_at
+      - finished_at
+      - published_at
+      - configuration
+      title: SupportRunDetailOut
+    SupportRunOut:
+      properties:
+        id:
+          type: string
+          format: uuid
+          title: Id
+        scope:
+          type: string
+          title: Scope
+        status:
+          type: string
+          title: Status
+          description: running, completed, failed or cancelled
+        error_code:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Error Code
+          description: Why it failed
+        as_of:
+          type: string
+          format: date
+          title: As Of
+        horizon:
+          type: integer
+          title: Horizon
+          description: Periods ahead
+        snapshot_id:
+          type: string
+          format: uuid
+          title: Snapshot Id
+          description: The demand history it read
+        inventory_snapshot_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Inventory Snapshot Id
+        code_version:
+          type: string
+          title: Code Version
+        created_at:
+          type: string
+          format: date-time
+          title: Created At
+        finished_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Finished At
+        published_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Published At
+      additionalProperties: false
+      type: object
+      required:
+      - id
+      - scope
+      - status
+      - error_code
+      - as_of
+      - horizon
+      - snapshot_id
+      - inventory_snapshot_id
+      - code_version
+      - created_at
+      - finished_at
+      - published_at
+      title: SupportRunOut
     TenantDetailOut:
       properties:
         id:

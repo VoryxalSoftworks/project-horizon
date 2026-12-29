@@ -6,6 +6,7 @@ import { ApiError, Failure, useFormat } from "@horizon/web-kit/lib";
 import type { Made } from "../../api/confirmed";
 import { useConsole } from "../../auth/SignIn";
 import { FlagsCard } from "../flags/FlagsCard";
+import { SupportCard } from "../support/SupportCard";
 import { readTenant, type Meter, type TenantDetail, type TenantRead } from "./api";
 import { ChangePlan } from "./ChangePlan";
 import { planOf } from "./plan";
@@ -120,6 +121,7 @@ export function TenantPage({ id }: { id: string }) {
       )}
       <Usage tenant={tenant} />
       <FlagsCard tenantId={tenant.id} isErased={isErased} />
+      <SupportCard tenantId={tenant.id} isActive={tenant.status === "active"} />
     </div>
   );
 }
