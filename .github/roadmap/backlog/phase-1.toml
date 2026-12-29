@@ -1308,6 +1308,21 @@ acceptance = [
 prereqs = ["p1-admin-console-web"]
 
 [[issue]]
+key = "p1-admin-console-provisioner-deploy"
+milestone = "m1-customer-platform"
+area = "platform"
+title = "platform: the deployment of the provisioner of tenants"
+outcome = "A tenant asked for in the admin console of a deployed environment is created there, by a process that nothing can connect to."
+acceptance = [
+  "The release chart deploys the provisioner with the api's image, a Secret and a ServiceAccount of its own, and an environment turns it on",
+  "Its network policy lets nothing in, and lets it reach the database, the identity provider, ClickHouse, the key service and the collector only",
+  "On AWS it creates tenants' keys and derives tenants' ClickHouse passwords, and can use no tenant's key",
+  "Alerts tell of a provisioner that stopped and of requests that wait too long, each with its runbook",
+  "CI creates a tenant from the console in the preview cluster",
+]
+prereqs = ["p1-admin-console-tenants", "p1-admin-console-deploy"]
+
+[[issue]]
 key = "p1-support-access"
 milestone = "m1-customer-platform"
 area = "platform"
