@@ -128,8 +128,9 @@ Every command here makes the context of a tenant it acts for with `horizon.core.
 file's SHA-256 first and writes only what is missing. It needs lake credentials that may write `models/`, which no
 runtime has: locally the administrator's, deployed the operator's.
 
-This is the only way to create a tenant: what it takes is held by no process that serves requests (ADR-0021). The
-admin console will ask a process of its own for one, which takes no requests from the network either (ADR-0031).
+`create-tenant` and the provisioner (`horizon.entrypoints.provisioner`) are the two ways to create a tenant, by the same
+steps. What it takes is held by no process that serves requests (ADR-0021): the admin console only records that somebody
+asked, and the provisioner takes no request from the network (ADR-0031).
 """
 
 from __future__ import annotations
@@ -176,13 +177,13 @@ from horizon.core.unit_of_work import UnitOfWork
 from horizon.core.workflows.ending import WorkflowsStillOpen
 from horizon.core.workflows.outbox_dispatch import parked_count, redrive_parked
 from horizon.core.workflows.runs import StartedRuns
+from horizon.entrypoints.tenant_enrolment import enrol_retention, enrol_tenant
 from horizon.ml.foundation import PRETRAINED
 from horizon.modules.audit import api as audit
 from horizon.modules.audit.api import Actor
 from horizon.modules.billing import api as billing
 from horizon.modules.forecasting.application.projections import request_redrive
-from horizon.modules.forecasting.application.retention import enroll_retention
-from horizon.modules.forecasting.application.run_retention import enroll_run_retention, preview_runs
+from horizon.modules.forecasting.application.run_retention import preview_runs
 from horizon.modules.forecasting.domain.errors import ForecastingError
 from horizon.modules.forecasting.workflows.retention_starter import start_redrive
 from horizon.modules.planning import api as planning
@@ -224,10 +225,7 @@ async def _create_tenant(settings: Settings, slug: str, name: str) -> tenancy.Te
                 organizations=tenancy.KeycloakOrganizations.from_settings(settings, http),
                 create_key=create_key,
             )
-        await billing.enroll(unit_of_work, operator_context(tenant.id), now=datetime.now(UTC))
-        await _enroll_retention_of(unit_of_work, tenant.id)
-        await audit.enroll(unit_of_work, operator_context(tenant.id), now=datetime.now(UTC))
-        await tenancy.enroll_members_sync(unit_of_work, operator_context(tenant.id), now=datetime.now(UTC))
+        await enrol_tenant(unit_of_work, operator_context(tenant.id))
         return tenant
     finally:
         await engine.dispose()
@@ -240,14 +238,6 @@ async def _refuse_erased(settings: Settings, tenant_ids: Sequence[UUID]) -> None
             await tenancy.refuse_erased(UnitOfWork(engine), operator_context(tenant_id))
     finally:
         await engine.dispose()
-
-
-async def _enroll_retention_of(unit_of_work: UnitOfWork, tenant_id: UUID) -> None:
-    context, now = operator_context(tenant_id), datetime.now(UTC)
-    await tenancy.refuse_erased(unit_of_work, context)
-    await enroll_retention(unit_of_work, context, now=now)
-    await planning.enroll_plan_retention(unit_of_work, context, now=now)
-    await enroll_run_retention(unit_of_work, context, now=now)
 
 
 async def _set_plan(
@@ -352,7 +342,7 @@ async def _enroll_retention(settings: Settings, tenant_ids: Sequence[UUID]) -> N
     engine = create_database_engine(settings)
     try:
         for tenant_id in tenant_ids:
-            await _enroll_retention_of(UnitOfWork(engine), tenant_id)
+            await enrol_retention(UnitOfWork(engine), operator_context(tenant_id))
     finally:
         await engine.dispose()
 

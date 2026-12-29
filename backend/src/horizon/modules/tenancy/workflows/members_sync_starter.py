@@ -9,7 +9,7 @@ from temporalio.client import Client
 from temporalio.exceptions import WorkflowAlreadyStartedError
 
 from horizon.core.grants import TenantGrants
-from horizon.core.schedules import put_due
+from horizon.core.schedules import enrol_due
 from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
 from horizon.core.workflows.conventions import TenantScoped, start_tenant_workflow
@@ -23,7 +23,7 @@ async def enroll_members_sync(unit_of_work: UnitOfWork, context: TenantContext, 
     """Make the tenant's comparison due at its next time, and return when. Safe to repeat."""
     due = next_sync(context.tenant_id, now)
     async with unit_of_work.transaction(context) as connection:
-        await put_due(connection, context.tenant_id, SYNC_KIND, SYNC_ITEM, due)
+        await enrol_due(connection, context.tenant_id, SYNC_KIND, SYNC_ITEM, due)
     return due
 
 

@@ -35,6 +35,30 @@ class TenantSlugTaken(TenancyError):
     title = "Slug already taken"
 
 
+class TenantRequestOpen(TenancyError):
+    """A request for this slug, with another name, has not ended."""
+
+    code = "tenant_request_open"
+    status = 409
+    title = "Slug already asked for"
+
+
+class TenantRequestsFull(TenancyError):
+    """As many requests for tenants wait as may."""
+
+    code = "tenant_requests_full"
+    status = 409
+    title = "Too many requests waiting"
+
+
+class TenantRequestNotFound(TenancyError):
+    """No request for a tenant has this id: it never had, or it ended 90 days ago."""
+
+    code = "tenant_request_not_found"
+    status = 404
+    title = "Request not found"
+
+
 class FlagNotFound(TenancyError):
     """No feature flag has this key."""
 

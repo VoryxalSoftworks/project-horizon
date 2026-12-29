@@ -30,6 +30,7 @@
   "test_grid_by_code.py": 51,
   "test_run_start.py": 46,
   "test_dq_history.py": 42,
+  "test_tenant_requests.py": 42,
   "test_console_flags.py": 42,
   "test_series_profiles.py": 42,
   "test_source_mappings.py": 42,

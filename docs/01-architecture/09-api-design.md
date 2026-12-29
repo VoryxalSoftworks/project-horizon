@@ -93,6 +93,8 @@ A service of its own, for the Horizon team only ([ADR-0031](../02-adr/0031-platf
 ```
 /console/v1
 ├── /plans                          (GET: each plan and its limits)
+├── /tenant-requests                (GET list, the newest first; POST: ask for a tenant)
+│   └── /{id}                       (GET: how the request goes, and why it failed)
 ├── /tenants                        (GET list by slug; ?slug= for the start of one)
 └── /tenants/{id}                   (GET: plan, limits, this month's usage; its ETag is the plan's version)
     ├── /plan                       (PUT, If-Match: plan and limits; a limit of null is the plan's)
@@ -103,6 +105,8 @@ A service of its own, for the Horizon team only ([ADR-0031](../02-adr/0031-platf
 **Feature flags of a tenant** (#549). The platform's decision wins over the tenant's choice, and that over the environment's default (`decide` in `tenancy/domain/flags.py`, which the API, the workers and the console all use). It holds for any flag, also one that a tenant may not choose. A tenant's own choice is never changed: it holds again once the decision is given back. The change is `platform_flag.changed` in the tenant's log, with the decision it replaced. A decision's version never starts again, so one that was given back is not the same as none.
 
 The API and the workers follow a decision within 60 seconds. The console holds no credential of the cache and cannot drop the API's cached answer, so the API keeps it for 25 s: with the cache's jitter and the 30 s that this read may take at most, that stays under 60. Workers ask the database each time, and so does the API while the cache is down.
+
+**Asking for a tenant** (#550). `POST /console/v1/tenant-requests` with `{slug, name}` answers `202` with the request; the provisioner creates the tenant ([security §4.5](08-multi-tenancy-and-security.md#45-creating-a-tenant-from-the-admin-console)). It takes no `Idempotency-Key`, because it needs none: the same slug and name answer the request that goes on. After one that failed they make a new request, which completes the same tenant. A slug that a tenant has is `409 tenant_slug_taken`, one that is asked for with another name `409 tenant_request_open`, and the 21st request that would wait `409 tenant_requests_full`. A request is `waiting`, `creating`, `done` or `failed`, with a `reason` from a fixed list; no message of another system is in it. `tenant_id` can be there before `done`: the tenant exists and is not complete yet. `late` says that a request has been due for 5 minutes and nobody works on it, and `repeated_by` names the last request for the same tenant when it is a later one.
 
 ## 3. Conventions
 
@@ -309,6 +313,9 @@ The contract declares them (`horizon.core.http.contract`). Each `/v1` operation 
 | `account_email_mismatch` | 409 | User and e-mail do not match | `modules.tenancy.domain.errors` |
 | `address_taken` | 409 | Address taken | `modules.tenancy.domain.errors` |
 | `invalid_correction` | 422 | Invalid correction | `modules.tenancy.domain.errors` |
+| `tenant_request_not_found` | 404 | Request not found | `modules.tenancy.domain.errors` |
+| `tenant_request_open` | 409 | Slug already asked for | `modules.tenancy.domain.errors` |
+| `tenant_requests_full` | 409 | Too many requests waiting | `modules.tenancy.domain.errors` |
 | `tenant_slug_taken` | 409 | Slug already taken | `modules.tenancy.domain.errors` |
 | `too_many_rows` | 422 | Too many rows | `modules.ingestion.infrastructure.parsing` |
 | `unauthenticated` | 401 | Authentication required | `core.http.errors` |
