@@ -102,6 +102,28 @@ describe("ExportButton", () => {
     );
   });
 
+  it("keeps the focus while the file is made, and asks for it once", async () => {
+    const fetch = stubApi((request) =>
+      Response.json(exported(request.method === "POST" ? "queued" : "ready"), {
+        status: request.method === "POST" ? 202 : 200,
+      }),
+    );
+    render(withIntl(button));
+    const control = screen.getByRole("button", { name: ptBR["review.export.action"] });
+    control.focus();
+    fireEvent.click(control);
+    expect(control).toHaveTextContent(ptBR["review.export.working"]);
+    expect(control).toHaveAttribute("aria-disabled", "true");
+    expect(control).toBeEnabled(); // a browser takes the focus from a disabled button
+    fireEvent.click(control);
+    await vi.advanceTimersByTimeAsync(POLL_MS * 2);
+    await vi.waitFor(() => {
+      expect(saved).toHaveLength(1);
+    });
+    expect(control).toHaveFocus();
+    expect(fetch.mock.calls.filter(([request]) => request.method === "POST")).toHaveLength(1);
+  });
+
   it("says when an XLSX is too large and suggests CSV", async () => {
     stubApi((request) =>
       request.method === "POST"
