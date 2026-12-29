@@ -111,3 +111,33 @@ class ReleaseNotFound(InventoryError):
     code = "release_not_found"
     status = 404
     title = "Purchase release not found"
+
+
+class InvalidSimulation(InventoryError):
+    """A policy that changes nothing, two with one name, or a value out of range."""
+
+    code = "invalid_simulation"
+    status = 422
+    title = "Invalid policy simulation"
+
+
+class SimulationRunning(InventoryError):
+    """The tenant's simulation before this one has not ended."""
+
+    code = "simulation_running"
+    status = 409
+    title = "Policy simulation running"
+
+
+class SimulationNotFound(InventoryError):
+    code = "simulation_not_found"
+    status = 404
+    title = "Policy simulation not found"
+
+
+class SimulationTooLarge(InventoryError):
+    """More item-locations than one simulation takes. Fewer segments, or one location, make it smaller."""
+
+    code = "simulation_too_large"
+    status = 422
+    title = "Policy simulation too large"

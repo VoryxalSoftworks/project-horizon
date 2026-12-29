@@ -12,6 +12,9 @@ Purchases (issue #46): `ReplenishmentWorkflow` works out what to buy, on the pro
 by itself (issue #553): the outbox's worker imports `application.automatic` for its consumers, and the scheduler
 `workflows.automatic_starter`, both directly, as the API does the router. `URGENT_TOPIC` is what a calculation tells.
 
+Policy simulations (issue #128): `PolicySimulationWorkflow`, on forecasting's queue, replays a run's demand on the
+compute queue and compares policies before one is saved.
+
 It needs the `ml` dependency group, which the API's image does not have: the API imports
 `horizon.modules.inventory.http.router` directly.
 """
@@ -36,11 +39,20 @@ from horizon.modules.inventory.domain.segmentation import SegmentationSettings
 from horizon.modules.inventory.workflows.activities import InventoryActivities
 from horizon.modules.inventory.workflows.replenishment import ReplenishmentWorkflow
 from horizon.modules.inventory.workflows.replenishment_activities import ReplenishmentActivities
+from horizon.modules.inventory.workflows.simulation import PolicySimulationWorkflow
+from horizon.modules.inventory.workflows.simulation_activities import SimulationActivities
 
 
 def compute_activities(resources: WorkerResources) -> Sequence[Callable[..., Any]]:
-    """The module's step of a forecast run, for the workers of forecasting's compute queue."""
-    return (InventoryActivities(resources.unit_of_work, resources.storage).segment,)
+    """The module's step of a forecast run and the replay of a policy simulation, for the workers of forecasting's
+    compute queue."""
+    segment = InventoryActivities(resources.unit_of_work, resources.storage).segment
+    return (segment, SimulationActivities(resources.unit_of_work, resources.storage).run)
+
+
+def simulation_activities(resources: WorkerResources) -> Sequence[Callable[..., Any]]:
+    """The small step of `PolicySimulationWorkflow`, for the workers of forecasting's queue."""
+    return (SimulationActivities(resources.unit_of_work, resources.storage).fail,)
 
 
 def replenishment_activities(resources: WorkerResources) -> Sequence[Callable[..., Any]]:
@@ -60,9 +72,11 @@ __all__ = [
     "InvalidSegmentationSettings",
     "InventoryActivities",
     "InventoryError",
+    "PolicySimulationWorkflow",
     "ReplenishmentActivities",
     "ReplenishmentWorkflow",
     "SegmentationSettings",
+    "SimulationActivities",
     "compute_activities",
     "compute_levels",
     "get_settings",
@@ -71,4 +85,5 @@ __all__ = [
     "read_segments",
     "replenishment_activities",
     "segment_run",
+    "simulation_activities",
 ]

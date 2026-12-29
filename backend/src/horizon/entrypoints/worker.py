@@ -278,15 +278,20 @@ PROJECTION_QUEUE = "horizon-projection-load"
 
 def _forecast() -> Registration:
     from horizon.modules.forecasting import api as forecasting  # noqa: PLC0415 - needs the ml group
+    from horizon.modules.inventory import api as inventory  # noqa: PLC0415 - as above
 
-    return Registration(workflows=forecasting.WORKFLOWS, activity_factories=[forecasting.worker_activities])
+    return Registration(
+        workflows=(*forecasting.WORKFLOWS, inventory.PolicySimulationWorkflow),
+        activity_factories=[forecasting.worker_activities, inventory.simulation_activities],
+    )
 
 
 def _forecast_compute() -> Registration:
     from horizon.modules.forecasting import api as forecasting  # noqa: PLC0415 - needs the ml group
     from horizon.modules.inventory import api as inventory  # noqa: PLC0415 - needs the ml group
 
-    # One run holds a tenant's panel in memory: one compute at a time per process, or the segments of one run.
+    # One run holds a tenant's panel in memory: one compute at a time per process, or the segments of one run, or one
+    # policy simulation.
     return Registration(
         workflows=(),
         activity_factories=[forecasting.compute_activities, inventory.compute_activities],
