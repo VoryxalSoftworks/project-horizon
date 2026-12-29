@@ -2,6 +2,23 @@
 {{- $environment := .Values.global.environment | default "local" }}
 {{- $local := has $environment (list "local" "ci" "preview") }}
 {{- $api := .Values.api.image }}
+# On AWS its workload role is bound to this account: it makes one MAC, for the password of ClickHouse's retention user. A
+# hook too, before the Job (its weight): nothing else of the release exists when the Job first runs.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ .Release.Name }}-migrations
+  labels:
+    app.kubernetes.io/name: horizon-migrations
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/part-of: horizon
+    horizon.dev/environment: {{ $environment }}
+  annotations:
+    helm.sh/hook: pre-install,pre-upgrade
+    helm.sh/hook-weight: "-1"
+    helm.sh/hook-delete-policy: before-hook-creation
+automountServiceAccountToken: false
+---
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -25,6 +42,7 @@ spec:
         app.kubernetes.io/instance: {{ .Release.Name }}
     spec:
       restartPolicy: Never
+      serviceAccountName: {{ .Release.Name }}-migrations
       automountServiceAccountToken: false
       {{- with .Values.global.imagePullSecrets }}
       imagePullSecrets: {{- toYaml . | nindent 8 }}
