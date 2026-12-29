@@ -22,6 +22,13 @@
 1. There is a written request, and the person who sent it may end the contract. Check with a contact you already had, not with one the request gives.
 2. The customer has exported what they want to keep: after the closing nobody of the tenant can sign in.
 3. The request has an id (a ticket or a contract number). It is stored with the closing, so never use a person's name or address.
+4. The last invoice is made, if the customer is invoiced. A closed tenant is not invoiced any more: `tenant-reopen` first if this was forgotten.
+
+   ```bash
+   python -m horizon.entrypoints.admin invoice-final --tenant <id> --last-month YYYY-MM
+   ```
+
+   It charges that month whole, makes any earlier month still missing, and prints the amount. The month can't be a future one, and no month after it is invoiced. It needs the API's identity, its grant key and Temporal. If it exits with 1, an invoice waits for a person: record the missing price with `set-billing-terms`, then run this again.
 
 ## 3. Close
 
