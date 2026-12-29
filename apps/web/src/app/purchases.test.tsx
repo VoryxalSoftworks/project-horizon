@@ -539,6 +539,24 @@ describe("how an action ended", () => {
     expect(box("P1")).not.toBeChecked();
   });
 
+  it("does not choose again what was refused, on the way back after a late answer", async () => {
+    open();
+    await listed(["P9", "P1", "P5"]);
+    fireEvent.click(all());
+    shop.elsewhere("P9", { quantity: 120 });
+    const answer = shop.hold();
+    press(ptBR["purchases.accept"]);
+    press(ptBR["purchases.list.accepted"]);
+    await says(ptBR["purchases.empty.accepted"]);
+    answer();
+    await says(/^Nada foi gravado: 1 sugestão mudou desde que você leu a lista\.$/);
+    press(ptBR["purchases.list.proposed"]);
+    await listed(["P9", "P1", "P5"]);
+    expect(cells("P9")[2]).toBe("120calculado: 96");
+    expect(all()).not.toBeChecked();
+    expect(screen.getByText("Nenhuma escolhida")).toBeInTheDocument();
+  });
+
   it("leaves the list alone when a late answer says that nothing was done", async () => {
     open();
     await listed(["P9", "P1", "P5"]);

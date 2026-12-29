@@ -125,8 +125,13 @@ export function usePurchases(view: PurchaseView): Purchases {
     const away = !isHere();
     setEnded({ away, outcome });
     if (!away || (outcome.kind === "failed" && !maybeMade(outcome.code))) return;
-    if (current.current.shown === shown) readAgain();
-    else setRenewed((before) => before + 1);
+    if (current.current.shown === shown) {
+      readAgain();
+      return;
+    }
+    setRenewed((before) => before + 1);
+    // Back on its own list, nothing is chosen: some of it may not be as it was when it was chosen.
+    setKept((before) => (before.key === key ? { key, now: new Map(), chosen: new Set() } : before));
   };
   /** Shows suggestions as they are now. Those that left the list make room; when none is left, the next are read. */
   const settle = (found: readonly Suggestion[], unchoose = true) => {
