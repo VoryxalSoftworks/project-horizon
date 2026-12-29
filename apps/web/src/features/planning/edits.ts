@@ -1,9 +1,9 @@
 /** Edits of a plan's numbers (05-planning-engine §3 to §5): what a cell of the grid stands for, what a person typed, and
  * the calls behind the screens. */
 import type { components } from "@horizon/api-client-ts";
+import { ApiError, body, type Page } from "@horizon/web-kit/lib";
 
 import { api } from "../../api/client";
-import { ApiError, body, type Page } from "../../lib/apiError";
 import { rowsOf, type Bucket, type Path, type View } from "./view";
 
 export type Edit = components["schemas"]["AdjustmentOut"];

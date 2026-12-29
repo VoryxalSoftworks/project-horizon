@@ -1,12 +1,19 @@
 import { Link } from "@tanstack/react-router";
 import type { MouseEvent, ReactNode } from "react";
 import { useIntl } from "react-intl";
+import {
+  Badge,
+  Button,
+  cx,
+  focusRing,
+  type ThemeChoice,
+  ThemeToggle,
+} from "@horizon/web-kit/design-system";
+import { LanguageSelect } from "@horizon/web-kit/i18n";
+import { useFormat } from "@horizon/web-kit/lib";
 
-import { Badge, Button, ThemeToggle, cx, focusRing, type ThemeChoice } from "../design-system";
-import type { Locale } from "../i18n/locales";
-import { useFormat } from "../lib/format";
+import { LOCALES, type Locale } from "../i18n/locales";
 import { ApiVersion } from "./ApiVersion";
-import { LanguageSelect } from "./LanguageSelect";
 import { DEVELOPERS_PATH } from "./PublicPage";
 
 export interface NavItem {
@@ -106,7 +113,12 @@ export function AppShell({
               {intl.formatMessage({ id: "shell.switchOrganization" })}
             </Button>
           )}
-          <LanguageSelect locale={locale} onLocaleChange={onLocaleChange} />
+          <LanguageSelect
+            label={intl.formatMessage({ id: "shell.language" })}
+            locales={LOCALES}
+            locale={locale}
+            onLocaleChange={onLocaleChange}
+          />
           <ThemeToggle
             value={themeChoice}
             onValueChange={onThemeChange}

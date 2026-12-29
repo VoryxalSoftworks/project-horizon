@@ -1,7 +1,7 @@
 import { useId } from "react";
 import { useIntl } from "react-intl";
+import { cx, focusRing } from "@horizon/web-kit/design-system";
 
-import { cx, focusRing } from "../../design-system";
 import type { Role } from "./api";
 import { roleName, ROLES } from "./messages";
 

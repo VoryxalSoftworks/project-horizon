@@ -1,10 +1,10 @@
 /** The dialogs of the edits: to check a new total before it is made, and to take an edit back. */
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useIntl } from "react-intl";
+import { Button, Dialog, TextField } from "@horizon/web-kit/design-system";
+import { useFormat } from "@horizon/web-kit/lib";
 
-import { Button, Dialog, TextField } from "../../design-system";
 import type { MessageId } from "../../i18n/locales";
-import { useFormat } from "../../lib/format";
 import { EditLines } from "./EditLines";
 import {
   lowestOf,

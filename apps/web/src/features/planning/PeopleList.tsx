@@ -1,7 +1,7 @@
 /** The search of people by the start of their address: under a comment, and for the owners of a demand review. */
 import { useEffect, useState } from "react";
+import { cx } from "@horizon/web-kit/design-system";
 
-import { cx } from "../../design-system";
 import { findPeople } from "./comments";
 import { hasEmail, type Mentioned } from "./mentions";
 

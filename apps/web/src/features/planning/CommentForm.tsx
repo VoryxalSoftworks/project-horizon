@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { useIntl } from "react-intl";
+import { Button, cx, focusRing } from "@horizon/web-kit/design-system";
 
-import { Button, cx, focusRing } from "../../design-system";
 import { maybeMade } from "./edits";
 import {
   MAX_LENGTH,

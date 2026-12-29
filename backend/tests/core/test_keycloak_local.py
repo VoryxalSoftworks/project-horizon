@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import sys
 from pathlib import Path
 
@@ -83,3 +84,40 @@ def test_a_realm_that_lets_user_names_differ_from_e_mails_is_corrected(monkeypat
         "/admin/realms/horizon/authentication/config/the-review",
         b'{"config":{"update.profile.on.first.login":"off"}}',
     )
+
+
+@pytest.mark.parametrize("address", [None, "http://127.0.0.1:8080", "http://localhost:8080"])
+def test_the_platform_realm_alone_gets_an_address_that_a_security_key_works_on(
+    monkeypatch: pytest.MonkeyPatch, address: str | None
+) -> None:
+    """Browsers refuse a security key on a page whose host is an IP address (issue #548)."""
+    platform = "/admin/realms/horizon-platform"
+    kept = {"realm": "horizon-platform", "attributes": {"oauth2DeviceCodeLifespan": "600"}}
+    if address is not None:
+        kept["attributes"]["frontendUrl"] = address
+    changed: dict[str, dict[str, object]] = {}
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if path.endswith("/token"):
+            return httpx.Response(200, json={"access_token": "synthetic"})
+        if request.method == "PUT":
+            changed[path] = json.loads(request.content)
+            return httpx.Response(204)
+        if path == platform:
+            return httpx.Response(200, json=kept)
+        if path.endswith("/clients"):
+            return httpx.Response(200, json=[{"id": "synthetic"}])
+        existing = {"realm": "horizon", "adminPermissionsEnabled": True, "registrationEmailAsUsername": True}
+        return httpx.Response(200, json=existing)
+
+    client = httpx.Client
+    monkeypatch.setattr(
+        keycloak_local.httpx, "Client", lambda **options: client(transport=httpx.MockTransport(answer), **options)
+    )
+    monkeypatch.setattr(keycloak_local, "_allow_sso", lambda *_: None)
+    keycloak_local.bootstrap(load_settings())
+
+    wanted = {"attributes": {"oauth2DeviceCodeLifespan": "600", "frontendUrl": "http://localhost:8080"}}
+    assert changed.get(platform) == (None if address == "http://localhost:8080" else wanted)
+    assert "/admin/realms/horizon" not in changed  # the customers' realm keeps the server's address

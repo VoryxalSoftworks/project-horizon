@@ -3,9 +3,9 @@
  * `ApiError` with the problem's `code`, so screens show a message per code.
  */
 import type { components } from "@horizon/api-client-ts";
+import { ApiError, body, type Page } from "@horizon/web-kit/lib";
 
 import { api } from "../../api/client";
-import { ApiError, body, type Page } from "../../lib/apiError";
 
 export type Upload = components["schemas"]["UploadOut"];
 export type Batch = components["schemas"]["BatchOut"];

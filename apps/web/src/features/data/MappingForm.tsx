@@ -1,9 +1,8 @@
 import { useRef, useState } from "react";
 import { useIntl } from "react-intl";
+import { ApiError, useLoad } from "@horizon/web-kit/lib";
+import { Button, Card, SelectField, TextField } from "@horizon/web-kit/design-system";
 
-import { Button, Card, TextField } from "../../design-system";
-import { ApiError } from "../../lib/apiError";
-import { useLoad } from "../../lib/useLoad";
 import { findMapping, ingest, listDatasets, type Dataset, type DatasetColumn } from "./api";
 import {
   DATE_FORMATS,
@@ -16,7 +15,6 @@ import {
   type Source,
 } from "./mapping";
 import { columnName, datasetName, errorMessage, valueName } from "./messages";
-import { SelectField } from "../../lib/SelectField";
 
 interface MappingFormProps {
   uploadId: string;

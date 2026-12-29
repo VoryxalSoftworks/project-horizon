@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Accepted |
-| **Last reviewed** | 2026-12-27 |
+| **Last reviewed** | 2026-12-28 |
 | **Related** | [ADR-0010](../02-adr/0010-aws-sa-east-1-primary-region.md) · [ADR-0011](../02-adr/0011-keycloak-identity.md) · [SECURITY.md](../../SECURITY.md) |
 
 Our customers give us their most sensitive commercial data: what they sell, to whom, at what price. Security is quality attribute #1 ([overview §1.1](00-overview.md#11-quality-attributes-in-priority-order)).
@@ -51,7 +51,7 @@ flowchart LR
     - **One transaction for a tenant,** or nothing. It locks each user it corrects, in the order of their ids, and reads them again, so a change made meanwhile stays.
 - **API keys** for machine access: `Authorization: Bearer hzk_<tenant id>_<key id>_<secret>` ([ADR-0024](../02-adr/0024-api-keys-as-a-second-credential.md)). A tenant admin (`api_keys.manage`) makes one with `POST /v1/api-keys`, lists them with `GET` and revokes one with `DELETE /v1/api-keys/{key_id}`. A key holds permissions, not roles: any of `data.read`, `data.ingest` and `forecast_runs.start` that its maker holds. It is shown once; only the SHA-256 of its secret, 256 random bits, is stored (`identity.api_keys`). It expires after 12 months, or sooner when asked, and a tenant has at most 20 working keys. A revoked key stops within 30 seconds, the time a process remembers an accepted one. Every key that is not accepted gets the same `401 unauthenticated`. Bridge Agents use **mTLS client certificates** instead ([integrations §3](03-integrations.md#3-bridge-agent)).
 - **Support access** by Horizon staff: time-boxed (max 4 h), approved by a tenant admin through an in-app request, read-only by default, fully audited, and visible to the tenant.
-- **Platform admins** ([#114](https://github.com/VoryxalSoftworks/project-horizon/issues/114), [ADR-0031](../02-adr/0031-platform-admins-and-the-admin-console.md)) are people of the Horizon team, in a realm of their own (`horizon-platform`, [`infra/keycloak`](../../infra/keycloak/README.md#the-platform-admins-realm)). They sign in to the internal admin console with a password and a security key or passkey. A customer's token is refused there, and theirs is refused by the API. The console shows who the tenants are, their plans and usage counts, and changes plans and limits. It cannot read what a tenant has; that will take support access, which is not built yet.
+- **Platform admins** ([#114](https://github.com/VoryxalSoftworks/project-horizon/issues/114), [ADR-0031](../02-adr/0031-platform-admins-and-the-admin-console.md)) are people of the Horizon team, in a realm of their own (`horizon-platform`, [`infra/keycloak`](../../infra/keycloak/README.md#the-platform-admins-realm)). They sign in to the internal admin console ([its app](10-frontend.md#22-the-internal-admin-console)) with a password and a security key or passkey. Browsers accept a key only on a page with a host name, never an IP address, so that realm has one everywhere, the local stack included. A customer's token is refused there, and theirs is refused by the API. The console shows who the tenants are, their plans and usage counts, and changes plans and limits. It cannot read what a tenant has; that will take support access, which is not built yet.
 
 ### 2.1 Sign-in through a tenant's own provider
 

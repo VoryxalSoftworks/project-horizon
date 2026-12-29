@@ -1,11 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { useIntl } from "react-intl";
+import { Failure, MoreButton, useLoad, usePages } from "@horizon/web-kit/lib";
+import { cx, SidePanel } from "@horizon/web-kit/design-system";
 
-import { cx, SidePanel } from "../../design-system";
-import { Failure } from "../../lib/Failure";
-import { MoreButton } from "../../lib/MoreButton";
-import { useLoad } from "../../lib/useLoad";
-import { usePages } from "../../lib/usePages";
 import { CommentForm, type Drafts } from "./CommentForm";
 import {
   listComments,

@@ -1,8 +1,8 @@
 import { useEffect, useRef, type Ref, useImperativeHandle } from "react";
 import { useIntl } from "react-intl";
+import { Badge, Button, Card, focusRing } from "@horizon/web-kit/design-system";
+import { Failure } from "@horizon/web-kit/lib";
 
-import { Badge, Button, Card, focusRing } from "../../design-system";
-import { Failure } from "../../lib/Failure";
 import type { Edit } from "./edits";
 import { useEditWords } from "./EditLines";
 import { errorMessage } from "./messages";

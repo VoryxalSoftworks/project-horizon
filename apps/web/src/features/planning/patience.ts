@@ -1,4 +1,4 @@
-import { ApiError } from "../../lib/apiError";
+import { ApiError } from "@horizon/web-kit/lib";
 
 /** While a plan is prepared for its first opening: how often it is asked for again, and for how many times. */
 export const PREPARING_MS = 3000;

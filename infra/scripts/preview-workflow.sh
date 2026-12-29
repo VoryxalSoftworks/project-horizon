@@ -9,6 +9,8 @@
 #   preview-workflow.sh check <ns> <api-release>   sign a planner of the tenant in, run the workflow through the API
 #   preview-workflow.sh schedule <ns> <api-release>   schedule that workflow's scope (#279), and stop one scheduler
 #   preview-workflow.sh browser <ns> the same path in a browser, in a tenant of its own (apps/web/e2e, #87)
+#   preview-workflow.sh console     the internal admin console in a browser, with a virtual security key (apps/console/e2e,
+#                                #548): it has no image yet, so its service and its app run from the checkout
 #   preview-workflow.sh scheduled <ns> <api-release>  the scheduler that is left started the run; after `browser`, whose
 #                                time is most of the wait
 #   preview-workflow.sh queues <ns>  every queue with a worker of its own has finished a workflow (#510); after `check`
@@ -16,7 +18,7 @@
 #   preview-workflow.sh logs <ns>    the API's and the workers' logs, after a failure
 #   preview-workflow.sh down         delete the cluster, stop the services and drop their data
 # Run from the repository root, with uv and the backend's dev group (the driver and the synthetic generator);
-# `browser` also with pnpm, the web app's dependencies and Playwright's Chromium.
+# `browser` and `console` also with pnpm, the web apps' dependencies and Playwright's Chromium.
 set -euo pipefail
 project=horizon-preview
 services=(postgres clickhouse valkey minio temporal mailpit keycloak)
@@ -156,6 +158,11 @@ else:
     # The object store's links name it as the cluster sees it (minio:9000); the runner has it on 9900.
     HORIZON_E2E_URL=http://127.0.0.1:5173 HORIZON_E2E_HOST_RULES="MAP minio:9000 127.0.0.1:9900" \
       HORIZON_E2E_EXTRACT="$work/synthetic/erp/SD2.csv" pnpm --filter @horizon/web run e2e
+    ;;
+  console)
+    SECONDS=0
+    HORIZON_ENVIRONMENT=ci HORIZON_E2E_TENANT=preview pnpm --filter @horizon/console run e2e
+    echo "the admin console's browser test took ${SECONDS}s"
     ;;
   logs)
     ns="$2"

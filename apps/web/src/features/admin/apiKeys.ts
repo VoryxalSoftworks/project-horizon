@@ -1,10 +1,10 @@
 /** The calls of the API keys screen. Each returns the body or throws an `ApiError`. */
 import type { components } from "@horizon/api-client-ts";
+import { ApiError, body, type Page } from "@horizon/web-kit/lib";
 
 import { api } from "../../api/client";
 import type { Permission } from "../../auth/me";
 import type { MessageId } from "../../i18n/locales";
-import { ApiError, body, type Page } from "../../lib/apiError";
 import { errorMessage } from "./messages";
 
 export type ApiKey = components["schemas"]["ApiKeyOut"];

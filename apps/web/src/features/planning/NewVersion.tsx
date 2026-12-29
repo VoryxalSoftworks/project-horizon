@@ -1,10 +1,8 @@
 import { useId, useState } from "react";
 import { useIntl } from "react-intl";
+import { ActionForm, useFormat, useLoad } from "@horizon/web-kit/lib";
+import { cx, focusRing, TextField } from "@horizon/web-kit/design-system";
 
-import { cx, focusRing, TextField } from "../../design-system";
-import { ActionForm } from "../../lib/ActionForm";
-import { useFormat } from "../../lib/format";
-import { useLoad } from "../../lib/useLoad";
 import type { Plan } from "./api";
 import { copyPlan, forecastsFor, type Run } from "./lifecycle";
 import { errorMessage } from "./messages";

@@ -1,8 +1,8 @@
 import { render, screen } from "@testing-library/react";
 import { FormattedMessage } from "react-intl";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { useFormat } from "@horizon/web-kit/lib";
 
-import { useFormat } from "../lib/format";
 import { I18nProvider } from "./I18nProvider";
 import { LOCALE_STORAGE_KEY, catalogues } from "./locales";
 

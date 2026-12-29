@@ -1,8 +1,8 @@
 import { Link } from "@tanstack/react-router";
 import { useIntl } from "react-intl";
+import { cx } from "@horizon/web-kit/design-system";
+import { useFormat } from "@horizon/web-kit/lib";
 
-import { cx } from "../../design-system";
-import { useFormat } from "../../lib/format";
 import type { Counts, Group, StockState } from "./api";
 import { daysOf, stateName } from "./messages";
 import { groupsOf, STATES, type By, type View } from "./view";
