@@ -4,6 +4,7 @@ import { Button, Card } from "@horizon/web-kit/design-system";
 import { ApiError, Failure, useFormat } from "@horizon/web-kit/lib";
 
 import { useConsole } from "../../auth/SignIn";
+import { SupportCard } from "../support/SupportCard";
 import { readTenant, type Meter, type TenantDetail, type TenantRead } from "./api";
 import { ChangePlan, type Made } from "./ChangePlan";
 import { planOf } from "./plan";
@@ -117,6 +118,7 @@ export function TenantPage({ id }: { id: string }) {
         />
       )}
       <Usage tenant={tenant} />
+      <SupportCard tenantId={tenant.id} isActive={tenant.status === "active"} />
     </div>
   );
 }

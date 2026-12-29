@@ -8,6 +8,7 @@ import {
 } from "@tanstack/react-router";
 import { useIntl } from "react-intl";
 
+import { LookPage } from "../features/support/LookPage";
 import { TenantPage } from "../features/tenants/TenantPage";
 import { TenantsPage } from "../features/tenants/TenantsPage";
 import { Shell } from "./Shell";
@@ -51,6 +52,15 @@ const tenant = createRoute({
   },
 });
 
+const supportLook = createRoute({
+  getParentRoute: () => root,
+  path: "/tenants/$tenantId/support/$accessId",
+  component: function SupportLook() {
+    const { tenantId, accessId } = supportLook.useParams();
+    return <LookPage key={accessId} tenantId={tenantId} accessId={accessId} />;
+  },
+});
+
 function NotFound() {
   const intl = useIntl();
   return (
@@ -64,7 +74,7 @@ function NotFound() {
 }
 
 export function createConsoleRouter() {
-  return createRouter({ routeTree: root.addChildren([home, tenants, tenant]) });
+  return createRouter({ routeTree: root.addChildren([home, tenants, tenant, supportLook]) });
 }
 
 declare module "@tanstack/react-router" {

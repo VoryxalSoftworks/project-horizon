@@ -205,6 +205,9 @@ BODIES: dict[str, dict[str, Any]] = {
     "POST /v1/webhooks/{webhook_id}:rotate-secret": {},
     "POST /v1/webhooks/{webhook_id}:enable": {},
     "POST /v1/sso/domains": {"name": "example.com"},
+    "POST /v1/support-accesses/{access_id}:approve": {},
+    "POST /v1/support-accesses/{access_id}:decline": {},
+    "POST /v1/support-accesses/{access_id}:end": {},
     "POST /v1/sso/domains/{domain_id}:verify": {},
     "PUT /v1/sso/connection": {
         "provider": {
