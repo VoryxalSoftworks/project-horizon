@@ -70,8 +70,15 @@ python -m horizon.entrypoints.admin sample-load --tenant <id>
 
 The scheduler then loads the sample and publishes a forecast. Watch the uploads and the forecast run in the web app.
 
-- **Refused:** a tenant that has any upload of its own, or is not active. Sample and real data never mix: a customer who signs gets a new tenant for their own data.
+- **Refused:** a tenant that has any upload or master data of its own, or is not active. Sample and real data never mix: a customer who signs gets a new tenant for their own data.
 - **Run again:** safe at any time. It goes on where the load stopped, and changes nothing once a forecast is published.
-- **A load that does not end:** `SchedulerWorkStuck` names the kind `sample-load` ([scheduler](scheduler.md)), and the scheduler's log says which step failed. `HORIZON_SAMPLE_DATA_DIR` in the message means that the ingest worker does not run the worker's image. If the forecast run failed, start one in the web app: the load ends once any forecast is published.
+- **A load that does not end:** `SchedulerWorkStuck` names the kind `sample-load` ([scheduler](scheduler.md)), and the scheduler's log says which step failed. The load goes on by itself once the cause is gone, except after a rejected file or a quarantined batch.
+
+  | The log says | Do |
+  |---|---|
+  | The workflow `sample-files` did not write the files, or still has not | Read the log of the ingest worker. `HORIZON_SAMPLE_DATA_DIR` there means that it does not run the worker's image |
+  | The workflow of a dataset keeps failing | Read the log of the ingest worker: the lake or the database refuses it |
+  | A file was rejected, or a batch is `quarantined` or `failed` | The image's sample is wrong, which is a bug: report it. This tenant cannot be loaded again. Use a new one, after a release with the fix |
+  | The forecast run did not end in a published forecast | Start a run in the web app. The load ends once any forecast is published |
 
 There is no end date or limit on a trial yet ([#579](https://github.com/VoryxalSoftworks/project-horizon/issues/579)), and no public sign-up ([#580](https://github.com/VoryxalSoftworks/project-horizon/issues/580)).

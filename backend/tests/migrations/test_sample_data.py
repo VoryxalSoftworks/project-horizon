@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import shutil
 import time
 from collections.abc import AsyncIterator, Sequence
 from concurrent.futures import ThreadPoolExecutor
@@ -22,7 +23,7 @@ from sqlalchemy import text
 from temporalio.client import Client
 from temporalio.worker import Worker
 from test_audit_integrity import Connect, as_owner
-from test_ingestion import grants, new_tenant, runtime, uploaded
+from test_ingestion import ACTOR, grants, new_tenant, runtime, uploaded
 
 from horizon.core.db_roles import API, WORKER
 from horizon.core.http.pagination import PageParams
@@ -31,15 +32,21 @@ from horizon.core.settings import load_settings
 from horizon.core.temporal import connect
 from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
+from horizon.core.workflows.conventions import workflow_id
 from horizon.core.workflows.interceptor import TenantGrantInterceptor
 from horizon.core.workflows.runs import GrantRuns, StartedRuns
 from horizon.entrypoints import admin
 from horizon.entrypoints import worker as entrypoint
 from horizon.entrypoints.scheduler import starters
+from horizon.modules.catalog.application.entities import create_entity_in
 from horizon.modules.forecasting.domain.runs import RunStatus
 from horizon.modules.forecasting.infrastructure import runs_table
+from horizon.modules.forecasting.workflows.first_run import FirstRuns
+from horizon.modules.forecasting.workflows.run_input import RUN_KIND
 from horizon.modules.ingestion import api as ingestion
 from horizon.modules.trials import api as trials
+from horizon.modules.trials.application.sample import _record
+from horizon.modules.trials.domain import sample as sample_of
 from horizon.synthetic import resolve, write_dataset
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("local_lake")]
@@ -97,7 +104,7 @@ class Loading:
             assert time.monotonic() < deadline, "the sample was not loaded in time"
             await asyncio.sleep(0.5)
 
-    async def advance(self, context: TenantContext, forecasts: Forecasts) -> datetime | None:
+    async def advance(self, context: TenantContext, forecasts: trials.Forecasts) -> datetime | None:
         """A step with `forecasts` in place of real runs."""
         runs = StartedRuns.in_postgres(self.api_work)
         return await trials.advance_sample(
@@ -210,6 +217,16 @@ def test_a_repeat_or_a_stop_loads_nothing_twice(
 
         for name in real:
             monkeypatch.setattr(ingestion.TemporalStarter, name, stopping(name))
+        record, recorded = ingestion.record_placed_upload, 0
+
+        async def record_or_stop(*args: Any, **values: Any) -> None:  # noqa: ANN401
+            nonlocal recorded
+            recorded += 1
+            if recorded == 5:  # once, with four of the nine written
+                raise ConnectionError("stopped")
+            await record(*args, **values)
+
+        monkeypatch.setattr(ingestion, "record_placed_upload", record_or_stop)
         stops = 0
         async with loading(sample) as made:
             deadline = time.monotonic() + 120
@@ -224,7 +241,7 @@ def test_a_repeat_or_a_stop_loads_nothing_twice(
             forecasts.outcome = "done"
             assert await made.advance(acme, forecasts) is None
 
-            assert stops > 0 and len(forecasts.started) == 1
+            assert recorded == 5 + 9 and stops > 1 and len(forecasts.started) == 1
             assert await made.counts(acme) == {
                 "ingestion.uploads": 9,
                 "ingestion.batches": 9,
@@ -269,6 +286,9 @@ def test_a_tenant_that_is_not_active_is_refused(migrated: str, tenants: list[Ten
         )
         with pytest.raises(trials.SampleDataRefused, match="not active"):
             await command(acme)
+        async with loading(None) as made:
+            assert (await made.due(), set((await made.counts(acme)).values())) == (0, {0})
+            assert await actions(made.api_work, acme, "sample_data.requested") == []
 
     asyncio.run(scenario())
 
@@ -317,5 +337,81 @@ def test_an_image_without_the_files_fails_and_is_tried_again(migrated: str, tena
                     await made.advance(acme, Forecasts())
                     await asyncio.sleep(0.3)
             assert (await made.counts(acme))["ingestion.uploads"] == 0
+
+    asyncio.run(scenario())
+
+
+def test_a_tenant_with_typed_master_data_is_refused(migrated: str, tenants: list[TenantContext]) -> None:
+    async def scenario() -> None:
+        acme = await new_tenant(tenants, "acme")
+        async with loading(None) as made:
+            async with made.api_work.transaction(acme) as connection:
+                await put_due(connection, acme.tenant_id, trials.SAMPLE_KIND, trials.SAMPLE_ITEM, datetime.now(UTC))
+                await create_entity_in(
+                    connection,
+                    acme,
+                    "items",
+                    {"item_code": "SKU1", "description": "One", "uom": "UN", "lifecycle_status": "active"},
+                    actor=ACTOR,
+                )
+            assert await made.tick() == 0  # typed in after the command was accepted
+            assert (await made.due(), set((await made.counts(acme)).values())) == (0, {0})
+            with pytest.raises(trials.SampleDataRefused, match="data of its own"):
+                await command(acme)
+
+    asyncio.run(scenario())
+
+
+def test_a_refused_file_ends_in_a_failure(
+    migrated: str, sample: Path, tenants: list[TenantContext], tmp_path: Path
+) -> None:
+    async def scenario() -> None:
+        acme = await new_tenant(tenants, "acme")
+        copy = Path(shutil.copytree(sample, tmp_path / "sample"))
+        (copy / "items.parquet").write_bytes(b"no table at all")
+        async with loading(copy) as made:
+            with pytest.raises(trials.SampleLoadFailed, match="items was rejected"):
+                for _ in range(100):
+                    await made.advance(acme, Forecasts())
+                    await asyncio.sleep(0.3)
+
+    asyncio.run(scenario())
+
+
+def test_a_step_that_keeps_failing_is_told(migrated: str, tenants: list[TenantContext], connect: Connect) -> None:
+    async def scenario() -> None:
+        acme = await new_tenant(tenants, "acme")
+        async with loading(None, queues=()) as made:  # no worker: the inspections wait
+            await _record(made.api_work, acme, dict.fromkeys(sample_of.DATASETS, 100))
+            assert await made.advance(acme, Forecasts()) is not None
+            await as_owner(connect, migrated, acme, "UPDATE ingestion.uploads SET run_attempt = 4")
+            with pytest.raises(trials.SampleLoadFailed, match="keeps failing"):
+                await made.advance(acme, Forecasts())
+
+    asyncio.run(scenario())
+
+
+def test_a_first_run_that_ends_badly_is_told_and_not_started_again(
+    migrated: str, sample: Path, tenants: list[TenantContext]
+) -> None:
+    async def scenario() -> None:
+        acme = await new_tenant(tenants, "acme")
+        run_id = sample_of.run_id(acme.tenant_id)
+        async with loading(sample) as made:  # no forecast worker: the run waits
+            runs = FirstRuns(made.api_work, made.client, grants(), StartedRuns.in_postgres(made.api_work))
+            deadline = time.monotonic() + 120
+            while await runs.progress(acme, run_id, datetime.now(UTC)) == "absent":
+                assert time.monotonic() < deadline, "the sample was not loaded in time"
+                await made.advance(acme, runs)
+                await asyncio.sleep(0.3)
+            assert await made.advance(acme, runs) is not None  # it waits, and is not asked for again
+            assert len(await actions(made.api_work, acme, "forecast_run.requested")) == 1
+
+            handle = made.client.get_workflow_handle(workflow_id(str(acme.tenant_id), RUN_KIND, str(run_id)))
+            await handle.terminate()
+            for _ in range(2):
+                with pytest.raises(trials.SampleLoadFailed, match="published forecast"):
+                    await made.advance(acme, runs)
+            assert len(await actions(made.api_work, acme, "forecast_run.requested")) == 1
 
     asyncio.run(scenario())

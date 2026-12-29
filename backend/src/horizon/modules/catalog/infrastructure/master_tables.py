@@ -555,6 +555,11 @@ async def insert_hierarchy_version(
     return version, True
 
 
+async def any_master_data(conn: AsyncConnection) -> bool:
+    tables = (*(table for table, _ in ENTITY_TABLES.values()), hierarchies)
+    return bool((await conn.execute(select(or_(*(select(table).exists() for table in tables))))).scalar_one())
+
+
 MEMBER_TABLES = {"product": "items", "location": "locations", "customer": "customers", "channel": "channels"}
 
 

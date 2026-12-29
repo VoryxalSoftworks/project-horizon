@@ -20,6 +20,7 @@ from horizon.core.tenancy import TenantContext
 from horizon.core.tenant_status import tenant_is_active
 from horizon.core.unit_of_work import UnitOfWork
 from horizon.modules.audit import api as audit
+from horizon.modules.catalog import api as catalog
 from horizon.modules.ingestion import api as ingestion
 from horizon.modules.trials.domain import sample
 from horizon.modules.trials.domain.errors import SampleDataRefused, SampleLoadFailed
@@ -29,6 +30,7 @@ logger = logging.getLogger("horizon.trials")
 SAMPLE_KIND = "sample-load"  # in core.due_work, one row a tenant
 SAMPLE_ITEM = "sample"
 STEP = timedelta(seconds=5)  # until the next look: the scheduler's next tick
+MAX_QUIET_ATTEMPTS = 3  # of one file's workflow: a later one still runs, and also counts as a failed step
 _ACTOR = audit.Actor.system(SAMPLE_KIND)
 _PAGE = PageParams(len(sample.DATASETS) + 1, None)  # enough to see one upload that is not the sample's
 # The keys of the sample's rows. Every row has the same demand type, so it is no part of the grain.
@@ -110,11 +112,13 @@ async def advance_sample(
 
 
 async def _uploads(unit_of_work: UnitOfWork, context: TenantContext) -> dict[str, ingestion.Upload] | None:
-    """The sample's uploads by dataset, empty before they are recorded; None when the tenant has any other. Every
-    batch and snapshot comes from an upload, so there is no data without one."""
+    """The sample's uploads by dataset, empty before they are recorded; None when the tenant has data of its own: any
+    other upload, which every batch and snapshot comes from, or master data before the sample brought some."""
     names = {upload_id: name for name, upload_id in sample.upload_ids(context.tenant_id).items()}
     found, _ = await ingestion.list_uploads(unit_of_work, context, _PAGE)
     if any(upload.id not in names for upload in found):
+        return None
+    if not found and await catalog.has_master_data(unit_of_work, context):  # typed in, without a file
         return None
     return {names[upload.id]: upload for upload in found}
 
@@ -139,6 +143,7 @@ async def _inspected(
             raise SampleLoadFailed(f"the file of {name} was rejected")
         if upload.status is ingestion.UploadStatus.AWAITING_FILE:
             await ingestion.complete_upload(unit_of_work, starter, context, upload.id)
+            _check_attempts(name, upload.run_attempt)
             waiting = True
     return not waiting
 
@@ -157,11 +162,19 @@ async def _committed(
         if status in (ingestion.BatchStatus.QUARANTINED, ingestion.BatchStatus.FAILED):
             raise SampleLoadFailed(f"the batch of {name} is {status.value}")
         saved = await ingestion.save_mapping(unit_of_work, context, upload.id, _mapping(name, upload), actor=_ACTOR)
-        await ingestion.start_ingestion(
+        batch = await ingestion.start_ingestion(
             unit_of_work, starter, context, upload.id, dataset=name, mapping_id=saved.id, actor=_ACTOR
         )
+        _check_attempts(name, batch.run_attempt)
         waiting = True
     return not waiting
+
+
+def _check_attempts(dataset: str, attempt: int) -> None:
+    """A workflow that ran out of retries was started again by asking. One that needs many attempts is a failure to
+    tell of, or the load would go on for ever without an alert."""
+    if attempt > MAX_QUIET_ATTEMPTS:
+        raise SampleLoadFailed(f"the workflow of {dataset} keeps failing: attempt {attempt}")
 
 
 def _mapping(dataset: str, upload: ingestion.Upload) -> ingestion.ColumnMapping:

@@ -171,7 +171,7 @@ The API serves this flow at `/v1/uploads` and `/v1/batches` ([API design §4](09
 2. The scheduler records the nine uploads, in one transaction. From here they go through steps 2 to 8 above, like any other: master data first, then hierarchies, then demand and inventory.
 3. It starts a forecast run with the web app's default settings, and ends once a run is published.
 
-Every id comes from the tenant's, so a repeated or interrupted load makes nothing twice. The load stops if the tenant uploads a file of its own.
+Every id comes from the tenant's, so a repeated or interrupted load makes nothing twice. A tenant with uploads or master data of its own is refused, and the load stops if the tenant uploads a file.
 
 ### 2.4 Demand snapshots
 

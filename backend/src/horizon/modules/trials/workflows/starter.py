@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from datetime import UTC, datetime
 
 from temporalio.client import Client, WorkflowExecutionStatus
 from temporalio.exceptions import WorkflowAlreadyStartedError
@@ -10,7 +11,7 @@ from temporalio.service import RPCError, RPCStatusCode
 
 from horizon.core.grants import TenantGrants
 from horizon.core.tenancy import TenantContext
-from horizon.core.workflows.conventions import start_tenant_workflow, workflow_id
+from horizon.core.workflows.conventions import ACTIVITY_TIMEOUT, start_tenant_workflow, workflow_id
 from horizon.core.workflows.runs import StartedRuns
 from horizon.modules.ingestion.api import INGEST_TASK_QUEUE
 from horizon.modules.trials.domain.errors import SampleLoadFailed
@@ -32,17 +33,22 @@ class TemporalSampleFiles:
             SampleFilesWorkflow.run, workflow_id(str(context.tenant_id), FILES_KIND, _KEY)
         )
         try:
-            status = (await handle.describe()).status
+            described = await handle.describe()
+            status = described.status
         except RPCError as error:
             if error.status != RPCStatusCode.NOT_FOUND:
                 raise
             status = None
         if status is WorkflowExecutionStatus.COMPLETED:
             return await handle.result()
-        if status is not WorkflowExecutionStatus.RUNNING:
-            await self._start(context)
-            if status is not None:
-                raise SampleLoadFailed("the files of the sample were not written; they are being written again")
+        if status is WorkflowExecutionStatus.RUNNING:
+            # Files of 0.3 MB: one that takes longer retries, or waits for a worker. It goes on, and somebody is told.
+            if datetime.now(UTC) - described.start_time > ACTIVITY_TIMEOUT:
+                raise SampleLoadFailed(f"the workflow {FILES_KIND} still has not written the files of the sample")
+            return None
+        await self._start(context)
+        if status is not None:
+            raise SampleLoadFailed(f"the workflow {FILES_KIND} did not write the files of the sample; it runs again")
         return None
 
     async def _start(self, context: TenantContext) -> None:
