@@ -125,6 +125,7 @@ describe("the API keys screen", () => {
       apiKey({ permissions: ["data.ingest", "data.read"], expires_at: "2099-12-31T12:00:00Z" }),
       apiKey({ id: "2", name: "BI", created_by: "user-gone", expires_at: at(-1) }),
       apiKey({ id: "3", name: "Old", revoked_at: at(-2), expires_at: at(-1) }),
+      apiKey({ id: "4", name: "Directory", permissions: ["scim.provision"] }),
     ];
     open();
     const working = await rowOf("ERP");
@@ -143,6 +144,7 @@ describe("the API keys screen", () => {
     const revoked = await rowOf("Old");
     expect(revoked).toHaveTextContent(ptBR["admin.apiKeys.state.revoked"]);
     expect(within(revoked).queryByRole("button")).not.toBeInTheDocument();
+    expect(await rowOf("Directory")).toHaveTextContent(ptBR["admin.permission.scim.provision"]);
     expect(await axeViolations()).toEqual([]);
   });
 
