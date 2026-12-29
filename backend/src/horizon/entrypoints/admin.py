@@ -13,6 +13,7 @@ refuse to start with the ClickHouse administrator (`horizon.core.clickhouse.chec
         [--retire-previous]
     python -m horizon.entrypoints.admin set-plan --tenant <id> --plan essencial [--active-series-limit N]
         [--planner-seats-limit N] [--frozen-plan-years N|plan]
+    python -m horizon.entrypoints.admin sample-load --tenant <id>
     python -m horizon.entrypoints.admin set-billing-terms --tenant <id> --first-month YYYY-MM [--payment-days N]
         [--negotiated-plan enterprise --monthly-fee 35000.00 --extra-block-price 250.00] [--extra-seat-price 90.00]
         [--clear-last-month]
@@ -80,6 +81,9 @@ runs and frozen plans (issue #463); `projection-retention-enroll` does it for te
 delete for good: `retention-preview` first lists what they would delete and what holds the rest, one line each, as
 `<run|plan> <id> <since> <due|what holds it>`, and deletes nothing. `retention-hold` stops both for a tenant, until
 `--release`. It also keeps the tenant's usage records and, for every tenant, the audit log's old months (issue #464).
+`sample-load` asks for the sample data of a trial tenant (issue #49, docs/04-operations/customer-onboarding.md): the
+scheduler loads it through the ingestion pipeline and ends with a published forecast. It refuses a tenant that has data
+of its own or is not active, is audited, and run again it loads nothing twice.
 `projection-redrive` starts the projection load
 of one completed run once more, as its own workflow on the projection queue, after a failed load; it needs the
 API's grant key (HORIZON_KEY_SERVICE, HORIZON_GRANT_KEY) and Temporal, and is audited.
@@ -183,6 +187,7 @@ from horizon.modules.forecasting.domain.errors import ForecastingError
 from horizon.modules.forecasting.workflows.retention_starter import start_redrive
 from horizon.modules.planning import api as planning
 from horizon.modules.tenancy import api as tenancy
+from horizon.modules.trials import api as trials
 
 # Commands that write the tenants' members, as the identity worker's database role (ADR-0023).
 _MEMBERS = frozenset({"deactivate-user", "remove-member", "set-member-roles", "members-sync"})
@@ -318,6 +323,16 @@ async def _enroll(settings: Settings, tenant_ids: Sequence[UUID]) -> None:
             unit_of_work, context = UnitOfWork(engine), operator_context(tenant_id)
             await tenancy.refuse_erased(unit_of_work, context)
             await billing.enroll(unit_of_work, context, now=datetime.now(UTC))
+    finally:
+        await engine.dispose()
+
+
+async def _load_sample(settings: Settings, tenant_id: UUID) -> None:
+    engine = create_database_engine(settings)
+    try:
+        unit_of_work, context = UnitOfWork(engine), operator_context(tenant_id)
+        await tenancy.refuse_erased(unit_of_work, context)
+        await trials.request_sample(unit_of_work, context, actor=Actor.operator("sample-load"), now=datetime.now(UTC))
     finally:
         await engine.dispose()
 
@@ -1069,6 +1084,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     enroll = commands.add_parser("billing-enroll", help="make tenants' daily usage job due")
     enroll.add_argument("--tenant", type=UUID, action="append", default=[], help="a tenant id; repeatable")
     enroll.add_argument("--tenants-file", type=Path, help="a file of tenant ids, one per line")
+    load = commands.add_parser("sample-load", help="load the sample data into an empty tenant, up to a first forecast")
+    load.add_argument("--tenant", type=UUID, required=True, help="the tenant id")
     sync_due = commands.add_parser("members-sync-enroll", help="make tenants' daily comparison of members due")
     sync_due.add_argument("--tenant", type=UUID, action="append", default=[], help="a tenant id; repeatable")
     sync_due.add_argument("--tenants-file", type=Path, help="a file of tenant ids, one per line")
@@ -1289,6 +1306,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             reopened = asyncio.run(_reopen_tenant(settings, arguments.tenant, arguments.slug))
             print("tenant reopened; audited" if reopened else "the tenant was reopened before; its users can sign in")
             return 0
+        if arguments.command == "sample-load":
+            asyncio.run(_load_sample(settings, arguments.tenant))
+            print("sample data asked for; the scheduler loads it and publishes a forecast; audited")
+            return 0
         if arguments.command == "retention-preview":
             for line in asyncio.run(_preview_retention(settings, arguments.tenant)):
                 print(line)
@@ -1312,7 +1333,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     except SettingsError as error:
         print(f"configuration: {error}", file=sys.stderr)
         return 2
-    except tenancy.TenancyError as error:
+    except (tenancy.TenancyError, trials.TrialsError) as error:
         print(f"{error.code}: {error}", file=sys.stderr)
         return 1
     except tenancy.IdentityProviderRefused as error:  # the provisioning client's secret or roles, a proxy
