@@ -295,12 +295,12 @@ def test_a_plan_keeps_the_tree_it_was_made_with(grid: Run) -> None:
             assert made.status_code == 201, made.text
 
         await moved(1, lambda _: "LO2-1")
-        newer = await Plan.new(g)
-        await g.load(newer.id)
+        newer = await g.plan(await g.run())  # of a run of its own: another test may have published one since
+        await g.load(newer)
         await moved(2, lambda member: node("location", member, 2))  # for the plans of the other tests
 
         assert (await metrics(g, "plan_quantity", version=g.version, **by)).json() == before
-        assert set(sums(await metrics(g, "plan_quantity", version=newer.id, **by))) == {("LO2-1",)}
+        assert set(sums(await metrics(g, "plan_quantity", version=newer, **by))) == {("LO2-1",)}
 
     grid(scenario)
 
