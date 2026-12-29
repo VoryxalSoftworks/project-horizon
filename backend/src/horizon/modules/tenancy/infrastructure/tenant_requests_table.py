@@ -36,6 +36,7 @@ from horizon.modules.tenancy.domain.tenant_requests import (
     LEASE,
     LOOK_AGAIN,
     MADE_NOTHING,
+    Backlog,
     Reason,
     RequestState,
     TenantRequest,
@@ -250,12 +251,15 @@ async def forget_requests(connection: AsyncConnection) -> int:
     return found.rowcount
 
 
-async def oldest_due(connection: AsyncConnection) -> float:
-    """Seconds since the request that is due the longest fell due; 0 when none is."""
+async def select_backlog(connection: AsyncConnection) -> Backlog:
+    """How long the open requests wait: `OPEN_AT_MOST` rows."""
     found = await connection.execute(
         text(
-            "SELECT coalesce(extract(epoch FROM now() - min(coalesce(leased_until, next_attempt_at))), 0) "
-            "FROM tenancy.tenant_requests WHERE ended_at IS NULL AND coalesce(leased_until, next_attempt_at) <= now()"
+            "SELECT coalesce(extract(epoch FROM now() - min(coalesce(leased_until, next_attempt_at)) "
+            "FILTER (WHERE coalesce(leased_until, next_attempt_at) <= now())), 0) AS lag, "
+            "coalesce(extract(epoch FROM now() - min(requested_at)), 0) AS waiting "
+            "FROM tenancy.tenant_requests WHERE ended_at IS NULL"
         )
     )
-    return float(found.scalar_one())
+    row = found.one()
+    return Backlog(lag=float(row.lag), waiting=float(row.waiting))

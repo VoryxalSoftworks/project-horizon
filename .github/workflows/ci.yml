@@ -518,7 +518,7 @@ jobs:
           HORIZON_REQUIRE_HELM: "1"
         run: |
           pip install pytest==8.3.4
-          python -m pytest -q tools/tests/test_helm_values.py tools/tests/test_console_deployment.py tools/tests/test_web_headers.py
+          python -m pytest -q tools/tests/test_helm_values.py tools/tests/test_console_deployment.py tools/tests/test_provisioner_deployment.py tools/tests/test_web_headers.py
       - name: alert rules fire when they should
         run: |
           docker run --rm --entrypoint sh -v "$PWD/infra/observability/alerts:/rules:ro" \
@@ -625,7 +625,7 @@ jobs:
         run: bash infra/scripts/preview-workflow.sh schedule horizon horizon-api
       - name: The Phase 0 path in a browser
         run: bash infra/scripts/preview-workflow.sh browser horizon
-      - name: The internal admin console, closed to the network and in a browser with a virtual security key (#548, #571)
+      - name: The internal admin console, closed to the network, and a tenant created from it in a browser (#589)
         run: bash infra/scripts/preview-workflow.sh console horizon
       - name: The scheduler started the run at its time
         run: bash infra/scripts/preview-workflow.sh scheduled horizon horizon-api

@@ -1,0 +1,61 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "The provisioner's values: whatever is not here does not render. Of the other keys, those named; their templates check the rest",
+  "type": "object",
+  "properties": {
+    "migrations": {
+      "type": "object",
+      "properties": { "roleArn": { "$ref": "#/definitions/roleArn" } }
+    },
+    "provisioner": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "roleArn": { "$ref": "#/definitions/roleArn" },
+        "issuer": { "type": "string" },
+        "telemetry": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": { "endpoint": { "type": "string", "pattern": "^(https?://[A-Za-z0-9.-]+(:[0-9]+)?(/[A-Za-z0-9._~/-]*)?)?$" } }
+        },
+        "network": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "destinations": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "postgres": { "$ref": "#/definitions/destination" },
+                "identityProvider": { "$ref": "#/definitions/destination" },
+                "clickhouse": { "$ref": "#/definitions/destination" },
+                "keyService": { "$ref": "#/definitions/destination" },
+                "collector": { "$ref": "#/definitions/destination" }
+              }
+            }
+          }
+        },
+        "resources": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": { "requests": { "type": "object" }, "limits": { "type": "object" } }
+        }
+      }
+    }
+  },
+  "definitions": {
+    "roleArn": { "type": "string", "pattern": "^(arn:aws:iam::[0-9]{12}:role/[A-Za-z0-9+=,.@_/-]+)?$" },
+    "destination": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "port": { "type": "integer", "minimum": 1, "maximum": 65535 },
+        "cidrs": {
+          "type": ["array", "null"],
+          "items": { "type": "string", "pattern": "^[0-9.]+/([89]|[12][0-9]|3[0-2])$" }
+        }
+      }
+    }
+  }
+}

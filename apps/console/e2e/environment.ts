@@ -12,5 +12,8 @@ export const ISSUER =
 /** The short name of a synthetic tenant that is there already; the test changes its plan. */
 export const TENANT = process.env.HORIZON_E2E_TENANT ?? "acme";
 
+/** The short name of a tenant to ask for, where a provisioner runs that creates it. Without one the test asks for none. */
+export const NEW_TENANT = process.env.HORIZON_E2E_NEW_TENANT;
+
 /** An installed browser to use, such as `msedge`, instead of Playwright's own Chromium. */
 export const CHANNEL = process.env.HORIZON_E2E_CHANNEL;

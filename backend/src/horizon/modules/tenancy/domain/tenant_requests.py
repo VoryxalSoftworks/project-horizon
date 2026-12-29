@@ -78,6 +78,14 @@ class TenantRequest:
     repeated_by: UUID | None = None  # the last request for the same slug and name, when it is a later one
 
 
+@dataclass(frozen=True, slots=True)
+class Backlog:
+    """How long the requests that have not ended wait, in seconds; 0 without one."""
+
+    lag: float  # since the one that is due the longest fell due
+    waiting: float  # since the oldest was asked for, whatever it waits for: its turn, an outage, the limit of a day
+
+
 def wait_after(reason: Reason, attempts: int) -> timedelta | None:
     """How long until the next attempt, after `attempts` of them; None when there is none."""
     if reason not in PASSING or attempts >= MAX_ATTEMPTS:
