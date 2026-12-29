@@ -178,10 +178,11 @@ The CI `integration` job runs the same tests against service containers that cop
 | Profile | Series × history | Time | Disk |
 |---|---|---|---|
 | `tiny` | 200 × 2 years | < 1 s | ~3 MB |
+| `sample` | 500 × 3 years | ~3 s | ~13 MB |
 | `default` | 20 000 × 3 years | ~9 s | ~630 MB |
 | `large` | 200 000 × 3 years | ~100 s | ~6.3 GB |
 
-Measured on a laptop (Windows, Python 3.14). Memory stays around 50 to 60 MB at any size: series are generated in chunks and streamed to disk. `--series`, `--years`, `--bucket week|month` and `--seed` override a profile; sizes are capped at 200 000 series and 10 years.
+Measured on a laptop (Windows, Python 3.14). Memory stays around 50 to 60 MB at any size: series are generated in chunks and streamed to disk. `--series`, `--years`, `--bucket week|month` and `--seed` override a profile, and `--until <Monday>` moves the end of the history from its fixed date (30 November 2026); sizes are capped at 200 000 series and 10 years.
 
 | Output | What it holds |
 |---|---|

@@ -165,6 +165,14 @@ A workflow that runs out of retries, for example because the store or the databa
 
 The API serves this flow at `/v1/uploads` and `/v1/batches` ([API design §4](09-api-design.md#4-bulk-data-endpoints)). Run the ingest worker locally with `python -m horizon.entrypoints.worker --task-queue horizon-ingest`.
 
+**Sample data** ([#49](https://github.com/VoryxalSoftworks/project-horizon/issues/49)). A trial tenant starts with synthetic data: 500 series and three years of weeks, up to the week before the worker's image was built. The code is in `horizon.modules.trials`. The operator asks for it ([customer onboarding §5](../04-operations/customer-onboarding.md#5-sample-data-for-a-trial)), and the scheduler takes one step at a time (`sample-load`):
+
+1. A workflow on `horizon-ingest` writes the nine files, which only the worker's image has, to `uploads/{upload_id}/`. No pre-signed URL is made.
+2. The scheduler records the nine uploads, in one transaction. From here they go through steps 2 to 8 above, like any other: master data first, then hierarchies, then demand and inventory.
+3. It starts a forecast run with the web app's default settings, and ends once a run is published.
+
+Every id comes from the tenant's, so a repeated or interrupted load makes nothing twice. The load stops if the tenant uploads a file of its own.
+
 ### 2.4 Demand snapshots
 
 A **demand snapshot** is one version of a tenant's demand history at one grain. It is never modified, so a forecast run that keeps its id reads the same rows later.
