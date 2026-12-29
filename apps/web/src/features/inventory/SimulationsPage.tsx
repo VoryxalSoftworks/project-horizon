@@ -110,24 +110,25 @@ export function SimulationsPage({ canAsk }: { canAsk: boolean }) {
               </tbody>
             </table>
           </div>
+          {/* Always there, so that a screen reader is told when it gets words. */}
+          <p role="status" className={stopped ? "mt-3" : undefined}>
+            {stopped &&
+              intl.formatMessage({
+                id: code === undefined ? "simulations.late" : simulationError(code),
+              })}
+          </p>
           {stopped && (
-            <div className="mt-3 flex flex-wrap items-center gap-3">
-              <p role="status">
-                {intl.formatMessage({
-                  id: code === undefined ? "simulations.late" : simulationError(code),
-                })}
-              </p>
-              <Button
-                size="sm"
-                variant="secondary"
-                onClick={() => {
-                  refresh();
-                  heading.current?.focus(); // the button goes once the answer is here
-                }}
-              >
-                {intl.formatMessage({ id: "data.upload.refresh" })}
-              </Button>
-            </div>
+            <Button
+              size="sm"
+              variant="secondary"
+              className="mt-2"
+              onClick={() => {
+                refresh();
+                heading.current?.focus(); // the button goes once the answer is here
+              }}
+            >
+              {intl.formatMessage({ id: "data.upload.refresh" })}
+            </Button>
           )}
           <MoreButton pages={pages} message={simulationError} />
         </Card>
