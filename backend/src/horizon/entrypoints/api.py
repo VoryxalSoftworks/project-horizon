@@ -55,6 +55,7 @@ from horizon.modules.audit import api as audit
 from horizon.modules.billing import api as billing
 from horizon.modules.catalog import api as catalog
 from horizon.modules.copilot import api as copilot
+from horizon.modules.forecasting.application.completed_run import completed_run  # no ml
 from horizon.modules.forecasting.application.pins import run_pinner  # no ml either
 from horizon.modules.forecasting.application.query_sources import query_sources  # nor here
 from horizon.modules.forecasting.application.tested_periods import run_tested_periods  # nor here
@@ -65,6 +66,8 @@ from horizon.modules.ingestion import api as ingestion
 from horizon.modules.inventory.http.replenishment import calculations_router, exported_release
 from horizon.modules.inventory.http.replenishment import router as replenishment_router
 from horizon.modules.inventory.http.router import router as inventory_router  # no ml either
+from horizon.modules.inventory.http.simulations import router as simulation_router
+from horizon.modules.inventory.http.simulations import simulations_router
 from horizon.modules.notifications import api as notifications
 from horizon.modules.planning import api as planning
 from horizon.modules.tenancy import api as tenancy
@@ -336,6 +339,8 @@ def create_app(
     app.include_router(catalog.router)
     app.include_router(forecasting_router)
     app.include_router(inventory_router)
+    app.include_router(simulations_router(completed_run))
+    app.include_router(simulation_router)
     app.include_router(calculations_router(planning.published_plan))
     app.include_router(replenishment_router)
     app.include_router(release_exports_router(exported_release))

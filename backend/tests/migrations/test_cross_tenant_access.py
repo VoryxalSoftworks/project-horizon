@@ -229,6 +229,7 @@ BODIES: dict[str, dict[str, Any]] = {
     },
     "PUT /v1/dq-settings": {"referential_integrity": "warning"},
     "PUT /v1/feature-flags/{key}": {"enabled": False},
+    "POST /v1/policy-simulations": {"run_id": "{run_id}", "policies": [{"name": "faster", "lead_time_days": 1}]},
     "POST /v1/replenishment-calculations": {"plan_version_id": "{published_plan_version_id}"},
     "PUT /v1/recommendations/{recommendation_id}/quantity": {"revision": 1, "quantity": 7},
     "POST /v1/recommendations:accept": {"recommendations": [{"id": "{accept_recommendation_id}", "revision": 1}]},
@@ -901,6 +902,7 @@ async def fill(world: World) -> None:
         await ask(comments, 201, {"text": "To delete", "cell": cell})
     )["id"]
     await buy(world, ready[f"{move}:freeze plan_version_id"])
+    await compare_policies(world)
     # An upload of acme's agent that still waits for its parts.
     gateway = next(surface for surface in world.surfaces if surface.name == "gateway")
     waiting = await gateway.http.post(
@@ -948,6 +950,13 @@ async def buy(world: World, published: str) -> None:
     asked = await world.request(world.surfaces[0], route, world.acme)
     assert asked.status_code == 202, asked.text
     world.inputs |= {"calculation_id": asked.json()["id"], "error_code": "calculation_failed"}
+
+
+async def compare_policies(world: World) -> None:
+    """A policy simulation of acme that runs, which the routes read and the activities act on."""
+    asked = await world.request(world.surfaces[0], "POST /v1/policy-simulations", world.acme)
+    assert asked.status_code == 202, asked.text
+    world.ids["simulation_id"] = world.inputs["simulation_id"] = asked.json()["id"]
 
 
 @pytest.fixture(scope="module")
@@ -1147,7 +1156,8 @@ def test_no_job_reads_or_changes_what_another_tenants_ids_name(world: Shared) ->
         # The control, for each job whose input names a row: with acme's own grant the same input
         # ends another way, or changes acme's data.
         same = []
-        for name, job in w.jobs.items():
+        # What fails a row comes last: the other jobs do nothing with one that has ended.
+        for name, job in sorted(w.jobs.items(), key=lambda one: one[0].endswith(".fail")):
             if name in NO_ROW or not any(one.name.endswith("_id") for one in fields(job.takes)):
                 continue
             await w.admin.execute(

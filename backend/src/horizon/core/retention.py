@@ -149,6 +149,7 @@ POSTGRESQL: Mapping[str, Retention] = {
     "ingestion.source_mappings": _CONFIGURATION,
     "ingestion.uploads": _BUSINESS,
     "inventory.policies": _CONFIGURATION,
+    "inventory.policy_simulations": _BUSINESS,
     "inventory.purchase_releases": _BUSINESS,
     "inventory.recommendations": _BUSINESS,  # a proposal nobody decided on goes with the second calculation after it
     "inventory.replenishment_calculations": _BUSINESS,
