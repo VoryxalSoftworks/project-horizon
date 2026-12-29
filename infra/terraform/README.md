@@ -92,3 +92,4 @@ See [hosting substrates §7](../../docs/01-architecture/13-hosting-substrates-an
 
 3. Run **infra-dev** and **infra-staging** from the Actions tab. Each successful run (apply + cluster smoke check) is the completion evidence for its infrastructure work item.
 4. An org admin sets the repository variable `HORIZON_AWS_DELIVERY` to `enabled`. From the next merge, the deploy chain is `sandbox → dev → staging`.
+5. Once the workload roles exist, and before the first tenant, name them in `tenant_key_roles` and `clickhouse_password_roles` of the environment and apply again: until then no tenant can be created, and nothing signs in to ClickHouse ([workers §2](../../docs/04-operations/workers.md#2-the-secret-of-each-worker), [the provisioner §3](../../docs/04-operations/provisioner.md#3-turn-it-on-in-an-environment)).
