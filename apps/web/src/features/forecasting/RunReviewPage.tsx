@@ -71,8 +71,8 @@ function Failed({ run }: { run: RunReview }) {
     <p role="alert">
       {intl.formatMessage({ id: "forecast.failed" })}{" "}
       {reason !== undefined && <strong>{intl.formatMessage({ id: reason })}</strong>}{" "}
-      {run.error_code === "history_too_short"
-        ? intl.formatMessage({ id: "forecast.todo.history_too_short" })
+      {run.error_code === "history_too_short" || run.error_code === "too_many_series"
+        ? intl.formatMessage({ id: `forecast.todo.${run.error_code}` })
         : intl.formatMessage({ id: "forecast.todo.again" }, { id: run.id })}
     </p>
   );

@@ -335,6 +335,14 @@ function NewRun({ data, inventory, runs: before, onStarted, onReload }: NewRunPr
         {code !== undefined && (
           <p role="alert" className="text-sm font-medium text-danger">
             {intl.formatMessage({ id: errorMessage(code) })}
+            {code === "run_limit_reached" && (
+              <>
+                {" "}
+                <Link to="/forecast-runs" className="text-accent underline">
+                  {intl.formatMessage({ id: "forecast.error.run_limit_reached.link" })}
+                </Link>
+              </>
+            )}
           </p>
         )}
         <Button
