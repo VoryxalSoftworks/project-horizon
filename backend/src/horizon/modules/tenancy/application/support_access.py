@@ -121,7 +121,10 @@ async def record_read(
 ) -> UUID:
     """Write into the tenant's log that the platform admin reads `view`, or one item of it, and return the event's id.
     It is committed when this returns: a view answers only to a later transaction that names it. Raises
-    `SupportAccessNotFound`, `SupportAccessWrongState` when the access is not open, and `SupportReadsUsed`."""
+    `TenantNotFound`, `TenantNotActive`, `SupportAccessNotFound`, `SupportAccessWrongState` when the access is not open,
+    and `SupportReadsUsed`."""
+    if (await get_tenant(unit_of_work, context)).status != ACTIVE:
+        raise TenantNotActive("a tenant that is being closed cannot be looked at")
     async with _step(unit_of_work, context) as connection:
         found = await _locked(connection, access_id, users=False)
         if found.requested_by != actor.id:

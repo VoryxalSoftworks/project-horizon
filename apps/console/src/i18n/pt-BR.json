@@ -111,7 +111,7 @@
   "support.error.support_access_wrong_state": "O acesso não está aberto, ou já terminou.",
   "support.error.support_item_not_found": "O cliente não tem este item, ou a carga não chegou à conferência.",
   "support.error.support_reads_used": "As consultas deste acesso acabaram. Encerre-o e peça outro.",
-  "support.error.tenant_not_active": "Só se pede acesso a um cliente ativo.",
+  "support.error.tenant_not_active": "O cliente não está ativo: não há acesso do suporte a ele.",
   "support.error.validation_failed": "O serviço não aceitou o motivo ou a duração.",
   "support.findings": "O que a conferência encontrou",
   "support.grain": "Granularidade",

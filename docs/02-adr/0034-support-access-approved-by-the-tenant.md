@@ -19,7 +19,7 @@ The Horizon team sometimes has to look at what a customer sees, to find why a fo
 ## Decision
 
 1. **A tenant admin vouches.** An access is a row that the console's role may only ask for. Only the API's role may write the answer, and the API does so only for a verified user of that tenant with `support_access.manage`. The two sides have different realms, processes and database roles.
-2. **The database checks it, at every statement.** Support reads views with named columns. A view answers only while an approved, unexpired and unended access of the bound tenant exists, asked for by the same person. The context that the console makes is still needed, and opens nothing by itself.
+2. **The database checks it, at every statement.** Support reads views with named columns. A view shows only the rows of the tenant that the check names: one with an approved, unexpired and unended access, asked for by the same person. The context that the console makes is still needed, and opens nothing by itself.
 3. **The record comes first.** A view answers only to a transaction that names a committed event of the tenant's log, seconds old, for that view. What cannot be recorded cannot be read.
 4. **At most 4 hours from the approval, by the database's clock.** Any tenant admin and the person who asked can end it. The next statement is refused.
 5. **Read-only means a list of views.** No change, nothing that starts work, no file, no secret and no personal data of members. The console gets no new credential.
@@ -44,6 +44,6 @@ The Horizon team sometimes has to look at what a customer sees, to find why a fo
 - **Positive:** taking over the console opens no tenant that has not approved, and nothing is read without a record of that view seconds before. The tenant sees who asked, why, what was read and when it ended. New things to look at are a view each, and the tests attack each new view.
 - **Negative:** a read takes two transactions. A column that support needs takes a migration. A tenant without an admin gets no support access until it has one again.
 - **Negative:** administrators of the database and of the identity provider can still go around it: they could read tables as the owner, or make themselves a tenant admin. Few people hold those rights, for operations and never for support.
-- **Negative:** whoever takes the console over while an access is open can, in the 30 seconds after a record, read more of that view than the record says. The 1,000 reads of an access are counted by the console's code, so they bound a mistake and not such an attack.
+- **Negative:** whoever takes the console over while an access is open can, in the 30 seconds after a record, read more of that view than the record says. The 1,000 reads of an access are counted by the console's code, so they bound a mistake and not such an attack. A cursor opened before the end can be read out after it, with the rows of the moment it was opened.
 - **Negative:** what was seen on a screen can be remembered or copied. The time limit and the log bound it; they do not prevent it.
 - **Follow-ups:** more views, and the numbers in ClickHouse, each an issue of its own. Revisit the security key for approvals, and a choice of what to show, if customers ask.

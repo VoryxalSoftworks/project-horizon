@@ -1013,7 +1013,7 @@ paths:
                       enum:
                       - forbidden
         '404':
-          description: Support access not found
+          description: Support access not found; Tenant not found
           content:
             application/problem+json:
               schema:
@@ -1025,8 +1025,9 @@ paths:
                       type: string
                       enum:
                       - support_access_not_found
+                      - tenant_not_found
         '409':
-          description: The support access is in another state; No reads left in this support access
+          description: The support access is in another state; No reads left in this support access; Tenant not active
           content:
             application/problem+json:
               schema:
@@ -1039,6 +1040,7 @@ paths:
                       enum:
                       - support_access_wrong_state
                       - support_reads_used
+                      - tenant_not_active
         '413':
           description: Request body too large
           content:
@@ -1141,7 +1143,7 @@ paths:
                       enum:
                       - forbidden
         '404':
-          description: Support access not found; Not found in the tenant
+          description: Support access not found; Not found in the tenant; Tenant not found
           content:
             application/problem+json:
               schema:
@@ -1154,8 +1156,9 @@ paths:
                       enum:
                       - support_access_not_found
                       - support_item_not_found
+                      - tenant_not_found
         '409':
-          description: The support access is in another state; No reads left in this support access
+          description: The support access is in another state; No reads left in this support access; Tenant not active
           content:
             application/problem+json:
               schema:
@@ -1168,6 +1171,7 @@ paths:
                       enum:
                       - support_access_wrong_state
                       - support_reads_used
+                      - tenant_not_active
         '413':
           description: Request body too large
           content:
@@ -1295,7 +1299,7 @@ paths:
                       enum:
                       - forbidden
         '404':
-          description: Support access not found
+          description: Support access not found; Tenant not found
           content:
             application/problem+json:
               schema:
@@ -1307,8 +1311,9 @@ paths:
                       type: string
                       enum:
                       - support_access_not_found
+                      - tenant_not_found
         '409':
-          description: The support access is in another state; No reads left in this support access
+          description: The support access is in another state; No reads left in this support access; Tenant not active
           content:
             application/problem+json:
               schema:
@@ -1321,6 +1326,7 @@ paths:
                       enum:
                       - support_access_wrong_state
                       - support_reads_used
+                      - tenant_not_active
         '413':
           description: Request body too large
           content:
@@ -1423,7 +1429,7 @@ paths:
                       enum:
                       - forbidden
         '404':
-          description: Support access not found; Not found in the tenant
+          description: Support access not found; Not found in the tenant; Tenant not found
           content:
             application/problem+json:
               schema:
@@ -1436,8 +1442,9 @@ paths:
                       enum:
                       - support_access_not_found
                       - support_item_not_found
+                      - tenant_not_found
         '409':
-          description: The support access is in another state; No reads left in this support access
+          description: The support access is in another state; No reads left in this support access; Tenant not active
           content:
             application/problem+json:
               schema:
@@ -1450,6 +1457,7 @@ paths:
                       enum:
                       - support_access_wrong_state
                       - support_reads_used
+                      - tenant_not_active
         '413':
           description: Request body too large
           content:

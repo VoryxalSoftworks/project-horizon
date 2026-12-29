@@ -172,8 +172,12 @@ END
 $$
 """  # noqa: S608 - module constants only
 
-# The door of every view. False, never an error, for a caller who may not read: the view is then empty.
+# The door of every view: the tenant whose rows the caller may read now. NULL, never an error, for a caller who may not
+# read: the view is then empty.
 #
+# - It answers with the tenant, and each view compares its rows with the answer. Row-level security alone is not enough:
+#   it reads `app.tenant_id` again at each scan, and a statement can change that setting half-way, after the door said
+#   yes for another tenant.
 # - The transaction has written nothing (it has no id of its own), so the event it sees was committed by an earlier one:
 #   a read that is rolled back leaves its record all the same.
 # - `read committed`: any other level would go on seeing an access that the tenant has ended meanwhile.
@@ -181,7 +185,7 @@ $$
 # - `occurred_at` can be written by whoever inserts events, so one from the future counts for no longer than a true one.
 #   The 5 seconds are for a clock that is set back between the two transactions.
 READING = f"""
-CREATE FUNCTION support.reading(what text) RETURNS boolean LANGUAGE plpgsql STABLE SECURITY DEFINER {SAFE} AS $$
+CREATE FUNCTION support.reading(what text) RETURNS uuid LANGUAGE plpgsql STABLE SECURITY DEFINER {SAFE} AS $$
 DECLARE
     tenant uuid := {TENANT};
     record_id uuid := NULLIF(current_setting('app.support_read', true), '')::uuid;
@@ -194,21 +198,21 @@ BEGIN
     IF tenant IS NULL OR record_id IS NULL OR what IS NULL
        OR pg_current_xact_id_if_assigned() IS NOT NULL
        OR current_setting('transaction_isolation') <> 'read committed' THEN
-        RETURN false;
+        RETURN NULL;
     END IF;
     -- RLS binds the owner only while it is neither a superuser nor BYPASSRLS: show nothing otherwise.
     IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = current_user AND (rolsuper OR rolbypassrls)) THEN
-        RETURN false;
+        RETURN NULL;
     END IF;
     SELECT e.actor_id, e.target_id INTO reader, access FROM audit.events e
     WHERE e.tenant_id = tenant AND e.occurred_at > earliest AND e.occurred_at < latest AND e.id = record_id
       AND e.action = 'support_access.read' AND e.actor_type = 'platform_admin'
       AND e.target_type = 'support_access' AND e.details ->> 'view' = what;
     IF NOT FOUND THEN
-        RETURN false;
+        RETURN NULL;
     END IF;
-    RETURN EXISTS (
-        SELECT 1 FROM tenancy.support_accesses a JOIN tenancy.tenants t ON t.id = a.tenant_id
+    RETURN (
+        SELECT a.tenant_id FROM tenancy.support_accesses a JOIN tenancy.tenants t ON t.id = a.tenant_id
         WHERE a.tenant_id = tenant AND a.id::text = access AND a.requested_by = reader
           AND a.answer = 'approved' AND a.ended_at IS NULL AND a.ends_at > clock AND t.status = 'active'
     );
@@ -217,7 +221,7 @@ $$
 """  # noqa: S608 - module constants only
 
 # What support may look at. Every column is chosen: no id of a user, no key or place of a file, no hash. The condition
-# is a query of its own, so the database asks it once a statement and reads no table when it is false.
+# is a query of its own, so the database asks it once a statement. Its answer is the tenant whose rows are shown.
 #
 # The lists are ordered inside, as they are read: a view that is a barrier is planned by itself, and without its order
 # each page would read and sort every row of the tenant. For the same reason the batch of an upload, at most one, is
@@ -251,6 +255,7 @@ VIEWS = {
 }
 
 
+ROWS = {"forecast_runs": "r", "data_loads": "u", "data_quality": "q"}  # the table whose rows each view shows
 ORDERS = {
     "forecast_runs": "ORDER BY r.created_at DESC, r.id DESC",  # the index runs_by_creation
     "data_loads": "ORDER BY u.id DESC",  # the primary key; an upload's id is made of its time
@@ -305,7 +310,7 @@ def upgrade() -> None:
     for name, query in VIEWS.items():
         op.execute(
             f"CREATE VIEW support.{name} WITH (security_barrier) AS {query} "
-            f"WHERE (SELECT support.reading('{name}')) {ORDERS.get(name, '')}"
+            f"WHERE {ROWS[name]}.tenant_id = (SELECT support.reading('{name}')) {ORDERS.get(name, '')}"
         )
         op.execute(f"GRANT SELECT ON support.{name} TO console_rt")
 

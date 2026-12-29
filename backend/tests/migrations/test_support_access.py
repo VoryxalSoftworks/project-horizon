@@ -32,7 +32,7 @@ from horizon.core.http.pagination import PageParams
 from horizon.core.schedules import run_due
 from horizon.core.tenancy import TenantContext
 from horizon.core.workflows.outbox_dispatch import deliver_event
-from horizon.entrypoints.scheduler import starters
+from horizon.entrypoints.scheduler import WHILE_CLOSED, starters
 from horizon.modules.audit import api as audit
 from horizon.modules.notifications import api as notifications
 from horizon.modules.tenancy import api as tenancy
@@ -99,7 +99,7 @@ class Case:
         async with work_as(API) as work:
             kinds = starters(work, cast(Any, None), cast(Any, None))
             only = {tenancy.SUPPORT_KIND: kinds[tenancy.SUPPORT_KIND]}
-            assert (await run_due(work.engine, only)).failed == 0
+            assert (await run_due(work.engine, only, while_closed=WHILE_CLOSED)).failed == 0
 
 
 def with_case(
@@ -377,7 +377,39 @@ def test_a_read_that_cannot_be_recorded_reads_nothing(
 
         monkeypatch.setattr(support_reads.tenancy, "record_support_read", forgets)
         for what in LOOKS:
-            assert (await case.ada.get(f"{case.path}/{access}/{what}")).json()["items"] == []
+            refused = await case.ada.get(f"{case.path}/{access}/{what}")
+            assert (refused.status_code, refused.json()["code"]) == (409, "support_access_wrong_state")
+
+    with_case(migrated, connect, tenants, scenario)
+
+
+def test_a_look_is_read_only_and_short(migrated: str, connect: Connect, tenants: list[TenantContext]) -> None:
+    async def scenario(case: Case) -> None:
+        access = UUID(await case.opened())
+        async with work_as(CONSOLE) as work:
+            reader = support_reads.Reader(work, case.acme, access, audit.Actor.platform_admin(ADMIN_ID))
+            async with reader.reading(support_reads.View.FORECAST_RUNS) as connection:
+                limits = "SELECT current_setting('transaction_read_only'), current_setting('statement_timeout')"
+                assert tuple((await connection.execute(text(limits))).one()) == ("on", "5s")
+
+    with_case(migrated, connect, tenants, scenario)
+
+
+def test_an_end_between_the_record_and_the_read_is_said(
+    migrated: str, connect: Connect, tenants: list[TenantContext], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def scenario(case: Case) -> None:
+        access = await case.opened()
+        real = support_reads.tenancy.record_support_read
+
+        async def then_the_tenant_ends_it(*args: Any, **others: Any) -> UUID:
+            event = await real(*args, **others)
+            assert (await case.tenant("POST", f"/{access}:end")).status_code == 200
+            return event
+
+        monkeypatch.setattr(support_reads.tenancy, "record_support_read", then_the_tenant_ends_it)
+        refused = await case.ada.get(f"{case.path}/{access}/data-loads")
+        assert (refused.status_code, refused.json()["code"]) == (409, "support_access_wrong_state")
 
     with_case(migrated, connect, tenants, scenario)
 
@@ -410,8 +442,22 @@ def test_a_closed_tenant_ends_it(migrated: str, connect: Connect, tenants: list[
             await admin.execute("UPDATE tenancy.tenants SET status = 'closing' WHERE id = $1", case.acme.tenant_id)
         finally:
             await admin.close()
-        assert (await case.ada.get(f"{case.path}/{access}/forecast-runs")).json()["items"] == []
-        await case.ada.post(f"{case.path}/{access}:end")
+        refused = await case.ada.get(f"{case.path}/{access}/forecast-runs")
+        assert (refused.status_code, refused.json()["code"]) == (409, "tenant_not_active")
+        [listed] = (await case.ada.get(case.path)).json()["items"]
+        assert listed["reads"] == 1  # a refusal is no read
+        # Its end by time is written into the log all the same.
+        await case.shift(access, hours=2, minutes=1)
+        admin = await connect(ADMIN, migrated)
+        try:
+            await admin.execute(
+                "UPDATE core.due_work SET due_at = now() - interval '1 minute' WHERE kind = 'support-access'"
+            )
+        finally:
+            await admin.close()
+        await case.tick()
+        last = (await case.log(access))[-1]
+        assert (last.action, last.details) == ("support_access.ended", {"by": "time", "reads": 1})
         assert (await case.ask()).json()["code"] == "tenant_not_active"
         unknown = await case.ada.get(f"/tenants/{uuid4()}/support-accesses")
         assert unknown.status_code == 404

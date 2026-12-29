@@ -1,5 +1,5 @@
 import { Link } from "@tanstack/react-router";
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useIntl } from "react-intl";
 import { Button, Card } from "@horizon/web-kit/design-system";
 import {
@@ -29,9 +29,13 @@ import { AccessState } from "./SupportCard";
 
 /** How often the page asks whether the access is still open. That reads nothing of the tenant's. */
 export const ASK_MS = 15_000;
+/** How long it waits for the answer. After that it cannot tell, and shows nothing. */
+export const ANSWER_MS = 10_000;
 
 type State = { access?: SupportAccess; code?: string };
 type Section = "runs" | "loads";
+
+const canLook = (access?: SupportAccess) => access?.state === "open" && access.mine;
 
 /** A tenant's forecast runs and data loads, while the access is open. It shows nothing that nobody opened, and clears
  * what it shows once the access is not open, or when it cannot tell. */
@@ -43,31 +47,44 @@ export function LookPage(key: AccessKey) {
   const [section, setSection] = useState<Section>();
   const [ending, setEnding] = useState(false);
 
-  const ask = useCallback(
-    () =>
+  const last = useRef(0); // the newest question: an older one that is answered later says nothing
+
+  /** Shows how the access is now. What was opened goes with an access that is not open, or that cannot be told: it comes
+   * back only when somebody opens it again, since that is another entry in the customer's log. */
+  const settle = useCallback((next: State) => {
+    setState(next);
+    if (!canLook(next.access)) setSection(undefined);
+  }, []);
+  const ask = useCallback(async () => {
+    last.current += 1;
+    const question = last.current;
+    const next = await Promise.race([
       readAccess(api, { tenantId, accessId }).then(
         (found): State => ({ access: found }),
         (error: unknown): State => ({
           code: error instanceof ApiError ? error.code : "unexpected",
         }),
       ),
-    [api, tenantId, accessId],
-  );
+      new Promise<State>((resolve) => {
+        setTimeout(resolve, ANSWER_MS, { code: "unreachable" });
+      }),
+    ]);
+    if (question === last.current) settle(next);
+  }, [api, tenantId, accessId, settle]);
   useEffect(() => {
-    let current = true;
-    const look = () =>
-      void ask().then((next) => {
-        if (current) setState(next);
-      });
-    look();
-    const timer = setInterval(look, ASK_MS);
+    void ask();
+    const timer = setInterval(() => void ask(), ASK_MS);
     return () => {
-      current = false;
+      last.current += 1;
       clearInterval(timer);
     };
   }, [ask]);
 
-  const askNow = () => void ask().then(setState);
+  const askNow = () => void ask();
+  const refused = (code: string) => {
+    if (code === "tenant_not_active") settle({ code });
+    else askNow();
+  };
   const end = async () => {
     setEnding(true);
     setSection(undefined); // cleared first, whatever the answer
@@ -76,7 +93,7 @@ export function LookPage(key: AccessKey) {
     } catch {
       // How the access is now says it.
     }
-    setState(await ask());
+    await ask();
     setEnding(false);
   };
 
@@ -96,7 +113,7 @@ export function LookPage(key: AccessKey) {
         )}
       </div>
     );
-  const isOpen = access.state === "open" && access.mine;
+  const isOpen = canLook(access);
   return (
     <div className="flex max-w-6xl flex-col gap-4">
       {back}
@@ -145,8 +162,8 @@ export function LookPage(key: AccessKey) {
               {intl.formatMessage({ id: "support.end" })}
             </Button>
           </div>
-          {section === "runs" && <Runs access={{ tenantId, accessId }} onRefused={askNow} />}
-          {section === "loads" && <Loads access={{ tenantId, accessId }} onRefused={askNow} />}
+          {section === "runs" && <Runs access={{ tenantId, accessId }} onRefused={refused} />}
+          {section === "loads" && <Loads access={{ tenantId, accessId }} onRefused={refused} />}
         </>
       )}
     </div>
@@ -155,13 +172,13 @@ export function LookPage(key: AccessKey) {
 
 interface SectionProps {
   access: AccessKey;
-  /** The service refused a look: the access may be over. */
-  onRefused: () => void;
+  /** The service refused a look, with this code: the access may be over. */
+  onRefused: (code: string) => void;
 }
 
-function useRefusal(code: string | undefined, onRefused: () => void) {
+function useRefusal(code: string | undefined, onRefused: (code: string) => void) {
   useEffect(() => {
-    if (code === "support_access_wrong_state") onRefused();
+    if (code === "support_access_wrong_state" || code === "tenant_not_active") onRefused(code);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once for each refusal
   }, [code]);
 }
@@ -401,7 +418,7 @@ function Row({ id, cells, more, isOpen, onToggle, children }: RowProps) {
 interface DetailProps<T> {
   id: string;
   load: () => Promise<T>;
-  onRefused: () => void;
+  onRefused: (code: string) => void;
   children: (found: T) => ReactNode;
 }
 

@@ -1609,7 +1609,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Support access not found */
+            /** @description Support access not found; Tenant not found */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -1617,11 +1617,11 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "support_access_not_found";
+                        code?: "support_access_not_found" | "tenant_not_found";
                     };
                 };
             };
-            /** @description The support access is in another state; No reads left in this support access */
+            /** @description The support access is in another state; No reads left in this support access; Tenant not active */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -1629,7 +1629,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "support_access_wrong_state" | "support_reads_used";
+                        code?: "support_access_wrong_state" | "support_reads_used" | "tenant_not_active";
                     };
                 };
             };
@@ -1717,7 +1717,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Support access not found; Not found in the tenant */
+            /** @description Support access not found; Not found in the tenant; Tenant not found */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -1725,11 +1725,11 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "support_access_not_found" | "support_item_not_found";
+                        code?: "support_access_not_found" | "support_item_not_found" | "tenant_not_found";
                     };
                 };
             };
-            /** @description The support access is in another state; No reads left in this support access */
+            /** @description The support access is in another state; No reads left in this support access; Tenant not active */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -1737,7 +1737,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "support_access_wrong_state" | "support_reads_used";
+                        code?: "support_access_wrong_state" | "support_reads_used" | "tenant_not_active";
                     };
                 };
             };
@@ -1839,7 +1839,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Support access not found */
+            /** @description Support access not found; Tenant not found */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -1847,11 +1847,11 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "support_access_not_found";
+                        code?: "support_access_not_found" | "tenant_not_found";
                     };
                 };
             };
-            /** @description The support access is in another state; No reads left in this support access */
+            /** @description The support access is in another state; No reads left in this support access; Tenant not active */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -1859,7 +1859,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "support_access_wrong_state" | "support_reads_used";
+                        code?: "support_access_wrong_state" | "support_reads_used" | "tenant_not_active";
                     };
                 };
             };
@@ -1947,7 +1947,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Support access not found; Not found in the tenant */
+            /** @description Support access not found; Not found in the tenant; Tenant not found */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -1955,11 +1955,11 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "support_access_not_found" | "support_item_not_found";
+                        code?: "support_access_not_found" | "support_item_not_found" | "tenant_not_found";
                     };
                 };
             };
-            /** @description The support access is in another state; No reads left in this support access */
+            /** @description The support access is in another state; No reads left in this support access; Tenant not active */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -1967,7 +1967,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "support_access_wrong_state" | "support_reads_used";
+                        code?: "support_access_wrong_state" | "support_reads_used" | "tenant_not_active";
                     };
                 };
             };

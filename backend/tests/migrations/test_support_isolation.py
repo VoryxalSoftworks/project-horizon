@@ -4,6 +4,7 @@ whatever the console's code does. The views come from the catalog, so one added 
 from __future__ import annotations
 
 import asyncio
+import re
 from collections.abc import Awaitable, Callable
 from datetime import timedelta
 from uuid import UUID, uuid4
@@ -135,6 +136,34 @@ def test_another_admins_or_another_tenants_access_opens_nothing(migrated: str, c
             record = await console.record("forecast_runs", access)
             assert await console.look("forecast_runs", record) == 1
             assert await elsewhere.look("forecast_runs", record) == 0
+
+    attacked(migrated, connect, attack)
+
+
+def test_a_tenant_changed_inside_a_statement_opens_nothing(migrated: str, connect: Connect) -> None:
+    """The door is asked once a statement, and row-level security reads the bound tenant at each scan. A statement that
+    binds another tenant half-way must not carry the answer over to it."""
+
+    async def attack(console: Attacker, globex: UUID, views: list[str]) -> None:
+        access = await console.ask()
+        await approve(connect, migrated, console.tenant, access)
+        for view in views:
+            statement = (
+                "SELECT v.tenant FROM unnest($1::uuid[]) v(tenant) "  # noqa: S608 - the views come from the catalog
+                f"CROSS JOIN LATERAL (SELECT set_config('{TENANT_SETTING}', v.tenant::text, true) AS s OFFSET 0) bound "
+                f"CROSS JOIN LATERAL (SELECT * FROM support.{view} WHERE bound.s IS NOT NULL OFFSET 0) shown"
+            )
+            seen = {}
+            for name, tenants in (("own first", [console.tenant, globex]), ("other first", [globex, console.tenant])):
+                record = await console.record(view, access)
+                async with console.connection.transaction():
+                    await console.bind(record)
+                    for method in ("material", "hashjoin", "mergejoin", "memoize"):  # each tenant gets its own scan
+                        await console.connection.execute(f"SET LOCAL enable_{method} = off")
+                    rows = await console.connection.fetch(statement, tenants)
+                seen[name] = [row["tenant"] for row in rows]
+            assert globex not in seen["own first"] + seen["other first"], view
+            assert seen["own first"] == [console.tenant], view  # the statement does read, so it would show the hole
 
     attacked(migrated, connect, attack)
 
@@ -371,7 +400,9 @@ def test_every_view_asks_and_only_the_console_reads_them(migrated: str, connect:
         assert (view["kind"], view["owner"]) == (b"v", OWNER), view["name"]
         assert "security_barrier=true" in view["options"], view["name"]
         assert "security_invoker=true" not in view["options"], view["name"]
-        assert f"support.reading('{view['name']}'::text)" in view["query"], view["name"]
+        # Its rows are those of the tenant that the door names, not only of the one bound when they are read.
+        asked = rf"\btenant_id = \( SELECT support\.reading\('{view['name']}'::text\) AS reading\)"
+        assert re.search(asked, view["query"]), view["query"]
 
 
 def test_a_run_that_was_lost_is_shown_as_failed(migrated: str, connect: Connect) -> None:

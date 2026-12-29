@@ -179,9 +179,10 @@ def starters(unit_of_work: UnitOfWork, client: Client, grants: TenantGrants) -> 
     }
 
 
-# Work that goes on while a tenant is not active: a closed one's log is sealed and checked until it is erased, and what
-# an erased one keeps is deleted when its time is over. All other work waits, also of a kind added later.
-WHILE_CLOSED = frozenset({audit.AUDIT_KIND, tenancy.ERASED_RECORDS_KIND})
+# Work that goes on while a tenant is not active: a closed one's log is sealed and checked until it is erased, and gets
+# the end of a support access; what an erased one keeps is deleted when its time is over. All other work waits, also of
+# a kind added later.
+WHILE_CLOSED = frozenset({audit.AUDIT_KIND, tenancy.ERASED_RECORDS_KIND, tenancy.SUPPORT_KIND})
 
 
 def refuse_other_credentials(settings: Settings) -> None:

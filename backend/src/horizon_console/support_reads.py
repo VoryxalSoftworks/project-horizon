@@ -110,7 +110,8 @@ class Reader:
 
     @asynccontextmanager
     async def reading(self, view: View, item: UUID | None = None) -> AsyncIterator[AsyncConnection]:
-        """A transaction in which `view` answers. The tenant's log has the read before anything is read."""
+        """A transaction in which `view` answers. The tenant's log has the read before anything is read. Raises what
+        `record_support_read` does, and `SupportAccessWrongState` when the database refuses."""
         event_id = await tenancy.record_support_read(
             self.unit_of_work, self.context, self.access_id, view.value, item, actor=self.actor
         )
@@ -122,6 +123,10 @@ class Reader:
                     func.set_config("statement_timeout", STATEMENT_TIMEOUT, True),
                 )
             )
+            if await connection.scalar(select(func.support.reading(view.value))) is None:
+                # The access ended since the record, or the record was not found: never an empty answer, which would say
+                # that the tenant has nothing.
+                raise tenancy.SupportAccessWrongState("the access is not open")
             yield connection
 
     async def forecast_runs(self, page: PageParams) -> tuple[list[RowMapping], str | None]:

@@ -111,7 +111,7 @@
   "support.error.support_access_wrong_state": "The access is not open, or has ended.",
   "support.error.support_item_not_found": "The tenant has no such item, or the load never reached the check.",
   "support.error.support_reads_used": "This access has no reads left. End it and ask for another.",
-  "support.error.tenant_not_active": "Only an active tenant can be asked for access.",
+  "support.error.tenant_not_active": "The tenant is not active: there is no support access to it.",
   "support.error.validation_failed": "The service did not accept the reason or the hours.",
   "support.findings": "What the check found",
   "support.grain": "Grain",

@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ACME, FakeService, openConsole, problem, ptBR } from "../../test/console";
 import type { SupportAccess, SupportLoad, SupportRun } from "./api";
-import { ASK_MS } from "./LookPage";
+import { ANSWER_MS, ASK_MS } from "./LookPage";
 
 const REASON = "A previsão de dezembro falhou";
 const at = (hours: number) => new Date(Date.now() + hours * 3_600_000).toISOString();
@@ -246,7 +246,10 @@ describe("looking at a tenant's data", () => {
 
   /** Opens the page and its runs with a clock that the test moves. */
   async function withRuns() {
-    vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ["setInterval", "clearInterval"] });
+    vi.useFakeTimers({
+      shouldAdvanceTime: true,
+      toFake: ["setInterval", "clearInterval", "setTimeout", "clearTimeout"],
+    });
     accesses = [access(OPEN)];
     await openConsole(LOOK, service);
     fireEvent.click(await screen.findByRole("button", { name: ptBR["support.runs"] }));
@@ -273,6 +276,56 @@ describe("looking at a tenant's data", () => {
     await pass();
     expect(await screen.findByText(ptBR["error.unreachable"])).toBeInTheDocument();
     expect(screen.queryByRole("rowheader", { name: "run-1" })).toBeNull();
+
+    // Back again, it reads nothing by itself: that would be an entry in the customer's log that nobody asked for.
+    instead = undefined;
+    await pass();
+    expect(await screen.findByRole("button", { name: ptBR["support.runs"] })).toBeInTheDocument();
+    expect(screen.queryByRole("rowheader")).toBeNull();
+    expect(looks).toEqual(["forecast-runs"]);
+  });
+
+  it("clears what it shows when no answer comes", async () => {
+    await withRuns();
+    instead = () => new Promise(() => undefined);
+    await pass();
+    expect(screen.getByRole("rowheader", { name: "run-1" })).toBeInTheDocument();
+    await act(() => vi.advanceTimersByTimeAsync(ANSWER_MS));
+    expect(await screen.findByText(ptBR["error.unreachable"])).toBeInTheDocument();
+    expect(screen.queryByRole("rowheader")).toBeNull();
+  });
+
+  it("does not open again for an old answer that arrives late", async () => {
+    await withRuns();
+    let late: (response: Response) => void = () => undefined;
+    instead = () =>
+      new Promise((resolve) => {
+        late = resolve;
+      });
+    await pass();
+    const old = access(OPEN);
+    instead = undefined;
+    accesses = [access({ ...OPEN, state: "ended", ended_at: at(0), ended_by: "tenant" })];
+    click("support.loads"); // refused, so it asks at once how the access is
+    expect(await screen.findByText(ptBR["support.notOpen"])).toBeInTheDocument();
+    await act(async () => {
+      late(Response.json(old));
+      await vi.advanceTimersByTimeAsync(100);
+    });
+    expect(screen.getByText(ptBR["support.notOpen"])).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: ptBR["support.runs"] })).toBeNull();
+  });
+
+  it("clears what it shows when the tenant is being closed", async () => {
+    await withRuns();
+    instead = (request) =>
+      request.url.includes("data-loads") ? problem(409, "tenant_not_active") : undefined;
+    click("support.loads");
+    await waitFor(() => {
+      expect(screen.queryByRole("button", { name: ptBR["support.loads"] })).toBeNull();
+    });
+    expect(screen.getByText(ptBR["support.error.tenant_not_active"])).toBeInTheDocument();
+    expect(screen.queryByRole("rowheader")).toBeNull();
   });
 
   it("clears what it shows at a look that is refused", async () => {

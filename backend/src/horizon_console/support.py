@@ -187,7 +187,13 @@ async def end_support_access(access_id: UUID, context: Tenant, actor: Caller, da
     return SupportAccessOut.of(access, actor.id)
 
 
-_LOOK = (tenancy.SupportAccessNotFound, tenancy.SupportAccessWrongState, tenancy.SupportReadsUsed)
+_LOOK = (
+    tenancy.TenantNotFound,
+    tenancy.TenantNotActive,
+    tenancy.SupportAccessNotFound,
+    tenancy.SupportAccessWrongState,
+    tenancy.SupportReadsUsed,
+)
 
 
 @router.get(ACCESS + "/forecast-runs")

@@ -20,12 +20,11 @@ Do not copy what you saw into a ticket, a chat or an issue. Write what is wrong,
 
 | Code | Reason | What to do |
 |---|---|---|
-| `support_access_wrong_state` | It was answered, ended or is over, or it still waits | Read the access again; ask for a new one if you still need it |
+| `support_access_wrong_state` | It was answered, ended or is over, or it still waits | Read the access again; ask for a new one if you still need it. When it is open and every look says this, the database did not accept the record: the clocks of its server moved, or the console's code is wrong. Stop and treat it as a bug of the console, never go around it |
 | `support_access_exists` | You have a request or an open access for this tenant | Use it, or end it first |
 | `support_access_not_found` on a look | Somebody else asked for it | Ask for your own. An access belongs to one person |
 | `support_reads_used` | 1,000 reads | End it and ask again. The customer sees both |
 | `tenant_not_active` | The tenant is being closed | There is no support access to it |
-| Lists that are empty although the customer has data | The database did not accept the read: the clocks of its server moved, or the console's code forgot the record | Try again. If it stays, stop: treat it as a bug of the console, never go around it |
 
 ## A customer whose admins cannot answer
 
