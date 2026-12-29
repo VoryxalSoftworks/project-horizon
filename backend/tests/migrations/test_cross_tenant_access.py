@@ -257,6 +257,11 @@ QUERIES: dict[str, dict[str, str]] = {
     "GET /v1/webhook-deliveries": {"webhook_id": "{webhook_id}"},
     "GET /v1/plan-versions/{plan_version_id}/people": {"q": "ze"},
 }
+# Ids that the request above cannot name besides, and the test that sends another tenant's.
+TRIED_APART = {
+    # A request names a run or a plan, never both.
+    "POST /v1/metrics:query": {"plan_version_id": "test_plan_metrics.py::test_another_tenants_plan_is_not_found"},
+}
 # Routes no tenant is signed in to, or that act on the caller's certificate alone, and what covers them.
 NOT_ATTACKED = {
     "GET /healthz": "the process is up",
@@ -383,7 +388,8 @@ class World:
                 options["json"] |= own
         if route in QUERIES:
             options["params"] = self._filled(QUERIES[route])
-        unnamed = surface.references(route) - {*options.get("json", {}), *options.get("params", {})}
+        sent = {*options.get("json", {}), *options.get("params", {}), *TRIED_APART.get(route, {})}
+        unnamed = surface.references(route) - sent
         assert not unnamed, uncovered(f"route {route}", f"send acme's {', '.join(sorted(unnamed))} (BODIES, QUERIES)")
         headers = {
             **surface.headers[tenant],

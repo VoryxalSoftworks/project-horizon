@@ -72,18 +72,21 @@ The LLM **never writes SQL**. It produces a structured query in a small JSON DSL
 
 - **Definitions.** [`packages/semantic-model/v1.yaml`](../../packages/semantic-model/README.md) names the source, the column, how it adds up, the unit and the permission of each metric, and the column of each dimension. They hold no SQL text: the module has the sources and puts the SQL together from fixed pieces. The API reads the files when it starts, and does not start when one is invalid.
 - **Versions.** A query names the version it was written for. A released name keeps its meaning, which a test checks against `frozen.json`; any change but a new name is a new version, served next to the old one.
-- **Version 1** has what the projections held when it was made:
+- **Version 1** has what the projections hold:
 
   | Source | Metrics | Dimensions | Data |
   |---|---|---|---|
   | Forecast | `forecast_quantity` | item, location, customer, channel, demand type, period | The published run of the `default` scope, or the run named |
   | Demand | `demand_quantity`, `demand_value` | the same | The snapshot that run was made from |
   | Stock | `stock_on_hand`, `stock_in_transit`, `stock_on_order` | item, location | The newest balances |
+  | Plan | `plan_quantity`, `plan_forecast_quantity` | as the forecast, and `product_level_2` to `product_level_8`, the same for `location`, `customer` and `channel` | The plan version named, in any state, or the one of the `default` scope that was published last |
 
+- **Plans** (#563). `plan_quantity` is the plan with its edits, `consensus` in the grid, and `plan_forecast_quantity` the forecast it was built on. The `planning` module reads both, from the grid's rows and with the grid's rules, so the two never disagree. The answer names the plan version, the last edit it includes (`edits_seq`) and whether later ones are still being applied (`edits_pending`).
+- **Levels** have numbers, counted from the bottom, and not the tenant's names for them, which change between tenants and between versions of a tree. Level 1 is the item, location, customer or channel. A plan keeps the hierarchy versions it was made with, and says no to a level they lack. Series under no node of a level are in a row of their own, whose code is `null`. Only the plan has levels: a run or a snapshot is of no hierarchy version.
 - **Tenant.** The query runs as the tenant's reader, whose row policy ClickHouse enforces, and the compiler adds the tenant of the caller's context to every table. A request has no field for a tenant.
 - **Permissions.** The route needs `data.read`, and each metric the permission that its definition names.
-- **Limits.** One source, 5 metrics, 4 dimensions and 1,000 rows a query, five years of periods, 50 million rows read, and the limits of the reader's profile. More rows to read than that is `422 metric_query_too_large`, before anything is read. The forecast of a whole run fits up to about 300,000 series × 104 weeks, and not at 2 million series × 52 weeks (#563).
-- **Not yet:** the user's data scope, which no read has so far (#562); plan quantities and the levels of the hierarchies (#563); accuracy metrics, since ClickHouse holds errors without what was sold; the copilot's own ClickHouse user ([data platform §4.5](02-data-platform.md#45-workload-isolation)), so these queries share the reader's 20 at once with the grid.
+- **Limits.** One source, 5 metrics, 4 dimensions and 1,000 rows a query, five years of periods, 50 million rows read, and the limits of the reader's profile. More rows to read than that is `422 metric_query_too_large`, before anything is read. A plan, and the forecast of a run that a plan is built on, are read by series and not by series and period, so 2 million series are 2 million rows. The forecast of any other run fits up to about 300,000 series × 104 weeks.
+- **Not yet:** the user's data scope, which no read has so far (#562); the levels of the hierarchies for demand and stock; accuracy metrics, since ClickHouse holds errors without what was sold; the copilot's own ClickHouse user ([data platform §4.5](02-data-platform.md#45-workload-isolation)), so these queries share the reader's 20 at once with the grid.
 
 ### 2.3 Tools (initial catalogue)
 
