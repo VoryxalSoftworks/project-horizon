@@ -96,6 +96,7 @@ from horizon.modules.tenancy.application.sso_changes import SsoDirectory, SsoWor
 from horizon.modules.tenancy.application.sso_reminders import remind_of_sso
 from horizon.modules.tenancy.application.tenant_requests import (
     LeaseLost,
+    create_requested,
     forget_requests,
     get_tenant_request,
     list_tenant_requests,
@@ -172,6 +173,7 @@ __all__: list[str] = [
     "TenantRequestNotFound",
     "TenantRequestOpen",
     "TenantRequestsFull",
+    "create_requested",
     "forget_requests",
     "get_tenant_request",
     "list_tenant_requests",

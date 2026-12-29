@@ -11,23 +11,17 @@ import { readRequest, requestTenant, type TenantRequest } from "./api";
 import { askError, codeOf, reasonText, RequestState } from "./words";
 
 const EVERY = 3_000; // ms between two looks at a request that goes on
-const SLOW = 5 * 60_000; // ms after which nobody seems to work on it
 /** Asking again changes nothing: it takes another slug, or another name. */
 const NEEDS_ANOTHER = ["slug_taken", "invalid_request"];
-
-interface Read {
-  request: TenantRequest;
-  at: number;
-}
 
 export function TenantRequestPage({ id }: { id: string }) {
   const intl = useIntl();
   const { api } = useConsole();
   const { date } = useFormat();
-  const [read, setRead] = useState<Read>();
+  const [read, setRead] = useState<TenantRequest>();
   const [failed, setFailed] = useState<string>();
   const [round, setRound] = useState(0);
-  const isOver = read !== undefined && read.request.ended_at !== null;
+  const isOver = read !== undefined && read.ended_at !== null;
 
   useEffect(() => {
     if (isOver) return undefined;
@@ -38,7 +32,7 @@ export function TenantRequestPage({ id }: { id: string }) {
         .then(
           (request) => {
             if (!isCurrent) return;
-            setRead({ request, at: Date.now() });
+            setRead(request);
             setFailed(undefined);
           },
           (error: unknown) => {
@@ -70,7 +64,7 @@ export function TenantRequestPage({ id }: { id: string }) {
       />
     );
 
-  const { request } = read;
+  const request = read;
   return (
     <div className="flex max-w-3xl flex-col gap-4">
       <header className="flex flex-col gap-1">
@@ -88,7 +82,7 @@ export function TenantRequestPage({ id }: { id: string }) {
       </header>
       <Card>
         <div className="flex flex-col items-start gap-4">
-          <Progress read={read} />
+          <Progress request={request} />
           {request.state === "done" && request.tenant_id !== null && (
             <Button asChild>
               <Link to="/tenants/$tenantId" params={{ tenantId: request.tenant_id }}>
@@ -116,16 +110,15 @@ export function TenantRequestPage({ id }: { id: string }) {
 }
 
 /** Where the request is, in words. A screen reader hears each change. */
-function Progress({ read: { request, at } }: { read: Read }) {
+function Progress({ request }: { request: TenantRequest }) {
   const intl = useIntl();
-  const { state, reason, attempts } = request;
+  const { state, reason, attempts, late } = request;
   const next = new Date(request.next_attempt_at);
-  const isSlow = state === "waiting" && at - next.getTime() > SLOW;
   return (
     <div role="status" className="flex flex-col gap-2">
       <p className="font-medium">{intl.formatMessage({ id: `tenantRequests.now.${state}` })}</p>
       {reason !== null && <p>{intl.formatMessage({ id: reasonText(reason) })}</p>}
-      {state === "waiting" && reason !== null && !isSlow && (
+      {state === "waiting" && reason !== null && !late && (
         <p>
           {intl.formatMessage(
             { id: "tenantRequests.next" },
@@ -136,10 +129,10 @@ function Progress({ read: { request, at } }: { read: Read }) {
       {state === "failed" && attempts > 1 && (
         <p>{intl.formatMessage({ id: "tenantRequests.attempts" }, { attempts })}</p>
       )}
-      {state === "failed" && request.tenant_id !== null && (
+      {state === "failed" && request.tenant_id !== null && request.repeated_by === null && (
         <p>{intl.formatMessage({ id: "tenantRequests.unfinished" })}</p>
       )}
-      {isSlow && (
+      {late && (
         <p className="font-medium text-warning">
           {intl.formatMessage({ id: "tenantRequests.slow" })}
         </p>
@@ -148,13 +141,25 @@ function Progress({ read: { request, at } }: { read: Read }) {
   );
 }
 
-/** What to do after a request that failed: ask for the same tenant again, or for one with another short name. */
+/** What to do after a request that failed: open the one that repeated it, ask for the same tenant again, or for one with
+ * another short name. */
 function Again({ request }: { request: TenantRequest }) {
   const intl = useIntl();
   const { api } = useConsole();
   const navigate = useNavigate();
   const [isAsking, setAsking] = useState(false);
   const [refused, setRefused] = useState<string>();
+  if (request.repeated_by !== null)
+    return (
+      <>
+        <p>{intl.formatMessage({ id: "tenantRequests.repeated" })}</p>
+        <Button asChild>
+          <Link to="/tenant-requests/$requestId" params={{ requestId: request.repeated_by }}>
+            {intl.formatMessage({ id: "tenantRequests.openLast" })}
+          </Link>
+        </Button>
+      </>
+    );
   if (request.reason !== null && NEEDS_ANOTHER.includes(request.reason))
     return (
       <Button asChild>

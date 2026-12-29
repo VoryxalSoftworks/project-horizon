@@ -48,13 +48,15 @@ async def create_tenant(
     organizations: OrganizationDirectory,
     create_key: CreateKey,
     details: Mapping[str, str] | None = None,
+    also: Callable[[AsyncConnection], Awaitable[None]] | None = None,
 ) -> Tenant:
     """Create an active tenant, with its organization in the identity provider and its encryption key.
 
     The organization comes first, since it settles the tenant's id. The key is made inside the transaction, after the
     row and before the commit: a taken slug is found before any key is made, and a tenant that can be read has its
     key. A key that cannot be made leaves no tenant, and `create_key`'s error is raised as it is. `details` go with the
-    event `tenant.created`: the request it answers, by its id.
+    event `tenant.created`: the request it answers, by its id. `also` writes in the transaction that makes the tenant,
+    and only there: a call that finds the tenant does not run it.
 
     Idempotent per slug and name: a call that failed after the organization was made, or one that succeeded, is
     completed or answered by a call with the same slug and name. Raises InvalidSlug, InvalidTenantName,
@@ -68,6 +70,8 @@ async def create_tenant(
         async with provisioning_transaction(unit_of_work, tenant_id) as connection:
             tenant = await insert_tenant(connection, tenant_id, slug, name)
             await record(connection, tenant_id, actor, "tenant.created", target=("tenant", tenant_id), details=details)
+            if also is not None:
+                await also(connection)
             await create_key(tenant_id)
     except TenantSlugTaken:
         async with provisioning_transaction(unit_of_work, tenant_id) as connection:

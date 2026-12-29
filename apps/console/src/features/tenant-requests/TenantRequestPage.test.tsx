@@ -42,6 +42,7 @@ const REASONS: Record<Reason, true> = {
   identity_provider_unavailable: true,
   key_service_unavailable: true,
   clickhouse_unavailable: true,
+  clickhouse_refused: true,
   daily_limit: true,
   unexpected: true,
 };
@@ -92,9 +93,32 @@ describe("a request for a tenant", () => {
     expect(await axeViolations()).toEqual([]);
   });
 
-  it("says when nobody takes it", async () => {
-    await open({ next_attempt_at: new Date(Date.now() - 6 * 60_000).toISOString() });
+  it.each(["waiting", "creating"] as const)("says when nobody works on it: %s", async (state) => {
+    await open({ state, late: true });
     expect(status()).toHaveTextContent(ptBR["tenantRequests.slow"]);
+    expect(await axeViolations()).toEqual([]);
+  });
+
+  it("leads to the last request when it was repeated, and offers no other repeat", async () => {
+    const service = new FakeService();
+    service.requests = [
+      request({ id: ACME, state: "done", tenant_id: ACME, ...ended }),
+      request({
+        state: "failed",
+        reason: "clickhouse_unavailable",
+        attempts: 6,
+        tenant_id: ACME,
+        repeated_by: ACME,
+        ...ended,
+      }),
+    ];
+    await openConsole(`/tenant-requests/${request().id}`, service);
+    expect(await screen.findByText(ptBR["tenantRequests.repeated"])).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: ptBR["common.retry"] })).toBeNull();
+    expect(screen.queryByText(ptBR["tenantRequests.unfinished"])).toBeNull();
+
+    fireEvent.click(screen.getByRole("link", { name: ptBR["tenantRequests.openLast"] }));
+    expect(await screen.findByText(ptBR["tenantRequests.now.done"])).toBeInTheDocument();
   });
 
   it("asks for the same tenant again after a failure", async () => {

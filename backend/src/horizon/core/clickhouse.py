@@ -404,10 +404,8 @@ async def provision_retention(
 async def ensure_retention(clickhouse: ClickHouse, admin: Credentials, identities: TenantIdentities) -> bool:
     """Create the retention user when there is none; whether it did. The migration job calls it, since the provisioner
     may not. It leaves an existing one as it is: a rotation is `provision_retention`'s."""
-    credentials = await identities.retention(clickhouse.database)
-    if await clickhouse.query(
-        admin, "SELECT name FROM system.users WHERE name = {name:String}", {"name": credentials.user}
-    ):
+    name = retention_name(clickhouse.database)  # looked for first: the key service is asked only when it is missing
+    if await clickhouse.query(admin, "SELECT name FROM system.users WHERE name = {name:String}", {"name": name}):
         return False
     await provision_retention(clickhouse, admin, identities)
     return True

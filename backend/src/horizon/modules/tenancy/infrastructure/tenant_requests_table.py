@@ -9,6 +9,7 @@ from typing import Any, cast
 from uuid import UUID
 
 from sqlalchemy import (
+    Boolean,
     Column,
     DateTime,
     MetaData,
@@ -19,6 +20,7 @@ from sqlalchemy import (
     Text,
     Uuid,
     and_,
+    exists,
     func,
     insert,
     select,
@@ -30,8 +32,10 @@ from horizon.core.http.pagination import PageParams, paginate, query_digest
 from horizon.modules.tenancy.domain.tenant_requests import (
     A_DAY_AT_MOST,
     KEPT,
+    LATE,
     LEASE,
     LOOK_AGAIN,
+    MADE_NOTHING,
     Reason,
     RequestState,
     TenantRequest,
@@ -51,7 +55,9 @@ requests = Table(
     Column("reason", Text),
     Column("attempts", SmallInteger, nullable=False),
     Column("next_attempt_at", DateTime(timezone=True), nullable=False),
+    Column("leased_until", DateTime(timezone=True)),
     Column("ended_at", DateTime(timezone=True)),
+    Column("made_tenant", Boolean, nullable=False),
 )
 _FORGOTTEN_AT_ONCE = 100
 
@@ -69,7 +75,9 @@ def _request(row: Row[Any]) -> TenantRequest:
         attempts=found["attempts"],
         next_attempt_at=found["next_attempt_at"],
         ended_at=found["ended_at"],
+        late=found.get("late", False),
         tenant_id=found.get("tenant_id"),
+        repeated_by=found.get("repeated_by"),
     )
 
 
@@ -101,23 +109,33 @@ async def count_open(connection: AsyncConnection) -> int:
     return int(found.scalar_one())
 
 
-def _with_tenants() -> Select[Any]:
-    """The requests, each with the tenant it became. Only `console_rt` sees every tenant (`console_directory`)."""
-    same = and_(tenants.c.slug == requests.c.slug, tenants.c.name == requests.c.name)
-    return select(*requests.c, tenants.c.id.label("tenant_id")).select_from(requests.outerjoin(tenants, same))
+def _shown() -> Select[Any]:
+    """The requests as the console shows them: whether nobody takes one that is due, the tenant that came of it, and the
+    last request for the same one. Only `console_rt` sees every tenant (`console_directory`)."""
+    other = requests.alias("other")
+    same = and_(other.c.slug == requests.c.slug, other.c.name == requests.c.name)
+    last = select(other.c.id).where(same, other.c.id > requests.c.id).order_by(other.c.id.desc()).limit(1)
+    made = and_(
+        tenants.c.slug == requests.c.slug, tenants.c.name == requests.c.name, exists().where(same, other.c.made_tenant)
+    )
+    due = func.coalesce(requests.c.leased_until, requests.c.next_attempt_at)
+    return select(
+        *requests.c,
+        and_(requests.c.ended_at.is_(None), due < func.now() - LATE).label("late"),
+        tenants.c.id.label("tenant_id"),
+        last.scalar_subquery().label("repeated_by"),
+    ).select_from(requests.outerjoin(tenants, made))
 
 
 async def select_request(connection: AsyncConnection, request_id: UUID) -> TenantRequest | None:
-    row = (await connection.execute(_with_tenants().where(requests.c.id == request_id))).one_or_none()
+    row = (await connection.execute(_shown().where(requests.c.id == request_id))).one_or_none()
     return None if row is None else _request(row)
 
 
 async def select_requests(connection: AsyncConnection, page: PageParams) -> tuple[list[TenantRequest], str | None]:
     """One page of all requests, the newest first: ids are UUIDv7."""
     query_id = query_digest("tenant_requests")
-    rows, cursor = await paginate(
-        connection, _with_tenants(), [requests.c.id], page, query_id=query_id, descending=True
-    )
+    rows, cursor = await paginate(connection, _shown(), [requests.c.id], page, query_id=query_id, descending=True)
     return [_request(row) for row in rows], cursor
 
 
@@ -126,34 +144,64 @@ async def select_requests(connection: AsyncConnection, page: PageParams) -> tupl
 _COLUMNS = "id, slug, name, requested_by, requested_at, state, reason, attempts, next_attempt_at, ended_at"
 
 
+async def _day_is_full(connection: AsyncConnection) -> bool:
+    """Whether `A_DAY_AT_MOST` requests were begun in 24 hours, without those that ended before anything was made."""
+    begun = await connection.execute(
+        text(
+            "SELECT count(*) FROM tenancy.tenant_requests WHERE first_attempt_at > now() - interval '24 hours' "
+            "AND NOT (state = 'failed' AND NOT made_tenant AND reason = ANY(:nothing))"
+        ),
+        {"nothing": sorted(MADE_NOTHING)},
+    )
+    return bool(begun.scalar_one() >= A_DAY_AT_MOST)
+
+
+async def _put_off_the_rest(connection: AsyncConnection) -> None:
+    """Those that were not begun wait, and say why."""
+    await connection.execute(
+        text(
+            "UPDATE tenancy.tenant_requests SET reason = :reason, next_attempt_at = now() + CAST(:later AS interval) "
+            "WHERE ended_at IS NULL AND first_attempt_at IS NULL AND next_attempt_at <= now()"
+        ),
+        {"reason": Reason.DAILY_LIMIT.value, "later": LOOK_AGAIN},
+    )
+
+
 async def take_request(connection: AsyncConnection) -> TenantRequest | None:
     """Lease the request that is due the longest: one that waits, or one whose lease ended, since who had it stopped.
-    None when there is none, or once `A_DAY_AT_MOST` ended in 24 hours: those that are due then wait, and say so."""
-    carried_out = await connection.execute(
-        text("SELECT count(*) FROM tenancy.tenant_requests WHERE ended_at > now() - interval '24 hours'")
-    )
-    if carried_out.scalar_one() >= A_DAY_AT_MOST:
-        await connection.execute(
-            text(
-                "UPDATE tenancy.tenant_requests "
-                "SET reason = :reason, next_attempt_at = now() + CAST(:later AS interval) "
-                "WHERE ended_at IS NULL AND state = 'waiting' AND next_attempt_at <= now()"
-            ),
-            {"reason": Reason.DAILY_LIMIT.value, "later": LOOK_AGAIN},
-        )
-        return None
+    None when there is none. Once the day is full no other is begun, and one that was begun goes on."""
+    # One at a time, so two provisioners do not both begin the last one of the day.
+    await connection.execute(text("SELECT pg_advisory_xact_lock(hashtext('tenancy.tenant_requests.take'))"))
+    is_full = await _day_is_full(connection)
+    if is_full:
+        await _put_off_the_rest(connection)
     found = await connection.execute(
         text(
             "UPDATE tenancy.tenant_requests SET state = 'creating', reason = NULL, attempts = attempts + 1, "  # noqa: S608 - a constant
-            "leased_until = now() + CAST(:lease AS interval) WHERE id = ("
-            "SELECT id FROM tenancy.tenant_requests WHERE ended_at IS NULL "
-            "AND coalesce(leased_until, next_attempt_at) <= now() "
+            "first_attempt_at = coalesce(first_attempt_at, now()), leased_until = now() + CAST(:lease AS interval) "
+            "WHERE id = (SELECT id FROM tenancy.tenant_requests WHERE ended_at IS NULL "
+            "AND coalesce(leased_until, next_attempt_at) <= now() AND (first_attempt_at IS NOT NULL OR NOT :is_full) "
             f"ORDER BY next_attempt_at, id LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING {_COLUMNS}"
         ),
-        {"lease": LEASE},
+        {"lease": LEASE, "is_full": is_full},
     )
     row = found.one_or_none()
     return None if row is None else _request(row)
+
+
+async def mark_made(connection: AsyncConnection, request_id: UUID) -> None:
+    """The request made its tenant: in the transaction that makes it."""
+    await connection.execute(
+        text("UPDATE tenancy.tenant_requests SET made_tenant = true WHERE id = :id"), {"id": request_id}
+    )
+
+
+async def was_made(connection: AsyncConnection, slug: str, name: str) -> bool:
+    """Whether a request made the tenant of this slug and name, and not the operator's command, or somebody before."""
+    found = await connection.execute(
+        select(exists().where(requests.c.slug == slug, requests.c.name == name, requests.c.made_tenant))
+    )
+    return bool(found.scalar_one())
 
 
 async def settle_request(connection: AsyncConnection, request: TenantRequest, reason: Reason | None) -> RequestState:

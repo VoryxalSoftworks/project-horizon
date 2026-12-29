@@ -293,7 +293,7 @@ export interface components {
          * @description Why a request failed, or still waits. The console's app has words for each.
          * @enum {string}
          */
-        Reason: "slug_taken" | "organization_conflict" | "invalid_request" | "identity_provider_refused" | "identity_provider_unavailable" | "key_service_unavailable" | "clickhouse_unavailable" | "daily_limit" | "unexpected";
+        Reason: "slug_taken" | "organization_conflict" | "invalid_request" | "identity_provider_refused" | "identity_provider_unavailable" | "key_service_unavailable" | "clickhouse_unavailable" | "clickhouse_refused" | "daily_limit" | "unexpected";
         /** TenantDetailOut */
         TenantDetailOut: {
             /**
@@ -399,10 +399,20 @@ export interface components {
             /** Ended At */
             ended_at: string | null;
             /**
+             * Late
+             * @description It has been due for more than 5 minutes and nobody works on it
+             */
+            late: boolean;
+            /**
              * Tenant Id
-             * @description The tenant of this slug and name, once there is one; before `done` it is not finished
+             * @description The tenant that this request, or another for the same one, made; it may not be complete
              */
             tenant_id: string | null;
+            /**
+             * Repeated By
+             * @description The last request for the same slug and name, when it is a later one
+             */
+            repeated_by: string | null;
         };
     };
     responses: never;

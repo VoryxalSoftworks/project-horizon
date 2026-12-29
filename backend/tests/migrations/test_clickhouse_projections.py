@@ -720,11 +720,22 @@ def test_the_provisioner_manages_tenant_users_only(clickhouse_database: str) -> 
                 await s.clickhouse.execute(own, refused)
             assert denied.value.name == "ACCESS_DENIED", refused
 
+        # What ClickHouse cannot limit by name, and ADR-0031 says: it gives a tenant's role to any user, takes one away,
+        # and renames a tenant's user. When this fails, ClickHouse can: tighten the grant.
+        for allowed in (
+            f"GRANT {db}_reader TO {db}_retention",
+            f"REVOKE {db}_reader FROM {db}_retention",
+            f"REVOKE {db}_reader FROM {reader_name(acme)}",
+            f"GRANT {db}_reader TO {reader_name(acme)}",
+            f"ALTER USER {reader_name(acme)} RENAME TO {db}_renamed",
+        ):
+            await s.clickhouse.execute(own, allowed)
+
     run_with_serving(scenario)
 
 
 def test_the_migration_makes_the_two_users_that_are_no_tenants(
-    clickhouse_database: str, capsys: pytest.CaptureFixture[str]
+    clickhouse_database: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     async def names(s: Serving) -> None:
         rows = await s.clickhouse.query(
@@ -742,3 +753,27 @@ def test_the_migration_makes_the_two_users_that_are_no_tenants(
     for _ in range(2):
         assert clickhouse_migrate.main([]) == 0
         run_with_serving(names)
+
+    async def no_key_service(*_: object) -> str:
+        raise AssertionError("every deploy would need the key service")
+
+    monkeypatch.setattr(TenantIdentities, "_credentials", no_key_service)
+    assert clickhouse_migrate.main([]) == 0  # the retention user is there, so no password is derived
+
+
+def test_without_a_provisioner_the_migration_makes_no_user(
+    clickhouse_database: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    load = clickhouse_migrate.load_settings
+    monkeypatch.setattr(
+        clickhouse_migrate,
+        "load_settings",
+        lambda **role: load(**role).model_copy(update={"ch_provisioner_password": None}),
+    )
+    assert clickhouse_migrate.main([]) == 0
+
+    async def none(s: Serving) -> None:
+        sql = "SELECT count() AS n FROM system.users WHERE startsWith(name, {db:String})"
+        assert await s.clickhouse.query(s.admin, sql, {"db": clickhouse_database}) == [{"n": 0}]
+
+    run_with_serving(none)

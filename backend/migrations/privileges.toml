@@ -543,8 +543,7 @@
 "core.due_work(tenant_id)" = ["INSERT", "SELECT"]
 "core.due_work(kind)" = ["INSERT", "SELECT"]
 "core.due_work(item_id)" = ["INSERT", "SELECT"]
-"core.due_work(due_at)" = ["INSERT", "SELECT", "UPDATE"]
-"core.due_work(leased_until)" = ["UPDATE"]
+"core.due_work(due_at)" = ["INSERT"]
 "tenancy.tenants" = ["INSERT", "SELECT"]
 "tenancy.tenant_requests" = ["DELETE", "SELECT"]  # only those that ended 90 days ago: a policy
 "tenancy.tenant_requests(state)" = ["UPDATE"]
@@ -553,3 +552,5 @@
 "tenancy.tenant_requests(next_attempt_at)" = ["UPDATE"]
 "tenancy.tenant_requests(leased_until)" = ["UPDATE"]
 "tenancy.tenant_requests(ended_at)" = ["UPDATE"]
+"tenancy.tenant_requests(first_attempt_at)" = ["UPDATE"]
+"tenancy.tenant_requests(made_tenant)" = ["UPDATE"]

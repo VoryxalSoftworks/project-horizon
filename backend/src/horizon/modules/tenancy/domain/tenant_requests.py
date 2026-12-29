@@ -14,8 +14,9 @@ ATTEMPT_TIMEOUT = timedelta(minutes=2)  # one attempt, all of its calls
 LEASE = timedelta(minutes=5)  # longer than an attempt, so nobody takes a request that somebody still works on
 WAITS = tuple(timedelta(seconds=seconds) for seconds in (30, 60, 120, 300, 600))  # after each attempt that failed
 MAX_ATTEMPTS = len(WAITS) + 1
-OPEN_AT_MOST = 20  # requests that have not ended
-A_DAY_AT_MOST = 50  # requests carried out in 24 hours: what a console that is taken over could ask for
+OPEN_AT_MOST = 20  # requests that have not ended; the trigger `tenant_requests_cap` says the same
+A_DAY_AT_MOST = 50  # requests begun in 24 hours: what a console that is taken over could have made
+LATE = timedelta(minutes=5)  # after it was due, a request that nobody took says so
 LOOK_AGAIN = timedelta(minutes=10)  # when that is reached
 KEPT = timedelta(days=90)  # after it ended; the policy `provisioner_forgets` says the same
 
@@ -30,6 +31,7 @@ class Reason(StrEnum):
     IDENTITY_PROVIDER_UNAVAILABLE = "identity_provider_unavailable"
     KEY_SERVICE_UNAVAILABLE = "key_service_unavailable"
     CLICKHOUSE_UNAVAILABLE = "clickhouse_unavailable"
+    CLICKHOUSE_REFUSED = "clickhouse_refused"  # it answered: the provisioner's user, its password or its role
     DAILY_LIMIT = "daily_limit"  # it only waits
     UNEXPECTED = "unexpected"
 
@@ -40,7 +42,20 @@ PASSING = frozenset(
         Reason.IDENTITY_PROVIDER_UNAVAILABLE,
         Reason.KEY_SERVICE_UNAVAILABLE,
         Reason.CLICKHOUSE_UNAVAILABLE,
+        Reason.CLICKHOUSE_REFUSED,
         Reason.UNEXPECTED,
+    }
+)
+
+# These end a request before anything was made, so they do not count for the day: fifty tries with a wrong secret do not
+# stop everybody for 24 hours.
+MADE_NOTHING = frozenset(
+    {
+        Reason.SLUG_TAKEN,
+        Reason.INVALID_REQUEST,
+        Reason.ORGANIZATION_CONFLICT,
+        Reason.IDENTITY_PROVIDER_REFUSED,
+        Reason.IDENTITY_PROVIDER_UNAVAILABLE,
     }
 )
 
@@ -57,7 +72,10 @@ class TenantRequest:
     attempts: int
     next_attempt_at: datetime
     ended_at: datetime | None
-    tenant_id: UUID | None = None  # the tenant of this slug and name; only the console looks for it
+    late: bool = False  # it is due since `LATE`, and nobody took it
+    # Only the console looks for these two.
+    tenant_id: UUID | None = None  # the tenant that this request, or another for the same one, made
+    repeated_by: UUID | None = None  # the last request for the same slug and name, when it is a later one
 
 
 def wait_after(reason: Reason, attempts: int) -> timedelta | None:

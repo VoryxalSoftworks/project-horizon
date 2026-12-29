@@ -45,9 +45,11 @@ class TenantRequestOut(_Model):
     attempts: int
     next_attempt_at: datetime = Field(description="When a request that waits is taken next")
     ended_at: datetime | None
+    late: bool = Field(description="It has been due for more than 5 minutes and nobody works on it")
     tenant_id: UUID | None = Field(
-        description="The tenant of this slug and name, once there is one; before `done` it is not finished"
+        description="The tenant that this request, or another for the same one, made; it may not be complete"
     )
+    repeated_by: UUID | None = Field(description="The last request for the same slug and name, when it is a later one")
 
     @classmethod
     def of(cls, one: tenancy.TenantRequest) -> TenantRequestOut:
@@ -62,7 +64,9 @@ class TenantRequestOut(_Model):
             attempts=one.attempts,
             next_attempt_at=one.next_attempt_at,
             ended_at=one.ended_at,
+            late=one.late,
             tenant_id=one.tenant_id,
+            repeated_by=one.repeated_by,
         )
 
 

@@ -14,7 +14,7 @@ from typing import Literal
 
 from sqlalchemy.ext.asyncio import AsyncConnection
 
-from horizon.core.schedules import put_due
+from horizon.core.schedules import enrol_due, put_due
 from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
 from horizon.modules.audit import api as audit
@@ -67,7 +67,7 @@ async def enroll(unit_of_work: UnitOfWork, context: TenantContext, *, now: datet
     """Make the tenant's daily usage job due at its next start, and return when. Safe to repeat."""
     due = next_daily_start(now)
     async with unit_of_work.transaction(context) as connection:
-        await put_due(connection, context.tenant_id, DAILY_KIND, DAILY_ITEM, due)
+        await enrol_due(connection, context.tenant_id, DAILY_KIND, DAILY_ITEM, due)
     return due
 
 

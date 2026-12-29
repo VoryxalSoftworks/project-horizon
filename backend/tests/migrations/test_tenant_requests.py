@@ -18,7 +18,14 @@ import pytest
 from console_support import ADMIN_ID, console, make_tenant, work_as
 from organizations_support import InMemoryOrganizations, no_key
 
-from horizon.core.clickhouse import ClickHouse, ClickHouseError, TenantIdentities, admin_credentials, ensure_provisioner
+from horizon.core.clickhouse import (
+    UNREACHABLE,
+    ClickHouse,
+    ClickHouseError,
+    TenantIdentities,
+    admin_credentials,
+    ensure_provisioner,
+)
 from horizon.core.db_roles import ADMIN, API, CONSOLE, PROVISIONER
 from horizon.core.platform.key_service import KeyServiceError
 from horizon.core.settings import load_settings
@@ -26,7 +33,13 @@ from horizon.entrypoints import provisioner
 from horizon.entrypoints.provisioner import Stores, open_stores, run_due
 from horizon.modules.audit.api import Actor
 from horizon.modules.tenancy import api as tenancy
-from horizon.modules.tenancy.domain.tenant_requests import A_DAY_AT_MOST, MAX_ATTEMPTS, OPEN_AT_MOST
+from horizon.modules.tenancy.domain.tenant_requests import (
+    A_DAY_AT_MOST,
+    ATTEMPT_TIMEOUT,
+    LEASE,
+    MAX_ATTEMPTS,
+    OPEN_AT_MOST,
+)
 
 pytestmark = pytest.mark.integration
 
@@ -165,7 +178,8 @@ FAILURES: list[tuple[str, Exception, str, str]] = [
     ("organization", tenancy.IdentityProviderRefused("synthetic"), "failed", "identity_provider_refused"),
     ("organization", tenancy.IdentityProviderUnavailable("synthetic"), "waiting", "identity_provider_unavailable"),
     ("key", KeyServiceError("synthetic"), "waiting", "key_service_unavailable"),
-    ("users", ClickHouseError(0, "SYNTHETIC"), "waiting", "clickhouse_unavailable"),
+    ("users", ClickHouseError(UNREACHABLE, "ConnectError"), "waiting", "clickhouse_unavailable"),
+    ("users", ClickHouseError(516, "AUTHENTICATION_FAILED"), "waiting", "clickhouse_refused"),
     ("users", RuntimeError("synthetic"), "waiting", "unexpected"),
     ("key", TimeoutError(), "waiting", "unexpected"),
 ]
@@ -188,6 +202,42 @@ def test_each_failure_has_its_reason(migrated: str, step: str, error: Exception,
     assert "synthetic" not in str(seen)  # another system's words are not shown
 
 
+def test_the_log_says_what_failed(migrated: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The screen has a reason in words; whoever corrects it needs the error."""
+    said: list[dict[str, Any]] = []
+    monkeypatch.setattr(provisioner.logger, "warning", lambda message, **more: said.append(more["extra"]))
+
+    async def scenario() -> None:
+        world = Faulty()
+        world.before["users"] = ClickHouseError(516, "AUTHENTICATION_FAILED")
+        async with console() as http:
+            await ask(http)
+            await attempt(world.stores)
+
+    asyncio.run(scenario())
+    [one] = said
+    assert "AUTHENTICATION_FAILED" in one["error"] and one["reason"] == "clickhouse_refused"
+    assert "acme" not in str(one).lower()
+
+
+def test_an_attempt_that_hangs_ends_before_its_lease(migrated: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    assert ATTEMPT_TIMEOUT < LEASE
+    monkeypatch.setattr(tenancy, "ATTEMPT_TIMEOUT", timedelta(seconds=0.3))
+
+    async def hang(tenant_id: uuid.UUID) -> None:
+        await asyncio.sleep(60)
+
+    async def scenario() -> None:
+        world = Faulty()
+        async with console() as http:
+            asked = await ask(http)
+            async with asyncio.timeout(20):
+                assert await attempt(Stores(world, no_key, hang)) == ["waiting"]
+            assert (await http.get(f"/tenant-requests/{asked['id']}")).json()["reason"] == "unexpected"
+
+    asyncio.run(scenario())
+
+
 def test_an_outage_is_tried_again_and_then_fails(migrated: str, connect: Connect) -> None:
     async def scenario() -> None:
         world = Faulty()
@@ -208,7 +258,7 @@ def test_an_outage_is_tried_again_and_then_fails(migrated: str, connect: Connect
 def test_an_outage_that_ends_leaves_a_tenant(migrated: str, connect: Connect) -> None:
     async def scenario() -> None:
         world = Faulty()
-        world.before["users"] = ClickHouseError(0, "SYNTHETIC")
+        world.before["users"] = ClickHouseError(UNREACHABLE, "ConnectError")
         async with console() as http:
             asked = await ask(http)
             assert await attempt(world.stores) == ["waiting"]
@@ -260,6 +310,60 @@ def test_the_provisioner_checks_again(migrated: str, connect: Connect) -> None:
             found = (await http.get("/tenant-requests")).json()["items"]
         assert {one["slug"]: one["reason"] for one in found} == {"acme": "slug_taken", "globex": "invalid_request"}
         assert await tenants(connect, migrated) == [("acme", "Acme Foods")]
+
+    asyncio.run(scenario())
+
+
+def test_a_request_never_touches_a_tenant_that_no_request_made(migrated: str, connect: Connect) -> None:
+    """A console that was taken over names a customer's own slug and name, which it can read in the directory."""
+
+    async def scenario() -> None:
+        acme = await make_tenant("acme", "Acme Foods")
+        await as_admin(
+            connect,
+            migrated,
+            "INSERT INTO core.due_work (tenant_id, kind, item_id, due_at, attempts) "
+            "VALUES ($1, 'daily-usage', 'daily', '2026-01-01', 2)",
+            acme.tenant_id,
+        )
+        before = await events(connect, migrated)
+        connection = await connect(CONSOLE, migrated)
+        try:
+            await connection.execute(
+                "INSERT INTO tenancy.tenant_requests (id, slug, name, requested_by) "
+                "VALUES (gen_random_uuid(), 'acme', 'Acme Foods', 'x')"
+            )
+        finally:
+            await connection.close()
+        world = Faulty()
+        world.by_alias["acme"] = tenancy.Organization("synthetic", "acme", acme.tenant_id)
+
+        assert await attempt(world.stores) == ["failed"]
+        async with console() as http:
+            [seen] = (await http.get("/tenant-requests")).json()["items"]
+        assert (seen["reason"], seen["tenant_id"]) == ("slug_taken", None)
+        assert world.users == []  # its ClickHouse users keep their passwords
+        assert await events(connect, migrated) == before
+        due = await as_admin(connect, migrated, "SELECT kind, due_at, attempts FROM core.due_work")
+        assert [(row["kind"], row["due_at"].year, row["attempts"]) for row in due] == [("daily-usage", 2026, 2)]
+        assert "acme" in world.by_alias
+
+    asyncio.run(scenario())
+
+
+def test_the_provisioner_postpones_no_tenants_work(migrated: str, connect: Connect) -> None:
+    async def scenario() -> None:
+        connection = await connect(PROVISIONER, migrated)
+        try:
+            for statement in (
+                "UPDATE core.due_work SET due_at = '2099-01-01'",
+                "UPDATE core.due_work SET leased_until = now()",
+                "DELETE FROM core.due_work",
+            ):
+                with pytest.raises(asyncpg.InsufficientPrivilegeError):
+                    await connection.execute(statement)
+        finally:
+            await connection.close()
 
     asyncio.run(scenario())
 
@@ -369,7 +473,7 @@ def test_a_repeat_completes_a_failed_request(migrated: str, connect: Connect) ->
 
     async def scenario() -> None:
         world = Faulty()
-        world.before["users"] = ClickHouseError(0, "SYNTHETIC")
+        world.before["users"] = ClickHouseError(UNREACHABLE, "ConnectError")
         async with console() as http:
             first = await ask(http)
             for _ in range(MAX_ATTEMPTS):
@@ -384,7 +488,9 @@ def test_a_repeat_completes_a_failed_request(migrated: str, connect: Connect) ->
             assert again["id"] != first["id"]
             assert await attempt(world.stores) == ["done"]
             done = (await http.get(f"/tenant-requests/{again['id']}")).json()
-            assert (done["state"], done["tenant_id"]) == ("done", failed["tenant_id"])
+            assert (done["state"], done["tenant_id"], done["repeated_by"]) == ("done", failed["tenant_id"], None)
+            first_now = (await http.get(f"/tenant-requests/{first['id']}")).json()
+            assert first_now["repeated_by"] == again["id"]  # so the screen leads there, and offers no other repeat
             assert await refused(http, "acme", "Acme Foods") == (409, "tenant_slug_taken")  # it is complete now
         assert await tenants(connect, migrated) == [("acme", "Acme Foods")]
         assert sorted(action for action, *_ in await events(connect, migrated)) == [
@@ -418,8 +524,10 @@ def test_the_command_and_a_request_at_once(migrated: str, connect: Connect, name
         async with console() as http:
             await ask(http)
         by_command, [by_request] = await asyncio.gather(command(world), attempt(world.stores))
-        both = (by_command, by_request)
-        assert both == ("done", "done") if name == "Acme Foods" else sorted(both) == ["done", "failed"]
+        # One of them made it. The command takes one of the same name for its own; a request only what a request made.
+        assert "done" in (by_command, by_request)
+        if name == "Another":
+            assert sorted((by_command, by_request)) == ["done", "failed"]
         assert len(await tenants(connect, migrated)) == len(world.by_alias) == 1
 
     asyncio.run(scenario())
@@ -511,8 +619,9 @@ def test_no_more_than_so_many_wait(migrated: str) -> None:
 
 
 ENDED = (
-    "INSERT INTO tenancy.tenant_requests (id, slug, name, requested_by, state, ended_at) "
-    "SELECT gen_random_uuid(), 'old-' || n, 'Old', 'x', 'done', now() - $2::interval FROM generate_series(1, $1) n"
+    "INSERT INTO tenancy.tenant_requests (id, slug, name, requested_by, state, ended_at, first_attempt_at) "
+    "SELECT gen_random_uuid(), 'old-' || n, 'Old', 'x', 'done', now() - $2::interval, now() - $2::interval "
+    "FROM generate_series(1, $1) n"
 )
 
 
@@ -529,10 +638,92 @@ def test_no_more_than_so_many_tenants_a_day(migrated: str, connect: Connect) -> 
             assert (seen["state"], seen["reason"], seen["attempts"]) == ("waiting", "daily_limit", 0)
 
             await as_admin(
-                connect, migrated, "UPDATE tenancy.tenant_requests SET ended_at = ended_at - interval '2 hours'"
+                connect,
+                migrated,
+                "UPDATE tenancy.tenant_requests SET first_attempt_at = first_attempt_at - interval '2 hours'",
             )
             await make_due(connect, migrated)
             assert await attempt(world.stores) == ["done"]
+
+    asyncio.run(scenario())
+
+
+def test_the_day_counts_what_was_begun_and_not_only_what_ended(migrated: str, connect: Connect) -> None:
+    """During an outage nothing ends for 20 minutes, while each first attempt makes a tenant."""
+
+    async def scenario() -> None:
+        await as_admin(connect, migrated, ENDED, A_DAY_AT_MOST - 1, timedelta(hours=1))
+        world = Faulty()
+        world.before["users"] = ClickHouseError(UNREACHABLE, "ConnectError")
+        async with console() as http:
+            await ask(http)
+            await ask(http, "globex", "Globex")
+            assert await attempt(world.stores) == ["waiting"]  # the first is begun, the second is not
+            assert await tenants(connect, migrated) == [("acme", "Acme Foods")]
+            await make_due(connect, migrated)
+            world.before.clear()
+            assert await attempt(world.stores) == ["done"]  # what was begun goes on
+            assert await tenants(connect, migrated) == [("acme", "Acme Foods")]
+
+    asyncio.run(scenario())
+
+
+def test_requests_that_made_nothing_do_not_use_up_the_day(migrated: str, connect: Connect) -> None:
+    async def scenario() -> None:
+        await as_admin(connect, migrated, ENDED, A_DAY_AT_MOST, timedelta(hours=1))
+        await as_admin(
+            connect,
+            migrated,
+            "UPDATE tenancy.tenant_requests SET state = 'failed', reason = 'identity_provider_refused'",
+        )
+        async with console() as http:
+            await ask(http)
+        assert await attempt(Faulty().stores) == ["done"]
+
+    asyncio.run(scenario())
+
+
+def test_the_database_lets_no_more_than_so_many_wait(migrated: str, connect: Connect) -> None:
+    """Whoever inserts them: here the console's role, past the route, and many at once."""
+
+    async def insert(number: int) -> bool:
+        connection = await connect(CONSOLE, migrated)
+        try:
+            await connection.execute(
+                "INSERT INTO tenancy.tenant_requests (id, slug, name, requested_by) "
+                "VALUES (gen_random_uuid(), $1, 'Synthetic', 'x')",
+                f"tenant-{number}",
+            )
+        except asyncpg.ProgramLimitExceededError:
+            return False
+        finally:
+            await connection.close()
+        return True
+
+    async def scenario() -> None:
+        made = await asyncio.gather(*(insert(number) for number in range(OPEN_AT_MOST + 5)))
+        assert sum(made) == OPEN_AT_MOST
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("state", ["waiting", "creating"])
+def test_a_request_that_nobody_works_on_says_so(migrated: str, connect: Connect, state: str) -> None:
+    async def scenario() -> None:
+        async with console() as http, work_as(PROVISIONER) as work:
+            asked = await ask(http)
+            if state == "creating":
+                await tenancy.take_request(work)
+            path = f"/tenant-requests/{asked['id']}"
+            assert (await http.get(path)).json()["late"] is False
+            await as_admin(
+                connect,
+                migrated,
+                "UPDATE tenancy.tenant_requests SET next_attempt_at = now() - interval '6 minutes', "
+                "leased_until = CASE WHEN leased_until IS NOT NULL THEN now() - interval '6 minutes' END",
+            )
+            seen = (await http.get(path)).json()
+            assert (seen["state"], seen["late"]) == (state, True)
 
     asyncio.run(scenario())
 

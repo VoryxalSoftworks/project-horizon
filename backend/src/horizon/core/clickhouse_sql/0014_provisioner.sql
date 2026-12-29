@@ -1,6 +1,7 @@
 -- The identity of the process that creates tenants (issue #550, ADR-0031). That process is always on, so it does not
 -- hold the administrator: this role makes and changes the users of tenants, `t_*`, and gives them the two roles of
--- tenants. It drops nothing, and changes no other user, role, table or policy. Its user, `<database>_provisioner`, is
+-- tenants. It drops nothing, and changes no other user's password, no other role, and no table or policy. It can give
+-- the two roles to any user and take them away: ClickHouse cannot limit that by name. Its user, `<database>_provisioner`, is
 -- made by horizon.core.clickhouse.ensure_provisioner.
 
 CREATE ROLE IF NOT EXISTS ${database}_provisioner;

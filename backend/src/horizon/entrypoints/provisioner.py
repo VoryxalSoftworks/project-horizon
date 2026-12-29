@@ -13,8 +13,8 @@ name again, since it does not trust the console, and creates the tenant by the s
 3. its two ClickHouse users.
 
 Each step finds what an earlier attempt made, so a request that stopped half-way is completed by the next attempt,
-and the slug never gets a second tenant. A request is leased for longer than an attempt may take, and only the attempt
-that holds it says how it went.
+and the slug never gets a second tenant. A tenant that no request made is not touched. A request is leased for longer
+than an attempt may take, and only the attempt that holds it says how it went.
 
 It refuses to start with the credential of another process, the ClickHouse administrator included, and without one of
 its own (`check_credentials`). After SIGTERM it finishes the attempt in progress, `ATTEMPT_TIMEOUT` at most.
@@ -43,6 +43,7 @@ from opentelemetry import metrics
 from opentelemetry.metrics import CallbackOptions, Observation
 
 from horizon.core.clickhouse import (
+    RETRYABLE,
     ClickHouse,
     ClickHouseError,
     TenantIdentities,
@@ -59,7 +60,6 @@ from horizon.core.telemetry import configure_telemetry
 from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
 from horizon.entrypoints.tenant_enrolment import enrol_tenant
-from horizon.modules.audit.api import Actor
 from horizon.modules.tenancy import api as tenancy
 from horizon.modules.tenancy.api import Reason
 
@@ -97,7 +97,6 @@ _REASONS: tuple[tuple[type[Exception], Reason], ...] = (
     (tenancy.IdentityProviderRefused, Reason.IDENTITY_PROVIDER_REFUSED),
     (tenancy.IdentityProviderUnavailable, Reason.IDENTITY_PROVIDER_UNAVAILABLE),
     (KeyServiceError, Reason.KEY_SERVICE_UNAVAILABLE),
-    (ClickHouseError, Reason.CLICKHOUSE_UNAVAILABLE),
 )
 
 
@@ -130,6 +129,8 @@ class Stores:
 
 
 def reason_of(error: Exception) -> Reason:
+    if isinstance(error, ClickHouseError):
+        return Reason.CLICKHOUSE_UNAVAILABLE if error.code in RETRYABLE else Reason.CLICKHOUSE_REFUSED
     return next((reason for kind, reason in _REASONS if isinstance(error, kind)), Reason.UNEXPECTED)
 
 
@@ -139,14 +140,8 @@ async def carry_out(unit_of_work: UnitOfWork, stores: Stores, request: tenancy.T
     reason: Reason | None = None
     try:
         async with asyncio.timeout(tenancy.ATTEMPT_TIMEOUT.total_seconds()):
-            tenant = await tenancy.create_tenant(
-                unit_of_work,
-                slug=request.slug,
-                name=request.name,
-                actor=Actor.platform_admin(request.requested_by),
-                organizations=stores.organizations,
-                create_key=stores.create_key,
-                details={"request": str(request.id)},
+            tenant = await tenancy.create_requested(
+                unit_of_work, request, organizations=stores.organizations, create_key=stores.create_key
             )
             context = operator_context(tenant.id)  # the request vouches for it: only the console may insert one
             await enrol_tenant(unit_of_work, context)
@@ -155,7 +150,13 @@ async def carry_out(unit_of_work: UnitOfWork, stores: Stores, request: tenancy.T
         reason = reason_of(error)
         logger.warning(
             "a request for a tenant did not work",
-            extra={"request": str(request.id), "reason": reason.value, "attempts": request.attempts},
+            extra={
+                "request": str(request.id),
+                "reason": reason.value,
+                "attempts": request.attempts,
+                # Ours, of codes and names: none quotes a slug, a name or another system's text.
+                "error": f"{type(error).__name__}: {error}" if reason is not Reason.UNEXPECTED else None,
+            },
             exc_info=reason is Reason.UNEXPECTED,
         )
     return await tenancy.settle_request(unit_of_work, request, reason, context)

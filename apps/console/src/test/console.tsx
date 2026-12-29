@@ -39,7 +39,9 @@ export function request(over: Partial<TenantRequest> = {}): TenantRequest {
     attempts: 0,
     next_attempt_at: now,
     ended_at: null,
+    late: false,
     tenant_id: null,
+    repeated_by: null,
     ...over,
   };
 }

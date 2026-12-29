@@ -1025,6 +1025,7 @@ components:
       - identity_provider_unavailable
       - key_service_unavailable
       - clickhouse_unavailable
+      - clickhouse_refused
       - daily_limit
       - unexpected
       title: Reason
@@ -1179,13 +1180,24 @@ components:
             format: date-time
           - type: 'null'
           title: Ended At
+        late:
+          type: boolean
+          title: Late
+          description: It has been due for more than 5 minutes and nobody works on it
         tenant_id:
           anyOf:
           - type: string
             format: uuid
           - type: 'null'
           title: Tenant Id
-          description: The tenant of this slug and name, once there is one; before `done` it is not finished
+          description: The tenant that this request, or another for the same one, made; it may not be complete
+        repeated_by:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Repeated By
+          description: The last request for the same slug and name, when it is a later one
       additionalProperties: false
       type: object
       required:
@@ -1199,7 +1211,9 @@ components:
       - attempts
       - next_attempt_at
       - ended_at
+      - late
       - tenant_id
+      - repeated_by
       title: TenantRequestOut
   securitySchemes:
     bearerAuth:
