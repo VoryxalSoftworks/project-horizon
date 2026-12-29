@@ -4,7 +4,8 @@ FastAPI's schema knows the success responses. `install_contract` adds the rest f
 - each `/v1` operation's errors, as `application/problem+json` (`Problem`), one response per status. Their `code`
   is an enum of the codes that can answer it, so a generated client branches on typed codes. The errors come
   from the operation's dependencies (identity, rate limits, roles, idempotency, pages, workflows) and from the
-  route's own `raises(...)`. They replace FastAPI's default `422`, whose shape the API never answers;
+  route's own `raises(...)`, whose `adds` names the members that an error adds to its problem. They replace FastAPI's
+  default `422`, whose shape the API never answers;
   The routes of SCIM answer in SCIM's shape (`ScimError`), which has no `code`;
 - the bearer token every `/v1` operation needs, and the permission, as `x-permission` (absent from an operation open
   to every signed-in caller). The developer portal lists what an API key can call from it;
@@ -24,10 +25,18 @@ from typing import Any
 
 from fastapi import FastAPI
 from fastapi.routing import APIRoute, iter_route_contexts
+from pydantic import TypeAdapter
 
 from horizon.core.errors import HorizonError
 from horizon.core.http.conventions import PREFIX, calls
-from horizon.core.http.errors import RequestTooLarge, ValidationFailed, declared_errors, raises
+from horizon.core.http.errors import (
+    Additions,
+    RequestTooLarge,
+    ValidationFailed,
+    declared_additions,
+    declared_errors,
+    raises,
+)
 from horizon.core.http.idempotency import HEADER as IDEMPOTENCY_KEY
 from horizon.core.http.idempotency import idempotency
 from horizon.core.http.permissions import declared_permission
@@ -134,6 +143,8 @@ def _declare(app: FastAPI, spec: dict[str, Any], prefix: str, credential: str) -
             operation.setdefault("parameters", []).append(dict(_IDEMPOTENCY_HEADER))
         responses = {s: r for s, r in operation["responses"].items() if s != "422"}  # FastAPI's shape
         responses.update(_scim_errors(errors) if scim else _problems(errors))
+        if not scim:
+            _add_members(spec, responses, declared_additions(route.endpoint))
         operation["responses"] = dict(sorted(responses.items()))
     components = spec.setdefault("components", {})
     schemas = components.setdefault("schemas", {})
@@ -165,6 +176,18 @@ def _problems(errors: set[type[HorizonError]]) -> dict[str, Any]:
             "content": {PROBLEM_JSON: {"schema": {"allOf": [{"$ref": _PROBLEM_REF}, code]}}},
         }
     return responses
+
+
+def _add_members(spec: dict[str, Any], responses: dict[str, Any], additions: Additions) -> None:
+    """What errors add to their problems. Optional: another code of the same status does not have it."""
+    schemas = spec.setdefault("components", {}).setdefault("schemas", {})
+    for error, members in additions.items():
+        code = responses[str(error.status)]["content"][PROBLEM_JSON]["schema"]["allOf"][1]
+        for name, kind in members.items():
+            schema = TypeAdapter(kind).json_schema(mode="serialization", ref_template="#/components/schemas/{model}")
+            for model, found in schema.pop("$defs", {}).items():
+                schemas.setdefault(model, found)
+            code["properties"][name] = {**schema, "description": f"Only for {error.code}"}
 
 
 def _scim_errors(errors: set[type[HorizonError]]) -> dict[str, Any]:

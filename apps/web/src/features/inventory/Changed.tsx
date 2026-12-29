@@ -1,7 +1,7 @@
 import { useIntl, type IntlShape } from "react-intl";
 
 import { useAccount } from "../../auth/AuthProvider";
-import { Card } from "../../design-system";
+import { Card, cx, focusRing } from "../../design-system";
 import { useFormat, type Formatters } from "../../lib/format";
 import { reasonName, unitsOf } from "./messages";
 import type { Change } from "./usePurchases";
@@ -11,21 +11,30 @@ export function Changed({ changes }: { changes: Change[] }) {
   const intl = useIntl();
   const format = useFormat();
   const { me } = useAccount();
+  const title = intl.formatMessage({ id: "purchases.changed.title" });
   return (
-    <Card title={intl.formatMessage({ id: "purchases.changed.title" })}>
-      <ul className="flex max-h-96 flex-col gap-1 overflow-y-auto">
-        {changes.map((change) => (
-          <li key={change.now.id} className="wrap-anywhere">
-            <strong className="font-medium">
-              {intl.formatMessage(
-                { id: "purchases.of" },
-                { item: change.now.item_code, location: change.now.location_code },
-              )}
-            </strong>{" "}
-            {wordsOf(intl, format, change, me.user_id)}
-          </li>
-        ))}
-      </ul>
+    <Card title={title}>
+      <div
+        role="group"
+        aria-label={title}
+        // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- a long list scrolls by keyboard
+        tabIndex={0}
+        className={cx("max-h-96 overflow-y-auto", focusRing)}
+      >
+        <ul className="flex flex-col gap-1">
+          {changes.map((change) => (
+            <li key={change.now.id} className="wrap-anywhere">
+              <strong className="font-medium">
+                {intl.formatMessage(
+                  { id: "purchases.of" },
+                  { item: change.now.item_code, location: change.now.location_code },
+                )}
+              </strong>{" "}
+              {wordsOf(intl, format, change, me.user_id)}
+            </li>
+          ))}
+        </ul>
+      </div>
     </Card>
   );
 }
