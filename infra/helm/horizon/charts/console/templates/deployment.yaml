@@ -1,6 +1,12 @@
 {{- $local := has (include "horizon.role.environment" .) (list "local" "ci" "preview") }}
-{{- if and (not $local) (not (hasPrefix "https://" .Values.signIn.issuer)) }}
-{{- fail "console.signIn.issuer must be the https:// address of the realm horizon-platform in a deployed environment" }}
+{{- if not (hasSuffix "/realms/horizon-platform" .Values.signIn.issuer) }}
+{{- fail "console.signIn.issuer must be the address of the realm horizon-platform, never the customers' realm" }}
+{{- end }}
+{{- range $name := list "issuer" "jwksUrl" }}
+{{- $address := get $.Values.signIn $name }}
+{{- if and (not $local) $address (not (hasPrefix "https://" $address)) }}
+{{- fail (printf "console.signIn.%s must be https:// in a deployed environment" $name) }}
+{{- end }}
 {{- end }}
 {{- if and (not $local) (not .Values.webImage.digest) }}
 {{- fail "console.webImage.digest is required in a deployed environment" }}

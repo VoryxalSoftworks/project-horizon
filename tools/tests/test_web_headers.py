@@ -51,6 +51,7 @@ CONSOLE_REQUESTS = {
 SERVICE = """
 server {
     listen 127.0.0.1:8000;
+    access_log off;
     location / {
         add_header X-Seen "$request_uri $http_if_match $http_authorization";
         proxy_set_header If-Match "";
@@ -59,6 +60,7 @@ server {
 }
 server {
     listen 127.0.0.1:8001;
+    access_log off;
     location / {
         default_type application/json;
         add_header ETag '"v1"';
@@ -120,7 +122,7 @@ def _serve(folder: Path, extra: dict[str, str], dockerfile: str = DOCKERFILE) ->
         _docker("start", container)
 
         def ask(url: str, *headers_sent: str) -> tuple[int, dict[str, list[str]]]:
-            command = ("exec", container, "curl", "-s", "--retry", "20", "--retry-connrefused", "--retry-delay", "1")
+            command = ("exec", container, "curl", "-s", "--path-as-is", "--retry", "20", "--retry-connrefused", "--retry-delay", "1")
             sent = [part for header in headers_sent for part in ("-H", header)]
             head, _, _ = _docker(*command, *sent, "-D", "-", "-o", "/dev/null", f"http://127.0.0.1:8080{url}").replace("\r", "").partition("\n\n")
             status, *lines = head.splitlines()
@@ -130,6 +132,7 @@ def _serve(folder: Path, extra: dict[str, str], dockerfile: str = DOCKERFILE) ->
                 headers.setdefault(name.lower(), []).append(value)
             return int(status.split()[1]), headers
 
+        ask.log = lambda: _docker("logs", container)  # type: ignore[attr-defined]
         yield ask
     finally:
         _docker("rm", "-f", container)
@@ -232,5 +235,17 @@ def test_an_etag_and_an_if_match_pass_the_consoles_door_unchanged(console: Ask) 
 
 @needs_nginx
 def test_the_console_reaches_its_service_under_its_own_path_only(console: Ask) -> None:
-    for url in ("/", "/tenants", "/openapi.json", "/console", "/console/%2e%2e/metrics"):
+    for url in ("/", "/tenants", "/openapi.json", "/console", "/console/%2e%2e/metrics", "/console/../metrics"):
         assert "x-seen" not in console(url)[1], url
+    # A disguised path keeps its disguise, so it is no route of the service.
+    assert console("/assets/%2e%2e/console/v1/tenants")[1]["x-seen"][0].strip() == "/assets/%2e%2e/console/v1/tenants"
+
+
+@needs_nginx
+def test_the_consoles_access_log_has_no_query_and_no_referer(console: Ask) -> None:
+    console("/callback?code=a-sign-in-code", "Referer: http://localhost:5174/tenants?slug=a-customer")
+    console("/console/v1/tenants?slug=a-customer")
+
+    log = console.log()  # type: ignore[attr-defined]
+    assert '"GET /console/v1/tenants" 200' in log
+    assert "a-sign-in-code" not in log and "a-customer" not in log

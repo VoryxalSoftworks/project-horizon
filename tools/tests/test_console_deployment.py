@@ -122,7 +122,9 @@ def test_the_rest_of_the_release_is_the_same_with_it_and_without() -> None:
         ("--set=console.image.digest=", "console.image.digest"),
         ("--set=console.webImage.digest=", "console.webImage.digest"),
         ("--set=console.signIn.issuer=", "console.signIn.issuer"),
-        ("--set=console.signIn.issuer=http://id.example.com/realms/horizon-platform", "console.signIn.issuer"),
+        ("--set=console.signIn.issuer=http://id.example.com/realms/horizon-platform", "console.signIn.issuer must be https"),
+        ("--set=console.signIn.issuer=https://id.example.com/realms/horizon", "never the customers' realm"),
+        ("--set=console.signIn.jwksUrl=http://id.example.com/certs", "console.signIn.jwksUrl must be https"),
         ("--set=console.network.destinations.postgres.cidrs=null", "destinations.postgres.cidrs is required"),
         ("--set=console.network.destinations.identityProvider.cidrs=null", "identityProvider.cidrs is required"),
         ("--set=console.network.destinations.identityProvider.cidrs={10.0.0.0/16}", "single addresses"),
@@ -197,34 +199,49 @@ def test_an_unknown_value_does_not_render(value: str) -> None:
     assert "schema" in result.stderr
 
 
-def test_nothing_else_in_infra_names_the_console() -> None:
-    """A gateway route, a Terraform listener or a proxy that names it would be a way in: add no file here for one."""
-    known = (
-        "infra/docker/console",
-        "infra/helm/horizon/charts/console/",
-        "infra/helm/horizon/Chart.yaml",
-        "infra/helm/horizon/values.yaml",
-        "infra/helm/README.md",
-        "infra/keycloak/",
-        "infra/scripts/console-images.sh",
-        "infra/scripts/preview-workflow.sh",
-        "infra/scripts/smoke.sh",
-        "infra/environments/preview/workflow.yaml",  # its Secret
-    )
-    naming = set()
-    for folder in ("docker", "environments", "helm", "scripts", "terraform", "keycloak", "observability", "lake"):
-        for path in (ROOT / "infra" / folder).rglob("*"):
-            if not path.is_file() or ".terraform" in path.parts or path.suffix in {".tfvars", ".tfstate", ".pem", ".key"}:
-                continue
-            name = path.relative_to(ROOT).as_posix()
-            text = path.read_text(encoding="utf-8", errors="replace")
-            if re.search(r"horizon-console|horizon_console|[/ ]/?console/|^\s*console:", text, re.MULTILINE):
-                naming.add(name)
+# Every file of infra/ that says "console", and why that is no way in.
+NAMES_IT = {
+    *(f"infra/docker/{name}" for name in ("console.Dockerfile", SERVICE.name, "console-web.Dockerfile", APP.name)),
+    "infra/docker/console-web/nginx.conf",
+    *(f"infra/environments/{env}/console.values.yaml" for env in EVERY),
+    "infra/environments/preview/workflow.yaml",  # its Secret, below
+    "infra/helm/README.md",
+    "infra/helm/horizon/Chart.yaml",
+    "infra/helm/horizon/values.yaml",
+    "infra/helm/horizon/templates/_origins.tpl",
+    *(f"infra/helm/horizon/charts/console/{name}" for name in ("Chart.yaml", "values.yaml", "values.schema.json")),
+    *(f"infra/helm/horizon/charts/console/templates/{name}.yaml" for name in ("configmap", "deployment", "networkpolicy")),
+    "infra/keycloak/README.md",
+    "infra/keycloak/horizon-platform-realm.json",
+    "infra/scripts/console-images.sh",
+    "infra/scripts/preview-workflow.sh",
+    "infra/scripts/smoke.sh",
+    # Another console: MinIO's, or the cloud provider's.
+    "infra/docker/compose.yaml",
+    "infra/terraform/bootstrap/oci/main.tf",
+    "infra/terraform/bootstrap/oci/variables.tf",
+    "infra/terraform/modules/oci-compact-environment/audit.tf",
+    "infra/terraform/modules/oci-compact-environment/lake.tf",
+}
 
-    assert naming, "the search finds nothing, so it proves nothing"
-    assert {name for name in naming if not name.startswith(known)} == {
-        path.relative_to(ROOT).as_posix() for path in ENVIRONMENTS.glob("*/console.values.yaml")
-    }
+
+def test_nothing_else_in_infra_names_the_console() -> None:
+    """A gateway route, a listener or a proxy that names it would be a way in: add no file above for one."""
+    naming = set()
+    for path in (ROOT / "infra").rglob("*"):
+        if not path.is_file() or ".terraform" in path.parts or path.suffix in {".tfvars", ".tfstate", ".pem", ".key"}:
+            continue
+        if re.search(r"\bconsole\b|_console", path.read_text(encoding="utf-8", errors="replace"), re.IGNORECASE):
+            naming.add(path.relative_to(ROOT).as_posix())
+
+    assert naming == NAMES_IT
+
+
+def test_preview_adds_only_a_secret_for_it() -> None:
+    text = (ENVIRONMENTS / "preview/workflow.yaml").read_text(encoding="utf-8")
+    kinds = [re.findall(r"^kind: (\w+)", part, re.MULTILINE) for part in text.split("\n---\n") if "console" in part]
+
+    assert kinds == [["Secret"]]
 
 
 # --------------------------------------------------------------------------- what it holds and reaches

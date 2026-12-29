@@ -17,7 +17,7 @@ One Deployment, `horizon-console`, of the `horizon` release (`infra/helm/horizon
 | Container | Image | What it does |
 |---|---|---|
 | `web` | `horizon-console-web` | nginx on port 8080: the app, and `/console/` sent on to the service |
-| `service` | `horizon-console` | `horizon_console`, on `127.0.0.1:8000` of the pod, so nginx is the only way to it |
+| `service` | `horizon-console` | `horizon_console`, on `127.0.0.1:8000` of the pod, so nginx is the only way to it from the network |
 
 - **It has no address.** There is no `Service`, so no Ingress or gateway route has anything to point to. The chart has no value for one and refuses to render a value that it does not know. `tools/tests/test_console_deployment.py` fails when anything in `infra/` gives it a way in.
 - **Nothing in the cluster connects to it, and it connects to three things** besides DNS: PostgreSQL, the identity provider and the collector (its NetworkPolicy). `sandbox` enforces no NetworkPolicy ([13 §8.2](../01-architecture/13-hosting-substrates-and-sandbox.md#82-network)): there, another pod can open nginx, and still needs the token of a platform admin.
@@ -37,11 +37,10 @@ A person does each of these, in this order:
    | `HORIZON_PG_HOST`, `HORIZON_PG_PASSWORD` | The database, and the password of `console_rt` |
    | `HORIZON_PG_PORT`, `HORIZON_PG_DATABASE` | Only where they are not `5432` and `horizon` |
 
-   A missing key makes the deploy fail and roll back. That includes the customers' roles, since they are one release.
 4. **The realm** `horizon-platform` is imported, and the first platform admin has an account ([how](../../infra/keycloak/README.md#the-platform-admins-realm)).
 5. **A pull request** that changes `infra/environments/<env>/console.values.yaml`: `enabled: true`, `signIn.issuer`, the single addresses of `identityProvider`, and `telemetry.endpoint`. `ci` fails when one that is required is missing. In `sandbox` it also fails until the [capacity budget](../01-architecture/13-hosting-substrates-and-sandbox.md#51-capacity-budget) has room for 25m of CPU and 224 MiB.
 
-The next deploy starts it, and `smoke.sh` checks it.
+The next deploy starts it, and `smoke.sh` checks it. **A console that does not get ready rolls the whole deploy back,** the customers' roles included, since they are one release: a missing key of the Secret, an identity provider that is not at the addresses given, a realm that is not imported. The version before goes on running.
 
 To turn it off, set `enabled: false`: the next deploy removes the pod. Changes made in it stay.
 
@@ -67,7 +66,7 @@ Whoever may port-forward sees the sign-in page and no more. Each change is in th
 |---|---|
 | "The console is not answering" in the app | `kubectl -n horizon logs deploy/horizon-console -c service`. Then `curl http://localhost:5174/readyz`, which says whether the database and the identity provider answer |
 | The pod restarts, and the last line names a variable | A setting of another process, or another database role. Correct the values or the Secret |
-| `identity` is not ready | The addresses of `identityProvider` in the values, and that the realm is imported |
+| `identity` is not ready, and a deploy rolled back | The addresses of `identityProvider` in the values, and that the realm is imported |
 | Keycloak refuses the address it should send you back to | The local port was not 5174 |
 | Every change is refused as made by somebody else | Something between the browser and the service changes the `ETag`. nginx must not compress (`infra/docker/console-web/nginx.conf`) |
 

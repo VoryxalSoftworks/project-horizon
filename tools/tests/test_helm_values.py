@@ -61,8 +61,13 @@ def rendered(env: str, *extra: str) -> dict[tuple[str, str], str]:
     for document in re.split(r"^---\s*$", result.stdout, flags=re.MULTILINE):
         kind = re.search(r"^kind: (\w+)$", document, re.MULTILINE)
         name = re.search(r"^metadata:\n(?:  .*\n)*?  name: (\S+)$", document, re.MULTILINE)
-        if kind and name:
-            documents[(kind.group(1), name.group(1))] = document
+        if not re.sub(r"^\s*(#.*)?$", "", document, flags=re.MULTILINE).strip():
+            continue  # comments only
+        # One written in another style would be missed by every test here, those that look for what must not be there too.
+        assert kind and name, f"a document that these tests cannot read:\n{document}"
+        key = (kind.group(1), name.group(1))
+        assert key not in documents, key
+        documents[key] = document
     return documents
 
 
@@ -321,8 +326,8 @@ def test_each_worker_of_its_own_has_an_identity_of_its_own(env: str) -> None:
     for name in DEDICATED:
         assert "automountServiceAccountToken: false" in manifests[("ServiceAccount", name)]
         assert f"serviceAccountName: {name}\n" in manifests[("Deployment", name)]
-    accounts = {name for kind, name in manifests if kind == "ServiceAccount" and name.startswith("horizon-worker")}
-    assert accounts == set(DEDICATED)
+    accounts = {name for kind, name in manifests if kind == "ServiceAccount"}
+    assert accounts == set(DEDICATED) | ({"horizon-console"} if env == "preview" else set())
 
 
 # What each worker of its own reaches besides DNS and what all of them need (docs/04-operations/workers.md §3).
@@ -358,9 +363,10 @@ EVERY_ADDRESS = [
 def test_a_worker_reaches_what_it_needs_and_nothing_else(env: str) -> None:
     manifests = rendered(env, *EVERY_ADDRESS)
 
-    policies = {name for kind, name in manifests if kind == "NetworkPolicy" and name.startswith("horizon-worker")}
-    assert policies == set(DEDICATED)
-    for name in policies:
+    # Policies add up: one more, on every pod, would open what these close.
+    policies = {name for kind, name in manifests if kind == "NetworkPolicy"}
+    assert policies == set(DEDICATED) | ({"horizon-console"} if env == "preview" else set())
+    for name in DEDICATED:
         text = manifests[("NetworkPolicy", name)]
         assert "policyTypes: [Ingress, Egress]" in text and "ingress:" not in text  # nothing connects to a worker
         assert f"podSelector:\n    matchLabels:\n      app.kubernetes.io/name: {name}\n" in text
