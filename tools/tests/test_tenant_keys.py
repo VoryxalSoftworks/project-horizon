@@ -191,6 +191,8 @@ def test_a_role_that_creates_keys_is_none_that_uses_them() -> None:
     check = block(block(PASSWORDS, 'resource "aws_kms_key" "clickhouse_passwords"'), "precondition")
     users = "concat(local.tenant_key_users, local.tenant_key_sealers, local.tenant_key_lake)"
     assert f"condition     = length(setintersection(local.tenant_makers, {users})) == 0" in check
+    # Not skipped in silence while the roles that create keys are not named.
+    assert "condition     = var.tenant_key_roles == null || var.clickhouse_password_roles != null" in PASSWORDS
     lists = re.findall(r"^  (tenant_key_\w+)\s+= var\.tenant_key_roles == null", TENANT_KEYS, re.MULTILINE)
     assert sorted(re.findall(r"local\.(tenant_key_\w+)", users)) == sorted(lists)  # every list of the keys' policy
 

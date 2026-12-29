@@ -18,11 +18,13 @@ NAME = "horizon-provisioner"
 EVERY = ("preview", *DEPLOYED)
 ON_AWS = ("dev", "staging", "production")
 ISSUER = "https://id.example.com/realms/horizon"
+ROLES = {name: f"arn:aws:iam::123456789012:role/horizon-synthetic-{name}" for name in ("provisioner", "migrations")}
 DESTINATIONS = "provisioner.network.destinations"
 # What a person adds to turn it on (docs/04-operations/provisioner.md §3), and a collector that preview has not.
 ON = (
     "--set=provisioner.enabled=true",
     f"--set=provisioner.issuer={ISSUER}",
+    *(f"--set={name}.roleArn={arn}" for name, arn in ROLES.items()),
     "--set=provisioner.telemetry.endpoint=http://collector.observability:4318",
     f"--set={DESTINATIONS}.identityProvider.cidrs={{10.30.1.7/32}}",
     f"--set={DESTINATIONS}.keyService.cidrs={{10.30.1.8/32,10.30.1.9/32}}",
@@ -63,7 +65,8 @@ def test_it_is_on_in_preview_only() -> None:
 
 @needs_helm
 def test_the_rest_of_the_release_is_the_same_with_it_and_without() -> None:
-    on, off = rendered("production", *ON), rendered("production", *OFF)
+    role = f"--set=migrations.roleArn={ROLES['migrations']}"  # the migration job's own
+    on, off = rendered("production", *ON), rendered("production", *OFF, role)
 
     assert {key: text for key, text in on.items() if key not in _of_the_provisioner(on)} == off
 
@@ -84,6 +87,10 @@ def test_the_rest_of_the_release_is_the_same_with_it_and_without() -> None:
         (f"{DESTINATIONS}.keyService.cidrs=null", "keyService.cidrs is required"),
         (f"{DESTINATIONS}.identityProvider.cidrs={{10.0.0.0/16}}", "single addresses"),
         (f"{DESTINATIONS}.keyService.cidrs={{10.0.0.0/16}}", "single addresses"),
+        (f"{DESTINATIONS}.keyService.cidrs={{10.0.0.0/28}}", "single addresses"),
+        (f"{DESTINATIONS}.clickhouse.port=6443", "single addresses"),  # the Kubernetes API's, on some clouds
+        ("provisioner.roleArn=", "provisioner.roleArn is required"),
+        ("migrations.roleArn=", "migrations.roleArn is required"),
     ],
 )
 def test_a_deployed_one_that_lacks_a_value_does_not_render(env: str, missing: str, message: str) -> None:
@@ -103,6 +110,7 @@ def test_a_deployed_one_that_lacks_a_value_does_not_render(env: str, missing: st
         "service.type=LoadBalancer",
         "network.destinations.cache.cidrs={10.30.0.0/16}",
         "network.destinations.postgres.cidrs={0.0.0.0/0}",
+        "roleArn=arn:aws:iam::123456789012:role/*",
     ),
 )
 def test_an_unknown_value_does_not_render(value: str) -> None:
@@ -223,6 +231,21 @@ def test_it_names_tenants_keys_as_the_api_does(env: str) -> None:
 
     named = [pattern.findall(manifests[("Deployment", name)]) for name in (NAME, "horizon-api")]
     assert named == [[f"alias/horizon-{env}-tenant-{{tenant_id}}"]] * 2
+
+
+@needs_helm
+@pytest.mark.parametrize("env", ON_AWS)
+def test_each_identity_names_its_own_role_on_aws(env: str) -> None:
+    """The migration job's is made again at every deploy, so a role that somebody adds to it by hand is gone."""
+    manifests = rendered(env, *ON)
+    bound = {
+        name: re.findall(r"^    eks\.amazonaws\.com/role-arn: (\S+)$", text, re.MULTILINE)
+        for (kind, name), text in manifests.items()
+        if "role-arn" in text
+    }
+
+    assert bound == {f"horizon-{name}": [arn] for name, arn in ROLES.items()}
+    assert "role-arn" not in "".join(rendered("sandbox", *ON, *(f"--set={name}.roleArn=" for name in ROLES)).values())
 
 
 @needs_helm

@@ -39,13 +39,13 @@ It opens no port and nothing can call it. It is one Deployment, `horizon-provisi
 It has nothing to do without [the admin console](admin-console.md#2-turn-it-on-in-an-environment). A person does each of these, in this order:
 
 1. **The database role** `provision_rt` exists and can sign in ([08 §4.3](../01-architecture/08-multi-tenancy-and-security.md#43-database-roles-and-runtime-credentials)). The migrations give it its rights.
-2. **On AWS, the rights.** Name the workload roles in Terraform's `clickhouse_password_roles`, the provisioner's and the migration job's among them, and apply it. Terraform refuses either as a role that uses tenants' keys (`tenant_key_roles`). Bind each role to its ServiceAccount, `horizon-provisioner` and `horizon-migrations`, and to no other. Give the provisioner's the policy that `tenant_keys_policy_arns` outputs as `provision`, and the migration job's none.
+2. **On AWS, the rights.** Name the workload roles in Terraform's `clickhouse_password_roles`, the provisioner's and the migration job's among them, together with `tenant_key_roles`, and apply it. Terraform refuses either as a role that uses tenants' keys. Each role trusts its own ServiceAccount and no other, through the cluster's OIDC provider (IRSA): `horizon-provisioner` and `horizon-migrations`, in the namespace `horizon`. Terraform cannot see that trust, so a person checks it. The chart names each role on its account (step 5): one added by hand to `horizon-migrations` is gone at the next deploy, which makes that account again. Give the provisioner's the policy that `tenant_keys_policy_arns` outputs as `provision`, and the migration job's none.
 3. **The Secret `horizon-provisioner`**, in the environment's secret store with its ExternalSecret, with the keys of §2. `HORIZON_TENANT_KEY_POLICY` is Terraform's output `tenant_key_policy`, and `HORIZON_CH_KEY` its output `clickhouse_key`. Copy the policy again whenever Terraform changes it: each new tenant's key keeps the one it was made with.
 4. **The same `HORIZON_CH_PROVISIONER_PASSWORD`** goes in the Secret `horizon-migrations`, which also needs `HORIZON_CH_KEY` and `HORIZON_KEY_SERVICE`.
-5. **The alerts:** load `infra/observability/alerts/provisioner.yaml` into the environment's Prometheus. Only there: `ProvisionerStalled` also fires where the process never ran.
-6. **A pull request of its own** that changes `provisioner` in `infra/environments/<env>/horizon.values.yaml`: `enabled: true`, `issuer`, `telemetry.endpoint`, and the single addresses of `identityProvider` and `keyService` (the key service's and, on AWS, the token service's). `ci` fails when one that is required is missing. In `sandbox` it also fails until the [capacity budget](../01-architecture/13-hosting-substrates-and-sandbox.md#51-capacity-budget) has room.
+5. **A pull request of its own** that changes `provisioner` in `infra/environments/<env>/horizon.values.yaml`: `enabled: true`, `issuer`, `telemetry.endpoint`, the single addresses of `identityProvider` and `keyService` (the key service's and, on AWS, the token service's), and on AWS `roleArn`. There it also sets `migrations.roleArn`. `ci` fails when one that is required is missing. In `sandbox` it also fails until the [capacity budget](../01-architecture/13-hosting-substrates-and-sandbox.md#51-capacity-budget) has room. The next deploy starts it, and `smoke.sh` checks it.
+6. **The alerts,** once it is ready: load `infra/observability/alerts/provisioner.yaml` into the environment's Prometheus. Not before, and in no other environment: `ProvisionerStalled` also fires where the process never ran.
 
-The next deploy starts it, and `smoke.sh` checks it. Then make the first check, before a customer's tenant: ask for a synthetic tenant in the console, and see it become active. On AWS, also see that the provisioner's role is refused a data key: `aws kms generate-data-key --key-spec AES_256 --key-id alias/horizon-<env>-tenant-<id> --encryption-context horizon:key_ref=alias/horizon-<env>-tenant-<id>`, run as that role, answers `AccessDeniedException`.
+Then make the first check, before a customer's tenant: ask for a synthetic tenant in the console, and see it become active. On AWS, also see that the provisioner's role is refused a data key: `aws kms generate-data-key --key-spec AES_256 --key-id alias/horizon-<env>-tenant-<id> --encryption-context horizon:key_ref=alias/horizon-<env>-tenant-<id>`, run as that role, answers `AccessDeniedException`.
 
 **A provisioner that does not get ready rolls the whole deploy back,** the customers' roles included, since they are one release. The version before goes on running.
 
@@ -101,7 +101,7 @@ The rules are in `infra/observability/alerts/provisioner.yaml`. Both are SEV3: n
 
 ### 6.1 ProvisionerStalled
 
-No look for requests has worked for 10 minutes, or none ever did.
+No look for requests, and no attempt, has worked for 10 minutes, or none ever did.
 
 1. `kubectl -n horizon get pods -l app.kubernetes.io/name=horizon-provisioner`. No pod: it was turned off, and its alerts were left, or somebody scaled it to 0 (§5). One that restarts: its last log line names the setting that is missing or refused (§2). One that does not start: `describe` names the key that its Secret lacks.
 2. A pod that runs: the log line `the look for requests failed` has the error, nearly always PostgreSQL. The api has the same problem then: follow that incident.
@@ -112,7 +112,7 @@ Nothing is lost meanwhile: requests wait. For one that cannot, end it first as a
 
 ### 6.2 ProvisionerRequestsLate
 
-A request that is due has not been taken for 10 minutes, or one has not ended 45 minutes after it was asked for. All six attempts and the waits between them take 30.5 minutes at most, so an outage alone does not fire it.
+For 5 minutes, a request that is due has waited more than 10 minutes for its turn, or one has not ended more than 45 minutes after it was asked for. Alone, a request that meets an outage fails before that: six attempts and the waits between them take 30.5 minutes at most. Several at once can fire it, since one is carried out at a time.
 
 1. Open the requests in the console. **`daily_limit`:** 50 were begun in 24 hours. If the team did not ask for them, it is an [incident](incident-response.md): stop the provisioner, and see §5.
 2. **Several requests and slow attempts:** one is carried out at a time. The log lines `a request for a tenant did not work` say which store is slow or down.

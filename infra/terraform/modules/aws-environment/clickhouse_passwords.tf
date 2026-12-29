@@ -70,6 +70,12 @@ resource "aws_kms_key" "clickhouse_passwords" {
       condition     = length(setintersection(local.tenant_makers, concat(local.tenant_key_users, local.tenant_key_sealers, local.tenant_key_lake))) == 0
       error_message = "The operator job, the provisioner and the migration job use no tenant's key: name none of their roles in tenant_key_roles."
     }
+    # A key keeps the policy it was made with, so the check above comes before the first one: tenant_key_policy, without
+    # which no key is made, exists only from the apply that names both.
+    precondition {
+      condition     = var.tenant_key_roles == null || var.clickhouse_password_roles != null
+      error_message = "Name clickhouse_password_roles with tenant_key_roles: Terraform then checks that what creates tenants' keys uses none."
+    }
   }
 }
 

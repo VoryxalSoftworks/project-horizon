@@ -1,4 +1,4 @@
-"""The tenant that a platform admin asked for in the admin console is there, whole (issue #589), for the CI `preview` job
+"""The tenant that a platform admin asked for in the admin console is there, whole (#589), for the CI `preview` job
 (infra/scripts/preview-workflow.sh). The browser test asked for it and saw it become active; this looks in each store:
 
 - one tenant has the slug, and its log says that a platform admin made it, through a request;

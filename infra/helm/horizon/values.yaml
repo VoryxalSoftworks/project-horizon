@@ -10,6 +10,7 @@ global:
 migrations:
   enabled: true
   envFrom: []
+  roleArn: ""  # on AWS, the workload role of its ServiceAccount, where the provisioner is on
   # At most 240 s of waiting for inserts (horizon.core.clickhouse_inserts), then 300 s for the migrations. Below the
   # deploy's `helm upgrade --timeout`, which holds for this Job and then, from the start, for the rollout.
   timeoutSeconds: 540
@@ -33,6 +34,7 @@ scheduler:
 # names them. values.schema.json refuses every value that is not here.
 provisioner:
   enabled: false
+  roleArn: ""  # on AWS, the workload role of its ServiceAccount. A name, not a secret
   issuer: ""  # the customers' realm, `horizon`, where the pod reaches it; https when deployed
   telemetry:
     endpoint: ""  # HORIZON_OTLP_ENDPOINT, the collector. Empty: nothing is exported, and no alert can work
@@ -42,7 +44,8 @@ provisioner:
       postgres: { port: 5432, cidrs: [] }
       clickhouse: { port: 8443, cidrs: [] }
       collector: { port: 4318, cidrs: [] }
-      # On port 443 much else listens in a private network, the Kubernetes API included: single addresses, never a range.
+      # On port 443 much else listens in a private network, the Kubernetes API included: single addresses (/32), never a
+      # range.
       identityProvider: { port: 443, cidrs: [] }
       keyService: { port: 443, cidrs: [] }  # and the token service that a pod's cloud identity needs (STS on AWS)
   resources:

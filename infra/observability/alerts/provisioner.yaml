@@ -18,9 +18,9 @@ groups:
           summary: "The provisioner has not looked for requests in the last 10 minutes: no tenant asked for is created"
           runbook: docs/04-operations/provisioner.md#61-provisionerstalled
       - alert: ProvisionerRequestsLate
-        # The first part is a request that is due and that nobody takes. The second is one that does not end, whatever it
-        # waits for: six attempts and the waits between them take 30.5 minutes at most, so it waits for its turn behind
-        # slow ones, or for the limit of 50 a day.
+        # The first part is a request that is due and still waits for its turn: one is carried out at a time, for 2 minutes
+        # at most, so it is behind slow ones. The second is one that does not end, whatever it waits for, such as the limit
+        # of 50 a day: alone, six attempts and the waits between them take 30.5 minutes at most.
         expr: >-
           (max(horizon_provisioner_lag_seconds) > 600)
           or (max(horizon_provisioner_waiting_seconds) > 2700)

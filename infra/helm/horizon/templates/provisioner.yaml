@@ -27,12 +27,20 @@ horizon.dev/environment: {{ .Values.global.environment | default "local" }}
 {{- if and (not $local) (not (hasPrefix "https://" $issuer)) }}
 {{- fail "provisioner.issuer must be https:// in a deployed environment" }}
 {{- end }}
-# On AWS its workload role is bound to this account, so no other pod gets it: it creates tenants' keys and can use none.
+{{- if not (or $local $sandbox) }}
+{{- $_ := required "provisioner.roleArn is required on AWS: the workload role that creates tenants' keys" .Values.provisioner.roleArn }}
+{{- $_ := required "migrations.roleArn is required on AWS where the provisioner is on: the migration Job makes a password for ClickHouse" .Values.migrations.roleArn }}
+{{- end }}
+# On AWS its workload role trusts this account alone, so no other pod gets it: it creates tenants' keys and can use none.
 apiVersion: v1
 kind: ServiceAccount
 metadata:
   name: {{ $name }}
   labels: {{- include "horizon.provisioner.labels" . | nindent 4 }}
+  {{- with .Values.provisioner.roleArn }}
+  annotations:
+    eks.amazonaws.com/role-arn: {{ . }}
+  {{- end }}
 automountServiceAccountToken: false
 ---
 # Enforced where the cluster's network plugin does it (13-hosting-substrates-and-sandbox §8.2).
@@ -68,8 +76,8 @@ spec:
     # {{ $destination }}
     - to:
         {{- range . }}
-        {{- if and (not $local) (eq (int $where.port) 443) (not (regexMatch "/(2[89]|3[0-2])$" .)) }}
-        {{- fail (printf "provisioner.network.destinations.%s.cidrs: on port 443 single addresses, not %s" $destination .) }}
+        {{- if and (not $local) (has (int $where.port) (list 443 6443)) (not (hasSuffix "/32" .)) }}
+        {{- fail (printf "provisioner.network.destinations.%s.cidrs: on port %d single addresses, not %s" $destination (int $where.port) .) }}
         {{- end }}
         - ipBlock: { cidr: {{ . }} }
         {{- end }}

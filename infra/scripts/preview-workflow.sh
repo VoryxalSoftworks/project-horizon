@@ -10,9 +10,9 @@
 #   preview-workflow.sh schedule <ns> <api-release>   schedule that workflow's scope (#279), and stop one scheduler
 #   preview-workflow.sh browser <ns> the same path in a browser, in a tenant of its own (apps/web/e2e, #87)
 #   preview-workflow.sh console <ns> the internal admin console (#548, #571): what it reaches and what reaches it, then its
-#                                images in a browser with a virtual security key (apps/console/e2e); after `browser`,
-#                                which makes the public entry
-#                                and asks there for a tenant, which the provisioner creates (#589)
+#                                images in a browser with a virtual security key (apps/console/e2e), where it also asks
+#                                for a tenant that the provisioner creates (#589); after `browser`, which makes the
+#                                public entry
 #   preview-workflow.sh created <ns> <api-release> <slug>  that tenant is whole in every store, and a member of it signs
 #                                in to the API; `console` runs it
 #   preview-workflow.sh scheduled <ns> <api-release>  the scheduler that is left started the run; after `browser`, whose

@@ -17,18 +17,21 @@ tests:
       - { eval_time: 170m, alertname: ProvisionerStalled, exp_alerts: [] }
       - { eval_time: 170m, alertname: ProvisionerRequestsLate, exp_alerts: [] }
 
-  - name: a full queue of slow attempts is work, not a stop, and late once a request has waited 45 minutes
+  - name: a full queue of slow attempts is work, not a stop, and late once the next one has waited 10 minutes for its turn
     interval: 1m
     input_series:
       - series: 'horizon_provisioner_last_tick_seconds{pod="a"}'  # fresh after each attempt of 2 minutes
         values: '0 0 120 120 240 240 360 360 480 480 600 600 720 720 840 840 960 960 1080 1080 1200+60x50'
+      - series: 'horizon_provisioner_lag_seconds{pod="a"}'  # all were asked for at once
+        values: '0 0 120 120 240 240 360 360 480 480 600 600 720 720 840 840 960 960 1080 1080 1200 0x49'
       - series: 'horizon_provisioner_waiting_seconds{pod="a"}'
-        values: '0+60x70'
+        values: '0 0 120 120 240 240 360 360 480 480 600 600 720 720 840 840 960 960 1080 1080 1200 0x49'
     alert_rule_test:
       - { eval_time: 19m, alertname: ProvisionerStalled, exp_alerts: [] }
-      - { eval_time: 45m, alertname: ProvisionerRequestsLate, exp_alerts: [] }
       - { eval_time: 60m, alertname: ProvisionerStalled, exp_alerts: [] }
-      - eval_time: 52m
+      - { eval_time: 16m, alertname: ProvisionerRequestsLate, exp_alerts: [] }
+      - { eval_time: 40m, alertname: ProvisionerRequestsLate, exp_alerts: [] }
+      - eval_time: 18m
         alertname: ProvisionerRequestsLate
         exp_alerts:
           - exp_labels: { severity: sev3 }
