@@ -294,7 +294,9 @@ def test_the_catalog_says_what_goes(migrated: str, connect: Connect) -> None:
         assert all(each.why and each.how_long and each.basis for each in KEPT_AFTER_ERASURE.values())
         assert max(row["height"] for row in tables) < 50, "the foreign keys form a circle: nothing could go first"
         of_nobody = {name for name, each in POSTGRESQL.items() if each.by is EnforcedBy.NOBODY}
-        assert {row["table_name"] for row in tables} == set(POSTGRESQL) - of_nobody - {"tenancy.tenants"}
+        # A request for a tenant is no tenant's row: the provisioner deletes it 90 days after it ended (issue #550).
+        of_no_tenant = {"tenancy.tenants", "tenancy.tenant_requests"}
+        assert {row["table_name"] for row in tables} == set(POSTGRESQL) - of_nobody - of_no_tenant
         # A kept row that references an erased one would stop the erasure half-way.
         links = await admin.fetch(
             "SELECT conrelid::regclass::text AS child, confrelid::regclass::text AS parent FROM pg_constraint "
