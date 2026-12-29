@@ -242,10 +242,45 @@ prereqs = ["p2-copilot", "p2-explanations", "p2-sop-scenarios"]
 key = "p2-self-serve"
 milestone = "m2-gtm"
 area = "product"
-title = "product: self-serve trial with sample data"
-outcome = "A prospect starts a trial alone and explores Horizon on a realistic sample dataset."
-acceptance = ["Trial tenant provisioning is automatic", "Sample data from the synthetic generator", "Trial expiry and conversion path"]
+title = "product: sample data and a first forecast for a trial tenant"
+outcome = "One command fills an empty tenant with a realistic sample dataset and ends with a published forecast."
+acceptance = [
+  "One command fills an empty tenant and ends with a published forecast",
+  "The data comes from the synthetic generator and its history ends the week before the build",
+  "A repeat or a stop half-way loads nothing twice",
+  "A tenant with data of its own, or one that is not active, is refused and unchanged, and another tenant sees nothing",
+  "The request is audited",
+]
 prereqs = ["p1-admin-console", "p0-synthetic-data"]
+
+[[issue]]
+key = "p2-trial-term"
+milestone = "m2-gtm"
+area = "product"
+title = "product: trial plan with an end date, limits and a path to customer"
+outcome = "A trial lasts 14 days within its limits, warns before it ends, closes by itself, and leads to a contract through the team."
+acceptance = [
+  "A `trial` plan ends after 14 days, and the team can extend it once by 14",
+  "A trial has at most 3 people, the sample's 500 series, 1 forecast at a time and 5 a day, and no API keys, Bridge Agents, webhooks or SSO",
+  "Its admins get a mail 3 days before the end and on the day",
+  "Access ends that day through a database function that can close only a tenant whose trial has ended, accepted in an ADR; the data waits 14 days, and erasing it stays an operator's command",
+  "A button tells the team that a prospect wants to become a customer",
+]
+prereqs = ["p2-self-serve", "p0-run-caps"]
+
+[[issue]]
+key = "p2-trial-sign-up"
+milestone = "m2-gtm"
+area = "product"
+title = "product: self-serve sign-up for a trial"
+outcome = "A prospect confirms a company address and gets a trial tenant with sample data, alone. Sign-up is off in every environment until a maintainer opens it."
+acceptance = [
+  "A stranger who confirms a company address, with a second factor, gets a trial tenant with sample data and no operator step",
+  "One trial per company domain, 10 new a day and 50 active; past that, a waiting list",
+  "Registering an address that belongs to somebody else gives no access to an invitation sent to it, settled in an ADR",
+  "Sign-up is off by default in every environment",
+]
+prereqs = ["p2-trial-term", "p1-admin-console-tenants"]
 
 [[issue]]
 key = "p2-billing"
@@ -272,6 +307,6 @@ area = "product"
 title = "exit: 15 paying customers, ≥ 50 % running S&OP in Horizon, GRR ≥ 90 %"
 outcome = "The Phase 2 commercial exit criteria are met and reported."
 acceptance = ["Customer and S&OP usage report linked", "GRR calculation linked"]
-prereqs = ["p2-gap-to-budget", "p2-drp", "p2-copilot-summaries", "p2-integrations", "p2-self-serve", "p2-billing"]
+prereqs = ["p2-gap-to-budget", "p2-drp", "p2-copilot-summaries", "p2-integrations", "p2-self-serve", "p2-trial-term", "p2-trial-sign-up", "p2-billing"]
 evidence = "acceptance"
 evidence_details = "A maintainer reviews the commercial report and comments /accept."
