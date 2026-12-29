@@ -1,0 +1,6 @@
+apiVersion: v2
+name: console
+description: Horizon internal admin console, its app and its service in one pod with no address (a subchart of `horizon`)
+type: application
+version: 0.1.0
+appVersion: "0.1.0"

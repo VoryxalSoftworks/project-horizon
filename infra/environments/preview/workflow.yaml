@@ -26,3 +26,13 @@ metadata:
   name: horizon-services-identity
 data:
   HORIZON_OIDC_ISSUER: http://keycloak:8080/realms/horizon
+---
+# The admin console's Secret, in the shape of a deployed one (docs/04-operations/admin-console.md §2). The password is the
+# local stack's synthetic one (horizon.core.db_roles.local_password).
+apiVersion: v1
+kind: Secret
+metadata:
+  name: horizon-console
+stringData:
+  HORIZON_PG_HOST: postgres
+  HORIZON_PG_PASSWORD: console_rt-local

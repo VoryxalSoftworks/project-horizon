@@ -18,6 +18,12 @@ on:
       web_digest:
         type: string
         required: true
+      console_digest:
+        type: string
+        required: true
+      console_web_digest:
+        type: string
+        required: true
       require_deployed:
         description: Environment the same commit must already be live on (promotion order)
         type: string
@@ -144,10 +150,14 @@ jobs:
             -f "infra/environments/${{ inputs.environment }}/api.values.yaml" \
             -f "infra/environments/${{ inputs.environment }}/worker.values.yaml" \
             -f "infra/environments/${{ inputs.environment }}/web.values.yaml" \
+            -f "infra/environments/${{ inputs.environment }}/console.values.yaml" \
             --set api.image.digest="${{ inputs.api_digest }}" \
             --set worker.image.digest="${{ inputs.worker_digest }}" \
             --set web.image.digest="${{ inputs.web_digest }}" \
+            --set console.image.digest="${{ inputs.console_digest }}" \
+            --set console.webImage.digest="${{ inputs.console_web_digest }}" \
             --set api.image.tag="${{ github.sha }}" --set worker.image.tag="${{ github.sha }}" --set web.image.tag="${{ github.sha }}" \
+            --set console.image.tag="${{ github.sha }}" --set console.webImage.tag="${{ github.sha }}" \
             --force-conflicts --atomic --wait --timeout 10m
       - name: Smoke checks
         run: bash infra/scripts/smoke.sh horizon horizon "${{ inputs.environment }}" "${{ github.sha }}"

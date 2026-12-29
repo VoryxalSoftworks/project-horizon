@@ -1,5 +1,5 @@
 # Defaults of the release. Per environment, infra/environments/<env>/horizon.values.yaml sets `global` and
-# `migrations`, and api.values.yaml, worker.values.yaml and web.values.yaml set each role under its key.
+# `migrations`, and api.values.yaml, worker.values.yaml, web.values.yaml and console.values.yaml set each role under its key.
 global:
   environment: local
   imagePullSecrets: []
@@ -38,3 +38,5 @@ api:
     pullPolicy: IfNotPresent
 worker: {}
 web: {}
+console:
+  enabled: false  # the internal admin console: an environment turns it on (docs/04-operations/admin-console.md)
