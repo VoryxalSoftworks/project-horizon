@@ -9,6 +9,7 @@ from typing import Any
 import pytest
 from fastapi import Depends
 from http_support import conventions_app
+from pydantic import BaseModel
 
 from horizon.core.auditing import not_audited
 from horizon.core.http.contract import BEARER, contract_violations, install_contract, raises
@@ -191,6 +192,44 @@ def test_the_guard_names_a_contract_that_lost_a_declaration() -> None:
 def test_raises_takes_only_api_errors() -> None:
     with pytest.raises(TypeError, match="HorizonError"):
         raises(ValueError)  # type: ignore[arg-type]
+
+
+class _Order(BaseModel):
+    id: int
+
+
+def test_an_error_declares_what_it_adds_to_its_problem() -> None:
+    app = conventions_app()
+    router = api_router()
+
+    @router.get("/orders/{order_id}", dependencies=[Depends(require_permission(Permission.DATA_READ))])
+    @raises(UploadNotFound, UploadNotReady, adds={UploadNotReady: {"orders": list[_Order]}})
+    async def read_order(order_id: int) -> None: ...
+
+    app.include_router(router)
+    install_contract(app)
+
+    spec = app.openapi()
+    read = spec["paths"]["/v1/orders/{order_id}"]["get"]
+    added = read["responses"]["409"]["content"][PROBLEM_JSON]["schema"]["allOf"][1]
+    assert added["properties"] == {
+        "code": {"type": "string", "enum": ["upload_not_ready"]},
+        "orders": {
+            "type": "array",
+            "items": {"$ref": "#/components/schemas/_Order"},
+            "description": "Only for upload_not_ready",
+        },
+    }
+    assert "required" not in added  # another code of the same status does not have it
+    assert spec["components"]["schemas"]["_Order"]["properties"].keys() == {"id"}
+    assert _codes(read, "404") == ["upload_not_found"]
+    assert "orders" not in str(read["responses"]["404"])
+    assert contract_violations(app) == []
+
+
+def test_only_a_declared_error_adds_to_its_problem() -> None:
+    with pytest.raises(TypeError, match="does not declare"):
+        raises(UploadNotFound, adds={UploadNotReady: {"orders": list[int]}})
 
 
 def test_a_router_added_later_is_declared_too() -> None:

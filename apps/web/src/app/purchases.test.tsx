@@ -418,3 +418,157 @@ describe("what another person changed", () => {
     expect(box("P9")).toBeChecked();
   });
 });
+
+describe("how an action ended", () => {
+  const status = () => screen.getAllByRole("status").map((one) => one.textContent);
+
+  it.each(["list", "filter"] as const)(
+    "does not bring back the message of an earlier action, nor move the focus, on the way back to a %s",
+    async (what) => {
+      const router = open();
+      await listed(["P9", "P1", "P5"]);
+      fireEvent.click(box("P9"));
+      press(ptBR["purchases.accept"]);
+      await says("1 sugestão aceita.");
+      await router.navigate({
+        to: "/purchases",
+        search: what === "list" ? { state: "accepted" } : { item: "P5" },
+      });
+      await listed(what === "list" ? ["P9"] : ["P5"]);
+      expect(screen.queryByText("1 sugestão aceita.")).not.toBeInTheDocument();
+      const link = screen.getByRole("link", { name: ptBR["purchases.releases.title"] });
+      link.focus();
+      await router.navigate({ to: "/purchases", search: {} });
+      await listed(["P1", "P5"]);
+      expect(screen.queryByText("1 sugestão aceita.")).not.toBeInTheDocument();
+      expect(link).toHaveFocus();
+    },
+  );
+
+  it.each([
+    ["made", "1 sugestão aceita.", ["P9"]],
+    ["changed", /^Nada foi gravado: 1 sugestão mudou desde que você leu a lista\.$/, []],
+    ["lost", ptBR["purchases.lost.away"], ["P9"]],
+  ] as const)(
+    "shows an answer that arrives after a change of list, and leaves the focus where it is: %s",
+    async (how, words, accepted) => {
+      open();
+      await listed(["P9", "P1", "P5"]);
+      fireEvent.click(box("P9"));
+      if (how === "changed") shop.elsewhere("P9", { quantity: 120 });
+      if (how === "lost") shop.next = "lost";
+      const answer = shop.hold();
+      press(ptBR["purchases.accept"]);
+      const list = screen.getByRole("button", { name: ptBR["purchases.list.accepted"] });
+      list.focus();
+      fireEvent.click(list);
+      await screen.findByRole("heading", { name: ptBR["purchases.list.accepted"] });
+      await waitFor(() => {
+        expect(shop.asked.at(-1)).toMatchObject({ state: "accepted" });
+      });
+      const reads = shop.asked.length;
+      answer();
+      await says(words);
+      expect(status()).toContainEqual(expect.stringMatching(words));
+      expect(list).toHaveFocus();
+      await waitFor(() => {
+        expect(shop.asked).toHaveLength(reads + 1); // the action may have changed this list
+      });
+      await listed([...accepted]);
+      if (how === "changed")
+        expect(
+          screen.getByRole("region", { name: ptBR["purchases.changed.title"] }),
+        ).toHaveTextContent("Item P9, local L1 A quantidade agora é 120; era 96.");
+    },
+  );
+
+  it("keeps what is chosen in another filter when an answer arrives", async () => {
+    const router = open();
+    await listed(["P9", "P1", "P5"]);
+    fireEvent.click(box("P9"));
+    const answer = shop.hold();
+    press(ptBR["purchases.accept"]);
+    await router.navigate({ to: "/purchases", search: { item: "P5" } });
+    await listed(["P5"]);
+    fireEvent.click(box("P5"));
+    const field = screen.getByLabelText(ptBR["purchases.find.item"]);
+    field.focus();
+    const reads = shop.asked.length;
+    answer();
+    await says("1 sugestão aceita.");
+    await waitFor(() => {
+      expect(shop.asked).toHaveLength(reads + 1);
+    });
+    await listed(["P5"]);
+    expect(box("P5")).toBeChecked();
+    expect(field).toHaveFocus();
+  });
+
+  it("takes the focus of a row that a late answer reads again", async () => {
+    shop.rows = [...shop.rows, suggestion({ item_code: "A1", state: "accepted" })];
+    open();
+    await listed(["P9", "P1", "P5"]);
+    fireEvent.click(box("P9"));
+    const answer = shop.hold();
+    press(ptBR["purchases.accept"]);
+    press(ptBR["purchases.list.accepted"]);
+    await listed(["A1"]);
+    box("A1").focus();
+    answer();
+    const words = await says("1 sugestão aceita.");
+    await waitFor(() => {
+      expect(words).toHaveFocus();
+    });
+  });
+
+  it("shows an answer on the way back to its list, without the choice that is gone", async () => {
+    open();
+    await listed(["P9", "P1", "P5"]);
+    fireEvent.click(all());
+    shop.elsewhere("P9", { quantity: 120 });
+    const answer = shop.hold();
+    press(ptBR["purchases.accept"]);
+    press(ptBR["purchases.list.accepted"]);
+    await says(ptBR["purchases.empty.accepted"]);
+    press(ptBR["purchases.list.proposed"]);
+    await listed(["P9", "P1", "P5"]);
+    answer();
+    await says(/^Nada foi gravado: 1 sugestão mudou desde que você leu a lista\.$/);
+    await listed(["P9", "P1", "P5"]);
+    expect(cells("P9")[2]).toBe("120calculado: 96");
+    expect(box("P1")).not.toBeChecked();
+  });
+
+  it("does not choose again what was refused, on the way back after a late answer", async () => {
+    open();
+    await listed(["P9", "P1", "P5"]);
+    fireEvent.click(all());
+    shop.elsewhere("P9", { quantity: 120 });
+    const answer = shop.hold();
+    press(ptBR["purchases.accept"]);
+    press(ptBR["purchases.list.accepted"]);
+    await says(ptBR["purchases.empty.accepted"]);
+    answer();
+    await says(/^Nada foi gravado: 1 sugestão mudou desde que você leu a lista\.$/);
+    press(ptBR["purchases.list.proposed"]);
+    await listed(["P9", "P1", "P5"]);
+    expect(cells("P9")[2]).toBe("120calculado: 96");
+    expect(all()).not.toBeChecked();
+    expect(screen.getByText("Nenhuma escolhida")).toBeInTheDocument();
+  });
+
+  it("leaves the list alone when a late answer says that nothing was done", async () => {
+    open();
+    await listed(["P9", "P1", "P5"]);
+    fireEvent.click(box("P9"));
+    shop.next = refusal(429, "rate_limited");
+    const answer = shop.hold();
+    press(ptBR["purchases.accept"]);
+    press(ptBR["purchases.list.accepted"]);
+    await says(ptBR["purchases.empty.accepted"]);
+    const reads = shop.asked.length;
+    answer();
+    await says(ptBR["purchases.error.rate_limited"]);
+    expect(shop.asked).toHaveLength(reads);
+  });
+});

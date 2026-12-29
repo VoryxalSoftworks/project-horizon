@@ -13612,6 +13612,11 @@ paths:
                       type: string
                       enum:
                       - recommendation_changed
+                    recommendations:
+                      items:
+                        $ref: '#/components/schemas/RecommendationOut'
+                      type: array
+                      description: Only for recommendation_changed
         '413':
           description: Request body too large
           content:
@@ -13755,6 +13760,11 @@ paths:
                       type: string
                       enum:
                       - recommendation_changed
+                    recommendations:
+                      items:
+                        $ref: '#/components/schemas/RecommendationOut'
+                      type: array
+                      description: Only for recommendation_changed
         '413':
           description: Request body too large
           content:
@@ -13897,6 +13907,11 @@ paths:
                       type: string
                       enum:
                       - recommendation_changed
+                    recommendations:
+                      items:
+                        $ref: '#/components/schemas/RecommendationOut'
+                      type: array
+                      description: Only for recommendation_changed
         '413':
           description: Request body too large
           content:
@@ -14039,6 +14054,11 @@ paths:
                       type: string
                       enum:
                       - recommendation_changed
+                    recommendations:
+                      items:
+                        $ref: '#/components/schemas/RecommendationOut'
+                      type: array
+                      description: Only for recommendation_changed
         '413':
           description: Request body too large
           content:
@@ -14198,6 +14218,11 @@ paths:
                       - idempotency_key_in_use
                       - nothing_to_release
                       - recommendation_changed
+                    recommendations:
+                      items:
+                        $ref: '#/components/schemas/RecommendationOut'
+                      type: array
+                      description: Only for recommendation_changed
         '413':
           description: Request body too large
           content:

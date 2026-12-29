@@ -85,6 +85,74 @@ describe("a release of purchases", () => {
     expect(shop.sent.at(-1)?.body).toEqual({});
   });
 
+  it("a lost release of all, closed and opened again, stays one release", async () => {
+    open("/purchases?state=accepted");
+    await box("P1");
+    press(ptBR["purchases.releaseAll"]);
+    await screen.findByRole("dialog");
+    shop.next = "lost";
+    press(confirmAll);
+    await screen.findByText(ptBR["purchases.release.lost"]);
+    shop.rows = [...shop.rows, accepted("P4")];
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    await box("P4");
+
+    press(ptBR["purchases.releaseAll"]);
+    await screen.findByRole("dialog");
+    shop.next = refusal(429, "rate_limited"); // it says nothing of the first request
+    press(confirmAll);
+    await screen.findByText(ptBR["purchases.error.rate_limited"]);
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    });
+
+    press(ptBR["purchases.releaseAll"]);
+    await screen.findByRole("dialog");
+    press(confirmAll);
+    // Not "none is left": P4 was accepted after it.
+    await screen.findByText(/^Esta é a liberação que já tinha sido feita, com 3 linhas:/);
+    expect(shop.releases).toHaveLength(1);
+    expect(new Set(shop.sent.map(({ key }) => key)).size).toBe(1);
+    expect(shop.rows.at(-1)?.state).toBe("accepted");
+
+    // That one has its answer: the next is another.
+    await box("P4");
+    press(ptBR["purchases.releaseAll"]);
+    await screen.findByRole("dialog");
+    press(confirmAll);
+    await screen.findByText(/^Liberação feita com 1 linha\./);
+    expect(shop.releases).toHaveLength(2);
+  });
+
+  it("reads the list again when the dialog is closed after a lost answer", async () => {
+    open("/purchases?state=accepted");
+    await box("P1");
+    press(ptBR["purchases.releaseAll"]);
+    await screen.findByRole("dialog");
+    shop.next = "lost";
+    press(confirmAll);
+    await screen.findByText(ptBR["purchases.release.lost"]);
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    const words = await screen.findByText(ptBR["purchases.release.unknown"]);
+    await screen.findByText(ptBR["purchases.empty.accepted"]);
+    await waitFor(() => {
+      expect(words.closest("[role=status]")).toHaveFocus();
+    });
+  });
+
+  it("does not read the list again when the dialog is closed without a request", async () => {
+    open("/purchases?state=accepted");
+    await box("P1");
+    const reads = shop.asked.length;
+    press(ptBR["purchases.releaseAll"]);
+    fireEvent.keyDown(await screen.findByRole("dialog"), { key: "Escape" });
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: ptBR["purchases.releaseAll"] })).toHaveFocus();
+    });
+    expect(shop.asked).toHaveLength(reads);
+  });
+
   it("shows what changed instead of releasing it", async () => {
     open("/purchases?state=accepted");
     fireEvent.click(await box("P1"));

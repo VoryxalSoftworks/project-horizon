@@ -19,7 +19,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from horizon.core.auditing import audited
 from horizon.core.http.contract import raises
 from horizon.core.http.conventions import api_router
-from horizon.core.http.errors import WorkflowsUnavailable
+from horizon.core.http.errors import Additions, WorkflowsUnavailable
 from horizon.core.http.idempotency import IdempotentRequest, idempotency, not_idempotent
 from horizon.core.http.identity import Identity
 from horizon.core.http.pagination import CursorPage, PageParams, page_params
@@ -201,6 +201,9 @@ class ReleaseLine(_Model):
         )
 
 
+CHANGED: Additions = {RecommendationChanged: {"recommendations": list[RecommendationOut]}}  # by `_changed_problem`
+
+
 def _changed_problem(refused: RecommendationChanged, request: Request) -> Response:
     """Adds the suggestions that changed, as they are now: a caller shows them instead of overwriting them."""
     now = [RecommendationOut.of(one).model_dump(mode="json") for one in refused.changed]
@@ -299,7 +302,7 @@ async def list_recommendations(
 
 @router.put("/recommendations/{recommendation_id}/quantity", response_model=RecommendationOut, dependencies=[MANAGE])
 @audited("recommendation.changed")
-@raises(RecommendationNotFound, RecommendationChanged, InvalidOrderQuantity)
+@raises(RecommendationNotFound, RecommendationChanged, InvalidOrderQuantity, adds=CHANGED)
 async def change_recommendation_quantity(
     recommendation_id: UUID,
     body: QuantityIn,
@@ -320,7 +323,7 @@ async def change_recommendation_quantity(
 
 @router.post("/recommendations:accept", response_model=DecisionOut, dependencies=[MANAGE, AS_SEEN])
 @audited("recommendation.accepted")
-@raises(RecommendationNotFound, RecommendationChanged)
+@raises(RecommendationNotFound, RecommendationChanged, adds=CHANGED)
 async def accept_recommendations(
     body: DecisionIn, request: Request, identity: Identity, actor: Caller, database: Database
 ) -> DecisionOut | Response:
@@ -332,7 +335,7 @@ async def accept_recommendations(
 
 @router.post("/recommendations:reject", response_model=DecisionOut, dependencies=[MANAGE, AS_SEEN])
 @audited("recommendation.rejected")
-@raises(RecommendationNotFound, RecommendationChanged)
+@raises(RecommendationNotFound, RecommendationChanged, adds=CHANGED)
 async def reject_recommendations(
     body: RejectionIn, request: Request, identity: Identity, actor: Caller, database: Database
 ) -> DecisionOut | Response:
@@ -344,7 +347,7 @@ async def reject_recommendations(
 
 @router.post("/recommendations:reopen", response_model=DecisionOut, dependencies=[MANAGE, AS_SEEN])
 @audited("recommendation.reopened")
-@raises(RecommendationNotFound, RecommendationChanged)
+@raises(RecommendationNotFound, RecommendationChanged, adds=CHANGED)
 async def reopen_recommendations(
     body: DecisionIn, request: Request, identity: Identity, actor: Caller, database: Database
 ) -> DecisionOut | Response:
@@ -356,7 +359,7 @@ async def reopen_recommendations(
 
 @router.post("/purchase-releases", status_code=201, response_model=ReleaseMade, dependencies=[MANAGE])
 @audited("purchase_release.created")
-@raises(NothingToRelease, RecommendationNotFound, RecommendationChanged)
+@raises(NothingToRelease, RecommendationNotFound, RecommendationChanged, adds=CHANGED)
 async def create_purchase_release(
     body: ReleaseIn,
     request: Request,
