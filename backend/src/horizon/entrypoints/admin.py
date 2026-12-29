@@ -15,6 +15,7 @@ refuse to start with the ClickHouse administrator (`horizon.core.clickhouse.chec
         [--planner-seats-limit N] [--frozen-plan-years N|plan]
     python -m horizon.entrypoints.admin set-billing-terms --tenant <id> --first-month YYYY-MM [--payment-days N]
         [--negotiated-plan enterprise --monthly-fee 35000.00 --extra-block-price 250.00] [--extra-seat-price 90.00]
+        [--clear-last-month]
     python -m horizon.entrypoints.admin invoice-final --tenant <id> --last-month YYYY-MM
     python -m horizon.entrypoints.admin billing-enroll --tenant <id> [--tenant <id> ...] [--tenants-file F]
     python -m horizon.entrypoints.admin projection-retention-enroll --tenant <id> [...] [--tenants-file F]
@@ -68,7 +69,9 @@ before it, and `set-plan` puts a tenant on a plan (pricing §3), with limits of 
 and the years its contract keeps frozen plans (`plan`: the plan's own period; not given: as recorded).
 `set-billing-terms` records what was agreed with a tenant (issue #572): the first month to invoice, the days to pay and
 negotiated prices, in reais. Without terms a tenant is never invoiced. The command replaces what was recorded: a price
-left out is the price list's again (pricing §3), and invoices already issued keep theirs. The invoices are made on the
+left out is the price list's again (pricing §3), and invoices already issued keep theirs.
+The last month that `invoice-final` recorded stays, unless `--clear-last-month` for a customer who comes back.
+The invoices are made on the
 1st of each month, by the job that this makes due. `invoice-final`, before `tenant-close`, makes the ones of a customer
 who leaves up to the month named, which is charged whole, and none after it. It starts a workflow and waits for it, so
 it needs the API's grant key and Temporal. It exits with 1 when an invoice is held for review.
@@ -268,13 +271,18 @@ async def _set_plan(
         await engine.dispose()
 
 
-async def _set_terms(settings: Settings, tenant_id: UUID, terms: billing.Terms) -> datetime:
+async def _set_terms(settings: Settings, tenant_id: UUID, terms: billing.Terms, clear_last_month: bool) -> datetime:
     engine = create_database_engine(settings)
     unit_of_work, context = UnitOfWork(engine), operator_context(tenant_id)
     try:
         await tenancy.refuse_erased(unit_of_work, context)
         return await billing.set_terms(
-            unit_of_work, context, terms, actor=Actor.operator("set-billing-terms"), now=datetime.now(UTC)
+            unit_of_work,
+            context,
+            terms,
+            actor=Actor.operator("set-billing-terms"),
+            now=datetime.now(UTC),
+            clear_last_month=clear_last_month,
         )
     finally:
         await engine.dispose()
@@ -794,7 +802,7 @@ def _invoice_command(arguments: argparse.Namespace) -> int:
                 extra_block=arguments.extra_block_price,
                 extra_seat=arguments.extra_seat_price,
             )
-            due = asyncio.run(_set_terms(settings, tenant_id, terms))
+            due = asyncio.run(_set_terms(settings, tenant_id, terms, arguments.clear_last_month))
             print(f"tenant {tenant_id} is invoiced from {terms.first_month:%Y-%m}; next job {due:%Y-%m-%d %H:%M} UTC")
             return 0
         held, last = asyncio.run(_final_invoice(settings, tenant_id, arguments.last_month))
@@ -1050,6 +1058,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     terms.add_argument("--extra-block-price", type=_reais, help="in reais, of 1,000 active series above the limit")
     terms.add_argument(
         "--extra-seat-price", type=_reais, help="in reais a month, of a planner seat sold beyond the plan's"
+    )
+    terms.add_argument(
+        "--clear-last-month", action="store_true", help="invoice again a customer whose last month was recorded"
     )
     final = commands.add_parser("invoice-final", help="make the last invoice of a customer who leaves")
     final.add_argument("--last-month", type=_month, required=True, help="the last month to invoice, YYYY-MM")

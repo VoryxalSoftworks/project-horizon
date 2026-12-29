@@ -695,8 +695,8 @@ async def fill(world: World) -> None:
     for meter in ("record", "record_seats", "record_storage"):
         await run(f"billing.usage.{meter}")
     await world.admin.execute(
-        "INSERT INTO billing.terms (tenant_id, first_month, payment_days) "
-        "VALUES ($1, (date_trunc('month', now() AT TIME ZONE 'UTC') - interval '2 months')::date, 15)",
+        "INSERT INTO billing.terms (tenant_id, first_month, last_month, payment_days) "
+        "VALUES ($1, '2026-01-01', '2026-01-01', 15)",
         acme.tenant_id,
     )
     assert await run("billing.invoices.make") == [0, 1]  # held: acme had no plan then

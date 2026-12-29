@@ -7,6 +7,7 @@ from datetime import UTC, date, datetime
 import pytest
 
 from horizon.modules.billing.domain.invoices import (
+    UNKNOWN_PLAN,
     Calculation,
     LineKind,
     PlanState,
@@ -46,6 +47,13 @@ def test_the_fee_and_the_extra_blocks_of_the_peak() -> None:
     assert three_blocks.total == 490_000 + 3 * 60_000
     assert profissional.total == 1_490_000 + 25_000
     assert (one_more.series_peak, one_more.series_limit) == (5_001, 5_000)
+
+
+def test_a_month_whose_plan_is_not_known_from_its_start_is_held() -> None:
+    kept = [PlanState(BEFORE, UNKNOWN_PLAN), PlanState(in_april(16), "profissional")]
+    assert calculate(APRIL, kept, 10, TERMS) == Calculation(APRIL, ReviewReason.PLAN_MISSING, series_peak=10)
+    since_the_first = [kept[0], PlanState(in_april(1), "profissional")]
+    assert calculate(APRIL, since_the_first, 10, TERMS).total == 1_490_000
 
 
 def test_only_seats_sold_are_charged() -> None:

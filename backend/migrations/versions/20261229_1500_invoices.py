@@ -430,6 +430,11 @@ def upgrade() -> None:
         "INSERT INTO billing.plan_changes (tenant_id, changed_at, plan, active_series_limit, planner_seats_limit) "
         "SELECT tenant_id, since, plan, active_series_limit, planner_seats_limit FROM billing.subscriptions"
     )
+    # `since` is the last change of plan. What came before was not kept: say so, and a month of then is not guessed.
+    op.execute(
+        "INSERT INTO billing.plan_changes (tenant_id, changed_at, plan) "
+        "SELECT tenant_id, timestamptz '2000-01-01 00:00+00', 'unknown' FROM billing.subscriptions"
+    )
     op.execute("ALTER TABLE billing.plan_changes FORCE ROW LEVEL SECURITY")
     op.execute("ALTER TABLE billing.subscriptions FORCE ROW LEVEL SECURITY")
 

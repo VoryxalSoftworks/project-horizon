@@ -12,22 +12,24 @@ from typing import Any
 
 import asyncpg
 import pytest
-from members_support import InMemoryDirectory
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 from temporalio.worker import Worker
 from test_audit_retention import month as months_ago  # month(0): the last one due; month(-1): the first one kept
 from test_ingestion import ACTOR, grants, new_tenant, runtime
+from test_tenant_closing import Directory
 from test_upload_routes import Api, with_api
 
 from horizon.core.db_roles import ADMIN, API, OFFBOARD, WORKER
 from horizon.core.http.pagination import PageParams
+from horizon.core.schedules import run_due
 from horizon.core.settings import load_settings
 from horizon.core.temporal import connect as connect_temporal
 from horizon.core.tenancy import TenantContext
 from horizon.core.workflows.interceptor import TenantGrantInterceptor
 from horizon.core.workflows.runs import GrantRuns
 from horizon.entrypoints import admin
+from horizon.entrypoints.scheduler import starters
 from horizon.modules.audit import api as audit
 from horizon.modules.billing import api as billing
 from horizon.modules.billing.application import invoices as service
@@ -130,7 +132,10 @@ def test_a_change_of_plan_is_kept_by_the_database(
         acme = await new_tenant(tenants, "acme")
         async with runtime(API) as (work, _):
             for plan, seats in (("essencial", None), ("essencial", None), ("essencial", 5), ("profissional", None)):
-                await billing.set_plan(work, acme, plan, planner_seats_limit=seats, actor=ACTOR, now=datetime.now(UTC))
+                now = datetime.now(UTC)
+                await billing.set_plan(
+                    work, acme, plan, active_series_limit=None, planner_seats_limit=seats, actor=ACTOR, now=now
+                )
         connection = await connect(ADMIN, migrated)
         try:
             rows = await connection.fetch(
@@ -334,7 +339,10 @@ def test_the_final_invoice_comes_before_the_closing(
                 assert last is not None
                 assert (held, last.status, last.total) == (0, "issued", 490_000)  # the whole month
 
-                directory = InMemoryDirectory(acme.tenant_id)
+                # A price put right afterwards does not start the invoices again.
+                await agree(acme, billing.Terms(first_month=this_month, extra_seat=9_000), now)
+
+                directory = Directory(acme.tenant_id)
                 await tenancy.close_tenant(
                     offboard, acme, slug="acme", reference="REQ-1", actor=ACTOR, directory=directory
                 )
@@ -343,5 +351,56 @@ def test_the_final_invoice_comes_before_the_closing(
         next_year = now.replace(year=now.year + 1, day=1)
         assert await make(acme, next_year) == (0, 0)  # nothing after the last month
         assert [each.month for each in await invoices(acme)] == [this_month]
+
+        async with runtime(API) as (work, _):  # a customer who comes back
+            back = billing.Terms(first_month=this_month)
+            await billing.set_terms(work, acme, back, actor=ACTOR, now=now, clear_last_month=True)
+        assert (await make(acme, next_year))[1] > 0  # held: nobody counted those months
+
+    asyncio.run(scenario())
+
+
+def test_a_month_that_the_terms_leave_out_meanwhile_is_not_made(
+    migrated: str, tenants: list[TenantContext], connect: Connect
+) -> None:
+    async def scenario() -> None:
+        acme = await customer(connect, migrated, tenants)
+        await agree(acme, billing.Terms(first_month=MARCH, last_month=MARCH))
+        await count(acme, {MARCH: 10, APRIL: 10})
+        async with runtime(WORKER) as (work, _):  # a job that had read the terms before
+            assert await service._invoice_month(work, acme, APRIL, clock=MAY_JOB, actor=ACTOR) is None
+        assert await invoices(acme) == []
+
+    asyncio.run(scenario())
+
+
+def test_the_scheduler_starts_the_job_of_a_due_tenant(
+    migrated: str, tenants: list[TenantContext], connect: Connect
+) -> None:
+    async def scenario() -> None:
+        acme = await customer(connect, migrated, tenants)
+        await count(acme, {MARCH: 10})
+        await agree(acme, replace(TERMS, last_month=MARCH), datetime(2026, 3, 10, tzinfo=UTC))
+        client, issuer = await connect_temporal(load_settings()), grants()
+        async with runtime(API) as (api, _), runtime(WORKER) as (work, _):
+            async with Worker(
+                client,
+                task_queue=billing.BILLING_TASK_QUEUE,
+                workflows=billing.WORKFLOWS,
+                activities=billing.worker_activities(work, None),
+                interceptors=[TenantGrantInterceptor(issuer, GrantRuns.in_postgres(work))],
+            ):
+                await run_due(api.engine, starters(api, client, issuer), now=APRIL_JOB)
+                for _ in range(100):
+                    if found := await invoices(acme):
+                        break
+                    await asyncio.sleep(0.1)
+        assert [(each.month, each.status) for each in found] == [(MARCH, "issued")]
+        connection = await connect(ADMIN, migrated)
+        try:
+            due = "SELECT due_at FROM core.due_work WHERE tenant_id = $1 AND kind = 'monthly-invoice'"
+            assert await connection.fetchval(due, acme.tenant_id) == MAY_JOB
+        finally:
+            await connection.close()
 
     asyncio.run(scenario())

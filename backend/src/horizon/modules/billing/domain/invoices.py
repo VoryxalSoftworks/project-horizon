@@ -30,13 +30,17 @@ MAX_MONTHS = 12  # invoiced in one run, and as many held ones looked at again
 _RANK = {plan: rank for rank, plan in enumerate(LIST_PRICES)}
 
 
+# The plan of a tenant before its history began, in the migration that made the history (d4f8a1c36b72).
+UNKNOWN_PLAN = "unknown"
+
+
 class InvoiceStatus(StrEnum):
     ISSUED = "issued"  # never changes again
     NEEDS_REVIEW = "needs_review"  # no amount yet: a person has to look
 
 
 class ReviewReason(StrEnum):
-    PLAN_MISSING = "plan_missing"  # the tenant had no plan in the month
+    PLAN_MISSING = "plan_missing"  # no plan in the month, or none known at its start
     USAGE_NOT_COUNTED = "usage_not_counted"  # no day of the month has a count of active series
     PLAN_PRICE_MISSING = "plan_price_missing"
     SERIES_PRICE_MISSING = "series_price_missing"
@@ -155,7 +159,7 @@ def calculate(month: date, changes: Sequence[PlanState], series_peak: int | None
     """What the month costs. `changes` holds the last change before the month and those of the month, and may hold
     others. `series_peak` is None when no day of the month was counted."""
     days, series_limit = _days(month, changes)
-    if not days:
+    if not days or days[0].plan == UNKNOWN_PLAN:  # any plan ranks above it, so it is only ever the first
         return Calculation(month, ReviewReason.PLAN_MISSING, series_peak=series_peak)
     plan, seats_limit = days[-1].plan, days[-1].seats
 

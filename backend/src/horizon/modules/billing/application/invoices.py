@@ -47,14 +47,24 @@ class Made:
 
 
 async def set_terms(
-    unit_of_work: UnitOfWork, context: TenantContext, terms: Terms, *, actor: audit.Actor, now: datetime
+    unit_of_work: UnitOfWork,
+    context: TenantContext,
+    terms: Terms,
+    *,
+    actor: audit.Actor,
+    now: datetime,
+    clear_last_month: bool = False,
 ) -> datetime:
     """Record what was agreed with the tenant, in place of what was recorded, and make its monthly job due: now when an
     invoice is held, which these terms may release, and otherwise at the next start, so that a mistake can still be put
-    right. Returns when. Invoices already issued keep the prices they had."""
-    check_terms(terms)
+    right. Returns when. Invoices already issued keep the prices they had, and a customer who leaves keeps the recorded
+    last month, unless `clear_last_month`."""
     async with unit_of_work.transaction(context) as connection:
         await invoice_tables.lock_invoices(connection, context.tenant_id)
+        recorded = await invoice_tables.get_terms(connection)
+        if terms.last_month is None and recorded is not None and not clear_last_month:
+            terms = replace(terms, last_month=recorded.last_month)
+        check_terms(terms)
         await invoice_tables.put_terms(connection, context.tenant_id, terms)
         held = InvoiceStatus.NEEDS_REVIEW in (await invoice_tables.statuses(connection)).values()
         due = now if held else next_invoice_start(now)
@@ -116,19 +126,21 @@ async def make_invoices(
         for month in [*missing[:MAX_MONTHS], *held[-MAX_MONTHS:]]
     ]
     issued = sum(status is InvoiceStatus.ISSUED for status in made)
-    return Made(issued=issued, held=len(made) - issued)
+    return Made(issued=issued, held=sum(status is InvoiceStatus.NEEDS_REVIEW for status in made))
 
 
 async def _invoice_month(
     unit_of_work: UnitOfWork, context: TenantContext, month: date, *, clock: datetime, actor: audit.Actor
-) -> InvoiceStatus:
+) -> InvoiceStatus | None:
+    """None when the terms changed meanwhile and leave the month out."""
     async with unit_of_work.transaction(context) as connection:
         await invoice_tables.lock_invoices(connection, context.tenant_id)
         before = await invoice_tables.of_month(connection, month)
         if before is not None and before.status is InvoiceStatus.ISSUED:
             return before.status  # another run made it meanwhile
         terms = await invoice_tables.get_terms(connection)
-        assert terms is not None  # nothing deletes them while the tenant has work
+        if terms is None or month not in months_to_invoice(terms, clock):
+            return None
         states = await invoice_tables.plan_states(connection, month)
         days = await usage_tables.days_of(connection, Meter.ACTIVE_SERIES, month, next_month(month))
         found = calculate(month, states, monthly_peak(quantity for _, quantity in days), terms)
