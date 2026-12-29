@@ -1671,6 +1671,7 @@ export interface paths {
         /**
          * Reopen Plan Version
          * @description Send a version under review back to draft. The owners of its demand review, if it has one, sign again.
+         *     `409 plan_in_sop_cycle` for one in a running S&OP cycle: reopen the cycle's demand stage.
          */
         post: operations["reopen_plan_version_v1_plan_versions__plan_version_id__reopen_post"];
         delete?: never;
@@ -1691,7 +1692,8 @@ export interface paths {
         /**
          * Publish Plan Version
          * @description Publish a version under review. It never goes back to draft, and the scope's published version, if there is one,
-         *     becomes `superseded`. A frozen one stays.
+         *     becomes `superseded`. A frozen one stays. `409 plan_in_sop_cycle` for one in a running S&OP cycle: its last stage
+         *     publishes it.
          */
         post: operations["publish_plan_version_v1_plan_versions__plan_version_id__publish_post"];
         delete?: never;
@@ -1714,6 +1716,258 @@ export interface paths {
          * @description Freeze a published version: no later publication supersedes it.
          */
         post: operations["freeze_plan_version_v1_plan_versions__plan_version_id__freeze_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sop-cycles": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Sop Cycles
+         * @description The newest first.
+         */
+        get: operations["list_sop_cycles_v1_sop_cycles_get"];
+        put?: never;
+        /**
+         * Create Sop Cycle
+         * @description Make the scope's cycle of a month, with the owners and the deadline of its five stages. It begins at the demand
+         *     stage. A day before each deadline, and as it passes, the owners of a stage that was not passed get a notice.
+         */
+        post: operations["create_sop_cycle_v1_sop_cycles_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sop-cycles/{cycle_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read Sop Cycle
+         * @description The cycle with its stages, its tasks and its newest passes and reopenings.
+         */
+        get: operations["read_sop_cycle_v1_sop_cycles__cycle_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sop-cycles/{cycle_id}/stages/{stage}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set Sop Stage
+         * @description Other owners or another deadline for a stage that was not passed. Another deadline is reminded of again.
+         */
+        put: operations["set_sop_stage_v1_sop_cycles__cycle_id__stages__stage__put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sop-cycles/{cycle_id}/plan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set Sop Cycle Plan
+         * @description Give the cycle its plan version, or another one, while demand is its current stage. A plan is in one running
+         *     cycle at most. From then on only the cycle publishes it or sends it back to draft.
+         */
+        put: operations["set_sop_cycle_plan_v1_sop_cycles__cycle_id__plan_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sop-cycles/{cycle_id}/stages/{stage}:complete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Complete Sop Stage
+         * @description Pass the current stage, as one of its owners. Its tasks are done or cancelled, and the cycle's plan is in review:
+         *     after the demand stage, still as it passed that stage. The publish stage needs `plans.publish`: it publishes the
+         *     plan, and ends the cycle.
+         */
+        post: operations["complete_sop_stage_v1_sop_cycles__cycle_id__stages__stage__complete_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sop-cycles/{cycle_id}/stages/{stage}:reopen": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reopen Sop Stage
+         * @description Go back to a stage that was passed: it and those after it are passed again. Reopening demand sends the plan back
+         *     to draft, also while the stage waits with a plan in review. Not after the publication.
+         */
+        post: operations["reopen_sop_stage_v1_sop_cycles__cycle_id__stages__stage__reopen_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sop-cycles/{cycle_id}:cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cancel Sop Cycle
+         * @description End a cycle that is not to go on. Its plan stays as it is, and is published or reopened by itself again. The
+         *     month can have another cycle.
+         */
+        post: operations["cancel_sop_cycle_v1_sop_cycles__cycle_id__cancel_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sop-cycles/{cycle_id}/tasks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create Sop Task
+         * @description Assign a task of a stage that was not passed, as an owner of the stage or with `sop_templates.configure`. The
+         *     answer is the cycle. While the task is open the stage is not passed. Its assignee is told of its deadline.
+         */
+        post: operations["create_sop_task_v1_sop_cycles__cycle_id__tasks_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sop-cycles/{cycle_id}/tasks/{task_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Change Sop Task
+         * @description Another title, assignee or deadline for an open task, as an owner of its stage or with
+         *     `sop_templates.configure`.
+         */
+        patch: operations["change_sop_task_v1_sop_cycles__cycle_id__tasks__task_id__patch"];
+        trace?: never;
+    };
+    "/v1/sop-cycles/{cycle_id}/tasks/{task_id}:complete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Complete Sop Task
+         * @description Mark an open task done, as its assignee or an owner of its stage.
+         */
+        post: operations["complete_sop_task_v1_sop_cycles__cycle_id__tasks__task_id__complete_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sop-cycles/{cycle_id}/tasks/{task_id}:reopen": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reopen Sop Task
+         * @description Mark a task that was done as open again, as its assignee or an owner of its stage.
+         */
+        post: operations["reopen_sop_task_v1_sop_cycles__cycle_id__tasks__task_id__reopen_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sop-cycles/{cycle_id}/tasks/{task_id}:cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cancel Sop Task
+         * @description Cancel a task, as an owner of its stage or with `sop_templates.configure`. It never comes back.
+         */
+        post: operations["cancel_sop_task_v1_sop_cycles__cycle_id__tasks__task_id__cancel_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4272,6 +4526,13 @@ export interface components {
             /** Next Cursor */
             next_cursor: string | null;
         };
+        /** CursorPage[SopCycleLineOut] */
+        CursorPage_SopCycleLineOut_: {
+            /** Items */
+            items: components["schemas"]["SopCycleLineOut"][];
+            /** Next Cursor */
+            next_cursor: string | null;
+        };
         /** CursorPage[SourceMappingOut] */
         CursorPage_SourceMappingOut_: {
             /** Items */
@@ -4433,6 +4694,34 @@ export interface components {
              */
             batch_id: string | null;
         };
+        /** CycleIn */
+        CycleIn: {
+            /**
+             * Scope
+             * @description The scope of the plan versions it takes
+             */
+            scope: string;
+            /**
+             * Month
+             * @description The month of the cycle, `YYYY-MM`. A scope has one cycle a month
+             */
+            month: string;
+            stages: components["schemas"]["StagesIn"];
+        };
+        /** CyclePlanIn */
+        CyclePlanIn: {
+            /**
+             * Plan Version Id
+             * Format: uuid
+             * @description A draft of the cycle's scope, or one in review
+             */
+            plan_version_id: string;
+        };
+        /**
+         * CycleStatus
+         * @enum {string}
+         */
+        CycleStatus: "running" | "published" | "cancelled";
         /** DataReadinessOut */
         DataReadinessOut: {
             /**
@@ -6759,7 +7048,7 @@ export interface components {
          * @description What happened. A kind is added with the event it comes from.
          * @enum {string}
          */
-        NoticeKind: "run_completed" | "run_failed" | "comment_mention" | "comment_reply" | "sso_ending" | "support_requested" | "support_opened";
+        NoticeKind: "run_completed" | "run_failed" | "comment_mention" | "comment_reply" | "sso_ending" | "support_requested" | "support_opened" | "deadline_soon" | "deadline_passed";
         /** NotificationOut */
         NotificationOut: {
             /**
@@ -6776,7 +7065,7 @@ export interface components {
             run_id: string | null;
             /**
              * Plan Version Id
-             * @description The plan version that was commented on; null for the other kinds
+             * @description The plan version that was commented on, or whose deadline it is; null for the other kinds, and for a deadline of a cycle that has no plan
              */
             plan_version_id: string | null;
             /**
@@ -6785,8 +7074,23 @@ export interface components {
              */
             comment_id: string | null;
             /**
+             * Sop Cycle Id
+             * @description The S&OP cycle whose deadline it is; null for the other kinds
+             */
+            sop_cycle_id: string | null;
+            /**
+             * Sop Stage
+             * @description The stage of the cycle; null without one
+             */
+            sop_stage: string | null;
+            /**
+             * Sop Task Id
+             * @description The task of the stage, when the deadline is a task's
+             */
+            sop_task_id: string | null;
+            /**
              * Scope
-             * @description The scope of the run or of the plan version. For `sso_ending`, the last day (ISO 8601); for `support_requested` and `support_opened`, `support`
+             * @description The scope of the run, of the plan version or of the S&OP cycle. For `sso_ending`, the last day (ISO 8601); for `support_requested` and `support_opened`, `support`
              */
             scope: string;
             /**
@@ -7511,6 +7815,14 @@ export interface components {
             created_by: string;
             /** Lines */
             lines: number;
+        };
+        /** ReopenIn */
+        ReopenIn: {
+            /**
+             * Reason
+             * @description Why, for those who pass the stages again
+             */
+            reason: string;
         };
         /** RereadModel */
         RereadModel: {
@@ -8283,6 +8595,173 @@ export interface components {
          * @enum {string}
          */
         SimulationStatus: "running" | "completed" | "failed";
+        /** SopCycleLineOut */
+        SopCycleLineOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Scope */
+            scope: string;
+            /**
+             * Month
+             * @description `YYYY-MM`
+             */
+            month: string;
+            status: components["schemas"]["CycleStatus"];
+            /** @description The current stage; the last one once published */
+            stage: components["schemas"]["Stage"];
+            /**
+             * Due At
+             * Format: date-time
+             * @description The deadline of the current stage
+             */
+            due_at: string;
+            /** Overdue */
+            overdue: boolean;
+            /** Plan Version Id */
+            plan_version_id: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Ended At */
+            ended_at: string | null;
+        };
+        /** SopCycleOut */
+        SopCycleOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Scope */
+            scope: string;
+            /**
+             * Month
+             * @description `YYYY-MM`
+             */
+            month: string;
+            /** @description running, published or cancelled */
+            status: components["schemas"]["CycleStatus"];
+            /** @description The current stage; the last one once published */
+            stage: components["schemas"]["Stage"];
+            /**
+             * Plan Version Id
+             * @description Its plan. Null before it has one, and once retention deleted it
+             */
+            plan_version_id: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            created_by: components["schemas"]["SopPersonOut"];
+            /** Ended At */
+            ended_at: string | null;
+            /**
+             * Stages
+             * @description All five, in their order
+             */
+            stages: components["schemas"]["SopStageOut"][];
+            /**
+             * Tasks
+             * @description The oldest first, the cancelled ones too
+             */
+            tasks: components["schemas"]["SopTaskOut"][];
+            /**
+             * Moves
+             * @description The stages passed and reopened, the newest first: 50 at most
+             */
+            moves: components["schemas"]["SopStageMoveOut"][];
+        };
+        /** SopPersonOut */
+        SopPersonOut: {
+            /** User Id */
+            user_id: string;
+            /**
+             * Email
+             * @description Null for one who is no member any more
+             */
+            email: string | null;
+        };
+        /** SopStageMoveOut */
+        SopStageMoveOut: {
+            stage: components["schemas"]["Stage"];
+            kind: components["schemas"]["StageMoveKind"];
+            /** Round */
+            round: number;
+            /**
+             * Plan Version Id
+             * @description The cycle's plan then
+             */
+            plan_version_id: string | null;
+            /**
+             * Reason
+             * @description Of a reopening
+             */
+            reason: string | null;
+            /**
+             * Made At
+             * Format: date-time
+             */
+            made_at: string;
+            made_by: components["schemas"]["SopPersonOut"];
+        };
+        /** SopStageOut */
+        SopStageOut: {
+            stage: components["schemas"]["Stage"];
+            /** Owners */
+            owners: components["schemas"]["SopPersonOut"][];
+            /**
+             * Due At
+             * Format: date-time
+             */
+            due_at: string;
+            /**
+             * Overdue
+             * @description Whether the deadline has passed and the stage has not been, in a running cycle
+             */
+            overdue: boolean;
+            /**
+             * Round
+             * @description Grows each time the stage is reopened
+             */
+            round: number;
+            /** Passed At */
+            passed_at: string | null;
+            passed_by: components["schemas"]["SopPersonOut"] | null;
+        };
+        /** SopTaskOut */
+        SopTaskOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            stage: components["schemas"]["Stage"];
+            /** Title */
+            title: string;
+            assignee: components["schemas"]["SopPersonOut"];
+            /** Due At */
+            due_at: string | null;
+            /** @description open, done or cancelled. An open one holds the gate of its stage */
+            status: components["schemas"]["TaskStatus"];
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            created_by: components["schemas"]["SopPersonOut"];
+            /**
+             * Ended At
+             * @description When it was done or cancelled
+             */
+            ended_at: string | null;
+            ended_by: components["schemas"]["SopPersonOut"] | null;
+        };
         /**
          * Source
          * @description Where numbers come from. The metrics of a query are all of one, so that a row never mixes two sets of rows.
@@ -8575,6 +9054,39 @@ export interface components {
             connection: components["schemas"]["SsoConnectionOut"] | null;
         };
         /**
+         * Stage
+         * @description In their order.
+         * @enum {string}
+         */
+        Stage: "demand" | "supply" | "pre_sop" | "executive" | "publish";
+        /** StageIn */
+        StageIn: {
+            /**
+             * Owners
+             * @description User ids, any one of whom passes the stage: active members who may approve stages and, for the publish stage, publish plans
+             */
+            owners: string[];
+            /**
+             * Due At
+             * Format: date-time
+             * @description The deadline, with its time zone: in the future, within a year, and not before that of a stage that comes earlier
+             */
+            due_at: string;
+        };
+        /**
+         * StageMoveKind
+         * @enum {string}
+         */
+        StageMoveKind: "passed" | "reopened";
+        /** StagesIn */
+        StagesIn: {
+            demand: components["schemas"]["StageIn"];
+            supply: components["schemas"]["StageIn"];
+            pre_sop: components["schemas"]["StageIn"];
+            executive: components["schemas"]["StageIn"];
+            publish: components["schemas"]["StageIn"];
+        };
+        /**
          * State
          * @description `EXPIRED` is a proposal of a calculation that is not the newest. It is worked out when read, never stored.
          * @enum {string}
@@ -8683,6 +9195,45 @@ export interface components {
          * @enum {string}
          */
         SupportAccessState: "waiting" | "open" | "declined" | "withdrawn" | "unanswered" | "ended";
+        /** TaskChangeIn */
+        TaskChangeIn: {
+            /**
+             * Title
+             * @description Left out: as it is
+             */
+            title?: string | null;
+            /**
+             * Assignee
+             * @description Left out: as it is
+             */
+            assignee?: string | null;
+            /**
+             * Due At
+             * @description Left out: as it is. Null: no deadline
+             */
+            due_at?: string | null;
+        };
+        /** TaskIn */
+        TaskIn: {
+            stage: components["schemas"]["Stage"];
+            /** Title */
+            title: string;
+            /**
+             * Assignee
+             * @description The user id of an active member who may comment
+             */
+            assignee: string;
+            /**
+             * Due At
+             * @description In the future, within a year. None: no reminder
+             */
+            due_at?: string | null;
+        };
+        /**
+         * TaskStatus
+         * @enum {string}
+         */
+        TaskStatus: "open" | "done" | "cancelled";
         /**
          * TotalsOut
          * @description Periods of every series, between its first and last row. observed + censored + missing = periods.
@@ -22437,7 +22988,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Plan version is in another state */
+            /** @description Plan is in an S&OP cycle; Plan version is in another state */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -22445,7 +22996,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "plan_version_wrong_state";
+                        code?: "plan_in_sop_cycle" | "plan_version_wrong_state";
                     };
                 };
             };
@@ -22596,7 +23147,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Plan version is in another state */
+            /** @description Plan is in an S&OP cycle; Plan version is in another state */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -22604,7 +23155,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "plan_version_wrong_state";
+                        code?: "plan_in_sop_cycle" | "plan_version_wrong_state";
                     };
                 };
             };
@@ -22812,6 +23363,1879 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
                         code?: "precondition_required";
+                    };
+                };
+            };
+            /** @description Too many requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "rate_limited";
+                    };
+                };
+            };
+            /** @description Tenant context missing */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "tenant_context_missing";
+                    };
+                };
+            };
+            /** @description Identity provider unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "identity_unavailable";
+                    };
+                };
+            };
+        };
+    };
+    list_sop_cycles_v1_sop_cycles_get: {
+        parameters: {
+            query?: {
+                /** @description Only this scope's */
+                scope?: string | null;
+                /** @description Only those in this state */
+                status?: components["schemas"]["CycleStatus"] | null;
+                limit?: number;
+                cursor?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CursorPage_SopCycleLineOut_"];
+                };
+            };
+            /** @description Invalid cursor */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "invalid_cursor";
+                    };
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "unauthenticated";
+                    };
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "forbidden";
+                    };
+                };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "request_too_large";
+                    };
+                };
+            };
+            /** @description Request validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "validation_failed";
+                    };
+                };
+            };
+            /** @description Too many requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "rate_limited";
+                    };
+                };
+            };
+            /** @description Tenant context missing */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "tenant_context_missing";
+                    };
+                };
+            };
+            /** @description Identity provider unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "identity_unavailable";
+                    };
+                };
+            };
+        };
+    };
+    create_sop_cycle_v1_sop_cycles_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Retry with the same key to get the first answer again (09-api-design §3.4) */
+                "Idempotency-Key"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CycleIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SopCycleOut"];
+                };
+            };
+            /** @description Invalid Idempotency-Key */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "invalid_idempotency_key";
+                    };
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "unauthenticated";
+                    };
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "forbidden";
+                    };
+                };
+            };
+            /** @description Idempotency-Key in use; The month has a cycle already */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "idempotency_key_in_use" | "sop_cycle_exists";
+                    };
+                };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "request_too_large";
+                    };
+                };
+            };
+            /** @description Idempotency-Key reused with another request; Invalid S&OP cycle; Unknown member; Request validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "idempotency_key_reused" | "invalid_sop_cycle" | "unknown_sop_member" | "validation_failed";
+                    };
+                };
+            };
+            /** @description Too many requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "rate_limited";
+                    };
+                };
+            };
+            /** @description Internal error; Tenant context missing */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "idempotent_response_too_large" | "tenant_context_missing";
+                    };
+                };
+            };
+            /** @description Identity provider unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "identity_unavailable";
+                    };
+                };
+            };
+        };
+    };
+    read_sop_cycle_v1_sop_cycles__cycle_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                cycle_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    /** @description The cycle's revision, for If-Match */
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SopCycleOut"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "unauthenticated";
+                    };
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "forbidden";
+                    };
+                };
+            };
+            /** @description S&OP cycle not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "sop_cycle_not_found";
+                    };
+                };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "request_too_large";
+                    };
+                };
+            };
+            /** @description Request validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "validation_failed";
+                    };
+                };
+            };
+            /** @description Too many requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "rate_limited";
+                    };
+                };
+            };
+            /** @description Tenant context missing */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "tenant_context_missing";
+                    };
+                };
+            };
+            /** @description Identity provider unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "identity_unavailable";
+                    };
+                };
+            };
+        };
+    };
+    set_sop_stage_v1_sop_cycles__cycle_id__stages__stage__put: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The ETag of the version the change was made from (09-api-design §3.5) */
+                "If-Match"?: string | null;
+            };
+            path: {
+                cycle_id: string;
+                stage: components["schemas"]["Stage"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StageIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    /** @description The cycle's revision, for If-Match */
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SopCycleOut"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "unauthenticated";
+                    };
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "forbidden";
+                    };
+                };
+            };
+            /** @description S&OP cycle not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "sop_cycle_not_found";
+                    };
+                };
+            };
+            /** @description The S&OP cycle is over; The stage was passed */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "sop_cycle_over" | "sop_stage_passed";
+                    };
+                };
+            };
+            /** @description Resource changed meanwhile */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "precondition_failed";
+                    };
+                };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "request_too_large";
+                    };
+                };
+            };
+            /** @description Invalid S&OP cycle; Unknown member; Request validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "invalid_sop_cycle" | "unknown_sop_member" | "validation_failed";
+                    };
+                };
+            };
+            /** @description If-Match required */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "precondition_required";
+                    };
+                };
+            };
+            /** @description Too many requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "rate_limited";
+                    };
+                };
+            };
+            /** @description Tenant context missing */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "tenant_context_missing";
+                    };
+                };
+            };
+            /** @description Identity provider unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "identity_unavailable";
+                    };
+                };
+            };
+        };
+    };
+    set_sop_cycle_plan_v1_sop_cycles__cycle_id__plan_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The ETag of the version the change was made from (09-api-design §3.5) */
+                "If-Match"?: string | null;
+            };
+            path: {
+                cycle_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CyclePlanIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    /** @description The cycle's revision, for If-Match */
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SopCycleOut"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "unauthenticated";
+                    };
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "forbidden";
+                    };
+                };
+            };
+            /** @description Plan version not found; S&OP cycle not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "plan_version_not_found" | "sop_cycle_not_found";
+                    };
+                };
+            };
+            /** @description The S&OP cycle is over; The cycle cannot take this plan; It is not this stage's turn */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "sop_cycle_over" | "sop_plan_refused" | "sop_stage_not_current";
+                    };
+                };
+            };
+            /** @description Resource changed meanwhile */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "precondition_failed";
+                    };
+                };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "request_too_large";
+                    };
+                };
+            };
+            /** @description Request validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "validation_failed";
+                    };
+                };
+            };
+            /** @description If-Match required */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "precondition_required";
+                    };
+                };
+            };
+            /** @description Too many requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "rate_limited";
+                    };
+                };
+            };
+            /** @description Tenant context missing */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "tenant_context_missing";
+                    };
+                };
+            };
+            /** @description Identity provider unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "identity_unavailable";
+                    };
+                };
+            };
+        };
+    };
+    complete_sop_stage_v1_sop_cycles__cycle_id__stages__stage__complete_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The ETag of the version the change was made from (09-api-design §3.5) */
+                "If-Match"?: string | null;
+            };
+            path: {
+                cycle_id: string;
+                stage: components["schemas"]["Stage"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    /** @description The cycle's revision, for If-Match */
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SopCycleOut"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "unauthenticated";
+                    };
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "forbidden";
+                    };
+                };
+            };
+            /** @description S&OP cycle not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "sop_cycle_not_found";
+                    };
+                };
+            };
+            /** @description The S&OP cycle is over; The cycle's plan has changed; The cycle's plan is not in review; It is not this stage's turn; The stage has open tasks */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "sop_cycle_over" | "sop_plan_changed" | "sop_plan_not_ready" | "sop_stage_not_current" | "sop_tasks_open";
+                    };
+                };
+            };
+            /** @description Resource changed meanwhile */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "precondition_failed";
+                    };
+                };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "request_too_large";
+                    };
+                };
+            };
+            /** @description Request validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "validation_failed";
+                    };
+                };
+            };
+            /** @description If-Match required */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "precondition_required";
+                    };
+                };
+            };
+            /** @description Too many requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "rate_limited";
+                    };
+                };
+            };
+            /** @description Tenant context missing */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "tenant_context_missing";
+                    };
+                };
+            };
+            /** @description Identity provider unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "identity_unavailable";
+                    };
+                };
+            };
+        };
+    };
+    reopen_sop_stage_v1_sop_cycles__cycle_id__stages__stage__reopen_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The ETag of the version the change was made from (09-api-design §3.5) */
+                "If-Match"?: string | null;
+            };
+            path: {
+                cycle_id: string;
+                stage: components["schemas"]["Stage"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReopenIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    /** @description The cycle's revision, for If-Match */
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SopCycleOut"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "unauthenticated";
+                    };
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "forbidden";
+                    };
+                };
+            };
+            /** @description S&OP cycle not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "sop_cycle_not_found";
+                    };
+                };
+            };
+            /** @description The S&OP cycle is over; The stage was not passed */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "sop_cycle_over" | "sop_stage_not_passed";
+                    };
+                };
+            };
+            /** @description Resource changed meanwhile */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "precondition_failed";
+                    };
+                };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "request_too_large";
+                    };
+                };
+            };
+            /** @description Request validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "validation_failed";
+                    };
+                };
+            };
+            /** @description If-Match required */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "precondition_required";
+                    };
+                };
+            };
+            /** @description Too many requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "rate_limited";
+                    };
+                };
+            };
+            /** @description Tenant context missing */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "tenant_context_missing";
+                    };
+                };
+            };
+            /** @description Identity provider unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "identity_unavailable";
+                    };
+                };
+            };
+        };
+    };
+    cancel_sop_cycle_v1_sop_cycles__cycle_id__cancel_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The ETag of the version the change was made from (09-api-design §3.5) */
+                "If-Match"?: string | null;
+            };
+            path: {
+                cycle_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    /** @description The cycle's revision, for If-Match */
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SopCycleOut"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "unauthenticated";
+                    };
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "forbidden";
+                    };
+                };
+            };
+            /** @description S&OP cycle not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "sop_cycle_not_found";
+                    };
+                };
+            };
+            /** @description The S&OP cycle is over */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "sop_cycle_over";
+                    };
+                };
+            };
+            /** @description Resource changed meanwhile */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "precondition_failed";
+                    };
+                };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "request_too_large";
+                    };
+                };
+            };
+            /** @description Request validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "validation_failed";
+                    };
+                };
+            };
+            /** @description If-Match required */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "precondition_required";
+                    };
+                };
+            };
+            /** @description Too many requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "rate_limited";
+                    };
+                };
+            };
+            /** @description Tenant context missing */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "tenant_context_missing";
+                    };
+                };
+            };
+            /** @description Identity provider unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "identity_unavailable";
+                    };
+                };
+            };
+        };
+    };
+    create_sop_task_v1_sop_cycles__cycle_id__tasks_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Retry with the same key to get the first answer again (09-api-design §3.4) */
+                "Idempotency-Key"?: string;
+            };
+            path: {
+                cycle_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TaskIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SopCycleOut"];
+                };
+            };
+            /** @description Invalid Idempotency-Key */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "invalid_idempotency_key";
+                    };
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "unauthenticated";
+                    };
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "forbidden";
+                    };
+                };
+            };
+            /** @description S&OP cycle not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "sop_cycle_not_found";
+                    };
+                };
+            };
+            /** @description Idempotency-Key in use; The S&OP cycle is over; The stage was passed; The stage has too many tasks */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "idempotency_key_in_use" | "sop_cycle_over" | "sop_stage_passed" | "too_many_sop_tasks";
+                    };
+                };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "request_too_large";
+                    };
+                };
+            };
+            /** @description Idempotency-Key reused with another request; Invalid S&OP cycle; Unknown member; Request validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "idempotency_key_reused" | "invalid_sop_cycle" | "unknown_sop_member" | "validation_failed";
+                    };
+                };
+            };
+            /** @description Too many requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "rate_limited";
+                    };
+                };
+            };
+            /** @description Internal error; Tenant context missing */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "idempotent_response_too_large" | "tenant_context_missing";
+                    };
+                };
+            };
+            /** @description Identity provider unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "identity_unavailable";
+                    };
+                };
+            };
+        };
+    };
+    change_sop_task_v1_sop_cycles__cycle_id__tasks__task_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                cycle_id: string;
+                task_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TaskChangeIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    /** @description The cycle's revision, for If-Match */
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SopCycleOut"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "unauthenticated";
+                    };
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "forbidden";
+                    };
+                };
+            };
+            /** @description S&OP cycle not found; Task not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "sop_cycle_not_found" | "sop_task_not_found";
+                    };
+                };
+            };
+            /** @description The S&OP cycle is over; The stage was passed; The task is in another state */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "sop_cycle_over" | "sop_stage_passed" | "sop_task_wrong_state";
+                    };
+                };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "request_too_large";
+                    };
+                };
+            };
+            /** @description Invalid S&OP cycle; Unknown member; Request validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "invalid_sop_cycle" | "unknown_sop_member" | "validation_failed";
+                    };
+                };
+            };
+            /** @description Too many requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "rate_limited";
+                    };
+                };
+            };
+            /** @description Tenant context missing */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "tenant_context_missing";
+                    };
+                };
+            };
+            /** @description Identity provider unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "identity_unavailable";
+                    };
+                };
+            };
+        };
+    };
+    complete_sop_task_v1_sop_cycles__cycle_id__tasks__task_id__complete_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                cycle_id: string;
+                task_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    /** @description The cycle's revision, for If-Match */
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SopCycleOut"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "unauthenticated";
+                    };
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "forbidden";
+                    };
+                };
+            };
+            /** @description S&OP cycle not found; Task not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "sop_cycle_not_found" | "sop_task_not_found";
+                    };
+                };
+            };
+            /** @description The S&OP cycle is over; The stage was passed; The task is in another state */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "sop_cycle_over" | "sop_stage_passed" | "sop_task_wrong_state";
+                    };
+                };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "request_too_large";
+                    };
+                };
+            };
+            /** @description Request validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "validation_failed";
+                    };
+                };
+            };
+            /** @description Too many requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "rate_limited";
+                    };
+                };
+            };
+            /** @description Tenant context missing */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "tenant_context_missing";
+                    };
+                };
+            };
+            /** @description Identity provider unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "identity_unavailable";
+                    };
+                };
+            };
+        };
+    };
+    reopen_sop_task_v1_sop_cycles__cycle_id__tasks__task_id__reopen_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                cycle_id: string;
+                task_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    /** @description The cycle's revision, for If-Match */
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SopCycleOut"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "unauthenticated";
+                    };
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "forbidden";
+                    };
+                };
+            };
+            /** @description S&OP cycle not found; Task not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "sop_cycle_not_found" | "sop_task_not_found";
+                    };
+                };
+            };
+            /** @description The S&OP cycle is over; The stage was passed; The task is in another state */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "sop_cycle_over" | "sop_stage_passed" | "sop_task_wrong_state";
+                    };
+                };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "request_too_large";
+                    };
+                };
+            };
+            /** @description Request validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "validation_failed";
+                    };
+                };
+            };
+            /** @description Too many requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "rate_limited";
+                    };
+                };
+            };
+            /** @description Tenant context missing */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "tenant_context_missing";
+                    };
+                };
+            };
+            /** @description Identity provider unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "identity_unavailable";
+                    };
+                };
+            };
+        };
+    };
+    cancel_sop_task_v1_sop_cycles__cycle_id__tasks__task_id__cancel_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                cycle_id: string;
+                task_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    /** @description The cycle's revision, for If-Match */
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SopCycleOut"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "unauthenticated";
+                    };
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "forbidden";
+                    };
+                };
+            };
+            /** @description S&OP cycle not found; Task not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "sop_cycle_not_found" | "sop_task_not_found";
+                    };
+                };
+            };
+            /** @description The S&OP cycle is over; The stage was passed; The task is in another state */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "sop_cycle_over" | "sop_stage_passed" | "sop_task_wrong_state";
+                    };
+                };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "request_too_large";
+                    };
+                };
+            };
+            /** @description Request validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "validation_failed";
                     };
                 };
             };

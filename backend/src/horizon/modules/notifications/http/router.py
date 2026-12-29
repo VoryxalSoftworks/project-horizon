@@ -47,7 +47,10 @@ class NotificationOut(_Model):
     id: UUID
     kind: NoticeKind = Field(description="What happened")
     run_id: UUID | None = Field(description="The forecast run it is about; null for the other kinds")
-    plan_version_id: UUID | None = Field(description="The plan version that was commented on; null for the other kinds")
+    plan_version_id: UUID | None = Field(
+        description="The plan version that was commented on, or whose deadline it is; null for the other kinds, and for "
+        "a deadline of a cycle that has no plan"
+    )
     comment_id: UUID | None = Field(
         description="The comment, which may have been deleted since; null for the other kinds"
     )
@@ -55,8 +58,8 @@ class NotificationOut(_Model):
     sop_stage: str | None = Field(description="The stage of the cycle; null without one")
     sop_task_id: UUID | None = Field(description="The task of the stage, when the deadline is a task's")
     scope: str = Field(
-        description="The scope of the run or of the plan version. For `sso_ending`, the last day (ISO 8601); "
-        "for `support_requested` and `support_opened`, `support`"
+        description="The scope of the run, of the plan version or of the S&OP cycle. For `sso_ending`, the last day "
+        "(ISO 8601); for `support_requested` and `support_opened`, `support`"
     )
     created_at: datetime
     read_at: datetime | None = Field(description="Null while it is unread")

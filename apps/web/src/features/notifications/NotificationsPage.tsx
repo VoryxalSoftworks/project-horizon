@@ -13,8 +13,8 @@ import { errorMessage, kindName } from "./messages";
 const isSupport = (kind: Notification["kind"]) =>
   kind === "support_requested" || kind === "support_opened";
 
-/** What a notification opens: its forecast run, the comment on its plan, the settings of the company's sign-in, or the
- * accesses of the Horizon team. */
+/** What a notification opens: its forecast run, its plan or the comment on it, the plans when the cycle whose deadline it
+ * is has none yet, the settings of the company's sign-in, or the accesses of the Horizon team. */
 const targetOf = ({
   kind,
   run_id: runId,
@@ -27,11 +27,13 @@ const targetOf = ({
       ? ({ to: "/admin/sso" } as const)
       : runId !== null
         ? ({ to: "/forecast-runs/$runId", params: { runId } } as const)
-        : ({
-            to: "/plans/$planId",
-            params: { planId: planId ?? "" },
-            search: { comment: comment ?? undefined },
-          } as const);
+        : planId === null
+          ? ({ to: "/plans" } as const)
+          : ({
+              to: "/plans/$planId",
+              params: { planId },
+              search: { comment: comment ?? undefined },
+            } as const);
 
 export interface NotificationsPageProps {
   /** A notification was marked read: the unread count changed. */
