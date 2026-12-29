@@ -240,6 +240,44 @@ def levels(demand: Demand, tied: Correlation, terms: Terms) -> Levels:
     return Levels(expected, lead_time_demand, deviation, order_up_to, safety_stock, reorder_point, method, uncomputed)
 
 
+def steady_levels(ahead: npt.NDArray[np.float64], days: Vector, terms: Terms) -> npt.NDArray[np.float64]:
+    """The order-up-to levels that `levels` gives simulated item-locations of one series each, with a forecast that is
+    the same in every period and errors that share nothing: (cells, forecasts). A cell is a row of `terms`, and `ahead`
+    has the point, p10, p50 and p90 of its forecasts, (4, cells, forecasts).
+
+    Demand in a path is then the five points of the quantile function times five sums over the periods, which depend on
+    the terms alone. The sums over whole periods are added up once, for every cell."""
+    point, low, middle, high = ahead
+    drop, tail = _shape(point, low, middle, high)
+    points = np.stack([low, middle, high, -drop, tail], axis=-1).astype(np.float32)
+    ends = np.cumsum(days)
+    width = _periods_drawn(terms, np.ones(len(terms.review), dtype=bool), ends)
+    weights, moment = _draws(0, width, 0.0, 0.0)
+    whole = np.zeros((width + 1, PATHS, 5), dtype=np.float32)  # of the periods before each
+    np.cumsum(np.moveaxis(weights, 0, -1), axis=0, out=whole[1:])
+    of_path, starts = whole.reshape(-1, 5), np.append(0.0, ends)  # `take` of these is ten times quicker than indexing
+    path, before = np.arange(PATHS), None
+    found = np.empty(point.shape)
+    for cell in np.lexsort((terms.review, terms.lead_time_deviation, terms.lead_time)):
+        times = tuple(float(one[cell]) for one in (terms.lead_time, terms.lead_time_deviation, terms.review))
+        if times != before:  # cells with the same times share the sums
+            lead, deviation, review = before = times
+            drawn = _lead_times(lead, deviation) if deviation > 0 and lead > 0 else np.full(PATHS, lead)
+            interval = drawn + review
+            full = np.searchsorted(ends[:width], interval, side="right")  # periods inside to the end
+            last = np.minimum(full, width - 1)
+            share = ((interval - starts[last]) / days[last]).astype(np.float32)
+            partly = (full < width) & (moment.take(last * PATHS + path) < share)
+            beyond = np.maximum(interval - ends[-1], 0.0) / ends[-1]  # as in `_interval`
+            sums = of_path.take((full + partly) * PATHS + path, axis=0)
+            sums += whole[width] * beyond[:, None].astype(np.float32)
+        paths = points[cell] @ sums.T
+        rank = int(np.ceil(terms.service_level[cell] * (PATHS - 1)))  # np.quantile's "higher", at half its time
+        found[cell] = np.partition(paths, rank, axis=1)[:, rank]
+    _draws.cache_clear()  # as `levels` does
+    return found
+
+
 def _inside(length: Vector, days: Vector, ends: Vector) -> Matrix:
     """The share of each period in the first `length` days: (len(length), periods)."""
     share: Matrix = np.clip((length[:, None] - (ends - days)) / days, 0.0, 1.0)

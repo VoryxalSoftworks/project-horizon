@@ -1300,6 +1300,48 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/policy-simulations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Request Policy Simulation
+         * @description Replay the last 52 weeks of a run's demand under its inventory policies and under others, in the background,
+         *     to compare them before one is saved. It changes no policy. One runs at a time: `409 simulation_running`, which
+         *     also starts that one again if it was lost.
+         */
+        post: operations["request_policy_simulation_v1_policy_simulations_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/policy-simulations/{simulation_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read Policy Simulation
+         * @description The policies side by side once it is `completed`, in all and by segment.
+         */
+        get: operations["read_policy_simulation_v1_policy_simulations__simulation_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/replenishment-calculations": {
         parameters: {
             query?: never;
@@ -7020,6 +7062,56 @@ export interface components {
              */
             review_days?: number | null;
         };
+        /**
+         * PolicyDifference
+         * @description A policy less the current one.
+         */
+        PolicyDifference: {
+            /** Cycle Service Level */
+            cycle_service_level: number | null;
+            /** Fill Rate */
+            fill_rate: number | null;
+            /** Average Inventory Value */
+            average_inventory_value: number | null;
+            /** Orders */
+            orders: number;
+            /** Stockout Days */
+            stockout_days: number;
+        };
+        /** PolicyResultOut */
+        PolicyResultOut: {
+            /** Name */
+            name: string;
+            /**
+             * Cycle Service Level
+             * @description Share of the cycles between two receipts without demand left waiting, which is what a service level asks for. Null without a receipt
+             */
+            cycle_service_level: number | null;
+            /**
+             * Fill Rate
+             * @description Share of the demand, at unit cost, that was served on its day
+             */
+            fill_rate: number | null;
+            /**
+             * Average Inventory Value
+             * @description Stock at the end of each day at unit cost, on average, in the tenant's currency
+             */
+            average_inventory_value: number | null;
+            /**
+             * Average Inventory Quantity
+             * @description In the item's unit, when the group is one item-location; units of different items do not add up
+             */
+            average_inventory_quantity: number | null;
+            /** Orders */
+            orders: number;
+            /**
+             * Stockout Days
+             * @description Days that ended with demand waiting, added up over the item-locations
+             */
+            stockout_days: number;
+            /** @description Null for the current policy */
+            against_current: components["schemas"]["PolicyDifference"] | null;
+        };
         /** Preference */
         Preference: {
             kind: components["schemas"]["NoticeKind"];
@@ -8064,6 +8156,133 @@ export interface components {
              */
             seq: number;
         };
+        /**
+         * SimulatedPolicy
+         * @description A policy, as what it changes in the current one. At least one value is given, and it counts for every
+         *     item-location of the scope. What is left out stays as the run has it.
+         */
+        SimulatedPolicy: {
+            /**
+             * Name
+             * @description Any but `current`, and not twice
+             */
+            name: string;
+            /**
+             * Service Levels
+             * @description Cycle service levels by segment, 0 to 1
+             */
+            service_levels?: {
+                [key: string]: number;
+            };
+            /** Lead Time Days */
+            lead_time_days?: number | null;
+            /** Lead Time Deviation Days */
+            lead_time_deviation_days?: number | null;
+            /**
+             * Review Days
+             * @description 0 for orders on any day
+             */
+            review_days?: number | null;
+        };
+        /** SimulationGroup */
+        SimulationGroup: {
+            /**
+             * Segment
+             * @description Null for all of the item-locations
+             */
+            segment: ("AX" | "AY" | "AZ" | "BX" | "BY" | "BZ" | "CX" | "CY" | "CZ") | null;
+            /** Item Locations */
+            item_locations: number;
+            /**
+             * Unpriced
+             * @description Item-locations without a unit cost in master data: not in `fill_rate`, nor in the value
+             */
+            unpriced: number;
+            /**
+             * Policies
+             * @description `current` first, then the others in the order asked
+             */
+            policies: components["schemas"]["PolicyResultOut"][];
+        };
+        /** SimulationIn */
+        SimulationIn: {
+            /**
+             * Run Id
+             * Format: uuid
+             * @description A completed forecast run, whose history and inventory policies are used
+             */
+            run_id: string;
+            /**
+             * Policies
+             * @description Compared with the current policy, which is always there
+             */
+            policies: components["schemas"]["SimulatedPolicy"][];
+            scope?: components["schemas"]["SimulationScope"];
+        };
+        /**
+         * SimulationOut
+         * @description Every policy is replayed on the same item-locations and the same demand, so the results compare. They do not
+         *     promise a service level: the replay forecasts more simply than a run does.
+         */
+        SimulationOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Run Id
+             * Format: uuid
+             */
+            run_id: string;
+            scope: components["schemas"]["SimulationScope"];
+            /** Policies */
+            policies: components["schemas"]["SimulatedPolicy"][];
+            status: components["schemas"]["SimulationStatus"];
+            /**
+             * Error Code
+             * @description Why it failed: `simulation_too_large` (over 50,000 item-locations: narrow the scope), `run_without_inventory_policies`, `run_not_found`, or `simulation_failed` for anything else
+             */
+            error_code: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Created By */
+            created_by: string;
+            /** Finished At */
+            finished_at: string | null;
+            /**
+             * Skipped
+             * @description The item-locations left out, by reason: `no_lead_time`, `interval_too_long` (over 365 days of lead time and review), `short_history`, `no_demand`
+             */
+            skipped: {
+                [key: string]: number;
+            } | null;
+            /**
+             * Results
+             * @description All the item-locations, then each segment that has any; null until it completes
+             */
+            results: components["schemas"]["SimulationGroup"][] | null;
+        };
+        /**
+         * SimulationScope
+         * @description The item-locations of the run that fit all that is given; without anything, all of them.
+         */
+        SimulationScope: {
+            /** Segments */
+            segments?: ("AX" | "AY" | "AZ" | "BX" | "BY" | "BZ" | "CX" | "CY" | "CZ")[];
+            /** Location Code */
+            location_code?: string | null;
+            /** Item Code */
+            item_code?: string | null;
+        };
+        /**
+         * SimulationStatus
+         * @enum {string}
+         */
+        SimulationStatus: "running" | "completed" | "failed";
         /**
          * Source
          * @description Where numbers come from. The metrics of a query are all of one, so that a row never mixes two sets of rows.
@@ -19468,6 +19687,271 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
                         code?: "invalid_inventory_policy" | "unknown_item_locations" | "validation_failed";
+                    };
+                };
+            };
+            /** @description Too many requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "rate_limited";
+                    };
+                };
+            };
+            /** @description Tenant context missing */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "tenant_context_missing";
+                    };
+                };
+            };
+            /** @description Identity provider unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "identity_unavailable";
+                    };
+                };
+            };
+        };
+    };
+    request_policy_simulation_v1_policy_simulations_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Retry with the same key to get the first answer again (09-api-design §3.4) */
+                "Idempotency-Key"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SimulationIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SimulationOut"];
+                };
+            };
+            /** @description Invalid Idempotency-Key */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "invalid_idempotency_key";
+                    };
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "unauthenticated";
+                    };
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "forbidden";
+                    };
+                };
+            };
+            /** @description Forecast run not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "run_not_found";
+                    };
+                };
+            };
+            /** @description Idempotency-Key in use; Forecast run is not completed; Policy simulation running */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "idempotency_key_in_use" | "run_not_completed" | "simulation_running";
+                    };
+                };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "request_too_large";
+                    };
+                };
+            };
+            /** @description Idempotency-Key reused with another request; Invalid policy simulation; Request validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "idempotency_key_reused" | "invalid_simulation" | "validation_failed";
+                    };
+                };
+            };
+            /** @description Too many requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "rate_limited";
+                    };
+                };
+            };
+            /** @description Internal error; Tenant context missing */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "idempotent_response_too_large" | "tenant_context_missing";
+                    };
+                };
+            };
+            /** @description Identity provider unavailable; Background work unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "identity_unavailable" | "workflows_unavailable";
+                    };
+                };
+            };
+        };
+    };
+    read_policy_simulation_v1_policy_simulations__simulation_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                simulation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SimulationOut"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "unauthenticated";
+                    };
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "forbidden";
+                    };
+                };
+            };
+            /** @description Policy simulation not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "simulation_not_found";
+                    };
+                };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "request_too_large";
+                    };
+                };
+            };
+            /** @description Request validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "validation_failed";
                     };
                 };
             };

@@ -67,6 +67,7 @@ One API serves our own web app, customer integrations and partners. **The web ap
 │   └── /{id}/scenarios
 ├── /sop-cycles, /sop-cycles/{id}/stages, /tasks, /decisions
 ├── /inventory/segmentation-settings, /inventory/policy-defaults, /inventory/policies
+├── /policy-simulations, /policy-simulations/{id}
 ├── /replenishment-calculations, /replenishment-calculations/{id}
 ├── /recommendations             (GET; :accept, :reject, :reopen), /recommendations/{id}/quantity
 ├── /purchase-releases, /purchase-releases/{id}, /{id}/lines, /{id}/exports
@@ -357,11 +358,15 @@ The contract declares them (`horizon.core.http.contract`). Each `/v1` operation 
 | `calculation_running` | 409 | Calculation running | `modules.inventory.domain.errors` |
 | `inventory_balances_old` | 409 | Old inventory balances | `modules.inventory.domain.errors` |
 | `invalid_order_quantity` | 422 | Invalid order quantity | `modules.inventory.domain.errors` |
+| `invalid_simulation` | 422 | Invalid policy simulation | `modules.inventory.domain.errors` |
 | `nothing_to_release` | 409 | Nothing to release | `modules.inventory.domain.errors` |
 | `plan_without_locations` | 409 | Plan without locations | `modules.inventory.domain.errors` |
 | `recommendation_changed` | 409 | Recommendation changed | `modules.inventory.domain.errors` |
 | `recommendation_not_found` | 404 | Recommendation not found | `modules.inventory.domain.errors` |
 | `release_not_found` | 404 | Purchase release not found | `modules.inventory.domain.errors` |
+| `simulation_not_found` | 404 | Policy simulation not found | `modules.inventory.domain.errors` |
+| `simulation_running` | 409 | Policy simulation running | `modules.inventory.domain.errors` |
+| `simulation_too_large` | 422 | Policy simulation too large | `modules.inventory.domain.errors` |
 | `unknown_locations` | 422 | Unknown locations | `modules.forecasting.domain.errors` |
 
 ### 3.4 Idempotency
@@ -464,6 +469,11 @@ Purchase suggestions (#46, [inventory §6](06-inventory-optimization.md#6-replen
 3. `PUT /v1/recommendations/{id}/quantity` changes a proposal; the new quantity keeps the MOQ and the lots (`422 invalid_order_quantity`). `POST /v1/recommendations:accept`, `:reject` (with a `reason`) and `:reopen` take up to 500 suggestions, each with the `revision` the caller saw: all change, or none (`409 recommendation_changed`, whose problem adds as `recommendations` those that changed since, as they are now; the quantity and a release that names suggestions answer the same way).
 4. `POST /v1/purchase-releases` hands the accepted suggestions over, or those it names, up to 50,000, and says how many are `left` (`409 nothing_to_release` when there are none). Send an `Idempotency-Key`. A suggestion is in one release only.
 5. An ERP reads `GET /v1/purchase-releases/{id}/lines`, by cursor, also with an API key that has `data.read`. Or `POST /v1/purchase-releases/{id}/exports` with a `format` makes a file, as the exports above; its `kind` is `release`, it has the `release_id`, and its `run_id` is null. Each line has `suggestion_id`, item, location, quantity, order date and expected receipt.
+
+Policy simulations (#128, [inventory §7](06-inventory-optimization.md#7-policy-simulation)) need `inventory_policies.manage`; any role reads them. They change no policy:
+
+1. `POST /v1/policy-simulations` with a completed `run_id` and one to three `policies` → `202` with the simulation and its `Location`. A policy has a `name` and what it changes in the run's own: `service_levels` by segment, `lead_time_days`, `lead_time_deviation_days`, `review_days`. A `scope` (`segments`, `location_code`, `item_code`) narrows the item-locations. One runs at a time per tenant (`409 simulation_running`).
+2. `GET …/{id}` says `running`, `completed` or `failed` with an `error_code`; `simulation_too_large` asks for a narrower scope. A completed one has the policies side by side in `results`, `current` first, in all and by segment, each with its difference to `current`, and in `skipped` why item-locations were left out. The numbers compare policies; they do not promise a service level.
 
 The forecast review reads a run without a file ([forecasting §12.1](04-forecasting-engine.md#121-run-identity-and-publication-contract)). Any role reads it:
 

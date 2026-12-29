@@ -21,6 +21,7 @@ from horizon.ml.safety_stock import (
     _lead_times,
     correlation,
     levels,
+    steady_levels,
 )
 
 Z90, Z98 = 1.2815515655, 2.0537489106  # of the standard normal
@@ -177,6 +178,26 @@ def test_the_draws_of_an_item_location_do_not_depend_on_the_others() -> None:
     )
     leads = Terms(np.array([9.0, 45.0]), np.zeros(2), np.zeros(2), np.full(2, 0.98))
     assert levels(pair, tied(count=2), leads).order_up_to[0] == levels(row, tied(), terms(9)).order_up_to[0]
+
+
+def test_a_forecast_that_stays_the_same_gives_the_same_level_the_quicker_way() -> None:
+    """Three forecasts for each of five item-locations, one of which has lead times past the forecast."""
+    of = Terms(
+        *(
+            np.array(values, dtype=np.float64)
+            for values in ([9, 9, 40, 0, 60], [3, 3, 0, 0, 40], [7, 7, 14, 5, 7], [0.9, 0.99, 0.95, 0.9, 0.9])
+        )
+    )
+    point = np.array([[1.0, 3, 0], [2, 4, 9], [5, 0.2, 1], [3, 3, 3], [1, 2, 3]])
+    low, middle, high = point * 0, point * 0.4, point * 2.5
+    days = np.full(12, 7.0)
+    quicker = steady_levels(np.stack([point, low, middle, high]), days, of)
+    for number in range(3):
+        shape = (5, 12)
+        parts = (np.broadcast_to(part[:, [number]], shape) for part in (point, low, middle, high))
+        asked = Demand(*parts, group=np.arange(5), simulated=np.ones(5, dtype=bool), days=days)
+        assert quicker[:, number] == pytest.approx(levels(asked, tied(count=5), of).order_up_to, rel=1e-5)
+    assert (quicker[:, 0] > 0).all() and quicker[1, 0] > quicker[0, 0]
 
 
 def test_a_sum_of_many_series_is_a_gamma_with_their_simulated_deviation() -> None:

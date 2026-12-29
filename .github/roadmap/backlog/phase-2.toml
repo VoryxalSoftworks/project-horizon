@@ -104,6 +104,15 @@ outcome = "Planners compare policies by simulated service level and inventory va
 acceptance = ["Simulation over historical demand", "Side-by-side comparison of policies"]
 prereqs = ["p2-replenishment"]
 
+[[issue]]
+key = "p2-policy-comparison-screen"
+milestone = "m2-supply"
+area = "frontend"
+title = "web: compare inventory policies"
+outcome = "Supply planners compare inventory policies on a screen before they save one."
+acceptance = ["A simulation asked for from a completed run: one to three policies, and the segments, location or item to compare them on", "The policies side by side, in all and by segment, each with its difference to the current policy", "What was left out and why, what has no cost, and that the numbers compare policies and do not promise a service level, are said on the screen", "Earlier simulations listed and opened again", "Keyboard and screen reader use covered by tests"]
+prereqs = ["p2-policy-simulation"]
+
 # =========================================================================== M2.3 S&OP and scenarios
 
 [[issue]]

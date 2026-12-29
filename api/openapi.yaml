@@ -2,7 +2,7 @@
 openapi: 3.1.0
 info:
   title: Horizon API
-  version: 0.41.0
+  version: 0.42.0
 paths:
   /v1/agents:
     post:
@@ -12625,6 +12625,305 @@ paths:
       security:
       - bearerAuth: []
       x-permission: inventory_policies.manage
+  /v1/policy-simulations:
+    post:
+      tags:
+      - inventory
+      summary: Request Policy Simulation
+      description: 'Replay the last 52 weeks of a run''s demand under its inventory policies and under others, in the background,
+
+        to compare them before one is saved. It changes no policy. One runs at a time: `409 simulation_running`, which
+
+        also starts that one again if it was lost.'
+      operationId: request_policy_simulation_v1_policy_simulations_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SimulationIn'
+        required: true
+      responses:
+        '202':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SimulationOut'
+        '400':
+          description: Invalid Idempotency-Key
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - invalid_idempotency_key
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '404':
+          description: Forecast run not found
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - run_not_found
+        '409':
+          description: Idempotency-Key in use; Forecast run is not completed; Policy simulation running
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - idempotency_key_in_use
+                      - run_not_completed
+                      - simulation_running
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Idempotency-Key reused with another request; Invalid policy simulation; Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - idempotency_key_reused
+                      - invalid_simulation
+                      - validation_failed
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Internal error; Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - idempotent_response_too_large
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable; Background work unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+                      - workflows_unavailable
+      x-rate-cost: 10
+      security:
+      - bearerAuth: []
+      x-permission: inventory_policies.manage
+      parameters:
+      - name: Idempotency-Key
+        in: header
+        required: false
+        description: Retry with the same key to get the first answer again (09-api-design §3.4)
+        schema: *id001
+  /v1/policy-simulations/{simulation_id}:
+    get:
+      tags:
+      - inventory
+      summary: Read Policy Simulation
+      description: The policies side by side once it is `completed`, in all and by segment.
+      operationId: read_policy_simulation_v1_policy_simulations__simulation_id__get
+      parameters:
+      - name: simulation_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Simulation Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SimulationOut'
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '404':
+          description: Policy simulation not found
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - simulation_not_found
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - validation_failed
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+      security:
+      - bearerAuth: []
+      x-permission: data.read
   /v1/replenishment-calculations:
     post:
       tags:
@@ -31907,6 +32206,92 @@ components:
       type: object
       title: PolicyDefaultsBody
       description: For item-locations without a value of their own or in master data. The default service levels are by segment.
+    PolicyDifference:
+      properties:
+        cycle_service_level:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Cycle Service Level
+        fill_rate:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Fill Rate
+        average_inventory_value:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Average Inventory Value
+        orders:
+          type: integer
+          title: Orders
+        stockout_days:
+          type: integer
+          title: Stockout Days
+      additionalProperties: false
+      type: object
+      required:
+      - cycle_service_level
+      - fill_rate
+      - average_inventory_value
+      - orders
+      - stockout_days
+      title: PolicyDifference
+      description: A policy less the current one.
+    PolicyResultOut:
+      properties:
+        name:
+          type: string
+          title: Name
+        cycle_service_level:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Cycle Service Level
+          description: Share of the cycles between two receipts without demand left waiting, which is what a service level asks for. Null without a receipt
+        fill_rate:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Fill Rate
+          description: Share of the demand, at unit cost, that was served on its day
+        average_inventory_value:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Average Inventory Value
+          description: Stock at the end of each day at unit cost, on average, in the tenant's currency
+        average_inventory_quantity:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Average Inventory Quantity
+          description: In the item's unit, when the group is one item-location; units of different items do not add up
+        orders:
+          type: integer
+          title: Orders
+        stockout_days:
+          type: integer
+          title: Stockout Days
+          description: Days that ended with demand waiting, added up over the item-locations
+        against_current:
+          anyOf:
+          - $ref: '#/components/schemas/PolicyDifference'
+          - type: 'null'
+          description: Null for the current policy
+      additionalProperties: false
+      type: object
+      required:
+      - name
+      - cycle_service_level
+      - fill_rate
+      - average_inventory_value
+      - average_inventory_quantity
+      - orders
+      - stockout_days
+      - against_current
+      title: PolicyResultOut
     Preference:
       properties:
         kind:
@@ -33518,6 +33903,240 @@ components:
       required:
       - seq
       title: SignOffIn
+    SimulatedPolicy:
+      properties:
+        name:
+          type: string
+          maxLength: 60
+          minLength: 1
+          title: Name
+          description: Any but `current`, and not twice
+        service_levels:
+          additionalProperties:
+            type: number
+            exclusiveMaximum: 1.0
+            exclusiveMinimum: 0.0
+          propertyNames:
+            enum:
+            - AX
+            - AY
+            - AZ
+            - BX
+            - BY
+            - BZ
+            - CX
+            - CY
+            - CZ
+          type: object
+          title: Service Levels
+          description: Cycle service levels by segment, 0 to 1
+        lead_time_days:
+          anyOf:
+          - type: number
+            maximum: 3650.0
+            minimum: 0.0
+          - type: 'null'
+          title: Lead Time Days
+        lead_time_deviation_days:
+          anyOf:
+          - type: number
+            maximum: 3650.0
+            minimum: 0.0
+          - type: 'null'
+          title: Lead Time Deviation Days
+        review_days:
+          anyOf:
+          - type: number
+            maximum: 3650.0
+            minimum: 0.0
+          - type: 'null'
+          title: Review Days
+          description: 0 for orders on any day
+      additionalProperties: false
+      type: object
+      required:
+      - name
+      title: SimulatedPolicy
+      description: 'A policy, as what it changes in the current one. At least one value is given, and it counts for every
+
+        item-location of the scope. What is left out stays as the run has it.'
+    SimulationGroup:
+      properties:
+        segment:
+          anyOf:
+          - type: string
+            enum:
+            - AX
+            - AY
+            - AZ
+            - BX
+            - BY
+            - BZ
+            - CX
+            - CY
+            - CZ
+          - type: 'null'
+          title: Segment
+          description: Null for all of the item-locations
+        item_locations:
+          type: integer
+          title: Item Locations
+        unpriced:
+          type: integer
+          title: Unpriced
+          description: 'Item-locations without a unit cost in master data: not in `fill_rate`, nor in the value'
+        policies:
+          items:
+            $ref: '#/components/schemas/PolicyResultOut'
+          type: array
+          title: Policies
+          description: '`current` first, then the others in the order asked'
+      additionalProperties: false
+      type: object
+      required:
+      - segment
+      - item_locations
+      - unpriced
+      - policies
+      title: SimulationGroup
+    SimulationIn:
+      properties:
+        run_id:
+          type: string
+          format: uuid
+          title: Run Id
+          description: A completed forecast run, whose history and inventory policies are used
+        policies:
+          items:
+            $ref: '#/components/schemas/SimulatedPolicy'
+          type: array
+          maxItems: 3
+          minItems: 1
+          title: Policies
+          description: Compared with the current policy, which is always there
+        scope:
+          $ref: '#/components/schemas/SimulationScope'
+      additionalProperties: false
+      type: object
+      required:
+      - run_id
+      - policies
+      title: SimulationIn
+    SimulationOut:
+      properties:
+        id:
+          type: string
+          format: uuid
+          title: Id
+        run_id:
+          type: string
+          format: uuid
+          title: Run Id
+        scope:
+          $ref: '#/components/schemas/SimulationScope'
+        policies:
+          items:
+            $ref: '#/components/schemas/SimulatedPolicy'
+          type: array
+          title: Policies
+        status:
+          $ref: '#/components/schemas/SimulationStatus'
+        error_code:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Error Code
+          description: 'Why it failed: `simulation_too_large` (over 50,000 item-locations: narrow the scope), `run_without_inventory_policies`, `run_not_found`, or `simulation_failed` for anything else'
+        created_at:
+          type: string
+          format: date-time
+          title: Created At
+        created_by:
+          type: string
+          title: Created By
+        finished_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Finished At
+        skipped:
+          anyOf:
+          - additionalProperties:
+              type: integer
+            type: object
+          - type: 'null'
+          title: Skipped
+          description: 'The item-locations left out, by reason: `no_lead_time`, `interval_too_long` (over 365 days of lead time and review), `short_history`, `no_demand`'
+        results:
+          anyOf:
+          - items:
+              $ref: '#/components/schemas/SimulationGroup'
+            type: array
+          - type: 'null'
+          title: Results
+          description: All the item-locations, then each segment that has any; null until it completes
+      additionalProperties: false
+      type: object
+      required:
+      - id
+      - run_id
+      - scope
+      - policies
+      - status
+      - error_code
+      - created_at
+      - created_by
+      - finished_at
+      - skipped
+      - results
+      title: SimulationOut
+      description: 'Every policy is replayed on the same item-locations and the same demand, so the results compare. They do not
+
+        promise a service level: the replay forecasts more simply than a run does.'
+    SimulationScope:
+      properties:
+        segments:
+          items:
+            type: string
+            enum:
+            - AX
+            - AY
+            - AZ
+            - BX
+            - BY
+            - BZ
+            - CX
+            - CY
+            - CZ
+          type: array
+          maxItems: 9
+          title: Segments
+        location_code:
+          anyOf:
+          - type: string
+            maxLength: 256
+            minLength: 1
+          - type: 'null'
+          title: Location Code
+        item_code:
+          anyOf:
+          - type: string
+            maxLength: 256
+            minLength: 1
+          - type: 'null'
+          title: Item Code
+      additionalProperties: false
+      type: object
+      title: SimulationScope
+      description: The item-locations of the run that fit all that is given; without anything, all of them.
+    SimulationStatus:
+      type: string
+      enum:
+      - running
+      - completed
+      - failed
+      title: SimulationStatus
     Source:
       type: string
       enum:
