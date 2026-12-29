@@ -1,0 +1,73 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "The admin console's values: whatever is not here does not render",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "global": { "type": "object" },
+    "enabled": { "type": "boolean" },
+    "image": { "$ref": "#/definitions/image" },
+    "webImage": { "$ref": "#/definitions/image" },
+    "signIn": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "issuer": { "type": "string" },
+        "jwksUrl": { "type": "string", "pattern": "^(https?://[A-Za-z0-9.-]+(:[0-9]+)?/[A-Za-z0-9._~/-]+)?$" }
+      }
+    },
+    "telemetry": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": { "endpoint": { "type": "string", "pattern": "^(https?://[A-Za-z0-9.-]+(:[0-9]+)?(/[A-Za-z0-9._~/-]*)?)?$" } }
+    },
+    "network": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "destinations": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "postgres": { "$ref": "#/definitions/destination" },
+            "identityProvider": { "$ref": "#/definitions/destination" },
+            "collector": { "$ref": "#/definitions/destination" }
+          }
+        }
+      }
+    },
+    "resources": { "$ref": "#/definitions/resources" },
+    "webResources": { "$ref": "#/definitions/resources" }
+  },
+  "definitions": {
+    "image": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "repository": { "type": "string", "minLength": 1 },
+        "tag": { "type": "string" },
+        "digest": { "type": "string", "pattern": "^(sha256:[0-9a-f]{64})?$" },
+        "pullPolicy": { "enum": ["Always", "IfNotPresent", "Never"] }
+      }
+    },
+    "destination": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "port": { "type": "integer", "minimum": 1, "maximum": 65535 },
+        "cidrs": {
+          "type": ["array", "null"],
+          "items": { "type": "string", "pattern": "^[0-9.]+/([89]|[12][0-9]|3[0-2])$" }
+        }
+      }
+    },
+    "resources": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "requests": { "type": "object" },
+        "limits": { "type": "object" }
+      }
+    }
+  }
+}

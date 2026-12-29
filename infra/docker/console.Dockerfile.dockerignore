@@ -1,0 +1,6 @@
+# Read instead of the shared .dockerignore for console.Dockerfile only: the backend with the admin console.
+**
+!backend/pyproject.toml
+!backend/uv.lock
+!backend/src/**
+backend/src/horizon_gateway

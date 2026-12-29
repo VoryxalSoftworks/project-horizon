@@ -1,0 +1,14 @@
+# Read instead of the shared .dockerignore for console-web.Dockerfile only: the console's app, and never the customers'.
+**
+!package.json
+!pnpm-lock.yaml
+!pnpm-workspace.yaml
+!apps/console/**
+!packages/web-kit/**
+!infra/docker/console-web/**
+!infra/docker/web/headers.inc
+!infra/docker/web/csp-origins.inc
+**/node_modules
+**/dist
+**/storybook-static
+**/test-results

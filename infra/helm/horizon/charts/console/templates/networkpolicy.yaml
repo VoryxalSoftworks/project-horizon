@@ -1,0 +1,39 @@
+{{- /* Enforced where the cluster's network plugin does it (13-hosting-substrates-and-sandbox §8.2). */ -}}
+{{- $local := has (include "horizon.role.environment" .) (list "local" "ci" "preview") }}
+{{- $destinations := .Values.network.destinations }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "horizon.role.name" . }}
+  labels: {{- include "horizon.role.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {{- include "horizon.role.selector" . | nindent 6 }}
+  # Nothing in the cluster connects to it: `kubectl port-forward` and the probes come from the pod's own node.
+  policyTypes: [Ingress, Egress]
+  egress:
+    # DNS
+    - to:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } }
+          podSelector: { matchLabels: { k8s-app: kube-dns } }
+      ports:
+        - { protocol: UDP, port: 53 }
+        - { protocol: TCP, port: 53 }
+    {{- range $name := list "postgres" "identityProvider" "collector" }}
+    {{- $where := get $destinations $name }}
+    {{- if and (not $local) (ne $name "collector") (not $where.cidrs) }}
+    {{- fail (printf "console.network.destinations.%s.cidrs is required in a deployed environment" $name) }}
+    {{- end }}
+    {{- with $where.cidrs }}
+    # {{ $name }}
+    - to:
+        {{- range . }}
+        {{- if and (not $local) (eq (int $where.port) 443) (not (regexMatch "/(2[89]|3[0-2])$" .)) }}
+        {{- fail (printf "console.network.destinations.%s.cidrs: on port 443 single addresses, not %s" $name .) }}
+        {{- end }}
+        - ipBlock: { cidr: {{ . }} }
+        {{- end }}
+      ports:
+        - { protocol: TCP, port: {{ int $where.port }} }
+    {{- end }}
+    {{- end }}

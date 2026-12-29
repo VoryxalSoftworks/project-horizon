@@ -1,0 +1,14 @@
+# What the built app can't know: read from /config.json when it starts (packages/web-kit/src/session/config.ts).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "horizon.role.name" . }}
+  labels: {{- include "horizon.role.labels" . | nindent 4 }}
+data:
+  config.json: |
+    {{ dict "issuer" .Values.signIn.issuer | toJson }}
+  # What the Content-Security-Policy allows besides the app's own origin (infra/docker/web/headers.inc): the identity
+  # provider, and never an object store.
+  csp-origins.inc: |
+    set $csp_identity_provider "{{ include "horizon.origin.ofIssuer" (dict "value" .Values.signIn.issuer "name" "console.signIn.issuer") }}";
+    set $csp_object_store "";
