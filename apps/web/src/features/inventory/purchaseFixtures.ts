@@ -79,7 +79,21 @@ export class FakePurchases {
   asked: Record<string, string>[] = [];
   /** Answers instead of the API; or `lost`, which does what was asked and loses the answer. */
   next?: Response | "lost";
+  /** What the answers to all but the reads wait for. */
+  held?: Promise<void>;
   private readonly made = new Map<string, Release>();
+
+  /** Keeps the answers back until the function that it gives is called. */
+  hold(): () => void {
+    let release = () => {};
+    this.held = new Promise((resolve) => {
+      release = resolve;
+    });
+    return () => {
+      this.held = undefined;
+      release();
+    };
+  }
 
   /** What another person did meanwhile. */
   elsewhere(item: string, change: Partial<Suggestion>) {
@@ -103,8 +117,9 @@ export class FakePurchases {
       });
       const { next } = this;
       this.next = undefined;
-      if (next instanceof Response) return next;
-      const made = this.write(this.sent.at(-1) as Sent, me.user_id);
+      const made =
+        next instanceof Response ? next : this.write(this.sent.at(-1) as Sent, me.user_id);
+      await this.held;
       if (next === "lost") throw new TypeError("the answer was lost");
       return made;
     };

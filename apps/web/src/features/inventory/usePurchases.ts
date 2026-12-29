@@ -32,6 +32,8 @@ export type Outcome =
   | { kind: "changed"; changes: Change[] }
   /** Some were deleted: the list was read again. */
   | { kind: "gone" }
+  /** Nobody knows whether a release was made, and it was given up: the list was read again. */
+  | { kind: "unknown" }
   | { kind: "failed"; code: string };
 
 export interface Purchases {
@@ -42,12 +44,17 @@ export interface Purchases {
   choose: (id: string, chosen: boolean) => void;
   /** All that are shown, up to `MOST`; or none. */
   chooseAll: (chosen: boolean) => void;
+  /** Of the last action, until another list is on screen. */
   outcome?: Outcome;
+  /** The list that the action was on had left the screen, or was read again, when it ended. */
+  away: boolean;
   sending: boolean;
   /** These answer with a problem code when it stays unmade, or when nobody knows; the rest is in `outcome`. */
   onDecide: (decision: Decision, of: Suggestion[]) => Promise<string | undefined>;
   onQuantity: (of: Suggestion, quantity: number) => Promise<string | undefined>;
   onRelease: (of: Suggestion[] | undefined, key: string) => Promise<string | undefined>;
+  /** The person is done with the dialog of a release, whether or not it was made. */
+  onReleaseClosed: () => void;
   onFailed: (code: string) => void;
   /** Reads the list again from its start. */
   onReadAgain: () => void;
@@ -75,13 +82,23 @@ export function usePurchases(view: PurchaseView): Purchases {
   const key = `${shown} ${String(round)}`;
   const pages = usePages((cursor) => listSuggestions(view, cursor), key);
   const [kept, setKept] = useState<Local>({ key, now: new Map(), chosen: new Set() });
-  const [ended, setEnded] = useState<{ of: string; outcome: Outcome }>();
+  const [ended, setEnded] = useState<{ away: boolean; outcome: Outcome }>();
+  const [visit, setVisit] = useState({ shown, count: 0 });
+  if (visit.shown !== shown) {
+    // Another list: how the last action ended was said on the one before.
+    setVisit({ shown, count: visit.count + 1 });
+    setEnded(undefined);
+  }
   const [sending, setSending] = useState(false);
   const lost = useRef<string>(undefined); // the request whose answer never came
-  const current = useRef(key);
+  const unanswered = useRef(false); // nobody knows whether the release of the open dialog was made
+  /** Of the release of all that nobody has seen made: it names no revision, so only its key tells it from a second. */
+  const allKey = useRef<string>(undefined);
+  const reading = `${key} ${String(visit.count)}`;
+  const current = useRef(reading);
   useEffect(() => {
-    current.current = key;
-  }, [key]);
+    current.current = reading;
+  }, [reading]);
 
   const local =
     kept.key === key
@@ -95,15 +112,18 @@ export function usePurchases(view: PurchaseView): Purchases {
     .filter((row) => row.state === state);
   const chosen = rows.filter(({ id }) => local.chosen.has(id));
 
-  const end = (outcome: Outcome) => {
-    setEnded({ of: shown, outcome });
-  };
   const readAgain = () => {
     setRound((before) => before + 1);
   };
+  /** Says how an action ended where the person is now. The list there is read again, unless nothing can be new. */
+  const end = (outcome: Outcome) => {
+    const away = current.current !== reading;
+    setEnded({ away, outcome });
+    if (away && !(outcome.kind === "failed" && !maybeMade(outcome.code))) readAgain();
+  };
   /** Shows suggestions as they are now. Those that left the list make room; when none is left, the next are read. */
   const settle = (found: readonly Suggestion[], unchoose = true) => {
-    if (current.current !== key) return; // another list is on screen
+    if (current.current !== reading) return; // another list is on screen
     const now = new Map(found.map((one) => [one.id, one]));
     setKept((before) => {
       const base = before.key === key ? before : local;
@@ -196,18 +216,29 @@ export function usePurchases(view: PurchaseView): Purchases {
     );
   };
 
-  const onRelease: Purchases["onRelease"] = (of, idempotencyKey) =>
-    send(
+  const onRelease: Purchases["onRelease"] = async (of, dialogKey) => {
+    const idempotencyKey = of === undefined ? (allKey.current ??= dialogKey) : dialogKey;
+    const code = await send(
       idempotencyKey,
       of ?? [],
       async () => {
         const release = await makeRelease(of, idempotencyKey);
+        if (of === undefined) allKey.current = undefined;
         readAgain();
         end({ kind: "released", release });
       },
       () => false, // the key makes a repeated request answer with the release
       () => undefined,
     );
+    if (code === undefined) unanswered.current = false;
+    else if (maybeMade(code)) unanswered.current = true;
+    else if (code === "nothing_to_release") {
+      // The key made nothing: it would have answered with its release.
+      unanswered.current = false;
+      allKey.current = undefined;
+    }
+    return code;
+  };
 
   return {
     pages,
@@ -221,11 +252,18 @@ export function usePurchases(view: PurchaseView): Purchases {
     chooseAll: (on) => {
       setKept({ ...local, chosen: new Set(on ? rows.slice(0, MOST).map(({ id }) => id) : []) });
     },
-    outcome: ended?.of === shown ? ended.outcome : undefined,
+    outcome: ended?.outcome,
+    away: ended?.away ?? false,
     sending,
     onDecide,
     onQuantity,
     onRelease,
+    onReleaseClosed: () => {
+      if (!unanswered.current) return;
+      unanswered.current = false;
+      readAgain();
+      end({ kind: "unknown" });
+    },
     onFailed: (code) => {
       end({ kind: "failed", code });
     },

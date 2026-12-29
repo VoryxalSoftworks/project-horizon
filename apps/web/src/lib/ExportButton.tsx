@@ -36,6 +36,7 @@ export function ExportButton({ request, action, of, message }: ExportButtonProps
   }, []);
 
   async function start() {
+    if (state.kind === "working") return;
     setState({ kind: "working" });
     try {
       let made = await request(format);
@@ -77,7 +78,7 @@ export function ExportButton({ request, action, of, message }: ExportButtonProps
         size="sm"
         aria-label={of === undefined ? undefined : `${label}: ${of}`}
         onClick={() => void start()}
-        disabled={state.kind === "working"}
+        aria-disabled={state.kind === "working"} // and not disabled, which would lose the focus
       >
         {label}
       </Button>

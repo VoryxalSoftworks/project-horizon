@@ -1,5 +1,5 @@
 /** Purchase suggestions, the decisions on them and their releases: what the screens show, and the calls behind them. */
-import type { components } from "@horizon/api-client-ts";
+import type { components, paths } from "@horizon/api-client-ts";
 
 import { api } from "../../api/client";
 import { ApiError, body, type Page } from "../../lib/apiError";
@@ -103,9 +103,13 @@ export function changeQuantity(
   );
 }
 
+/** What the API answers when a suggestion is not as it was on screen. */
+type Refusal =
+  paths["/v1/recommendations:accept"]["post"]["responses"][409]["content"]["application/problem+json"];
+
 /** Of a decision that was refused: the suggestions that are not as they were on screen, as they are now. */
 export function changedIn(error: ApiError): Suggestion[] {
-  return (error.problem as { recommendations?: Suggestion[] } | undefined)?.recommendations ?? [];
+  return (error.problem as Refusal | undefined)?.recommendations ?? [];
 }
 
 const LOST = new Set(["unreachable", "unexpected", "internal_error"]);

@@ -42,7 +42,7 @@ export function PurchasesPage({ view, canManage, onView }: PurchasesPageProps) {
   const intl = useIntl();
   const { state = "proposed" } = view;
   const list = usePurchases(view);
-  const { pages, rows, chosen, outcome } = list;
+  const { pages, rows, chosen, outcome, away } = list;
   const calculations = useLoad(readCalculations, String(list.round));
   const [open, setOpen] = useState<Open>();
   const opener = useRef<HTMLElement>(null);
@@ -52,8 +52,10 @@ export function PurchasesPage({ view, canManage, onView }: PurchasesPageProps) {
   useEffect(() => {
     if (outcome === undefined) return;
     ended.current = true;
-    said.current?.focus(); // the rows, or the button, that had it are gone
-  }, [outcome]);
+    // The rows, or the button, that had the focus are gone. On another list the person is doing something else, and
+    // keeps it, unless it went with the rows that are read again.
+    if (!away || document.activeElement === document.body) said.current?.focus();
+  }, [outcome, away]);
 
   const show = (next: Open, from: HTMLElement) => {
     if (list.sending) return; // one request at a time
@@ -113,7 +115,7 @@ export function PurchasesPage({ view, canManage, onView }: PurchasesPageProps) {
         {intl.formatMessage({ id: `purchases.list.${state}` })}
       </h2>
       <div ref={said} role="status" tabIndex={-1} className="font-medium focus:outline-none">
-        {outcome !== undefined && <Said outcome={outcome} />}
+        {outcome !== undefined && <Said outcome={outcome} away={away} />}
       </div>
       {outcome?.kind === "changed" && <Changed changes={outcome.changes} />}
       {outcome?.kind === "released" && (
@@ -180,6 +182,10 @@ export function PurchasesPage({ view, canManage, onView }: PurchasesPageProps) {
       {open?.kind === "release" && (
         <ReleaseDialog
           {...dialog}
+          onClose={() => {
+            dialog.onClose();
+            list.onReleaseClosed();
+          }}
           count={open.of?.length}
           onRelease={(key) => list.onRelease(open.of, key)}
         />
@@ -220,7 +226,7 @@ function emptyOf({ state = "proposed", item, location }: PurchaseView, read: Loa
   return completed.proposed === 0 ? "purchases.empty.nothingToBuy" : "purchases.empty.proposed";
 }
 
-function Said({ outcome }: { outcome: Outcome }) {
+function Said({ outcome, away }: { outcome: Outcome; away: boolean }) {
   const intl = useIntl();
   switch (outcome.kind) {
     case "done":
@@ -233,17 +239,27 @@ function Said({ outcome }: { outcome: Outcome }) {
     case "changed":
       return (
         <p className="text-warning">
-          {intl.formatMessage({ id: "purchases.changed" }, { count: outcome.changes.length })}
+          {intl.formatMessage(
+            { id: away ? "purchases.changed.away" : "purchases.changed" },
+            { count: outcome.changes.length },
+          )}
         </p>
       );
     case "gone":
       return <p className="text-warning">{intl.formatMessage({ id: "purchases.gone" })}</p>;
-    case "failed":
+    case "unknown":
+      return (
+        <p className="text-warning">{intl.formatMessage({ id: "purchases.release.unknown" })}</p>
+      );
+    case "failed": {
+      const lost = lostDecision(outcome.code);
+      const words = lost !== undefined && away ? "purchases.lost.away" : lost;
       return (
         <p className="text-danger">
-          {intl.formatMessage({ id: lostDecision(outcome.code) ?? purchaseError(outcome.code) })}
+          {intl.formatMessage({ id: words ?? purchaseError(outcome.code) })}
         </p>
       );
+    }
   }
 }
 
