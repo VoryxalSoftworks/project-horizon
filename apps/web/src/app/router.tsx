@@ -20,6 +20,7 @@ import { AuditPage } from "../features/admin/AuditPage";
 import { filterOf } from "../features/admin/audit";
 import { MembersPage } from "../features/admin/MembersPage";
 import { SsoPage } from "../features/admin/sso/SsoPage";
+import { SupportAccessPage } from "../features/admin/support/SupportAccessPage";
 import { DataBrowserPage } from "../features/data/DataBrowserPage";
 import { NewUploadPage } from "../features/data/NewUploadPage";
 import { UploadPage } from "../features/data/UploadPage";
@@ -69,6 +70,7 @@ export const navigation: readonly { to: string; labelId: MessageId }[] = [
   { to: "/admin/members", labelId: "admin.nav" },
   { to: "/admin/sso", labelId: "admin.sso.nav" },
   { to: "/admin/api-keys", labelId: "admin.apiKeys.nav" },
+  { to: "/admin/support-access", labelId: "admin.support.nav" },
   { to: "/admin/audit", labelId: "admin.audit.nav" },
 ];
 
@@ -348,6 +350,15 @@ const apiKeysRoute = createRoute({
   },
 });
 
+const supportAccessRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/admin/support-access",
+  staticData: { openTo: "support_access.manage" },
+  component: function SupportAccessRoute() {
+    return <SupportAccessPage canReadMembers={useCan()("users.manage")} />;
+  },
+});
+
 const auditRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/admin/audit",
@@ -402,6 +413,7 @@ const routeTree = rootRoute.addChildren([
   membersRoute,
   ssoRoute,
   apiKeysRoute,
+  supportAccessRoute,
   auditRoute,
   notificationsRoute,
   notificationPreferencesRoute,

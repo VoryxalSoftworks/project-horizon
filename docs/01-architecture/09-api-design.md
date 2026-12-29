@@ -33,6 +33,7 @@ One API serves our own web app, customer integrations and partners. **The web ap
 ├── /notifications, /notifications/unread-count, /notifications/{id}:read, /notifications:read-all
 ├── /invitations, /invitations:accept (POST)
 ├── /members, /members/{id}           (GET, DELETE; PUT /members/{id}/roles), /member-changes/{id}
+├── /support-accesses                (GET list, tenant admins; /{id}:approve, :decline, :end)
 ├── /groups, /api-keys
 ├── /scim/v2/Users, /scim/v2/Users/{id}  (SCIM 2.0, for a company's directory)
 ├── /items, /locations, /customers, /channels      (GET, POST; /{id}: GET, PUT, DELETE; /{id}/versions)
@@ -81,7 +82,7 @@ One API serves our own web app, customer integrations and partners. **The web ap
 
 `GET /v1/me` answers who is signed in: the user id, their display name, the active tenant (id and name), their roles and the permissions those roles grant ([security §3](08-multi-tenancy-and-security.md#3-authorization)). It needs only a valid access token, whatever the roles. The name comes from the token, which carries it only when the web app signs in with the `profile` scope; without it, `display_name` is null. The answer describes only the token's user in the token's tenant, and is `404 tenant_not_found` when that tenant has no record. `locale` is the language the user chose in this tenant (`pt-BR`, `en` or `es-419`), null until they choose one. `PUT /v1/me/locale` with `{"locale": "en"}` saves it. It takes no user id: the user and the tenant are the token's. An API key has no language: its `locale` is null and the `PUT` answers `403 forbidden`.
 
-`GET /v1/notifications` lists the signed-in user's notifications in their active tenant, the newest first (`?unread=true` for the unread ones): the forecast runs they started or scheduled that finished (`run_completed`) or failed (`run_failed`), the comments on plans that mention or answer them and, for tenant admins, a certificate or client secret of the organization's sign-in that ends (`sso_ending`), for 90 days ([security §9.1](08-multi-tenancy-and-security.md#91-notifications)). `GET /v1/notifications/unread-count` counts the unread ones. `POST /v1/notifications/{id}:read` and `POST /v1/notifications:read-all` mark them read and answer `204`, also when they were read. `GET` and `PUT /v1/me/notification-preferences` say where the user wants each kind, `in_app` and by `mail`. A `PUT` leaves a kind it does not name as it is, and changes nothing that happened before. All need only a valid access token, take no user id, and answer `403 forbidden` to an API key.
+`GET /v1/notifications` lists the signed-in user's notifications in their active tenant, the newest first (`?unread=true` for the unread ones): the forecast runs they started or scheduled that finished (`run_completed`) or failed (`run_failed`), the comments on plans that mention or answer them and, for tenant admins, a certificate or client secret of the organization's sign-in that ends (`sso_ending`) and support access that is asked for or approved (`support_requested`, `support_opened`), for 90 days ([security §9.1](08-multi-tenancy-and-security.md#91-notifications)). `GET /v1/notifications/unread-count` counts the unread ones. `POST /v1/notifications/{id}:read` and `POST /v1/notifications:read-all` mark them read and answer `204`, also when they were read. `GET` and `PUT /v1/me/notification-preferences` say where the user wants each kind, `in_app` and by `mail`. A `PUT` leaves a kind it does not name as it is, and changes nothing that happened before. All need only a valid access token, take no user id, and answer `403 forbidden` to an API key.
 
 `GET /v1/feature-flags` answers every feature flag and whether it is on for the caller's tenant, for any role; the web app reads it at boot. `PUT /v1/feature-flags/{key}` with `{"enabled": true|false}` is a tenant admin's choice, only for a flag defined as a tenant's choice (`409 flag_not_tenant_choice` for one set per environment, or while the Horizon team decides it for the tenant; `404 flag_not_found` for an unknown key), and is audited as `feature_flag.changed` with the new state and the choice it replaces (`default` when the tenant had made none). How flags are defined: [development workflow §1](../03-engineering/development-workflow.md).
 
@@ -99,9 +100,13 @@ A service of its own, for the Horizon team only ([ADR-0031](../02-adr/0031-platf
 ├── /tenants                        (GET list by slug; ?slug= for the start of one)
 └── /tenants/{id}                   (GET: plan, limits, this month's usage; its ETag is the plan's version)
     ├── /plan                       (PUT, If-Match: plan and limits; a limit of null is the plan's)
-    └── /feature-flags              (GET: every flag, whether it is on, who decided it, and the version of the platform's decision)
-        └── /{key}                  (PUT, If-Match: on, off, or null to give the decision back)
+    ├── /feature-flags              (GET: every flag, whether it is on, who decided it, and the version of the platform's decision)
+    │   └── /{key}                  (PUT, If-Match: on, off, or null to give the decision back)
+    └── /support-accesses           (GET list, POST: ask, with a reason and hours; /{id}: GET, :end)
+        └── /{id}/forecast-runs, /{id}/forecast-runs/{run}, /{id}/data-loads, /{id}/quality-reports/{batch}
 ```
+
+The reads under a support access ([security §2.3](08-multi-tenancy-and-security.md#23-support-access)) are the only ones that show a tenant's data. Each is a `GET` that first writes the read into the tenant's log, and answers `409 support_access_wrong_state` unless the caller's own access is open.
 
 **Feature flags of a tenant** (#549). The platform's decision wins over the tenant's choice, and that over the environment's default (`decide` in `tenancy/domain/flags.py`, which the API, the workers and the console all use). It holds for any flag, also one that a tenant may not choose. A tenant's own choice is never changed: it holds again once the decision is given back. The change is `platform_flag.changed` in the tenant's log, with the decision it replaced. A decision's version never starts again, so one that was given back is not the same as none.
 
@@ -235,6 +240,11 @@ The contract declares them (`horizon.core.http.contract`). Each `/v1` operation 
 | `sso_provider_fixed` | 409 | The provider cannot change | `modules.tenancy.domain.errors` |
 | `sso_secret_required` | 422 | Client secret required | `modules.tenancy.domain.errors` |
 | `sso_unavailable` | 503 | Single sign-on cannot be set up now | `modules.tenancy.domain.errors` |
+| `support_access_exists` | 409 | A support access waits or is open | `modules.tenancy.domain.errors` |
+| `support_access_not_found` | 404 | Support access not found | `modules.tenancy.domain.errors` |
+| `support_access_wrong_state` | 409 | The support access is in another state | `modules.tenancy.domain.errors` |
+| `support_item_not_found` | 404 | Not found in the tenant | `horizon_console.support` |
+| `support_reads_used` | 409 | No reads left in this support access | `modules.tenancy.domain.errors` |
 | `schedule_limit_reached` | 409 | Forecast schedule limit reached | `modules.forecasting.domain.schedules` |
 | `invalid_schedule` | 422 | Forecast schedule is not valid | `modules.forecasting.domain.schedules` |
 | `export_too_large` | 422 | Export too large for XLSX | `modules.forecasting.domain.exports` |
@@ -432,6 +442,8 @@ Members are managed by tenant admins (`users.manage`), and every change is made 
 Each answers `202` with a change and its `Location`. `GET /v1/member-changes/{id}` says `running`, `done` or `failed`, with an `error_code`: one of the table in §3.3, `change_not_made` when the identity provider could not be reached or refused the worker, or `change_lost` when the job was lost. A failed change can be asked for again.
 
 A tenant's sign-in through its own identity provider is set up with `sso.manage` ([security §2.1](08-multi-tenancy-and-security.md#21-sign-in-through-a-tenants-own-provider)), and made by the same worker. `GET /v1/sso` answers the domains, the connection, what to register at the provider and, as `ETag`, the connection's version. `POST /v1/sso/domains` adds a domain and answers the DNS record that proves it; `POST /v1/sso/domains/{id}:verify` looks it up; `DELETE /v1/sso/domains/{id}` removes it. `PUT /v1/sso/connection` with `If-Match` makes the connection exactly what it says, on or off. The last three answer `202`: `GET /v1/sso` says how each ended. A client secret goes in and never comes out.
+
+Support access is answered with `support_access.manage`, which only tenant admins have ([security §2.3](08-multi-tenancy-and-security.md#23-support-access)). `GET /v1/support-accesses` lists what the Horizon team asked for, the newest first, with its `state`: `waiting`, `open`, `declined`, `withdrawn`, `unanswered` or `ended`. `POST …/{id}:approve` and `:decline` answer one that waits, and `:end` ends an open one at once. Each works once; after that, or when somebody else was faster, it is `409 support_access_wrong_state`. The reads are the events `support_access.read` of `GET /v1/audit-events?target_id={id}`.
 
 A forecast run that `failed` has an `error_code` too: `history_too_short`, `run_inputs_changed`, `run_outputs_invalid` or `model_weights_unavailable` of the table in §3.3, `run_timed_out`, `run_lost` when it stopped and nobody marked its end, or `run_failed` for anything else ([forecasting engine §12.1](04-forecasting-engine.md)). It is null for a run that failed before reasons were kept.
 

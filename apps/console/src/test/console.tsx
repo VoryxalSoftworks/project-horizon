@@ -150,6 +150,8 @@ export class FakeService {
     }
     const tenant = this.tenants.find(({ id }) => pathname.includes(id));
     if (tenant === undefined) return problem(404, "tenant_not_found");
+    if (pathname.endsWith("/support-accesses"))
+      return Response.json({ items: [], next_cursor: null });
     if (put !== null) {
       if (request.headers.get("if-match") !== this.etag) return problem(412, "precondition_failed");
       this.changeByOther(put);

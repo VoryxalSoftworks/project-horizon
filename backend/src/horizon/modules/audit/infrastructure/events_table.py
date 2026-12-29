@@ -76,11 +76,12 @@ async def insert_event(
     target_type: str,
     target_id: str,
     details: Mapping[str, Detail],
-) -> None:
+) -> UUID:
+    event_id = uuid7()
     await connection.execute(
         insert(events).values(
             tenant_id=tenant_id,
-            id=uuid7(),
+            id=event_id,
             actor_type=actor.type.value,
             actor_id=actor.id,
             action=action,
@@ -93,6 +94,7 @@ async def insert_event(
             user_agent=actor.user_agent,
         )
     )
+    return event_id
 
 
 async def read_events(

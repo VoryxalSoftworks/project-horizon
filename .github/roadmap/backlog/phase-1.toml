@@ -1339,6 +1339,34 @@ acceptance = [
 prereqs = ["p1-admin-console-web"]
 
 [[issue]]
+key = "p1-support-access-settings"
+milestone = "m1-customer-platform"
+area = "platform"
+title = "platform: support access shows plans, schedules and settings"
+outcome = "With the tenant's approval, the Horizon team also finds why a plan, a schedule or a connection does not do what the customer expects."
+acceptance = [
+  "While an access is open, support sees plan versions with their status and times, forecast schedules, settings, source mappings with their last runs, agents, and webhook deliveries with their status",
+  "Each is a view of its own with chosen columns: no id or address of a user, no secret, key, hash or webhook address, no text of a comment",
+  "The approval in the app and its notice name the new things, and an access that was approved before shows none of them",
+  "The tests that attack the views as the console's database role cover each new view",
+]
+prereqs = ["p1-support-access"]
+
+[[issue]]
+key = "p1-support-access-numbers"
+milestone = "m1-customer-platform"
+area = "platform"
+title = "platform: support access shows the numbers of a series and a plan"
+outcome = "With the tenant's approval, the Horizon team sees the numbers the customer asks about, and no credential of the platform reads them without it."
+acceptance = [
+  "An amendment of ADR-0034 says how ClickHouse, or the process that reads it, checks the approval as strictly as PostgreSQL does, and what a member's data scope means for support",
+  "While an access is open, support sees the history, forecast and range of one series and the rows of a plan, a page at a time",
+  "Without an open access no credential that the console or its helper holds reads a row in ClickHouse, shown by a test that uses the credential directly",
+  "Each read is in the tenant's audit log before it happens, and starts no work",
+]
+prereqs = ["p1-support-access"]
+
+[[issue]]
 key = "p1-notifications"
 milestone = "m1-customer-platform"
 area = "platform"

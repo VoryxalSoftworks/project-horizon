@@ -103,6 +103,14 @@ from horizon.modules.tenancy.application.second_factor_reset import (
 )
 from horizon.modules.tenancy.application.sso_changes import SsoDirectory, SsoWorker
 from horizon.modules.tenancy.application.sso_reminders import remind_of_sso
+from horizon.modules.tenancy.application.support_access import ask as ask_for_support_access
+from horizon.modules.tenancy.application.support_access import lapse as lapse_support_access
+from horizon.modules.tenancy.application.support_access import (
+    list_accesses_for_platform as list_support_accesses_for_platform,
+)
+from horizon.modules.tenancy.application.support_access import read_access as read_support_access
+from horizon.modules.tenancy.application.support_access import record_read as record_support_read
+from horizon.modules.tenancy.application.support_access import withdraw_or_end as end_support_access_for_platform
 from horizon.modules.tenancy.application.tenant_requests import (
     LeaseLost,
     create_requested,
@@ -137,6 +145,10 @@ from horizon.modules.tenancy.domain.errors import (
     MembersSyncRefused,
     OrganizationConflict,
     RolesShared,
+    SupportAccessExists,
+    SupportAccessNotFound,
+    SupportAccessWrongState,
+    SupportReadsUsed,
     TenancyError,
     TenantErased,
     TenantNotActive,
@@ -154,12 +166,25 @@ from horizon.modules.tenancy.domain.members import MailContact, Member
 from horizon.modules.tenancy.domain.members_sync import SYNC_KIND
 from horizon.modules.tenancy.domain.scim import SCIM_KIND
 from horizon.modules.tenancy.domain.sso_reminders import REMINDER_KIND, SSO_ENDING_TOPIC
+from horizon.modules.tenancy.domain.support_access import (
+    MAX_HOURS,
+    MAX_READS,
+    MAX_REASON,
+    MIN_REASON,
+    OPENED_TOPIC,
+    REQUESTED_TOPIC,
+    SUPPORT_KIND,
+    EndedBy,
+    SupportAccess,
+    SupportAccessState,
+)
 from horizon.modules.tenancy.domain.tenant import Tenant, TenantStatus
 from horizon.modules.tenancy.domain.tenant_requests import ATTEMPT_TIMEOUT, Backlog, Reason, RequestState, TenantRequest
 from horizon.modules.tenancy.http.members import router as members_router
 from horizon.modules.tenancy.http.router import router
 from horizon.modules.tenancy.http.scim import router as scim_router
 from horizon.modules.tenancy.http.sso import router as sso_router
+from horizon.modules.tenancy.http.support_access import router as support_access_router
 from horizon.modules.tenancy.infrastructure.certificates import LOCKED_FOR, Certificates
 from horizon.modules.tenancy.infrastructure.dns_records import txt_records
 from horizon.modules.tenancy.infrastructure.erased_stores import ClickHouseStore, LakeStore, TemporalWorkflows
@@ -275,6 +300,27 @@ __all__: list[str] = [
     "TenantStatus",
     "UserNotFound",
     "WORKFLOWS",
+    "EndedBy",
+    "MAX_HOURS",
+    "MAX_READS",
+    "MAX_REASON",
+    "MIN_REASON",
+    "OPENED_TOPIC",
+    "REQUESTED_TOPIC",
+    "SUPPORT_KIND",
+    "SupportAccess",
+    "SupportAccessExists",
+    "SupportAccessNotFound",
+    "SupportAccessState",
+    "SupportAccessWrongState",
+    "SupportReadsUsed",
+    "ask_for_support_access",
+    "end_support_access_for_platform",
+    "lapse_support_access",
+    "list_support_accesses_for_platform",
+    "read_support_access",
+    "record_support_read",
+    "support_access_router",
     "active_tenant_admins",
     "can",
     "close_tenant",

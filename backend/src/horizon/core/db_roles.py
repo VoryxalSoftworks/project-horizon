@@ -12,8 +12,9 @@
 - `subject_rt`, the operator commands that export, correct and delete a user's personal data (ADR-0027). No running
   process holds it.
 - `console_rt`, the internal admin console (ADR-0031): the one role that lists tenants; it reads their plans, usage and
-  feature flags, and changes plans and the platform's decisions on flags, one tenant at a time. It has no grant on
-  business data.
+  feature flags, and changes plans and the platform's decisions on flags, one tenant at a time. It has no grant on a
+  table with business data, only on the views of support access (ADR-0034), which are empty unless a tenant admin
+  allows it.
 - `provision_rt`, the provisioner (ADR-0031): creates the tenants that the console asked for. It reads the requests, one
   tenant's row at a time and the ids in `core.due_work`, where it adds rows and changes none. It has no grant on
   business data.

@@ -16,7 +16,7 @@ from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
 from horizon.modules.notifications.api import router
 from horizon.modules.notifications.application import notices
-from horizon.modules.notifications.domain.notices import Channels, NoticeKind
+from horizon.modules.notifications.domain.notices import ALWAYS_TOLD, Channels, NoticeKind
 
 TENANT = TenantContext(uuid.UUID("7c0d1f5e-0000-4000-8000-000000000115"))
 PREFERENCES = "/v1/me/notification-preferences"
@@ -83,7 +83,7 @@ def test_preferences_answer_every_kind(monkeypatch: pytest.MonkeyPatch) -> None:
         _work: object, context: TenantContext, user_id: str, chosen: dict[NoticeKind, Channels]
     ) -> dict[NoticeKind, Channels]:
         assert (context, user_id) == (TENANT, "ana")  # from the token, never the request
-        return {kind: chosen.get(kind, Channels()) for kind in NoticeKind}
+        return {kind: chosen.get(kind, Channels()) for kind in NoticeKind if kind not in ALWAYS_TOLD}
 
     monkeypatch.setattr(notices, "set_channels", set_channels)
     answer = client(RequestIdentity(TENANT, "ana")).put(PREFERENCES, json={"preferences": [choice()]})
@@ -95,5 +95,13 @@ def test_preferences_answer_every_kind(monkeypatch: pytest.MonkeyPatch) -> None:
             choice("comment_mention", in_app=True, mail=True),
             choice("comment_reply", in_app=True, mail=True),
             choice("sso_ending", in_app=True, mail=True),
-        ]
+        ]  # and none of support access: nobody can switch those off
     }
+
+
+@pytest.mark.parametrize("kind", sorted(ALWAYS_TOLD))
+def test_a_notice_of_support_access_has_no_preference(kind: NoticeKind) -> None:
+    off = choice(kind.value, in_app=False, mail=False)
+    answer = client(RequestIdentity(TENANT, "ana")).put(PREFERENCES, json={"preferences": [off]})
+
+    assert answer.status_code == 422

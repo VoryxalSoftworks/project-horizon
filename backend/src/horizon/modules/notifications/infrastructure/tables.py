@@ -28,7 +28,14 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from horizon.core.http.pagination import PageParams, paginate, query_digest
-from horizon.modules.notifications.domain.notices import About, Channels, DeliveryStatus, Notice, NoticeKind
+from horizon.modules.notifications.domain.notices import (
+    ALWAYS_TOLD,
+    About,
+    Channels,
+    DeliveryStatus,
+    Notice,
+    NoticeKind,
+)
 
 _metadata = MetaData(schema="notifications")
 notices = Table(
@@ -70,7 +77,7 @@ preferences = Table(
 
 
 def _about(row: Row[Any]) -> About:
-    return About(row.run_id, row.plan_version_id, row.comment_id)
+    return About(row.run_id, row.plan_version_id, row.comment_id, support=row.kind in ALWAYS_TOLD)
 
 
 # ---- notices ---------------------------------------------------------------------------------------------- #
