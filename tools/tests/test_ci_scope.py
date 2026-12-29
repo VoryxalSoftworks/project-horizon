@@ -44,6 +44,7 @@ def test_docs_only_change_skips_the_heavy_jobs() -> None:
         ("docs/01-architecture/09-api-design.md", BACKEND),
         ("backend/src/horizon/modules/copilot/prompts/answer.md", BACKEND | {"preview"}),
         ("apps/web/src/main.tsx", {"web", "preview"}),
+        ("apps/console/src/main.tsx", {"web", "preview"}),
         ("packages/api-client-ts/src/index.ts", {"web", "preview"}),
         ("packages/semantic-model/v1.yaml", BACKEND | {"web", "preview"}),
         ("pnpm-lock.yaml", {"web", "preview"}),
@@ -295,8 +296,9 @@ def test_the_preview_runs_for_every_file_its_script_runs() -> None:
 
 
 def test_images_copy_nothing_the_preview_job_skips() -> None:
-    """The preview images are built from what .dockerignore lets through."""
-    allowed = [line[1:] for line in (ROOT / ".dockerignore").read_text(encoding="utf-8").split() if line.startswith("!")]
+    """The preview images are built from what .dockerignore lets through, or an ignore file of the image's own."""
+    ignores = [ROOT / ".dockerignore", *(ROOT / "infra/docker").glob("*.dockerignore")]
+    allowed = [line[1:] for file in ignores for line in file.read_text(encoding="utf-8").split() if line.startswith("!")]
     assert allowed
     for pattern in allowed:
         assert "preview" in jobs(pattern.replace("**", "x.py")), pattern

@@ -305,6 +305,42 @@ def test_a_stale_revision_changes_nothing(shop: Run) -> None:
     shop(scenario)
 
 
+def test_a_refused_decision_names_what_changed(shop: Run) -> None:
+    async def scenario(s: Shop) -> None:
+        def named(refused: httpx.Response) -> list[dict[str, Any]]:
+            assert (refused.status_code, refused.json()["code"]) == (409, "recommendation_changed"), refused.text
+            found: list[dict[str, Any]] = refused.json()["recommendations"]
+            return found
+
+        async def buy(row: dict[str, Any], quantity: float) -> httpx.Response:
+            body = {"revision": row["revision"], "quantity": quantity}
+            return await s.ask("PUT", f"/recommendations/{row['id']}/quantity", json=body)
+
+        await s.stock({(item, "L0"): "0,,,,0" for item in ("I1", "I2", "I3")})
+        await s.calculated()
+        first, second, third = await s.listed()
+        bought = await buy(first, first["quantity"] * 2)  # whole lots, whatever master data a test before left
+        assert bought.status_code == 200, bought.text
+        changed = bought.json()
+        rejected = (await s.decide("reject", second, reason="budget")).json()["recommendations"][0]
+        # Both that changed, as they are now, and not the third, which did not.
+        assert named(await s.decide("accept", first, second, third)) == [changed, rejected]
+        assert named(await s.decide("reject", third, first, reason="other")) == [changed]
+        assert named(await buy(first, first["quantity"] * 3)) == [changed]
+        assert await s.listed() == [changed, third]  # nothing was written
+
+        accepted = (await s.decide("accept", third)).json()["recommendations"][0]
+        assert named(await s.decide("reopen", third)) == [accepted]
+        seen = [{"id": third["id"], "revision": third["revision"]}]
+        assert named(await s.ask("POST", "/purchase-releases", json={"recommendations": seen})) == [accepted]
+        assert await s.listed("accepted") == [accepted]
+
+        await s.calculated()
+        assert named(await s.decide("accept", changed)) == [{**changed, "state": "expired"}]
+
+    shop(scenario)
+
+
 def test_only_a_supply_planner_decides(shop: Run) -> None:
     async def scenario(s: Shop) -> None:
         await s.stock({("I1", "L0"): "0,,,,0"})

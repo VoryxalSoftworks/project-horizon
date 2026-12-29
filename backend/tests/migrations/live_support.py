@@ -15,7 +15,7 @@ from horizon.core.http.live import EVENTS
 from horizon.core.permissions import VIEWER
 from horizon.core.tenancy import TenantContext
 
-WITHIN = 5.0  # seconds a message may take
+WITHIN = 15.0  # seconds a message may take: when Valkey is too slow once, it is asked again 5 s later (live.SELDOM)
 
 
 class Tab:

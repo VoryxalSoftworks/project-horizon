@@ -30,8 +30,7 @@
 ```
 apps/web/src/
 ├── app/              # shell, routing, providers
-├── auth/             # sign-in, session, who is signed in
-├── design-system/    # tokens, components, icons
+├── auth/             # sign-in, who is signed in
 ├── features/
 │   ├── planning/     # grid, adjustments, comments, locks
 │   ├── forecasting/  # runs, accuracy, explanations
@@ -42,11 +41,20 @@ apps/web/src/
 │   ├── notifications/ # the user's own notices, and where they want them
 │   ├── developers/   # the developer portal, open without a sign-in
 │   └── admin/        # users, roles, SSO, usage, billing
-├── lib/              # api client, ws client, formatting, telemetry
+├── lib/              # ws client and what only this app shares
 └── i18n/             # pt-BR, en, es-419 message catalogues
+
+apps/console/src/     # the internal admin console's app (§2.2): app, auth, features/{tenants,flags,tenant-requests}, api, i18n
+
+packages/web-kit/src/ # what the two apps share
+├── design-system/    # tokens, components, their stories
+├── session/          # the OIDC session: sign-in, tokens, sign-out
+├── i18n/             # which language to use, and the choice of another
+├── lib/              # theme, formats, the reading of API answers and pages, forms for one action
+└── testing/          # the accessibility rules, and a Keycloak behind `fetch`
 ```
 
-Features import shared code from `design-system` and `lib`, never from each other (ESLint boundaries rule).
+Features import shared code from `@horizon/web-kit` and `lib`, never from each other (ESLint boundaries rule). What both apps need is in the package once; what only one needs stays in it.
 
 The first feature screen is the forecast review (`features/forecasting`, #102): `/forecast-runs` lists the runs, and `/forecast-runs/$runId` shows a run's manifest, its error at the decision lag, a series picker and the series' fan chart, with the export. ECharts loads with the first chart, not with the app, and every chart also lists its numbers in a table.
 
@@ -95,6 +103,14 @@ The inventory health screen (`features/inventory`, #112) at `/inventory` shows, 
 - **The view is in the address:** scope, grouping, segment, location, and what the list is of.
 - **The day of the balances** is always shown, with their age, and a warning when they are old. Without any, the screen leads to the uploads.
 
+The purchases (`features/inventory`, #552) are at `/purchases`, for whoever has `data.read`; deciding and releasing take `recommendations.manage`. The rules are those of [inventory §6](06-inventory-optimization.md#6-replenishment-suggestions-p2).
+
+- **The lists.** Proposed, accepted or rejected suggestions, in the API's order, 100 at a time, narrowed by exact item and location code. The list and the codes are in the address. A row's details say in a sentence how its quantity came about, and give the numbers behind it.
+- **Decisions.** Up to 500 of those shown are accepted, rejected for a reason or taken back at once. The list is not read again after each: what was decided leaves it, so it keeps its place, and the next page is read when nothing is left.
+- **Two people at once.** A request names the revisions on screen. When some changed, nothing is written: the screen shows what each one was and is, takes those out of the choice, and sends the others only when asked again.
+- **A lost answer:** the same request can be sent again. When the API then says that every suggestion is already as this person asked, the screen says that it is done. A release sends its `Idempotency-Key` again.
+- **Releases** are made from the accepted list, of the chosen ones or of all, after a confirmation that says it is for good. `/purchases/releases` lists them, the newest first, each with its file (`lib/ExportButton.tsx`, which the forecast review uses too).
+
 The upload screens (`features/data`, #394) take a CSV or XLSX file to a loaded dataset: `/data/uploads` lists the uploads, `/data/uploads/new` sends one, and `/data/uploads/$uploadId` opens at the step the upload is at: its check, the columns to map, the load, its quality report ([data platform §2.2](02-data-platform.md#22-data-quality-rules)), or what to fix. Reading needs `data.read`; sending, mapping and loading need `data.ingest`.
 
 - The browser sends the file straight to the object store with the upload's link, and never the user's token. The store must allow the app's origin (CORS, #383).
@@ -104,7 +120,7 @@ The upload screens (`features/data`, #394) take a CSV or XLSX file to a loaded d
 
 ### 2.1 Sign-in and route guards
 
-The app signs users in at the environment's Keycloak ([security §2](08-multi-tenancy-and-security.md#2-identity)) with OIDC Authorization Code + PKCE (`auth/session.ts`, on `oauth4webapi`). Nothing of the app renders before `GET /v1/me` has said who is signed in. The one exception is the developer portal, `/developers` ([API §7](09-api-design.md#7-documentation)): it is outside the router and the sign-in, holds nothing of a tenant and asks the API nothing.
+The app signs users in at the environment's Keycloak ([security §2](08-multi-tenancy-and-security.md#2-identity)) with OIDC Authorization Code + PKCE (`session/session.ts` of `packages/web-kit`, on `oauth4webapi`). Nothing of the app renders before `GET /v1/me` has said who is signed in. The one exception is the developer portal, `/developers` ([API §7](09-api-design.md#7-documentation)): it is outside the router and the sign-in, holds nothing of a tenant and asks the API nothing.
 
 | Topic | Rule |
 |---|---|
@@ -120,6 +136,23 @@ The app signs users in at the environment's Keycloak ([security §2](08-multi-te
 | Content-Security-Policy | nginx sends it with every answer (`infra/docker/web/headers.inc`): scripts from the app's own files only, no framing, and requests only to the app's origin, the identity provider (`web.signIn.issuer`) and the object store (`web.objectStore.origin`). A screen that needs another origin changes the policy. The dev server sends none. |
 
 The issuer is the environment's, not the build's: the app reads it from `/config.json`, which the `web` chart renders from `web.signIn.issuer`. The dev server uses the local stack's Keycloak, unless the local API runs with a development tenant ([security §4.1](08-multi-tenancy-and-security.md#41-where-the-tenant-context-comes-from)); the production build has no such exception.
+
+### 2.2 The internal admin console
+
+`apps/console` (#548) is the app of the [admin console](09-api-design.md#the-internal-admin-console), for the Horizon team only ([ADR-0031](../02-adr/0031-platform-admins-and-the-admin-console.md)). It is an app of its own and not a part of `apps/web`, so neither ships the other's code. It shares the design system and the session through `packages/web-kit`.
+
+- **Sign-in** is that of §2.1, in the realm `horizon-platform`, as the client `horizon-console-web`: a password and a security key. The realm has no organizations, so the app asks for the scope `openid` alone, and the token carries no name to show. The first call, for the plans, says whether the person is a platform admin; without the role the app shows nothing but the way out.
+- **Its client** is generated from the console's own contract, `api/console.openapi.yaml`. The app calls `/console/v1` on its own origin.
+- **Deployed** (#571), it has an image of its own (`infra/docker/console-web.Dockerfile`): nginx with the built app, in one pod with the service, to which it sends `/console/`. It sends the headers of the customers' app, from the same file, and its Content-Security-Policy allows the identity provider and no object store. nginx does not compress: that would make the `ETag` weak, and no change would match it. The pod has no address ([runbook](../04-operations/admin-console.md)).
+- **`/tenants`** lists the tenants by short name (slug), 50 at a time. A search by the start of the slug is kept in the address.
+- **`/tenants/$tenantId`** shows a tenant's plan, its limits and whether each is the plan's or its own, and this month's usage.
+- **A change of plan or limits** takes two steps. The form leads to a comparison of each value before and after, which warns when this month's peak is already over a new limit, and when a smaller plan would keep frozen plans for less time. Only the comparison sends, with the version that it was made from (`If-Match`).
+- **Feature flags** (#549) are a card of the tenant's page that loads by itself: each flag, whether it is on, who decided it (the environment, the tenant or Horizon) and by when it leaves the code. A decision shows what the tenant has and will have, and is sent only when confirmed. What follows on two people at once and on a lost answer holds for it too (`api/confirmed.ts`).
+- **Two people at once.** When somebody else changed the plan meanwhile, nothing is written. The screen shows what the plan was when it was opened, what it is now and what was asked for, and sends that only after another confirmation, against the new version.
+- **A lost answer:** the screen reads the tenant again. When the change is there, it says so. When it is not, it does not claim that nothing was saved, since the request may still be under way. Confirming again is safe: the version has moved if the change was made.
+- **Asking for a tenant** (#550). `/tenant-requests/new` takes a name and a slug, then shows both and says that the slug stays for good; only that second step sends. `/tenant-requests/$requestId` reads the request again every 3 seconds until it ends. It says in words why one failed or when the next attempt is, and warns when nobody has worked on it for 5 minutes. A failed one can be asked for again there, or leads to the one that repeated it. `/tenant-requests` lists them.
+- **Languages:** pt-BR and English, those of its realm. The rules of §5 hold for both.
+- **Content-Security-Policy:** scripts and requests to its own origin and the identity provider only. The end-to-end test runs the production build under it. It is not deployed yet: its image and its private address are the next part.
 
 ## 3. The planning grid
 
@@ -232,7 +265,7 @@ Requirements and design of the whole grid, edits included:
 
 ## 6. Accessibility
 
-WCAG 2.2 AA for all non-grid screens; the grid supports full keyboard operation and screen-reader announcements for cell values and edit results. Colour is never the only carrier of meaning (patterns for locks, icons for exceptions). Colour palettes for charts are checked for colour-vision deficiency.
+WCAG 2.2 AA for all non-grid screens of both apps; the grid supports full keyboard operation and screen-reader announcements for cell values and edit results. Colour is never the only carrier of meaning (patterns for locks, icons for exceptions). Colour palettes for charts are checked for colour-vision deficiency.
 
 ## 7. Delivery
 

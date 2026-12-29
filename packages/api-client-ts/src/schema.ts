@@ -472,6 +472,48 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/invoices": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Invoices
+         * @description The tenant's invoices, the newest month first: one a month since the first month of its billing terms. A tenant
+         *     without terms has none.
+         */
+        get: operations["list_invoices_v1_invoices_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/invoices/{invoice_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read Invoice
+         * @description An invoice with what it is made of: the plan's fee by day, the active series above the limit, in blocks of
+         *     1,000, and the planner seats sold beyond the plan's.
+         */
+        get: operations["read_invoice_v1_invoices__invoice_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/items": {
         parameters: {
             query?: never;
@@ -1373,7 +1415,8 @@ export interface paths {
         get?: never;
         /**
          * Change Recommendation Quantity
-         * @description Buy another quantity than the one proposed. It keeps the minimum order quantity and the lots.
+         * @description Buy another quantity than the one proposed. It keeps the minimum order quantity and the lots. `409
+         *     recommendation_changed` adds `recommendations`, with the suggestion as it is now.
          */
         put: operations["change_recommendation_quantity_v1_recommendations__recommendation_id__quantity_put"];
         post?: never;
@@ -1394,7 +1437,8 @@ export interface paths {
         put?: never;
         /**
          * Accept Recommendations
-         * @description Accept proposals, all or none. They wait for a release.
+         * @description Accept proposals, all or none. They wait for a release. `409 recommendation_changed` adds `recommendations`,
+         *     those that changed since the caller read them, as they are now.
          */
         post: operations["accept_recommendations_v1_recommendations_accept_post"];
         delete?: never;
@@ -1414,7 +1458,8 @@ export interface paths {
         put?: never;
         /**
          * Reject Recommendations
-         * @description Reject proposals for one reason, all or none. The next calculation may propose the item-locations again.
+         * @description Reject proposals for one reason, all or none. The next calculation may propose the item-locations again. A
+         *     refusal names what changed, as for `:accept`.
          */
         post: operations["reject_recommendations_v1_recommendations_reject_post"];
         delete?: never;
@@ -1434,7 +1479,8 @@ export interface paths {
         put?: never;
         /**
          * Reopen Recommendations
-         * @description Take back acceptances and rejections, all or none, until they are released.
+         * @description Take back acceptances and rejections, all or none, until they are released. A refusal names what changed, as
+         *     for `:accept`.
          */
         post: operations["reopen_recommendations_v1_recommendations_reopen_post"];
         delete?: never;
@@ -1459,7 +1505,8 @@ export interface paths {
         /**
          * Create Purchase Release
          * @description Hand accepted suggestions over to the ERP: they leave the list for good, in this release and in no other. Read
-         *     its lines, or make a file of it. Send an `Idempotency-Key`: a repeated request then gets the same release.
+         *     its lines, or make a file of it. Send an `Idempotency-Key`: a repeated request then gets the same release. A
+         *     refusal names what changed, as for `:accept`.
          */
         post: operations["create_purchase_release_v1_purchase_releases_post"];
         delete?: never;
@@ -2134,7 +2181,9 @@ export interface paths {
         /**
          * Query Governed Metrics
          * @description The metrics of the semantic model (`packages/semantic-model`) by its dimensions, for the caller's tenant.
-         *     Each metric needs its own permission too. The answer names the run, the snapshot or the day it read.
+         *     Each metric needs its own permission too. The answer names the run, the snapshot, the plan version or the day
+         *     it read. A plan's numbers are those of its grid, and the first query of a plan version may answer
+         *     `409 grid_not_ready`: ask again after `Retry-After`.
          */
         post: operations["query_governed_metrics_v1_metrics_query_post"];
         delete?: never;
@@ -2174,7 +2223,8 @@ export interface paths {
         /**
          * Update Feature Flag
          * @description Turn a flag on or off for the tenant. Only a tenant admin, and only for a flag that is a tenant's choice:
-         *     `404 flag_not_found` for an unknown key, `409 flag_not_tenant_choice` for one set per environment.
+         *     `404 flag_not_found` for an unknown key, `409 flag_not_tenant_choice` for one set per environment, or while the
+         *     Horizon team decides it for the tenant.
          */
         put: operations["update_feature_flag_v1_feature_flags__key__put"];
         post?: never;
@@ -2414,6 +2464,151 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/scim/v2/Users": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Find Provisioned Users
+         * @description The people that the company's directory provisioned, in the order they came.
+         */
+        get: operations["find_provisioned_users_v1_scim_v2_Users_get"];
+        put?: never;
+        /**
+         * Provision User
+         * @description Add a person, whose address must be in a domain that the company proved. Their account is made when they first
+         *     sign in through the company's provider. A `password` is dropped.
+         */
+        post: operations["provision_user_v1_scim_v2_Users_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/scim/v2/Users/{user_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read Provisioned User */
+        get: operations["read_provisioned_user_v1_scim_v2_Users__user_id__get"];
+        /**
+         * Replace Provisioned User
+         * @description Replace what is kept of a person. What is left out is cleared, but for `active`, which stays: nobody loses or
+         *     gets access by an omission.
+         */
+        put: operations["replace_provisioned_user_v1_scim_v2_Users__user_id__put"];
+        post?: never;
+        /**
+         * Delete Provisioned User
+         * @description Forget a person and end their access, as `active: false` does. What they did in Horizon keeps their id.
+         */
+        delete: operations["delete_provisioned_user_v1_scim_v2_Users__user_id__delete"];
+        options?: never;
+        head?: never;
+        /**
+         * Change Provisioned User
+         * @description Change some attributes: all the operations, or none. `active: false` ends the person's sessions and sign-ins
+         *     within a minute or so; an access token already issued lasts at most 5 minutes more. `active: true` lets back in
+         *     only somebody whom SCIM shut out.
+         */
+        patch: operations["change_provisioned_user_v1_scim_v2_Users__user_id__patch"];
+        trace?: never;
+    };
+    "/v1/scim/v2/ServiceProviderConfig": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read Scim Configuration
+         * @description Which parts of SCIM there are.
+         */
+        get: operations["read_scim_configuration_v1_scim_v2_ServiceProviderConfig_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/scim/v2/ResourceTypes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Scim Resource Types */
+        get: operations["list_scim_resource_types_v1_scim_v2_ResourceTypes_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/scim/v2/ResourceTypes/User": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read Scim Resource Type */
+        get: operations["read_scim_resource_type_v1_scim_v2_ResourceTypes_User_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/scim/v2/Schemas": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Scim Schemas */
+        get: operations["list_scim_schemas_v1_scim_v2_Schemas_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/scim/v2/Schemas/urn:ietf:params:scim:schemas:core:2.0:User": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read Scim Schema */
+        get: operations["read_scim_schema_v1_scim_v2_Schemas_urn_ietf_params_scim_schemas_core_2_0_User_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/me": {
         parameters: {
             query?: never;
@@ -2471,7 +2666,7 @@ export interface paths {
         /**
          * Create Api Key
          * @description An API key for one of the tenant's own systems, shown in this answer only. It acts for this tenant, with the
-         *     permissions given here, until it expires or is revoked. At most 20 keys work at a time.
+         *     permissions given here, until it expires or is revoked. At most 20 keys work at a time, 2 of them for SCIM.
          */
         post: operations["create_api_key_v1_api_keys_post"];
         delete?: never;
@@ -3007,9 +3202,9 @@ export interface components {
             name: string;
             /**
              * Permissions
-             * @description What the key may do; only permissions you hold
+             * @description What the key may do; only permissions you hold. `scim.provision` goes alone: it is for the company's directory, which provisions people over SCIM, and takes `users.manage` and `sso.manage` to give
              */
-            permissions: ("data.read" | "data.ingest" | "forecast_runs.start")[];
+            permissions: ("data.read" | "data.ingest" | "forecast_runs.start" | "scim.provision")[];
             /**
              * Expires In Days
              * @description When the key stops working
@@ -3858,6 +4053,13 @@ export interface components {
         CursorPage_InventorySnapshotOut_: {
             /** Items */
             items: components["schemas"]["InventorySnapshotOut"][];
+            /** Next Cursor */
+            next_cursor: string | null;
+        };
+        /** CursorPage[InvoiceOut] */
+        CursorPage_InvoiceOut_: {
+            /** Items */
+            items: components["schemas"]["InvoiceOut"][];
             /** Next Cursor */
             next_cursor: string | null;
         };
@@ -5282,6 +5484,109 @@ export interface components {
              */
             locale: "pt-BR" | "en";
         };
+        /** InvoiceDetailOut */
+        InvoiceDetailOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Month
+             * @description YYYY-MM, in UTC
+             * @example 2027-04
+             */
+            month: string;
+            /** @description An issued invoice never changes; one that needs review has no total yet */
+            status: components["schemas"]["InvoiceStatus"];
+            review_reason: components["schemas"]["ReviewReason"] | null;
+            /**
+             * Plan
+             * @description At the end of the month
+             */
+            plan: string | null;
+            total: components["schemas"]["MoneyOut"] | null;
+            /** Issued At */
+            issued_at: string | null;
+            /** Due On */
+            due_on: string | null;
+            /**
+             * Active Series Peak
+             * @description The month's largest daily count
+             */
+            active_series_peak: number | null;
+            /**
+             * Active Series Limit
+             * @description The month's largest limit: what the peak is compared with
+             */
+            active_series_limit: number | null;
+            /**
+             * Planner Seats Limit
+             * @description With the seats sold beyond the plan's
+             */
+            planner_seats_limit: number | null;
+            /**
+             * Lines
+             * @description They add up to the total
+             */
+            lines: components["schemas"]["InvoiceLineOut"][];
+        };
+        /** InvoiceLineOut */
+        InvoiceLineOut: {
+            kind: components["schemas"]["LineKind"];
+            /** Plan */
+            plan: string;
+            /**
+             * First Day
+             * Format: date
+             */
+            first_day: string;
+            /**
+             * Last Day
+             * Format: date
+             */
+            last_day: string;
+            /**
+             * Quantity
+             * @description Blocks of 1,000 active series, or planner seats; 1 for the plan's fee
+             */
+            quantity: number;
+            /** @description Of a whole month */
+            unit_price: components["schemas"]["MoneyOut"];
+            amount: components["schemas"]["MoneyOut"];
+        };
+        /** InvoiceOut */
+        InvoiceOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Month
+             * @description YYYY-MM, in UTC
+             * @example 2027-04
+             */
+            month: string;
+            /** @description An issued invoice never changes; one that needs review has no total yet */
+            status: components["schemas"]["InvoiceStatus"];
+            review_reason: components["schemas"]["ReviewReason"] | null;
+            /**
+             * Plan
+             * @description At the end of the month
+             */
+            plan: string | null;
+            total: components["schemas"]["MoneyOut"] | null;
+            /** Issued At */
+            issued_at: string | null;
+            /** Due On */
+            due_on: string | null;
+        };
+        /**
+         * InvoiceStatus
+         * @enum {string}
+         */
+        InvoiceStatus: "issued" | "needs_review";
         /** ItemIn */
         ItemIn: {
             /**
@@ -5641,6 +5946,11 @@ export interface components {
          * @enum {string}
          */
         LimitState: "ok" | "warning" | "limit_reached" | "blocked";
+        /**
+         * LineKind
+         * @enum {string}
+         */
+        LineKind: "plan_fee" | "extra_series" | "extra_seats";
         /** LocaleChoice */
         LocaleChoice: {
             /**
@@ -6085,6 +6395,21 @@ export interface components {
              * @description The day of the stock balances; null for the rest
              */
             balances_on: string | null;
+            /**
+             * Plan Version Id
+             * @description The plan version that was read; null for the rest
+             */
+            plan_version_id: string | null;
+            /**
+             * Edits Seq
+             * @description The last of the plan's edits that the numbers include, as `seq` in the grid; null for the rest
+             */
+            edits_seq: number | null;
+            /**
+             * Edits Pending
+             * @description Whether later edits are still being applied: ask again to see them. null for the rest
+             */
+            edits_pending: boolean | null;
             /** @description The length of the periods; null for stock */
             bucket: components["schemas"]["Bucket"] | null;
             /**
@@ -6124,7 +6449,7 @@ export interface components {
             version: number;
             /**
              * Metrics
-             * @description All of one source: forecast, demand or stock
+             * @description All of one source: forecast, demand, stock or plan
              */
             metrics: string[];
             /**
@@ -6153,9 +6478,14 @@ export interface components {
             bucket?: components["schemas"]["Bucket"] | null;
             /**
              * Run Id
-             * @description The forecast run that forecast and demand are read of; without it, the published run of the `default` scope. Demand is the history that the run was made from. Stock takes none
+             * @description The forecast run that forecast and demand are read of; without it, the published run of the `default` scope. Demand is the history that the run was made from. Stock and a plan take none
              */
             run_id?: string | null;
+            /**
+             * Plan Version Id
+             * @description The plan version that plan metrics are read of, in any state; without it, the one of the `default` scope that was published last. The others take none
+             */
+            plan_version_id?: string | null;
             /**
              * Order By
              * @description One of `metrics`, the largest first; without it, by the dimensions
@@ -6171,10 +6501,10 @@ export interface components {
         MetricRowOut: {
             /**
              * Dimensions
-             * @description The code or the first day of the period, by dimension
+             * @description The code or the first day of the period, by dimension. null, for a plan: the series that are under no node of the level, or have no such code
              */
             dimensions: {
-                [key: string]: string;
+                [key: string]: string | null;
             };
             /**
              * Values
@@ -6194,6 +6524,20 @@ export interface components {
              * @example 12.50
              */
             amount: string;
+        };
+        /** MoneyOut */
+        MoneyOut: {
+            /**
+             * Amount
+             * @description A decimal string
+             * @example 4900.00
+             */
+            amount: string;
+            /**
+             * Currency
+             * @constant
+             */
+            currency: "BRL";
         };
         /** NewAgentOut */
         NewAgentOut: {
@@ -6430,7 +6774,7 @@ export interface components {
          * @description `<what>.<verb>`. Stable: the web app and API clients read them from `GET /v1/me`.
          * @enum {string}
          */
-        Permission: "users.manage" | "api_keys.manage" | "sso.manage" | "connectors.manage" | "billing.manage" | "audit.read" | "usage.read" | "feature_flags.manage" | "data.read" | "data.ingest" | "data_quality.configure" | "hierarchies.configure" | "forecast_configs.configure" | "forecast_runs.start" | "forecast_schedules.manage" | "sop_templates.configure" | "planning_policies.configure" | "overrides.edit" | "consensus.edit" | "events.manage" | "inventory_policies.manage" | "recommendations.manage" | "input_measures.edit" | "comments.write" | "stages.approve" | "plans.publish";
+        Permission: "users.manage" | "api_keys.manage" | "sso.manage" | "connectors.manage" | "billing.manage" | "audit.read" | "usage.read" | "feature_flags.manage" | "scim.provision" | "data.read" | "data.ingest" | "data_quality.configure" | "hierarchies.configure" | "forecast_configs.configure" | "forecast_runs.start" | "forecast_schedules.manage" | "sop_templates.configure" | "planning_policies.configure" | "overrides.edit" | "consensus.edit" | "events.manage" | "inventory_policies.manage" | "recommendations.manage" | "input_measures.edit" | "comments.write" | "stages.approve" | "plans.publish";
         /** PersonOut */
         PersonOut: {
             /** User Id */
@@ -6452,7 +6796,7 @@ export interface components {
              * @description The only model of those series
              * @enum {string}
              */
-            model: "seasonal_naive" | "ets" | "tsb" | "croston" | "sba" | "adida" | "theta" | "naive" | "drift" | "mean" | "window_mean" | "lgbm";
+            model: "seasonal_naive" | "ets" | "tsb" | "croston" | "sba" | "adida" | "theta" | "naive" | "drift" | "mean" | "window_mean" | "lgbm" | "chronos_bolt_small";
             item_code?: components["schemas"]["Code"] | null;
             location_code?: components["schemas"]["Code"] | null;
             customer_code?: components["schemas"]["Code"] | null;
@@ -7101,6 +7445,11 @@ export interface components {
              */
             signed_at: string | null;
         };
+        /**
+         * ReviewReason
+         * @enum {string}
+         */
+        ReviewReason: "plan_missing" | "usage_not_counted" | "plan_price_missing" | "series_price_missing" | "seat_price_missing";
         /** RolesIn */
         RolesIn: {
             /**
@@ -7433,7 +7782,7 @@ export interface components {
             backtest: components["schemas"]["BacktestRequest"];
             /**
              * Pins
-             * @description Models chosen by hand. The pin with the most codes wins, then the first. Without this field the run has the pins of its scope's published run; an empty list removes them. A code that no series has pins nothing
+             * @description Models chosen by hand. The pin with the most codes wins, then the first. Without this field the run has the pins of its scope's published run; an empty list removes them. A code that no series has pins nothing. A pretrained model cannot be pinned in a run of more than 64 periods, and such a run leaves it out of the published run's pins
              */
             pins?: components["schemas"]["PinModel"][] | null;
         };
@@ -7571,6 +7920,13 @@ export interface components {
              * Format: date-time
              */
             updated_at: string;
+        };
+        /** @description An error of SCIM (RFC 7644 §3.12). Nothing the caller sent is echoed. */
+        ScimError: {
+            schemas: string[];
+            status: string;
+            scimType?: string;
+            detail: string;
         };
         /** ScopeIn */
         ScopeIn: {
@@ -7837,7 +8193,7 @@ export interface components {
          * @description Where numbers come from. The metrics of a query are all of one, so that a row never mixes two sets of rows.
          * @enum {string}
          */
-        Source: "forecast" | "demand" | "stock";
+        Source: "forecast" | "demand" | "stock" | "plan";
         /** SourceGrainModel */
         SourceGrainModel: {
             /**
@@ -11781,6 +12137,243 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
                         code?: "forbidden";
+                    };
+                };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "request_too_large";
+                    };
+                };
+            };
+            /** @description Request validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "validation_failed";
+                    };
+                };
+            };
+            /** @description Too many requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "rate_limited";
+                    };
+                };
+            };
+            /** @description Tenant context missing */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "tenant_context_missing";
+                    };
+                };
+            };
+            /** @description Identity provider unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "identity_unavailable";
+                    };
+                };
+            };
+        };
+    };
+    list_invoices_v1_invoices_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CursorPage_InvoiceOut_"];
+                };
+            };
+            /** @description Invalid cursor */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "invalid_cursor";
+                    };
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "unauthenticated";
+                    };
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "forbidden";
+                    };
+                };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "request_too_large";
+                    };
+                };
+            };
+            /** @description Request validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "validation_failed";
+                    };
+                };
+            };
+            /** @description Too many requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "rate_limited";
+                    };
+                };
+            };
+            /** @description Tenant context missing */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "tenant_context_missing";
+                    };
+                };
+            };
+            /** @description Identity provider unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "identity_unavailable";
+                    };
+                };
+            };
+        };
+    };
+    read_invoice_v1_invoices__invoice_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                invoice_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvoiceDetailOut"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "unauthenticated";
+                    };
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "forbidden";
+                    };
+                };
+            };
+            /** @description Invoice not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "invoice_not_found";
                     };
                 };
             };
@@ -25456,7 +26049,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Forecast run not found */
+            /** @description Plan version not found; Forecast run not found */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -25464,11 +26057,11 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "run_not_found";
+                        code?: "plan_version_not_found" | "run_not_found";
                     };
                 };
             };
-            /** @description No inventory balances to compare with; Forecast run is not projected */
+            /** @description The grid could not be prepared; The grid is being prepared; No inventory balances to compare with; Forecast run is not projected */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -25476,7 +26069,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "inventory_balances_missing" | "run_not_projected";
+                        code?: "grid_load_failed" | "grid_not_ready" | "inventory_balances_missing" | "run_not_projected";
                     };
                 };
             };
@@ -25528,7 +26121,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Identity provider unavailable; Serving store busy; Serving store unavailable */
+            /** @description Identity provider unavailable; Serving store busy; Serving store unavailable; Background work unavailable */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -25536,7 +26129,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "identity_unavailable" | "serving_busy" | "serving_unavailable";
+                        code?: "identity_unavailable" | "serving_busy" | "serving_unavailable" | "workflows_unavailable";
                     };
                 };
             };
@@ -27245,6 +27838,908 @@ export interface operations {
                         /** @enum {string} */
                         code?: "identity_unavailable" | "sso_unavailable" | "workflows_unavailable";
                     };
+                };
+            };
+        };
+    };
+    find_provisioned_users_v1_scim_v2_Users_get: {
+        parameters: {
+            query?: {
+                /** @description Such as `userName eq "ana@example.com"`: `eq`, joined by `and` */
+                filter?: string | null;
+                /** @description The first to answer, from 1 */
+                startIndex?: string | null;
+                /** @description How many at most; never more than 200 */
+                count?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/scim+json": unknown;
+                };
+            };
+            /** @description SCIM request not valid */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/scim+json": components["schemas"]["ScimError"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/scim+json": components["schemas"]["ScimError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/scim+json": components["schemas"]["ScimError"];
+                };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/scim+json": components["schemas"]["ScimError"];
+                };
+            };
+            /** @description Too many requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/scim+json": components["schemas"]["ScimError"];
+                };
+            };
+            /** @description Tenant context missing */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/scim+json": components["schemas"]["ScimError"];
+                };
+            };
+            /** @description Identity provider unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/scim+json": components["schemas"]["ScimError"];
+                };
+            };
+        };
+    };
+    provision_user_v1_scim_v2_Users_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/scim+json": Record<string, never>;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/scim+json": unknown;
+                };
+            };
+            /** @description SCIM request not valid */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/scim+json": components["schemas"]["ScimError"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/scim+json": components["schemas"]["ScimError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/scim+json": components["schemas"]["ScimError"];
+                };
+            };
+            /** @description User exists */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/scim+json": components["schemas"]["ScimError"];
+                };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/scim+json": components["schemas"]["ScimError"];
+                };
+            };
+            /** @description Too many requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/scim+json": components["schemas"]["ScimError"];
+                };
+            };
+            /** @description Tenant context missing */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/scim+json": components["schemas"]["ScimError"];
+                };
+            };
+            /** @description A change of this user is being made; Identity provider unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/scim+json": components["schemas"]["ScimError"];
+                };
+            };
+        };
+    };
+    read_provisioned_user_v1_scim_v2_Users__user_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/scim+json": unknown;
+                };
+            };
+            /** @description SCIM request not valid */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/scim+json": components["schemas"]["ScimError"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/scim+json": components["schemas"]["ScimError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/scim+json": components["schemas"]["ScimError"];
+                };
+            };
+            /** @description No such user */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/scim+json": components["schemas"]["ScimError"];
+                };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/scim+json": components["schemas"]["ScimError"];
+                };
+            };
+            /** @description Too many requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/scim+json": components["schemas"]["ScimError"];
+                };
+            };
+            /** @description Tenant context missing */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/scim+json": components["schemas"]["ScimError"];
+                };
+            };
+            /** @description Identity provider unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/scim+json": components["schemas"]["ScimError"];
+                };
+            };
+        };
+    };
+    replace_provisioned_user_v1_scim_v2_Users__user_id__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/scim+json": Record<string, never>;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/scim+json": unknown;
+                };
+            };
+            /** @description SCIM request not valid */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/scim+json": components["schemas"]["ScimError"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/scim+json": components["schemas"]["ScimError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/scim+json": components["schemas"]["ScimError"];
+                };
+            };
+            /** @description No such user */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/scim+json": components["schemas"]["ScimError"];
+                };
+            };
+            /** @description User exists */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/scim+json": components["schemas"]["ScimError"];
+                };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/scim+json": components["schemas"]["ScimError"];
+                };
+            };
+            /** @description Too many requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/scim+json": components["schemas"]["ScimError"];
+                };
+            };
+            /** @description Tenant context missing */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/scim+json": components["schemas"]["ScimError"];
+                };
+            };
+            /** @description A change of this user is being made; Identity provider unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/scim+json": components["schemas"]["ScimError"];
+                };
+            };
+        };
+    };
+    delete_provisioned_user_v1_scim_v2_Users__user_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/scim+json": components["schemas"]["ScimError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/scim+json": components["schemas"]["ScimError"];
+                };
+            };
+            /** @description No such user */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/scim+json": components["schemas"]["ScimError"];
+                };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/scim+json": components["schemas"]["ScimError"];
+                };
+            };
+            /** @description Too many requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/scim+json": components["schemas"]["ScimError"];
+                };
+            };
+            /** @description Tenant context missing */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/scim+json": components["schemas"]["ScimError"];
+                };
+            };
+            /** @description A change of this user is being made; Identity provider unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/scim+json": components["schemas"]["ScimError"];
+                };
+            };
+        };
+    };
+    change_provisioned_user_v1_scim_v2_Users__user_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/scim+json": Record<string, never>;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/scim+json": unknown;
+                };
+            };
+            /** @description SCIM request not valid */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/scim+json": components["schemas"]["ScimError"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/scim+json": components["schemas"]["ScimError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/scim+json": components["schemas"]["ScimError"];
+                };
+            };
+            /** @description No such user */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/scim+json": components["schemas"]["ScimError"];
+                };
+            };
+            /** @description User exists */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/scim+json": components["schemas"]["ScimError"];
+                };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/scim+json": components["schemas"]["ScimError"];
+                };
+            };
+            /** @description Too many requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/scim+json": components["schemas"]["ScimError"];
+                };
+            };
+            /** @description Tenant context missing */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/scim+json": components["schemas"]["ScimError"];
+                };
+            };
+            /** @description A change of this user is being made; Identity provider unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/scim+json": components["schemas"]["ScimError"];
+                };
+            };
+        };
+    };
+    read_scim_configuration_v1_scim_v2_ServiceProviderConfig_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/scim+json": unknown;
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/scim+json": components["schemas"]["ScimError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/scim+json": components["schemas"]["ScimError"];
+                };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/scim+json": components["schemas"]["ScimError"];
+                };
+            };
+            /** @description Too many requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/scim+json": components["schemas"]["ScimError"];
+                };
+            };
+            /** @description Identity provider unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/scim+json": components["schemas"]["ScimError"];
+                };
+            };
+        };
+    };
+    list_scim_resource_types_v1_scim_v2_ResourceTypes_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/scim+json": unknown;
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/scim+json": components["schemas"]["ScimError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/scim+json": components["schemas"]["ScimError"];
+                };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/scim+json": components["schemas"]["ScimError"];
+                };
+            };
+            /** @description Too many requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/scim+json": components["schemas"]["ScimError"];
+                };
+            };
+            /** @description Identity provider unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/scim+json": components["schemas"]["ScimError"];
+                };
+            };
+        };
+    };
+    read_scim_resource_type_v1_scim_v2_ResourceTypes_User_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/scim+json": unknown;
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/scim+json": components["schemas"]["ScimError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/scim+json": components["schemas"]["ScimError"];
+                };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/scim+json": components["schemas"]["ScimError"];
+                };
+            };
+            /** @description Too many requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/scim+json": components["schemas"]["ScimError"];
+                };
+            };
+            /** @description Identity provider unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/scim+json": components["schemas"]["ScimError"];
+                };
+            };
+        };
+    };
+    list_scim_schemas_v1_scim_v2_Schemas_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/scim+json": unknown;
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/scim+json": components["schemas"]["ScimError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/scim+json": components["schemas"]["ScimError"];
+                };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/scim+json": components["schemas"]["ScimError"];
+                };
+            };
+            /** @description Too many requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/scim+json": components["schemas"]["ScimError"];
+                };
+            };
+            /** @description Identity provider unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/scim+json": components["schemas"]["ScimError"];
+                };
+            };
+        };
+    };
+    read_scim_schema_v1_scim_v2_Schemas_urn_ietf_params_scim_schemas_core_2_0_User_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/scim+json": unknown;
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/scim+json": components["schemas"]["ScimError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/scim+json": components["schemas"]["ScimError"];
+                };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/scim+json": components["schemas"]["ScimError"];
+                };
+            };
+            /** @description Too many requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/scim+json": components["schemas"]["ScimError"];
+                };
+            };
+            /** @description Identity provider unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/scim+json": components["schemas"]["ScimError"];
                 };
             };
         };

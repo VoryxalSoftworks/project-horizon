@@ -1,7 +1,7 @@
 import { useIntl } from "react-intl";
+import { useFormat } from "@horizon/web-kit/lib";
 
 import { useAccount } from "../../auth/AuthProvider";
-import { useFormat } from "../../lib/format";
 import type { Edit } from "./edits";
 import { levelLabel } from "./messages";
 import type { Levels } from "./view";

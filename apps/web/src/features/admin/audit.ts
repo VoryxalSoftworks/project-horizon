@@ -1,9 +1,9 @@
 /** The filters of the audit log, as the address holds them. Days are the reader's: from midnight to midnight where the
  * browser is. */
 import type { components } from "@horizon/api-client-ts";
+import { body, type Page } from "@horizon/web-kit/lib";
 
 import { api } from "../../api/client";
-import { body, type Page } from "../../lib/apiError";
 
 export type AuditEvent = components["schemas"]["AuditEventOut"];
 

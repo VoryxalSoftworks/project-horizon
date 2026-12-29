@@ -8,7 +8,7 @@ node of the hierarchy version, so that the rows of every level add up to the sam
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
 from enum import StrEnum
@@ -83,11 +83,15 @@ class GridQuery:
         return (*self.filters, *(Filter(level, (code,)) for level, code in opened))
 
     def check_levels(self, counts: Mapping[Hierarchy, int]) -> None:
-        """Whether the plan has every level asked for. `counts`: the levels of each hierarchy version it has. Level 1
-        needs none: every series names its members."""
-        for one in (*self.rows, *(each.at for each in self.filters)):
-            if one.level > max(1, counts.get(one.hierarchy, 1)):
-                raise InvalidGridQuery(f"the plan's {one.hierarchy.value} hierarchy has no level {one.level}")
+        check_levels((*self.rows, *(each.at for each in self.filters)), counts)
+
+
+def check_levels(levels: Iterable[Level], counts: Mapping[Hierarchy, int]) -> None:
+    """Whether the plan has every level asked for. `counts`: the levels of each hierarchy version it has. Level 1
+    needs none: every series names its members."""
+    for one in levels:
+        if one.level > max(1, counts.get(one.hierarchy, 1)):
+            raise InvalidGridQuery(f"the plan's {one.hierarchy.value} hierarchy has no level {one.level}")
 
 
 @dataclass(frozen=True, slots=True)
@@ -110,7 +114,17 @@ class Columns:
 def columns(query: GridQuery, first: date, periods: int, own: Bucket) -> Columns:
     """The columns of a forecast of `periods` periods of the length `own`, from `first` on. A week belongs to the month
     and the quarter it starts in, so the first and the last column may hold part of one."""
-    bucket = query.bucket or own
+    found = periods_shown(query.bucket, query.first, query.last, first, periods, own)
+    if len(found.starts) > MAX_COLUMNS:
+        raise InvalidGridQuery(f"an answer has at most {MAX_COLUMNS} periods: ask for a longer one or for fewer")
+    return found
+
+
+def periods_shown(
+    asked: Bucket | None, since: date | None, until: date | None, first: date, periods: int, own: Bucket
+) -> Columns:
+    """The periods of the length `asked` that start from `since` to `until`, of a forecast as in `columns`."""
+    bucket = asked or own
     order = list(Bucket)
     if order.index(bucket) < order.index(own):
         raise InvalidGridQuery(f"the forecast is by {own.value}: it has no {bucket.value}s")
@@ -118,12 +132,10 @@ def columns(query: GridQuery, first: date, periods: int, own: Bucket) -> Columns
     skipped = 0
     for place in range(periods):
         start = step(first, place, own)
-        if (query.first is None or start >= query.first) and (query.last is None or start <= query.last):
+        if (since is None or start >= since) and (until is None or start <= until):
             found.setdefault(start if bucket is own else _start_of(start, bucket), []).append(place - skipped)
         elif not found:
             skipped += 1
-    if len(found) > MAX_COLUMNS:
-        raise InvalidGridQuery(f"an answer has at most {MAX_COLUMNS} periods: ask for a longer one or for fewer")
     return Columns(tuple(found), skipped, tuple(tuple(places) for places in found.values()))
 
 

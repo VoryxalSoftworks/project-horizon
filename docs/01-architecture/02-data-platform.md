@@ -165,6 +165,14 @@ A workflow that runs out of retries, for example because the store or the databa
 
 The API serves this flow at `/v1/uploads` and `/v1/batches` ([API design §4](09-api-design.md#4-bulk-data-endpoints)). Run the ingest worker locally with `python -m horizon.entrypoints.worker --task-queue horizon-ingest`.
 
+**Sample data** ([#49](https://github.com/VoryxalSoftworks/project-horizon/issues/49)). A trial tenant starts with synthetic data: 500 series and three years of weeks, up to the week before the worker's image was built. The code is in `horizon.modules.trials`. The operator asks for it ([customer onboarding §5](../04-operations/customer-onboarding.md#5-sample-data-for-a-trial)), and the scheduler takes one step at a time (`sample-load`):
+
+1. A workflow on `horizon-ingest` writes the nine files, which only the worker's image has, to `uploads/{upload_id}/`. No pre-signed URL is made.
+2. The scheduler records the nine uploads, in one transaction. From here they go through steps 2 to 8 above, like any other: master data first, then hierarchies, then demand and inventory.
+3. It starts a forecast run with the web app's default settings, and ends once a run is published.
+
+Every id comes from the tenant's, so a repeated or interrupted load makes nothing twice. A tenant with uploads or master data of its own is refused, and the load stops if the tenant uploads a file.
+
 ### 2.4 Demand snapshots
 
 A **demand snapshot** is one version of a tenant's demand history at one grain. It is never modified, so a forecast run that keeps its id reads the same rows later.
@@ -416,6 +424,7 @@ GROUP BY code ORDER BY code = '', code LIMIT {limit:UInt32}
 - **When.** It starts when a plan version is created. A query that finds something missing starts it again and answers `409 grid_not_ready`, which covers a start that failed and a version made before the grid. ClickHouse busy, or without an answer, is tried again for an hour. Any other failure is recorded (`planning.grid_load_failures`), queries answer `409 grid_load_failed`, and the first one after 15 minutes tries once more. Counts that differ (`projection_mismatch`) do not heal: no tenant user may delete, so an operator removes the rows.
 - **Retention.** Only the runs of plans are loaded, and those are pinned (§4.4), so nothing deletes these rows yet.
 - **Demand types** (#427). A run whose series have several gets one more condition, `demand_type = {demand_type:String}`, in every query of its rows. A request that names none is refused, so two types are never added.
+- **Metric queries** (#563) read the same rows for a plan's numbers by up to four dimensions, of several hierarchies at once: one query that joins the members of each hierarchy it groups by, adds the forecast and the edits per row and own period, and only then cuts them into the periods asked for. So the numbers are added and rounded as the grid does it. `forecast_quantity` of a run that a plan is built on is read here too, a row per series ([AI copilot §2.2](07-ai-copilot.md#22-semantic-layer-the-key-safety-and-quality-control)).
 - **Ranges.** `grid:ranges` (#418) runs the same query on the run's errors, which have a row per series and the same codes, with `sumForEach(errors)`, at the same time as the query of the numbers. Rows of one series take their own quantiles from `forecast`, by series id. The table is loaded before a run is published, and a plan's run is pinned, so there is nothing more to load.
 - **Edits** (#431). A plan with edits takes two queries at the same time, added up by row: the one above, and the same on the edits, which have a row per edit and series with what it adds, up to the last edit that is applied. `PlanEditsWorkflow`, on the same queue, applies them in order. For each, ClickHouse works out the rows as the tenant's reader, and the worker sends them back as the tenant's batch user, a slice at a time. What an edit adds depends only on the edits before it, so a repeat finds the same rows, and their count says whether they are there. One that cannot be applied ends as `failed`, its rows never count, and the next ones follow. An undo (#31) is one more edit, whose rows are those of the edit it takes back with the sign changed.
 - **Slices** (#477). An edit, an undo and a fold are worked out and written a slice of the series at a time, so that neither a query nor the worker holds the plan.
@@ -536,6 +545,7 @@ The first production cell is sized from the result of this test ([infrastructure
 | Frozen plans | 2 years on Essencial, 5 on Profissional, or what the contract says (at least 2); without a known period they stay | Key evidence for FVA and accuracy. Deleted with the pins only they hold ([§4.4](#44-forecast-retention-per-run)). Versions in another state are not deleted |
 | Audit log | 5 years after the end of the month; the IP address and the browser, 6 months after the event | Append-only, but for the two columns that `audit.clear_addresses` empties, tenant by tenant, unless the tenant is on hold; whole months are dropped, for all tenants at once ([security §10](08-multi-tenancy-and-security.md#10-audit-log)). A hold of any tenant keeps every month. Each day's digest is locked in the audit bucket as long as its month is kept, and deleted after 6 years |
 | Usage records and warnings | 5 years after the end of the month | `billing.expire_usage`, from the daily usage job, by whole months: a month's peak comes from its days. A hold keeps the tenant's own |
+| Invoices | 5 years after the end of the month they were due in | The same function and hold; their lines go with them. The claim for the payment runs from the due date, so an invoice stays a month or two longer than the usage it was made from |
 | Tenant deletion | Data removed within 30 days of contract end, certificate of deletion issued | The tenant is closed first, and its data waits at least 14 days ([ADR-0026](../02-adr/0026-close-a-tenant-before-erasing-it.md)); it is then erased in every store, and certified at least 7 days later ([ADR-0028](../02-adr/0028-erase-a-closed-tenant.md)). Backups age out within 35 days |
 
 ### Every table and prefix
@@ -551,12 +561,14 @@ The first production cell is sized from the result of this test ([infrastructure
 |---|---|---|---|
 | PostgreSQL: `audit.dropped_months`, `audit.month_holds`, `public.alembic_version` | technical | Always | nothing: no tenant's data |
 | PostgreSQL: `audit.events` | evidence | 5 years after its month; address and browser, 6 months after the event | database function `audit.drop_expired_month` |
-| PostgreSQL: `billing.subscriptions`, `forecasting.published_runs`, `forecasting.run_schedules`, `ingestion.agent_plans`, `ingestion.column_mappings`, `ingestion.dq_settings`, `ingestion.source_mapping_versions`, `ingestion.source_mappings`, `inventory.policies`, `inventory.segmentation_settings`, `tenancy.feature_flags`, `tenancy.retention_holds`, `tenancy.sso_connections`, `tenancy.sso_domains`, `webhooks.endpoints` | configuration | While it is set, or until the tenant is erased | erasure of the tenant (#462) |
+| PostgreSQL: `billing.invoice_lines` | evidence | With its invoice | foreign key `billing.invoices` |
+| PostgreSQL: `billing.invoices` | evidence | 5 years after the month it was due in | database function `billing.expire_usage` |
+| PostgreSQL: `billing.plan_changes`, `forecasting.expired_runs`, `identity.api_keys`, `ingestion.agents`, `planning.expired_plans` | evidence | Until the tenant is erased | erasure of the tenant (#462) |
+| PostgreSQL: `billing.subscriptions`, `billing.terms`, `forecasting.published_runs`, `forecasting.run_schedules`, `ingestion.agent_plans`, `ingestion.column_mappings`, `ingestion.dq_settings`, `ingestion.source_mapping_versions`, `ingestion.source_mappings`, `inventory.policies`, `inventory.segmentation_settings`, `tenancy.feature_flags`, `tenancy.platform_flags`, `tenancy.retention_holds`, `tenancy.sso_connections`, `tenancy.sso_domains`, `webhooks.endpoints` | configuration | While it is set, or until the tenant is erased | erasure of the tenant (#462) |
 | PostgreSQL: `billing.usage_daily`, `billing.usage_warnings` | evidence | 5 years after its month | database function `billing.expire_usage` |
 | PostgreSQL: `catalog.channels`, `catalog.channels_history`, `catalog.customers`, `catalog.customers_history`, `catalog.hierarchies`, `catalog.hierarchy_leaves`, `catalog.hierarchy_levels`, `catalog.hierarchy_nodes`, `catalog.hierarchy_versions`, `catalog.item_locations`, `catalog.items`, `catalog.items_history`, `catalog.locations`, `catalog.locations_history`, `forecasting.events`, `ingestion.batches`, `ingestion.uploads`, `inventory.policy_simulations`, `inventory.purchase_releases`, `inventory.recommendations`, `inventory.replenishment_calculations` | business | Until the tenant is erased | erasure of the tenant (#462) |
 | PostgreSQL: `core.consumed_events`, `core.outbox` | technical | 7 days after delivery | scheduled workflow `outbox-dispatch` |
 | PostgreSQL: `core.due_work` | technical | While the work is due again | foreign key `tenancy.tenants` |
-| PostgreSQL: `forecasting.expired_runs`, `identity.api_keys`, `ingestion.agents`, `planning.expired_plans` | evidence | Until the tenant is erased | erasure of the tenant (#462) |
 | PostgreSQL: `forecasting.exports` | derived | With its run or its plan | database function `forecasting.expire_runs` |
 | PostgreSQL: `forecasting.pruned_projections`, `forecasting.run_accuracy`, `forecasting.run_projections`, `forecasting.runs` | derived | With its run: 400 days | database function `forecasting.expire_runs` |
 | PostgreSQL: `forecasting.run_pins`, `planning.adjustment_folds`, `planning.adjustments`, `planning.grid_load_failures`, `planning.plan_version_hierarchies`, `planning.plan_versions` | business | Frozen: 2 or 5 years, or the contract's | database function `planning.expire_frozen_plans` |
@@ -577,7 +589,8 @@ The first production cell is sized from the result of this test ([infrastructure
 | PostgreSQL: `platform.grant_runs` | technical | Until the grant expires | scheduled workflow `grant-runs-purge` |
 | PostgreSQL: `platform.idempotency_keys` | technical | 24 hours | scheduled workflow `idempotency-purge` |
 | PostgreSQL: `tenancy.closings`, `tenancy.erasures` | evidence | 5 years after the certificate of the tenant's erasure | database function `tenancy.expire_erased` |
-| PostgreSQL: `tenancy.member_changes` | personal | Until the tenant is erased | erasure of the tenant (#462) |
+| PostgreSQL: `tenancy.member_changes`, `tenancy.scim_users` | personal | Until the tenant is erased | erasure of the tenant (#462) |
+| PostgreSQL: `tenancy.tenant_requests` | evidence | 90 days after it ended | process `horizon.entrypoints.provisioner` |
 | PostgreSQL: `tenancy.tenants` | configuration | 5 years after the certificate of the tenant's erasure | database function `tenancy.expire_erased` |
 | PostgreSQL: `webhooks.deliveries` | technical | 90 days | scheduled workflow `webhook-delivery` |
 | ClickHouse: `demand_history`, `forecast`, `forecast_errors`, `forecast_errors_by_code`, `inventory_balance_snapshots`, `inventory_balances`, `inventory_policies`, `snapshot_files` | derived | 7 days after nothing uses it | scheduled workflow `projection-retention` |

@@ -1,10 +1,10 @@
 /** The calls of the API keys screen. Each returns the body or throws an `ApiError`. */
 import type { components } from "@horizon/api-client-ts";
+import { ApiError, body, type Page } from "@horizon/web-kit/lib";
 
 import { api } from "../../api/client";
 import type { Permission } from "../../auth/me";
 import type { MessageId } from "../../i18n/locales";
-import { ApiError, body, type Page } from "../../lib/apiError";
 import { errorMessage } from "./messages";
 
 export type ApiKey = components["schemas"]["ApiKeyOut"];
@@ -12,7 +12,7 @@ export type NewApiKey = components["schemas"]["ApiKeyIn"];
 export type KeyPermission = NewApiKey["permissions"][number];
 export type KeyState = "active" | "expired" | "revoked";
 
-/** What the API lets a key hold. */
+/** What this screen lets a key hold. The key of a company's directory (SCIM) is made through the API. */
 export const KEY_PERMISSIONS: readonly KeyPermission[] = [
   "data.read",
   "data.ingest",
@@ -54,7 +54,7 @@ export function keyState(key: ApiKey, now: number): KeyState {
 }
 
 export function isKeyPermission(name: Permission): name is KeyPermission {
-  return (KEY_PERMISSIONS as readonly string[]).includes(name);
+  return name === "scim.provision" || (KEY_PERMISSIONS as readonly string[]).includes(name);
 }
 
 /** The message for a problem code of these calls. */

@@ -1,7 +1,7 @@
 import { useId, type Ref } from "react";
 import { useIntl } from "react-intl";
+import { cx, focusRing } from "@horizon/web-kit/design-system";
 
-import { cx, focusRing } from "../../design-system";
 import type { Surprise } from "./edits";
 
 export interface PreviewWarningProps {

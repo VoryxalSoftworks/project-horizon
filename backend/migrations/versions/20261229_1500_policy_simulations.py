@@ -6,7 +6,7 @@ at a time per tenant (a partial unique index). The API adds it, and the worker e
 It only adds, and the code before this revision does not use it.
 
 Revision ID: c3f81d6a9e27
-Revises: 4e9a7c2d5b81
+Revises: 5b8d1f6a3c97
 Create Date: 2026-12-29 15:00:00
 """
 
@@ -19,7 +19,7 @@ from alembic import op
 from horizon.core.tenant_tables import tenant_isolation_statements
 
 revision: str = "c3f81d6a9e27"
-down_revision: str | Sequence[str] | None = "4e9a7c2d5b81"
+down_revision: str | Sequence[str] | None = "5b8d1f6a3c97"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

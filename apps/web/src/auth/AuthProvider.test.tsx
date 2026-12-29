@@ -1,14 +1,18 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { StrictMode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  axeViolations,
+  type FakeProvider,
+  fakeProvider,
+  ISSUER,
+  organizationsIn,
+} from "@horizon/web-kit/testing";
+import { currentPage, Session, SignInError } from "@horizon/web-kit/session";
 
-import { axeViolations } from "../test/axe";
 import { ptBR, withIntl } from "../test/intl";
 import { apiFor, meFixture } from "../test/me";
-import { ISSUER, fakeProvider, organizationsIn, type FakeProvider } from "../test/provider";
 import { AuthProvider, useAccount, type AuthProviderProps } from "./AuthProvider";
-import { currentPage } from "./currentPage";
-import { Session, SignInError } from "./session";
 
 let provider: FakeProvider;
 let opened: string[];

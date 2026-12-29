@@ -273,8 +273,21 @@ def test_a_deployed_runtime_never_holds_the_provisioners_secret(
 ) -> None:
     refuse_job_credentials(load_settings())
     monkeypatch.setenv("HORIZON_KEYCLOAK_PROVISIONER_SECRET", "synthetic")
-    with pytest.raises(SettingsError, match="never a runtime"):
+    with pytest.raises(SettingsError, match="PROVISIONER_SECRET.*the provisioner only"):
         refuse_job_credentials(load_settings())
+    refuse_job_credentials(load_settings(), creates_tenants=True)
+    monkeypatch.setenv("HORIZON_KEYCLOAK_MEMBERS_SECRET", "synthetic")  # never the identity worker's, there either
+    with pytest.raises(SettingsError, match="identity worker only"):
+        refuse_job_credentials(load_settings(), creates_tenants=True)
+
+
+def test_a_deployed_runtime_never_holds_the_clickhouse_user_that_makes_users(
+    deployed: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("HORIZON_CH_PROVISIONER_PASSWORD", "synthetic")
+    with pytest.raises(SettingsError, match="CH_PROVISIONER_PASSWORD.*the provisioner only"):
+        refuse_job_credentials(load_settings())
+    refuse_job_credentials(load_settings(), creates_tenants=True)
 
 
 def test_only_the_identity_worker_starts_with_the_members_secret(
@@ -285,7 +298,7 @@ def test_only_the_identity_worker_starts_with_the_members_secret(
         refuse_job_credentials(load_settings())
     refuse_job_credentials(load_settings(), manages_members=True)
     monkeypatch.setenv("HORIZON_KEYCLOAK_PROVISIONER_SECRET", "synthetic")  # never the operator's, there either
-    with pytest.raises(SettingsError, match="never a runtime"):
+    with pytest.raises(SettingsError, match="PROVISIONER_SECRET.*the provisioner only"):
         refuse_job_credentials(load_settings(), manages_members=True)
 
 
@@ -330,3 +343,24 @@ def test_local_audit_digests_are_locked_for_a_day() -> None:
     settings = load_settings(local_database_role=AUDITOR)
     assert settings.audit_lock_days == 1
     assert settings.s3_bucket == LOCAL_AUDIT_BUCKET
+
+
+@pytest.mark.parametrize(
+    ("environment", "on"),
+    [
+        ("sandbox", True),
+        ("dev", True),
+        ("staging", True),
+        ("production", True),
+        ("local", False),
+        ("ci", False),
+        ("preview", False),
+    ],
+)
+def test_runs_have_the_pretrained_models_where_the_lake_has_their_weights(
+    deployed: None, monkeypatch: pytest.MonkeyPatch, environment: str, on: bool
+) -> None:
+    monkeypatch.setenv("HORIZON_ENVIRONMENT", environment)
+    assert load_settings().runs_pretrained_models is on
+    monkeypatch.setenv("HORIZON_PRETRAINED_MODELS", str(not on).lower())  # a person decides otherwise
+    assert load_settings().runs_pretrained_models is not on

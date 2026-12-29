@@ -1,12 +1,9 @@
 import { Link } from "@tanstack/react-router";
 import { useRef, useState } from "react";
 import { useIntl } from "react-intl";
+import { Badge, Button, Card } from "@horizon/web-kit/design-system";
+import { Failure, MoreButton, useFormat, usePages } from "@horizon/web-kit/lib";
 
-import { Badge, Button, Card } from "../../design-system";
-import { Failure } from "../../lib/Failure";
-import { useFormat } from "../../lib/format";
-import { MoreButton } from "../../lib/MoreButton";
-import { usePages } from "../../lib/usePages";
 import { listPlans, type Plan } from "./api";
 import { errorMessage, statusName } from "./messages";
 import { NewPlan } from "./NewPlan";

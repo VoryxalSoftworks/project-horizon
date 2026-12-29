@@ -34,6 +34,9 @@ version through the routes, and the API signs the agent's job plan (`PlanSigner`
 (`read_agent_plan`), checks that a batch is of a job in it (`start_ingestion` with an `AgentJob`), and keeps how the
 last runs went (`report_runs`).
 
+A trial's sample data (issue #49) uses the same flow, with files that a worker writes itself (`place_upload`) and the
+scheduler records (`record_placed_upload`).
+
 `router` serves the flow over HTTP (`/v1/uploads`, `/v1/batches`, `/v1/dq-settings`, `/v1/data-readiness`),
 for the caller's verified tenant.
 """
@@ -69,6 +72,7 @@ from horizon.modules.ingestion.application.parts import (
     join_parts,
     request_part,
 )
+from horizon.modules.ingestion.application.placed import place_upload, record_placed_upload
 from horizon.modules.ingestion.application.plan_signer import PlanSigner, plan_signer_from_settings
 from horizon.modules.ingestion.application.quality import get_report, get_severity, list_series, set_severity
 from horizon.modules.ingestion.application.readiness import GrainReadiness, get_readiness
@@ -91,6 +95,7 @@ from horizon.modules.ingestion.application.uploads import (
     find_mapping,
     get_batch,
     get_upload,
+    list_uploads,
     request_upload,
     request_upload_in,
     save_mapping,
@@ -313,6 +318,9 @@ __all__ = [
     "UploadNotFound",
     "UploadNotReady",
     "UploadStatus",
+    "list_uploads",
+    "place_upload",
+    "record_placed_upload",
     "UploadTicket",
     "Window",
     "WorkerResources",

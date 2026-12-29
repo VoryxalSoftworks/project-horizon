@@ -10,7 +10,7 @@ import numpy.typing as npt
 
 from horizon.synthetic.profiles import Bucket
 
-# History ends just before this date. It is fixed so the output never depends on the clock.
+# History ends just before this date unless `until` names another. It is fixed so the output never depends on the clock.
 ANCHOR = date(2026, 11, 30)  # a Monday
 WEEKS_PER_YEAR = 52
 MONTHS_PER_YEAR = 12
@@ -65,13 +65,13 @@ def black_friday(year: int) -> date:
     return first_thursday + timedelta(weeks=3, days=1)
 
 
-def period_starts(bucket: Bucket, years: int) -> tuple[date, ...]:
-    """Start date of every period, oldest first, ending just before ANCHOR."""
+def period_starts(bucket: Bucket, years: int, until: date = ANCHOR) -> tuple[date, ...]:
+    """Start date of every period, oldest first, ending just before `until`, a Monday."""
     if bucket == "week":
         count = years * WEEKS_PER_YEAR
-        return tuple(ANCHOR - timedelta(weeks=count - k) for k in range(count))
+        return tuple(until - timedelta(weeks=count - k) for k in range(count))
     count = years * MONTHS_PER_YEAR
-    last = ANCHOR.year * 12 + ANCHOR.month - 1  # the month that contains ANCHOR, excluded
+    last = until.year * 12 + until.month - 1  # the month that contains `until`, excluded
     return tuple(_month(last - count + k) for k in range(count))
 
 
@@ -80,9 +80,9 @@ def _month(index: int) -> date:
     return date(year, month0 + 1, 1)
 
 
-def build_calendar(bucket: Bucket, years: int) -> Calendar:
-    starts = period_starts(bucket, years)
-    ends = (*starts[1:], ANCHOR if bucket == "week" else _month(starts[-1].year * 12 + starts[-1].month))
+def build_calendar(bucket: Bucket, years: int, until: date = ANCHOR) -> Calendar:
+    starts = period_starts(bucket, years, until)
+    ends = (*starts[1:], until if bucket == "week" else _month(starts[-1].year * 12 + starts[-1].month))
     holidays: set[date] = set()
     for year in range(starts[0].year, ends[-1].year + 1):
         holidays |= national_holidays(year)

@@ -1,7 +1,7 @@
 apiVersion: v2
 name: horizon
 description: >-
-  Horizon: every runtime role (api, worker, web, scheduler) as one release, so `helm upgrade --atomic` changes them
+  Horizon: every runtime role (api, worker, web, scheduler, and the admin console where it is on) as one release, so `helm upgrade --atomic` changes them
   together or rolls all of them back, and the migration job that runs before any pod changes.
 type: application
 version: 0.1.0
@@ -15,3 +15,6 @@ dependencies:
     version: 0.1.0
   - name: worker
     version: 0.1.0
+  - name: console
+    version: 0.1.0
+    condition: console.enabled  # nothing of it renders otherwise

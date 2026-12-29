@@ -13,6 +13,11 @@ refuse to start with the ClickHouse administrator (`horizon.core.clickhouse.chec
         [--retire-previous]
     python -m horizon.entrypoints.admin set-plan --tenant <id> --plan essencial [--active-series-limit N]
         [--planner-seats-limit N] [--frozen-plan-years N|plan]
+    python -m horizon.entrypoints.admin sample-load --tenant <id>
+    python -m horizon.entrypoints.admin set-billing-terms --tenant <id> --first-month YYYY-MM [--payment-days N]
+        [--negotiated-plan enterprise --monthly-fee 35000.00 --extra-block-price 250.00] [--extra-seat-price 90.00]
+        [--clear-last-month]
+    python -m horizon.entrypoints.admin invoice-final --tenant <id> --last-month YYYY-MM
     python -m horizon.entrypoints.admin billing-enroll --tenant <id> [--tenant <id> ...] [--tenants-file F]
     python -m horizon.entrypoints.admin projection-retention-enroll --tenant <id> [...] [--tenants-file F]
     python -m horizon.entrypoints.admin retention-preview --tenant <id>
@@ -63,11 +68,22 @@ one whose creation stopped before that.
 Creating a tenant also enrols it in the daily usage job (issue #113); `billing-enroll` does it for tenants made
 before it, and `set-plan` puts a tenant on a plan (pricing §3), with limits of its own if given,
 and the years its contract keeps frozen plans (`plan`: the plan's own period; not given: as recorded).
+`set-billing-terms` records what was agreed with a tenant (issue #572): the first month to invoice, the days to pay and
+negotiated prices, in reais. Without terms a tenant is never invoiced. The command replaces what was recorded: a price
+left out is the price list's again (pricing §3), and invoices already issued keep theirs.
+The last month that `invoice-final` recorded stays, unless `--clear-last-month` for a customer who comes back.
+The invoices are made on the
+1st of each month, by the job that this makes due. `invoice-final`, before `tenant-close`, makes the ones of a customer
+who leaves up to the month named, which is charged whole, and none after it. It starts a workflow and waits for it, so
+it needs the API's grant key and Temporal. It exits with 1 when an invoice is held for review.
 Creating a tenant also enrols it in the weekly retention passes: of the projections (issue #281), and of old forecast
 runs and frozen plans (issue #463); `projection-retention-enroll` does it for tenants made before them. The last two
 delete for good: `retention-preview` first lists what they would delete and what holds the rest, one line each, as
 `<run|plan> <id> <since> <due|what holds it>`, and deletes nothing. `retention-hold` stops both for a tenant, until
 `--release`. It also keeps the tenant's usage records and, for every tenant, the audit log's old months (issue #464).
+`sample-load` asks for the sample data of a trial tenant (issue #49, docs/04-operations/customer-onboarding.md): the
+scheduler loads it through the ingestion pipeline and ends with a published forecast. It refuses a tenant that has data
+of its own or is not active, is audited, and run again it loads nothing twice.
 `projection-redrive` starts the projection load
 of one completed run once more, as its own workflow on the projection queue, after a failed load; it needs the
 API's grant key (HORIZON_KEY_SERVICE, HORIZON_GRANT_KEY) and Temporal, and is audited.
@@ -112,8 +128,9 @@ Every command here makes the context of a tenant it acts for with `horizon.core.
 file's SHA-256 first and writes only what is missing. It needs lake credentials that may write `models/`, which no
 runtime has: locally the administrator's, deployed the operator's.
 
-This is the only way to create a tenant: what it takes is held by no process that serves requests (ADR-0021). The
-admin console will ask a process of its own for one, which takes no requests from the network either (ADR-0031).
+`create-tenant` and the provisioner (`horizon.entrypoints.provisioner`) are the two ways to create a tenant, by the same
+steps. What it takes is held by no process that serves requests (ADR-0021): the admin console only records that somebody
+asked, and the provisioner takes no request from the network (ADR-0031).
 """
 
 from __future__ import annotations
@@ -132,6 +149,7 @@ from typing import Literal
 from uuid import UUID
 
 import httpx
+from temporalio.client import WorkflowFailureError
 from temporalio.service import RPCError
 
 from horizon.core import model_weights
@@ -154,21 +172,23 @@ from horizon.core.platform.object_storage import ObjectStorage, ObjectStorageErr
 from horizon.core.settings import Settings, SettingsError, load_settings
 from horizon.core.temporal import connect
 from horizon.core.tenancy import TenantContext
+from horizon.core.tenant_status import tenant_is_active
 from horizon.core.unit_of_work import UnitOfWork
 from horizon.core.workflows.ending import WorkflowsStillOpen
 from horizon.core.workflows.outbox_dispatch import parked_count, redrive_parked
 from horizon.core.workflows.runs import StartedRuns
+from horizon.entrypoints.tenant_enrolment import enrol_retention, enrol_tenant
 from horizon.ml.foundation import PRETRAINED
 from horizon.modules.audit import api as audit
 from horizon.modules.audit.api import Actor
 from horizon.modules.billing import api as billing
 from horizon.modules.forecasting.application.projections import request_redrive
-from horizon.modules.forecasting.application.retention import enroll_retention
-from horizon.modules.forecasting.application.run_retention import enroll_run_retention, preview_runs
+from horizon.modules.forecasting.application.run_retention import preview_runs
 from horizon.modules.forecasting.domain.errors import ForecastingError
 from horizon.modules.forecasting.workflows.retention_starter import start_redrive
 from horizon.modules.planning import api as planning
 from horizon.modules.tenancy import api as tenancy
+from horizon.modules.trials import api as trials
 
 # Commands that write the tenants' members, as the identity worker's database role (ADR-0023).
 _MEMBERS = frozenset({"deactivate-user", "remove-member", "set-member-roles", "members-sync"})
@@ -180,6 +200,7 @@ _ERASING = frozenset({"tenant-erase-preview", "tenant-erase", "tenant-certify"})
 _SUBJECT = frozenset({"user-export", "user-correct", "user-delete"})
 _NEW_ADMIN = "make someone one with set-member-roles --role tenant-admin"
 _IDENTITY_TIMEOUT = 10.0  # seconds per call to Keycloak's admin API
+_INVOICE_WAIT = 600.0  # seconds for a customer's last invoices, which take a few: a worker may be starting
 
 
 async def _publish_weights(settings: Settings, name: str, source: Path) -> list[str]:
@@ -204,10 +225,7 @@ async def _create_tenant(settings: Settings, slug: str, name: str) -> tenancy.Te
                 organizations=tenancy.KeycloakOrganizations.from_settings(settings, http),
                 create_key=create_key,
             )
-        await billing.enroll(unit_of_work, operator_context(tenant.id), now=datetime.now(UTC))
-        await _enroll_retention_of(unit_of_work, tenant.id)
-        await audit.enroll(unit_of_work, operator_context(tenant.id), now=datetime.now(UTC))
-        await tenancy.enroll_members_sync(unit_of_work, operator_context(tenant.id), now=datetime.now(UTC))
+        await enrol_tenant(unit_of_work, operator_context(tenant.id))
         return tenant
     finally:
         await engine.dispose()
@@ -220,14 +238,6 @@ async def _refuse_erased(settings: Settings, tenant_ids: Sequence[UUID]) -> None
             await tenancy.refuse_erased(UnitOfWork(engine), operator_context(tenant_id))
     finally:
         await engine.dispose()
-
-
-async def _enroll_retention_of(unit_of_work: UnitOfWork, tenant_id: UUID) -> None:
-    context, now = operator_context(tenant_id), datetime.now(UTC)
-    await tenancy.refuse_erased(unit_of_work, context)
-    await enroll_retention(unit_of_work, context, now=now)
-    await planning.enroll_plan_retention(unit_of_work, context, now=now)
-    await enroll_run_retention(unit_of_work, context, now=now)
 
 
 async def _set_plan(
@@ -256,6 +266,46 @@ async def _set_plan(
         await engine.dispose()
 
 
+async def _set_terms(settings: Settings, tenant_id: UUID, terms: billing.Terms, clear_last_month: bool) -> datetime:
+    engine = create_database_engine(settings)
+    unit_of_work, context = UnitOfWork(engine), operator_context(tenant_id)
+    try:
+        await tenancy.refuse_erased(unit_of_work, context)
+        return await billing.set_terms(
+            unit_of_work,
+            context,
+            terms,
+            actor=Actor.operator("set-billing-terms"),
+            now=datetime.now(UTC),
+            clear_last_month=clear_last_month,
+        )
+    finally:
+        await engine.dispose()
+
+
+async def _final_invoice(settings: Settings, tenant_id: UUID, last_month: date) -> tuple[int, billing.Invoice | None]:
+    """Make the invoices up to `last_month`: how many are held, and the last one if it was its turn. Raises
+    `SettingsError` without the grant key, `TimeoutError` when no worker ends the job in time."""
+    grants = tenant_grants_from_settings(settings)
+    if grants is None:
+        raise SettingsError("the job needs a tenant grant; set HORIZON_KEY_SERVICE and HORIZON_GRANT_KEY")
+    engine = create_database_engine(settings)
+    unit_of_work, context = UnitOfWork(engine), operator_context(tenant_id)
+    try:
+        await tenancy.refuse_erased(unit_of_work, context)
+        if not await tenant_is_active(unit_of_work, context):
+            raise billing.InvalidTerms("the tenant is closed, or does not exist: the last invoice comes before that")
+        now = datetime.now(UTC)
+        actor = Actor.operator("invoice-final")
+        await billing.end_billing(unit_of_work, context, last_month, actor=actor, now=now)
+        runs = StartedRuns.in_postgres(unit_of_work)
+        handle = await billing.start_invoices(await connect(settings), grants, runs, context, now)
+        _, held = await asyncio.wait_for(handle.result(), _INVOICE_WAIT)
+        return held, await billing.invoice_of(unit_of_work, context, last_month)
+    finally:
+        await engine.dispose()
+
+
 async def _enroll(settings: Settings, tenant_ids: Sequence[UUID]) -> None:
     engine = create_database_engine(settings)
     try:
@@ -263,6 +313,16 @@ async def _enroll(settings: Settings, tenant_ids: Sequence[UUID]) -> None:
             unit_of_work, context = UnitOfWork(engine), operator_context(tenant_id)
             await tenancy.refuse_erased(unit_of_work, context)
             await billing.enroll(unit_of_work, context, now=datetime.now(UTC))
+    finally:
+        await engine.dispose()
+
+
+async def _load_sample(settings: Settings, tenant_id: UUID) -> None:
+    engine = create_database_engine(settings)
+    try:
+        unit_of_work, context = UnitOfWork(engine), operator_context(tenant_id)
+        await tenancy.refuse_erased(unit_of_work, context)
+        await trials.request_sample(unit_of_work, context, actor=Actor.operator("sample-load"), now=datetime.now(UTC))
     finally:
         await engine.dispose()
 
@@ -282,7 +342,7 @@ async def _enroll_retention(settings: Settings, tenant_ids: Sequence[UUID]) -> N
     engine = create_database_engine(settings)
     try:
         for tenant_id in tenant_ids:
-            await _enroll_retention_of(UnitOfWork(engine), tenant_id)
+            await enrol_retention(UnitOfWork(engine), operator_context(tenant_id))
     finally:
         await engine.dispose()
 
@@ -731,6 +791,50 @@ def _billing_command(arguments: argparse.Namespace) -> int:
     return 0
 
 
+def _invoice_command(arguments: argparse.Namespace) -> int:
+    """`set-billing-terms` and `invoice-final`."""
+    tenant_id = arguments.tenant
+    try:
+        settings = load_settings()
+        if not settings.database_configured:
+            raise SettingsError("the database is not configured (HORIZON_PG_*)")
+        if arguments.command == "set-billing-terms":
+            terms = billing.Terms(
+                first_month=arguments.first_month,
+                payment_days=arguments.payment_days,
+                negotiated_plan=arguments.negotiated_plan,
+                monthly_fee=arguments.monthly_fee,
+                extra_block=arguments.extra_block_price,
+                extra_seat=arguments.extra_seat_price,
+            )
+            due = asyncio.run(_set_terms(settings, tenant_id, terms, arguments.clear_last_month))
+            print(f"tenant {tenant_id} is invoiced from {terms.first_month:%Y-%m}; next job {due:%Y-%m-%d %H:%M} UTC")
+            return 0
+        held, last = asyncio.run(_final_invoice(settings, tenant_id, arguments.last_month))
+    except SettingsError as error:
+        print(f"configuration: {error}", file=sys.stderr)
+        return 2
+    except billing.BillingError as error:
+        print(f"{error.code}: {error}", file=sys.stderr)
+        return 1
+    except TimeoutError:
+        print("invoice-final: no worker ended the job in time; run this again", file=sys.stderr)
+        return 1
+    except (RPCError, WorkflowFailureError) as error:
+        print(f"invoice-final: the job failed ({type(error).__name__}); run this again", file=sys.stderr)
+        return 1
+    if last is None:
+        print("invoice-final: earlier months came first; run this again", file=sys.stderr)
+        return 1
+    if last.total is not None:
+        print(f"{last.month:%Y-%m}: R$ {billing.reais(last.total)}, due on {last.due_on}")
+    if held:
+        print(
+            f"{held} invoice(s) held for review; {last.month:%Y-%m}: {last.review_reason or 'issued'}", file=sys.stderr
+        )
+    return 1 if held else 0
+
+
 def _projection_command(arguments: argparse.Namespace) -> int:
     try:
         tenant_ids = (
@@ -769,6 +873,17 @@ def _projection_command(arguments: argparse.Namespace) -> int:
 
 def _years(value: str) -> int | Literal["plan"]:
     return "plan" if value == "plan" else int(value)
+
+
+def _month(value: str) -> date:
+    return datetime.strptime(value, "%Y-%m").replace(tzinfo=UTC).date()
+
+
+def _reais(value: str) -> int:
+    try:
+        return billing.centavos(value)
+    except ValueError as error:
+        raise argparse.ArgumentTypeError(str(error)) from None
 
 
 def _topic(value: str) -> str:
@@ -934,9 +1049,33 @@ def main(argv: Sequence[str] | None = None) -> int:
         type=_years,
         help="how long the contract keeps frozen plans, or `plan` for the plan's own period; left out, nothing changes",
     )
+    terms = commands.add_parser(
+        "set-billing-terms", help="record what was agreed with a tenant, which starts invoicing"
+    )
+    terms.add_argument("--first-month", type=_month, required=True, help="the first month to invoice, YYYY-MM")
+    terms.add_argument(
+        "--payment-days", type=int, default=billing.PAYMENT_DAYS, help="from the invoice to its due date (default: 15)"
+    )
+    terms.add_argument(
+        "--negotiated-plan", choices=sorted(billing.PLANS), help="the plan that the fee and the block price are of"
+    )
+    terms.add_argument("--monthly-fee", type=_reais, help="in reais, like 35000.00, in place of the price list's")
+    terms.add_argument("--extra-block-price", type=_reais, help="in reais, of 1,000 active series above the limit")
+    terms.add_argument(
+        "--extra-seat-price", type=_reais, help="in reais a month, of a planner seat sold beyond the plan's"
+    )
+    terms.add_argument(
+        "--clear-last-month", action="store_true", help="invoice again a customer whose last month was recorded"
+    )
+    final = commands.add_parser("invoice-final", help="make the last invoice of a customer who leaves")
+    final.add_argument("--last-month", type=_month, required=True, help="the last month to invoice, YYYY-MM")
+    for command in (terms, final):
+        command.add_argument("--tenant", type=UUID, required=True, help="the tenant id")
     enroll = commands.add_parser("billing-enroll", help="make tenants' daily usage job due")
     enroll.add_argument("--tenant", type=UUID, action="append", default=[], help="a tenant id; repeatable")
     enroll.add_argument("--tenants-file", type=Path, help="a file of tenant ids, one per line")
+    load = commands.add_parser("sample-load", help="load the sample data into an empty tenant, up to a first forecast")
+    load.add_argument("--tenant", type=UUID, required=True, help="the tenant id")
     sync_due = commands.add_parser("members-sync-enroll", help="make tenants' daily comparison of members due")
     sync_due.add_argument("--tenant", type=UUID, action="append", default=[], help="a tenant id; repeatable")
     sync_due.add_argument("--tenants-file", type=Path, help="a file of tenant ids, one per line")
@@ -1033,6 +1172,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         if arguments.command in ("set-plan", "billing-enroll", "members-sync-enroll"):
             return _billing_command(arguments)
+        if arguments.command in ("set-billing-terms", "invoice-final"):
+            return _invoice_command(arguments)
         if arguments.command in ("projection-retention-enroll", "projection-redrive"):
             return _projection_command(arguments)
         if arguments.command in ("outbox-parked", "outbox-redrive"):
@@ -1155,6 +1296,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             reopened = asyncio.run(_reopen_tenant(settings, arguments.tenant, arguments.slug))
             print("tenant reopened; audited" if reopened else "the tenant was reopened before; its users can sign in")
             return 0
+        if arguments.command == "sample-load":
+            asyncio.run(_load_sample(settings, arguments.tenant))
+            print("sample data asked for; the scheduler loads it and publishes a forecast; audited")
+            return 0
         if arguments.command == "retention-preview":
             for line in asyncio.run(_preview_retention(settings, arguments.tenant)):
                 print(line)
@@ -1178,7 +1323,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     except SettingsError as error:
         print(f"configuration: {error}", file=sys.stderr)
         return 2
-    except tenancy.TenancyError as error:
+    except (tenancy.TenancyError, trials.TrialsError) as error:
         print(f"{error.code}: {error}", file=sys.stderr)
         return 1
     except tenancy.IdentityProviderRefused as error:  # the provisioning client's secret or roles, a proxy

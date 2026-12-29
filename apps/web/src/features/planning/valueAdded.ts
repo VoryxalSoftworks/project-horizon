@@ -3,7 +3,7 @@
 import type { components } from "@horizon/api-client-ts";
 
 import { api } from "../../api/client";
-import { body } from "../../lib/apiError";
+import { body } from "@horizon/web-kit/lib";
 import type { DemandType, Level } from "./view";
 
 export type ValueAdded = components["schemas"]["FvaOut"];

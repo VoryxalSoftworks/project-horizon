@@ -1,7 +1,7 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
+import { axeViolations } from "@horizon/web-kit/testing";
 
-import { axeViolations } from "../../test/axe";
 import { ptBR, withIntl } from "../../test/intl";
 import { chart, run, RUN_ID } from "./fixtures";
 import { RunReviewPage, SEARCH_DELAY_MS } from "./RunReviewPage";

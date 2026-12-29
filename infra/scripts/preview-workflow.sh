@@ -9,6 +9,9 @@
 #   preview-workflow.sh check <ns> <api-release>   sign a planner of the tenant in, run the workflow through the API
 #   preview-workflow.sh schedule <ns> <api-release>   schedule that workflow's scope (#279), and stop one scheduler
 #   preview-workflow.sh browser <ns> the same path in a browser, in a tenant of its own (apps/web/e2e, #87)
+#   preview-workflow.sh console <ns> the internal admin console (#548, #571): what it reaches and what reaches it, then its
+#                                images in a browser with a virtual security key (apps/console/e2e); after `browser`,
+#                                which makes the public entry
 #   preview-workflow.sh scheduled <ns> <api-release>  the scheduler that is left started the run; after `browser`, whose
 #                                time is most of the wait
 #   preview-workflow.sh queues <ns>  every queue with a worker of its own has finished a workflow (#510); after `check`
@@ -16,7 +19,7 @@
 #   preview-workflow.sh logs <ns>    the API's and the workers' logs, after a failure
 #   preview-workflow.sh down         delete the cluster, stop the services and drop their data
 # Run from the repository root, with uv and the backend's dev group (the driver and the synthetic generator);
-# `browser` also with pnpm, the web app's dependencies and Playwright's Chromium.
+# `browser` and `console` also with pnpm, the web apps' dependencies and Playwright's Chromium.
 set -euo pipefail
 project=horizon-preview
 services=(postgres clickhouse valkey minio temporal mailpit keycloak)
@@ -39,6 +42,21 @@ api_and_token() {
 scheduled_start() {
   uv run --project backend --no-sync python backend/tests/migrations/scheduled_start.py "$1" \
     --api-url http://127.0.0.1:18081 --token-file "$work/token" "${@:2}"
+}
+# reaches_the_database_only <ns> <deployment> <its name> [kubectl exec's options]: its NetworkPolicy lets it reach
+# PostgreSQL and not Valkey. The pods have Python and no shell tools. A refused packet is dropped, so that one times out.
+reaches_the_database_only() {
+  kubectl -n "$1" exec "$2" "${@:4}" -- python -c '
+import socket, sys
+socket.create_connection(("postgres", 5432), timeout=5).close()
+address = socket.gethostbyname("valkey")
+try:
+    socket.create_connection((address, 6379), timeout=3).close()
+except OSError:
+    print(f"{sys.argv[1]} reaches the database and not the cache")
+else:
+    sys.exit(f"{sys.argv[1]} reached the cache: is its NetworkPolicy enforced?")
+' "$3"
 }
 backend() { HORIZON_ENVIRONMENT=ci uv run --project backend --no-sync "$@"; }
 
@@ -79,18 +97,7 @@ case "${1:-}" in
     backend python -m horizon.synthetic --profile tiny --out "$work/synthetic" --overwrite
     ;;
   network)
-    # The pod has Python and no shell tools. A refused packet is dropped, so the forbidden connection times out.
-    kubectl -n "$2" exec deploy/horizon-worker-webhooks -- python -c '
-import socket, sys
-socket.create_connection(("postgres", 5432), timeout=5).close()
-address = socket.gethostbyname("valkey")
-try:
-    socket.create_connection((address, 6379), timeout=3).close()
-except OSError:
-    print("the webhooks worker reaches the database and not the cache")
-else:
-    sys.exit("the webhooks worker reached the cache: is its NetworkPolicy enforced?")
-'
+    reaches_the_database_only "$2" deploy/horizon-worker-webhooks "the webhooks worker"
     ;;
   before)
     api_and_token "$2" "$3" tenant-admin
@@ -157,6 +164,36 @@ else:
     HORIZON_E2E_URL=http://127.0.0.1:5173 HORIZON_E2E_HOST_RULES="MAP minio:9000 127.0.0.1:9900" \
       HORIZON_E2E_EXTRACT="$work/synthetic/erp/SD2.csv" pnpm --filter @horizon/web run e2e
     ;;
+  console)
+    ns="$2"
+    SECONDS=0
+    address="$(kubectl -n "$ns" get pod -l app.kubernetes.io/name=horizon-console -o jsonpath='{.items[0].status.podIP}')"
+    reaches_the_database_only "$ns" deploy/horizon-console "the console" -c service
+    # The API pod has no policy of its own, so what stops it is the console's.
+    kubectl -n "$ns" exec deploy/horizon-api -- python -c '
+import socket, sys
+for port in (8080, 8000):
+    try:
+        socket.create_connection((sys.argv[1], port), timeout=3).close()
+    except OSError:
+        continue
+    sys.exit(f"another pod reached the console on port {port}")
+print("no other pod reaches the console")
+' "$address"
+    # The public entry (edge.yaml) has nothing of it: the first path is a page of the customers' app, the second no route.
+    app="$(curl -sS -o /dev/null -w '%{http_code} %{content_type}' http://127.0.0.1:5173/console/v1/plans)"
+    api="$(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:5173/api/console/v1/plans)"
+    [[ "$app" == "200 text/html"* && "$api" = 404 ]] || { echo "the public entry answered '$app' and '$api' for the console" >&2; exit 1; }
+    # The way in of docs/04-operations/admin-console.md §3, at the address that the realm sends people back to.
+    kubectl -n "$ns" port-forward deploy/horizon-console 5174:8080 >"$work/console-pf.log" 2>&1 &
+    pf=$!; trap 'kill $pf 2>/dev/null || true' EXIT
+    for _ in $(seq 1 30); do curl -fsS http://127.0.0.1:5174/readyz >/dev/null 2>&1 && break; sleep 1; done
+    HORIZON_E2E_DEPLOYED=1 HORIZON_E2E_TENANT=preview pnpm --filter @horizon/console run e2e || { cat "$work/console-pf.log"; exit 1; }
+    peak="$(kubectl -n "$ns" exec deploy/horizon-console -c service -- cat /sys/fs/cgroup/memory.peak || echo 0)"
+    door="$(kubectl -n "$ns" exec deploy/horizon-console -c web -- cat /sys/fs/cgroup/memory.peak || echo 0)"
+    echo "memory peak of the console: service $((peak / 1048576)) MiB, nginx $((door / 1048576)) MiB"
+    echo "the admin console's browser test took ${SECONDS}s"
+    ;;
   logs)
     ns="$2"
     kubectl -n "$ns" get pods -o wide || true
@@ -169,6 +206,8 @@ else:
     kubectl -n "$ns" describe pod -l app=edge || true
     kubectl -n "$ns" logs deploy/edge --tail=100 || true
     kubectl -n "$ns" logs deploy/horizon-web --tail=100 || true
+    kubectl -n "$ns" describe pod -l app.kubernetes.io/name=horizon-console || true
+    kubectl -n "$ns" logs deploy/horizon-console --all-containers --prefix --tail=200 || true
     kubectl -n "$ns" logs deploy/horizon-worker --all-containers --prefix --tail=200 || true
     kubectl -n "$ns" logs -l app.kubernetes.io/component=worker --prefix --tail=200 --max-log-requests=20 || true
     ;;
@@ -178,7 +217,7 @@ else:
     rm -rf "$work"
     ;;
   *)
-    echo "usage: $0 cluster | services | join | network <namespace> | before <namespace> <api-release> | check <namespace> <api-release> | schedule <namespace> <api-release> | browser <namespace> | scheduled <namespace> <api-release> | queues <namespace> | stopped <namespace> <release> | logs <namespace> | down" >&2
+    echo "usage: $0 cluster | services | join | network <namespace> | before <namespace> <api-release> | check <namespace> <api-release> | schedule <namespace> <api-release> | browser <namespace> | console <namespace> | scheduled <namespace> <api-release> | queues <namespace> | stopped <namespace> <release> | logs <namespace> | down" >&2
     exit 2
     ;;
 esac

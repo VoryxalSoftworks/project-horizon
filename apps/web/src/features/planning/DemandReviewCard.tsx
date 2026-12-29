@@ -1,10 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { useIntl } from "react-intl";
+import { ActionForm, Failure } from "@horizon/web-kit/lib";
+import { Badge, Button, Card } from "@horizon/web-kit/design-system";
 
 import { useAccount, useCan } from "../../auth/AuthProvider";
-import { Badge, Button, Card } from "../../design-system";
-import { ActionForm } from "../../lib/ActionForm";
-import { Failure } from "../../lib/Failure";
 import type { Plan } from "./api";
 import { ownerOf, signOff, type DemandReview, type Reviewed, type ReviewOwner } from "./reviews";
 import { errorMessage, reviewError, statusName } from "./messages";

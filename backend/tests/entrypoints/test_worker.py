@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import SimpleNamespace
@@ -12,7 +13,7 @@ import pytest
 from horizon.core.auditing import audited_actions
 from horizon.core.clickhouse import ClickHouse
 from horizon.core.db_roles import IDENTITY
-from horizon.core.platform.object_storage import ObjectStorage
+from horizon.core.platform.object_storage import ObjectNotFound, ObjectStorage
 from horizon.core.workflows.conventions import DEFAULT_TASK_QUEUE
 from horizon.core.workflows.grant_runs_purge import GrantRunsPurgeWorkflow
 from horizon.core.workflows.sample import SampleWorkflow, greet
@@ -21,6 +22,7 @@ from horizon.modules.ingestion import api as ingestion
 from horizon.modules.notifications import api as notifications
 from horizon.modules.tenancy import api as tenancy
 from horizon.modules.tenancy.workflows.members_sync import MembersSyncWorkflow
+from horizon.modules.trials import api as trials
 from horizon.modules.webhooks import api as webhooks
 
 
@@ -295,8 +297,9 @@ def test_the_ingest_worker_takes_few_files_at_once(
 def test_the_ingest_task_queue_runs_the_upload_workflows_with_resources() -> None:
     registration = REGISTRY[ingestion.INGEST_TASK_QUEUE]
 
-    assert set(registration.workflows) == set(ingestion.WORKFLOWS)
-    assert registration.activities == () and registration.activity_factories == [ingestion.worker_activities]
+    assert set(registration.workflows) == {*ingestion.WORKFLOWS, *trials.WORKFLOWS}
+    assert registration.activities == ()
+    assert registration.activity_factories == [ingestion.worker_activities, trials.worker_activities]
 
 
 def test_the_worker_connects_with_the_telemetry_runtime(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -668,6 +671,117 @@ def test_a_worker_that_ends_or_does_not_start_is_not_ready(
     monkeypatch.setattr(worker_module, "run_worker", lost)
     assert main(["--task-queue", "horizon-default"]) == 1
     assert not ready.exists()
+
+
+class _WeightsLake:
+    """A lake that has a model's files once they are `published`."""
+
+    def __init__(self, files: dict[str, bytes]) -> None:
+        self.files, self.published = files, False
+        self.asked: list[str] = []
+
+    async def download(self, key: str, path: Path) -> str:
+        self.asked.append(key)
+        if not self.published:
+            raise ObjectNotFound(key)
+        body = self.files[key.rsplit("/", 1)[1]]
+        path.write_bytes(body)
+        return hashlib.sha256(body).hexdigest()
+
+    def close(self) -> None: ...
+
+
+@dataclass
+class _Served:
+    """What a compute worker did: whether it took work and was ready, before and after the weights were there."""
+
+    lake: _WeightsLake
+    waits: int = 0
+    took_work: bool = False
+
+
+def _serve_compute(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, *, on: bool = True, publish: bool = True, stop: bool = False
+) -> _Served:
+    """Run the compute queue's worker on a lake without the pinned weights, which are published while it waits."""
+    import horizon.entrypoints.worker as worker_module
+    from horizon.core.model_weights import Weights
+    from horizon.core.settings import load_settings
+    from horizon.ml.foundation import PRETRAINED
+
+    files = {"config.json": b"{}", "model.safetensors": b"synthetic"}
+    digests = {name: hashlib.sha256(body).hexdigest() for name, body in files.items()}
+    monkeypatch.setitem(PRETRAINED, "chronos_bolt_small", Weights("chronos_bolt_small", "test", "0" * 40, digests))
+    served = _Served(_WeightsLake(files))
+    ready = tmp_path / "ready"
+
+    async def connect(_settings: object, **_: object) -> str:
+        return "client"
+
+    async def wait(stopping: asyncio.Event, _seconds: float) -> None:
+        assert not ready.exists() and not served.took_work
+        served.waits += 1
+        served.lake.published = publish and served.waits == 2
+        if stop:
+            stopping.set()
+
+    async def serve_once(_worker: object, _stop: object) -> None:
+        served.took_work = True
+
+    monkeypatch.setenv("HORIZON_PRETRAINED_MODELS", str(on).lower())
+    monkeypatch.setenv("HORIZON_MODEL_CACHE_DIR", str(tmp_path / "models"))
+    monkeypatch.setattr(worker_module, "ready_file", lambda _queue: ready)
+    monkeypatch.setattr(worker_module, "connect", connect)
+    monkeypatch.setattr(worker_module, "Worker", lambda _client, **_options: None)
+    monkeypatch.setattr(worker_module, "serve", serve_once)
+    monkeypatch.setattr(worker_module, "_wait_or_stop", wait)
+    monkeypatch.setattr(ObjectStorage, "from_settings", lambda _settings: served.lake)
+    asyncio.run(worker_module.run_worker(load_settings(), worker_module.FORECAST_COMPUTE_QUEUE))
+    return served
+
+
+def test_the_compute_worker_is_not_ready_without_the_pinned_weights(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Nor does it take work, which it would fail. It says which model is missing and what publishes it."""
+    served = _serve_compute(monkeypatch, tmp_path, publish=False, stop=True)
+
+    assert (served.waits, served.took_work) == (1, False)  # stopped while it waited
+    [said] = [record for record in caplog.records if record.message == "not ready: a model's weights are not there"]
+    assert vars(said)["model"] == "chronos_bolt_small"
+    assert "publish-weights chronos_bolt_small" in vars(said)["publish"]
+
+
+def test_it_becomes_ready_once_they_are_published(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    served = _serve_compute(monkeypatch, tmp_path)
+
+    assert (served.waits, served.took_work) == (2, True)
+    cached = {path.name for path in (tmp_path / "models").rglob("*") if path.is_file()}
+    assert cached == {"config.json", "model.safetensors"}  # fetched and checked, so no run waits for them
+
+
+def test_a_compute_worker_with_pretrained_models_off_asks_for_no_weights(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    served = _serve_compute(monkeypatch, tmp_path, on=False)
+
+    assert (served.waits, served.took_work, served.lake.asked) == (0, True, [])
+
+
+def test_other_queues_do_not_fetch_weights() -> None:
+    from horizon.entrypoints.worker import FORECAST_COMPUTE_QUEUE
+
+    queues = [*REGISTRY, *LAZY_REGISTRY]
+    assert [queue for queue in queues if registration_of(queue).prepare] == [FORECAST_COMPUTE_QUEUE]
+
+
+def test_the_forecast_worker_registers_runs_as_the_setting_says() -> None:
+    from horizon.modules.forecasting import api as forecasting
+
+    for on in (True, False):
+        resources = Resources(None, object(), pretrained_models=on)  # type: ignore[arg-type]
+        register = forecasting.worker_activities(resources)[0]
+        assert register.__self__._pretrained is on  # type: ignore[attr-defined]
 
 
 def test_each_queue_has_a_ready_file_of_its_own() -> None:

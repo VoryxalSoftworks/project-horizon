@@ -1,4 +1,5 @@
-import { ApiError } from "../../lib/apiError";
+import { ApiError } from "@horizon/web-kit/lib";
+
 import { getChange, type MemberChange } from "./api";
 import { pause } from "./pause";
 

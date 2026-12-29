@@ -76,6 +76,7 @@ acceptance = [
   "ElastiCache (Valkey), S3 buckets with KMS, Temporal Cloud namespaces over PrivateLink",
   "ClickHouse on the Altinity operator, 3 replicas + Keeper in staging",
   "The same migrations and seed job run unchanged",
+  "The pinned weights of the pretrained forecasting models are published to each environment's lake before the first deploy (`admin publish-weights`, docs/04-operations/workers.md §4)",
 ]
 prereqs = ["p0-infra-dev", "p0-infra-staging", "p0-deploy-secrets", "p0-helm-platform"]
 
@@ -323,7 +324,7 @@ area = "forecasting"
 title = "forecasting: Chronos-Bolt small among the default challengers"
 outcome = "Chronos-Bolt small is one of the challengers every forecast run computes."
 acceptance = [
-  "Every environment's lake holds the pinned weights, and the worker's lake policy that reads `models/` is applied there",
+  "A deployed compute worker is not ready until its lake holds the pinned weights, and the environment items (#66, #94, #6) list the publish as a step",
   "`chronos_bolt_small` is in the default challengers, and the run tests cover a default run with it",
   "Runs registered before the change keep their configuration",
 ]
@@ -1256,14 +1257,28 @@ key = "p1-admin-console-web"
 milestone = "m1-customer-platform"
 area = "platform"
 title = "platform: the web app of the internal admin console"
-outcome = "The Horizon team manages tenants, plans and limits on screens, reached only from the private network."
+outcome = "The Horizon team manages tenants, plans and limits on screens."
 acceptance = [
   "A platform admin signs in with their security key, finds a tenant, and sees its plan, limits and usage",
   "Changing a plan or a limit shows what it replaces and asks for confirmation; a change made meanwhile by someone else is shown, not overwritten",
-  "The console and its app have an image and a deployment of their own, with no public address, and only the console's database role and the platform realm's address in their settings",
   "The app shares the design system and passes the accessibility checks of the customers' app",
 ]
 prereqs = ["p1-admin-console"]
+
+[[issue]]
+key = "p1-admin-console-deploy"
+milestone = "m1-customer-platform"
+area = "platform"
+title = "platform: the image and the private deployment of the admin console"
+outcome = "The Horizon team reaches the admin console of a deployed environment, and nobody reaches it from the internet."
+acceptance = [
+  "The console's service and its app have images and a deployment of their own; no other image contains the console, and an environment turns it on",
+  "Every environment renders it without a public address: no Ingress, gateway route, NodePort or load balancer, and the public entry leads to no path of it",
+  "Its settings hold the credential of the console's database role and the platform realm's address, and no other credential; its network policy lets it reach the database, the identity provider and the collector only",
+  "Its pages carry the security headers of the customers' app, with requests allowed to its own origin and the identity provider only",
+  "CI starts the images and signs in to them with a virtual security key",
+]
+prereqs = ["p1-admin-console-web"]
 
 [[issue]]
 key = "p1-admin-console-flags"
@@ -1292,6 +1307,21 @@ acceptance = [
   "The request and the creation are audited with the platform admin who asked",
 ]
 prereqs = ["p1-admin-console-web"]
+
+[[issue]]
+key = "p1-admin-console-provisioner-deploy"
+milestone = "m1-customer-platform"
+area = "platform"
+title = "platform: the deployment of the provisioner of tenants"
+outcome = "A tenant asked for in the admin console of a deployed environment is created there, by a process that nothing can connect to."
+acceptance = [
+  "The release chart deploys the provisioner with the api's image, a Secret and a ServiceAccount of its own, and an environment turns it on",
+  "Its network policy lets nothing in, and lets it reach the database, the identity provider, ClickHouse, the key service and the collector only",
+  "On AWS it creates tenants' keys and derives tenants' ClickHouse passwords, and can use no tenant's key",
+  "Alerts tell of a provisioner that stopped and of requests that wait too long, each with its runbook",
+  "CI creates a tenant from the console in the preview cluster",
+]
+prereqs = ["p1-admin-console-tenants", "p1-admin-console-deploy"]
 
 [[issue]]
 key = "p1-support-access"
@@ -1359,6 +1389,7 @@ outcome = "The production VPC and EKS cluster exist, are managed by Terraform, a
 acceptance = [
   "`infra-production` workflow succeeds: terraform apply + nodes Ready + `horizon` namespace present",
   "NAT gateway per AZ; cluster API restricted to approved CIDRs",
+  "The pinned weights of the pretrained forecasting models are published to the production lake before the first deploy (`admin publish-weights`, docs/04-operations/workers.md §4)",
 ]
 prereqs = ["p0-infra-staging", "p1-aws-org-security"]
 evidence = "workflow-run"

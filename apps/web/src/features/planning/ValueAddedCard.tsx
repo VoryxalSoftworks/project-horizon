@@ -2,12 +2,9 @@ import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useIntl } from "react-intl";
 
 import { useAccount } from "../../auth/AuthProvider";
-import { Badge, Button, Card, cx, focusRing } from "../../design-system";
+import { Badge, Button, Card, cx, focusRing, SelectField } from "@horizon/web-kit/design-system";
 import type { MessageId } from "../../i18n/locales";
-import { Failure } from "../../lib/Failure";
-import { useFormat } from "../../lib/format";
-import { SelectField } from "../../lib/SelectField";
-import { useLoad } from "../../lib/useLoad";
+import { Failure, useFormat, useLoad } from "@horizon/web-kit/lib";
 import type { Plan } from "./api";
 import { errorMessage, levelLabel } from "./messages";
 import {

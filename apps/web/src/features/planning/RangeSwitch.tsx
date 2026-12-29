@@ -1,8 +1,8 @@
 import { useId } from "react";
 import { useIntl } from "react-intl";
+import { Failure } from "@horizon/web-kit/lib";
+import { cx, focusRing } from "@horizon/web-kit/design-system";
 
-import { cx, focusRing } from "../../design-system";
-import { Failure } from "../../lib/Failure";
 import { errorMessage } from "./messages";
 import type { RangesState } from "./useRanges";
 

@@ -109,7 +109,7 @@ class UsageActivities:
     @activity.defn(name=EXPIRE)
     @audited("usage.expired")
     async def expire(self, arg: UsageInput) -> int:
-        """Delete the tenant's usage of the months that ended 5 years ago; how many days went."""
+        """Delete the tenant's usage and invoices past their 5 years; how many days went."""
         actor = Actor.system(activity.info().workflow_id or "unknown")
-        days, _ = await expire_usage(self._unit_of_work, _tenant(), clock=datetime.now(UTC), actor=actor)
+        days, _, _ = await expire_usage(self._unit_of_work, _tenant(), clock=datetime.now(UTC), actor=actor)
         return days

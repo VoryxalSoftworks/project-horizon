@@ -5,6 +5,8 @@ Every error response of the API is `application/problem+json`:
 is the `HorizonError` code, stable for clients to branch on; `type` is its documentation URL; `correlation_id`
 is the request id (`X-Request-ID`), which the logs and traces carry too.
 
+The routes of SCIM answer in SCIM's own shape instead (`horizon.core.http.scim`).
+
 Nothing a caller sent is echoed: a validation failure names the field path and the error type, never the
 value, and a 5xx answers with its title only, so a fault's message stays in the logs.
 """
@@ -25,11 +27,13 @@ from horizon.core.errors import HorizonError, RetryLater
 from horizon.core.http.errors import (
     MethodNotAllowed,
     NotFound,
+    NotImplementedHere,
     RateLimited,
     RequestRejected,
     Unauthenticated,
     ValidationFailed,
 )
+from horizon.core.http.scim import is_scim, is_unsupported, scim_error
 from horizon.core.logging import request_id_var
 
 PROBLEM_JSON = "application/problem+json"
@@ -46,9 +50,13 @@ def problem(
     extra: Mapping[str, Any] | None = None,
     headers: Mapping[str, str] | None = None,
     status: int | None = None,
+    scim_type: str | None = None,
 ) -> JSONResponse:
-    """The problem response for `error`'s code, title and status (or `status`, for a framework error)."""
+    """The problem response for `error`'s code, title and status (or `status`, for a framework error). In SCIM's shape
+    when `instance`, the request's path, is one of its routes."""
     status = status or error.status
+    if is_scim(instance):
+        return scim_error(status, detail, scim_type=scim_type, headers=headers)
     body: dict[str, Any] = {
         "type": ERROR_DOCS + error.code.replace("_", "-"),
         "title": error.title,
@@ -83,7 +91,13 @@ async def _horizon_error(request: Request, exc: Exception) -> JSONResponse:
         headers = dict(exc.headers)
     if isinstance(exc, RetryLater):
         headers["Retry-After"] = str(exc.retry_after)
-    return problem(error, detail=str(exc) or error.title, instance=_instance(request), headers=headers)
+    return problem(
+        error,
+        detail=str(exc) or error.title,
+        instance=_instance(request),
+        headers=headers,
+        scim_type=exc.scim_type,
+    )
 
 
 def _location(parts: tuple[int | str, ...], error_type: str) -> list[str]:
@@ -110,6 +124,8 @@ async def _http_error(request: Request, exc: Exception) -> JSONResponse:
     assert isinstance(exc, StarletteHTTPException)
     known: dict[int, type[HorizonError]] = {401: Unauthenticated, 404: NotFound, 405: MethodNotAllowed}
     error = known.get(exc.status_code, RequestRejected)
+    if exc.status_code in (404, 405) and is_unsupported(_instance(request)):
+        error = NotImplementedHere
     status = None if error is not RequestRejected else exc.status_code  # unmapped: keep the framework's status
     return problem(
         error, detail=error.title, instance=_instance(request), headers=dict(exc.headers or {}), status=status

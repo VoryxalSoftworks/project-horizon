@@ -146,8 +146,10 @@ The [ADR index](docs/02-adr/README.md) lists every significant decision, the alt
 |---|---|
 | [Incident response](docs/04-operations/incident-response.md) | Severity levels, on-call, communication |
 | [Comparing members](docs/04-operations/members-sync.md) | The daily comparison of each tenant's members with Keycloak, its alerts, and what to do when it refuses |
+| [Customer provisioning](docs/04-operations/customer-provisioning.md) | Connecting a customer's directory over SCIM, and what to do when somebody who left still has access |
 | [Customer SSO](docs/04-operations/customer-sso.md) | Connecting a customer's own identity provider, what to do when a sign-in fails, and how to try a real one |
 | [Audit integrity](docs/04-operations/audit-integrity.md) | What each finding of the audit check means and what to do |
+| [Provisioner](docs/04-operations/provisioner.md) | What creates the tenants asked for in the admin console, what it holds, and what to do when a request fails |
 | [Scheduler](docs/04-operations/scheduler.md) | What starts tenants' scheduled work, what each environment needs for it, and its alerts |
 | [Customer onboarding](docs/04-operations/customer-onboarding.md) | From signed contract to first published forecast |
 | [Data retention](docs/04-operations/data-retention.md) | What is deleted from a tenant every week, how to see it first, and how to stop it |

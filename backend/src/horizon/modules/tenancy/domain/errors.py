@@ -35,6 +35,30 @@ class TenantSlugTaken(TenancyError):
     title = "Slug already taken"
 
 
+class TenantRequestOpen(TenancyError):
+    """A request for this slug, with another name, has not ended."""
+
+    code = "tenant_request_open"
+    status = 409
+    title = "Slug already asked for"
+
+
+class TenantRequestsFull(TenancyError):
+    """As many requests for tenants wait as may."""
+
+    code = "tenant_requests_full"
+    status = 409
+    title = "Too many requests waiting"
+
+
+class TenantRequestNotFound(TenancyError):
+    """No request for a tenant has this id: it never had, or it ended 90 days ago."""
+
+    code = "tenant_request_not_found"
+    status = 404
+    title = "Request not found"
+
+
 class FlagNotFound(TenancyError):
     """No feature flag has this key."""
 
@@ -44,7 +68,7 @@ class FlagNotFound(TenancyError):
 
 
 class FlagNotTenantChoice(TenancyError):
-    """The flag is set per environment; a tenant cannot turn it on or off."""
+    """The flag is set per environment, or the platform decides it: the tenant cannot turn it on or off."""
 
     code = "flag_not_tenant_choice"
     status = 409
@@ -345,3 +369,39 @@ class SsoUnavailable(TenancyError):
     code = "sso_unavailable"
     status = 503
     title = "Single sign-on cannot be set up now"
+
+
+class ScimInvalid(TenancyError):
+    """A SCIM request that cannot be done as sent. `scim_type` is the protocol's name for why (RFC 7644 §3.12)."""
+
+    code = "scim_invalid"
+    status = 400
+    title = "SCIM request not valid"
+
+    def __init__(self, detail: str, scim_type: str = "invalidValue") -> None:
+        super().__init__(detail)
+        self.scim_type = scim_type
+
+
+class ScimUserNotFound(TenancyError):
+    code = "scim_user_not_found"
+    status = 404
+    title = "No such user"
+
+
+class ScimUserExists(TenancyError):
+    """Another user of the tenant's directory has this user name or this address."""
+
+    code = "scim_user_exists"
+    status = 409
+    title = "User exists"
+    scim_type = "uniqueness"
+
+
+class ScimBusy(TenancyError):
+    """The identity worker is making a change of this user, and holds their row meanwhile."""
+
+    code = "scim_busy"
+    status = 503
+    title = "A change of this user is being made"
+    retry_in = 10

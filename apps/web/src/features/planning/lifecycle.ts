@@ -1,9 +1,9 @@
 /** The steps of a plan version's life that a person takes (05-planning-engine §2), and the calls behind them. */
 import type { components } from "@horizon/api-client-ts";
+import { body } from "@horizon/web-kit/lib";
 
 import { api } from "../../api/client";
 import type { Permission } from "../../auth/me";
-import { body } from "../../lib/apiError";
 import { currentByScope } from "../../lib/runs";
 import type { Plan } from "./api";
 

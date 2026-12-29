@@ -13,7 +13,7 @@ COMPOSE := docker compose -f infra/docker/compose.yaml
 # `make up SERVICES="postgres clickhouse"` starts only those, and sets up only what they hold.
 SET_UP := $(or $(SERVICES),postgres minio keycloak)
 
-.PHONY: help setup worktrees up down reset migrate seed bench module test lint fmt check check-changed openapi api worker scheduler web
+.PHONY: help setup worktrees up down reset migrate seed bench module test lint fmt check check-changed openapi api worker scheduler provisioner web
 
 help: ## List the targets
 	@uv run --no-project tools/make_help.py Makefile
@@ -74,9 +74,11 @@ check-changed: ## Before a push: only what this branch changes; CI runs the rest
 check: ## Every check, quiet, failures only (AREA=backend|tools|web|infra|docs for one)
 	$(UV) tools/check.py $(AREA)
 
-openapi: ## Regenerate api/openapi.yaml from the API, then the TypeScript client's types
+openapi: ## Regenerate the contracts in api/ from the API and the admin console, then the types of their clients
 	$(UV) python -m horizon.entrypoints.openapi
 	pnpm --filter @horizon/api-client-ts run generate
+	$(UV) python -m horizon_console.openapi
+	pnpm --filter @horizon/console run generate
 
 api: ## Run the API with reload on http://localhost:8000
 	$(UV) uvicorn horizon.entrypoints.api:app --reload --app-dir backend/src
@@ -86,6 +88,9 @@ worker: ## Run a Temporal worker against the local stack (run `make up` first); 
 
 scheduler: ## Run the scheduler of tenants' scheduled starts against the local stack (ADR-0020)
 	$(UV) python -m horizon.entrypoints.scheduler
+
+provisioner: ## Create the tenants that the admin console asked for, on the local stack (ADR-0031)
+	$(UV) python -m horizon.entrypoints.provisioner
 
 web: ## Run the web app's dev server on http://127.0.0.1:5173; it proxies /api to the API (make api)
 	pnpm --filter @horizon/web dev

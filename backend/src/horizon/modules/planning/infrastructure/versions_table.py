@@ -168,6 +168,20 @@ async def published_version(connection: AsyncConnection, scope: str) -> PlanVers
     return None if row is None else _version(row)
 
 
+async def last_published_id(connection: AsyncConnection, scope: str) -> UUID | None:
+    """The scope's version that was published last, also once it is frozen: a plan freezes as its first period begins,
+    and the next one may not be published by then."""
+    published = [PlanStatus.PUBLISHED.value, PlanStatus.FROZEN.value]
+    query = (
+        select(plan_versions.c.id)
+        .where(plan_versions.c.scope == scope, plan_versions.c.status.in_(published))
+        .order_by(plan_versions.c.published_at.desc(), plan_versions.c.version.desc())
+        .limit(1)
+    )
+    found: UUID | None = (await connection.execute(query)).scalar()
+    return found
+
+
 async def move_version(connection: AsyncConnection, version: PlanVersion, move: Move, to: PlanStatus, by: str) -> None:
     """Under `lock_scope`, with `version` read after it."""
     stamp = _STAMPS.get(move)

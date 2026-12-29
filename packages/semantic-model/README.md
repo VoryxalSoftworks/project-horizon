@@ -2,7 +2,7 @@
 
 The metrics and dimensions that dashboards and the copilot share ([ADR-0013](../../docs/02-adr/0013-copilot-semantic-layer.md), [AI copilot §2.2](../../docs/01-architecture/07-ai-copilot.md#22-semantic-layer-the-key-safety-and-quality-control)). The API loads every `v<n>.yaml` here when it starts, and refuses to start when one is invalid. `POST /v1/metrics:query` answers questions in these names.
 
-A definition names a source, a column of it and how it adds up. It holds no SQL: the `copilot` module has the sources and compiles the queries.
+A definition names a source, a column of it and how it adds up. It holds no SQL: the `copilot` module has the sources and compiles the queries, but for a plan's, which the `planning` module reads as it reads the grid.
 
 ## Versions
 

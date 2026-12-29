@@ -69,7 +69,10 @@ _LOCAL_DEFAULTS: dict[str, str] = {
     "temporal_address": "127.0.0.1:7233",  # the Compose dev server
     "temporal_namespace": "default",
     "oidc_issuer": "http://127.0.0.1:8080/realms/horizon",  # the Compose Keycloak, realm infra/keycloak
-    "platform_oidc_issuer": "http://127.0.0.1:8080/realms/horizon-platform",  # the platform admins' realm (ADR-0031)
+    # The platform admins' realm (ADR-0031), by a name: a browser takes no security key from a page at an IP address.
+    # tools/keycloak_local.py gives the realm this address. Its keys are read from 127.0.0.1, like everything else.
+    "platform_oidc_issuer": "http://localhost:8080/realms/horizon-platform",
+    "platform_oidc_jwks_url": "http://127.0.0.1:8080/realms/horizon-platform/protocol/openid-connect/certs",
     # The provisioner's client secret in the Compose Keycloak; `make up` sets it (tools/keycloak_local.py).
     "keycloak_provisioner_secret": "horizon-provisioner-local-not-a-secret",
     "keycloak_members_secret": "horizon-members-local-not-a-secret",  # the identity worker's client, set the same way
@@ -79,6 +82,7 @@ _LOCAL_DEFAULTS: dict[str, str] = {
     "smtp_from": "no-reply@horizon.localhost",
     "ch_url": "http://127.0.0.1:8123",  # the Compose ClickHouse
     "ch_key": "local-clickhouse-passwords",  # a name only: the local key service derives its MAC key itself
+    "ch_provisioner_password": "horizon-provisioner-local-not-a-secret",  # `make migrate` makes its user with it
     "audit_lock_days": "1",  # a laptop's audit digests stay locked a day, not five years: a volume reset clears them
 }
 # The Compose ClickHouse's administrator (CLICKHOUSE_USER / CLICKHOUSE_PASSWORD): only the `admin` role gets it.
@@ -178,8 +182,8 @@ class Settings(BaseSettings):
     platform_oidc_audience: str = "horizon-console"
     platform_oidc_client_id: str = "horizon-console-web"  # the one client whose tokens the console accepts
     platform_oidc_jwks_url: str | None = None  # None: from the issuer's discovery document
-    # Tenant provisioning's client of the realm (08 §2): its service account creates organizations only. Read by
-    # the operator job (horizon.entrypoints.admin), never by api or worker pods. None: no tenant can be created.
+    # Tenant provisioning's client of the realm (08 §2). Read by the operator job (horizon.entrypoints.admin) and the
+    # provisioner, never by api or worker pods. None: no tenant can be created.
     keycloak_provisioner_client_id: str = "horizon-provisioner"
     keycloak_provisioner_secret: SecretStr | None = None
     # The identity worker's client of the realm (ADR-0023): its service account manages users and their memberships.
@@ -219,6 +223,12 @@ class Settings(BaseSettings):
     # directory of its user id inside it. None: `horizon-models` in the system's temporary directory. Every file is
     # checked before use.
     model_cache_dir: Path | None = None
+    # The files of the sample data of a trial tenant (`python -m horizon.synthetic --profile sample`, its `canonical/`
+    # directory), which the ingest worker copies to the tenant's lake prefix. The worker's image sets it.
+    sample_data_dir: Path | None = None
+    # Whether every forecast run has the pretrained models, and the compute worker waits for their weights before it
+    # takes work. None: on, except in the local environments, whose lake has none until a developer publishes them.
+    pretrained_models: bool | None = None
     # The definitions of the semantic layer (packages/semantic-model), which the API reads once, when it starts. None:
     # those of the checkout. The API's image sets it.
     semantic_model_dir: Path | None = None
@@ -242,6 +252,10 @@ class Settings(BaseSettings):
     ch_password_version: int = Field(default=1, ge=1)
     ch_admin_user: str | None = None
     ch_admin_password: SecretStr | None = None
+    # The password of `<database>_provisioner`, which makes tenants' users and is not the administrator (ADR-0031). Read
+    # by the provisioner, and by the migration job, which makes that user. It is not derived under `ch_key`, as tenants'
+    # are: every runtime with that key could then sign in as it.
+    ch_provisioner_password: SecretStr | None = None
     ch_timeout_seconds: float = Field(default=30.0, gt=0, le=600)
     ch_max_connections: int = Field(default=32, gt=0, le=1_000)
     # New rows of the grid's tables go to those ordered by code (02-data-platform §4.3). Off only while a cell that has
@@ -264,7 +278,7 @@ class Settings(BaseSettings):
     # None: not configured, and no client of Temporal connects (payloads are never sent in plaintext).
     tenant_key_pattern: str | None = None
     # The KMS policy of each tenant's key, JSON with `{tenant_id}` (Terraform's `tenant_key_policy`). Read by the
-    # operator job, which creates the keys (`admin create-tenant`), never by a runtime. `aws-kms` only.
+    # operator job (`admin create-tenant`) and the provisioner, which create the keys. `aws-kms` only.
     tenant_key_policy: str | None = None
 
     limits_series_per_run: int | None = Field(default=None, gt=0)
@@ -467,6 +481,10 @@ class Settings(BaseSettings):
         return self.environment in LOCAL_ENVIRONMENTS
 
     @property
+    def runs_pretrained_models(self) -> bool:
+        return not self.is_local if self.pretrained_models is None else self.pretrained_models
+
+    @property
     def database_configured(self) -> bool:
         return self.pg_host is not None
 
@@ -566,13 +584,15 @@ def _load() -> Settings:
         raise SettingsError(f"invalid configuration: {problems}") from None
 
 
-def refuse_job_credentials(settings: Settings, *, manages_members: bool = False, sends_mail: bool = False) -> None:
+def refuse_job_credentials(
+    settings: Settings, *, manages_members: bool = False, sends_mail: bool = False, creates_tenants: bool = False
+) -> None:
     """Refuse a runtime (api, gateway, worker) that holds a secret that is not its own, outside the local
     environments. Tenant provisioning's service account manages every organization, and an organization's
-    `tenant_id` is what the API binds a request to, so only the operator job (horizon.entrypoints.admin) holds it
-    (08 §2). The members client's reaches every user, so of these only the identity worker holds it (`manages_members`,
-    ADR-0023). The mail server's password is the notifications worker's (`sends_mail`). The policy of tenant keys is
-    only for what creates them (08 §6)."""
+    `tenant_id` is what the API binds a request to, so only the operator job (horizon.entrypoints.admin) and the
+    provisioner (`creates_tenants`, ADR-0031) hold it (08 §2). The members client's reaches every user, so of these only
+    the identity worker holds it (`manages_members`, ADR-0023). The mail server's password is the notifications worker's
+    (`sends_mail`). The policy of tenant keys is only for what creates them (08 §6)."""
     if settings.is_local:
         return
     if settings.keycloak_members_secret is not None and not manages_members:
@@ -581,12 +601,18 @@ def refuse_job_credentials(settings: Settings, *, manages_members: bool = False,
         )
     if settings.smtp_password is not None and not sends_mail:
         raise SettingsError("the mail server's password (HORIZON_SMTP_PASSWORD) is for the notifications worker only")
+    if creates_tenants:
+        return
     if settings.keycloak_provisioner_secret is not None:
         raise SettingsError(
-            "tenant provisioning's secret (HORIZON_KEYCLOAK_PROVISIONER_SECRET) is for jobs, never a runtime"
+            "tenant provisioning's secret (HORIZON_KEYCLOAK_PROVISIONER_SECRET) is for jobs and the provisioner only"
         )
-    if not settings.is_local and settings.tenant_key_policy is not None:
-        raise SettingsError("creating tenant keys (HORIZON_TENANT_KEY_POLICY) is for jobs, never a runtime")
+    if settings.ch_provisioner_password is not None:
+        raise SettingsError(
+            "ClickHouse's user that makes tenants' users (HORIZON_CH_PROVISIONER_PASSWORD) is for the provisioner only"
+        )
+    if settings.tenant_key_policy is not None:
+        raise SettingsError("creating tenant keys (HORIZON_TENANT_KEY_POLICY) is for jobs and the provisioner only")
 
 
 def require_lake_keys(settings: Settings) -> None:

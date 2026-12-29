@@ -56,6 +56,12 @@ async def select_tenant(connection: AsyncConnection, tenant_id: UUID) -> Tenant 
     return None if row is None else _tenant(row)
 
 
+async def select_by_slug(connection: AsyncConnection, slug: str) -> Tenant | None:
+    """The tenant with this slug. As `select_directory`, only `console_rt` sees one that is not bound."""
+    row = (await connection.execute(select(tenants).where(tenants.c.slug == slug))).one_or_none()
+    return None if row is None else _tenant(row)
+
+
 async def select_directory(
     connection: AsyncConnection, prefix: str, page: PageParams
 ) -> tuple[list[Tenant], str | None]:

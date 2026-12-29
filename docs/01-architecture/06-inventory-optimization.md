@@ -94,7 +94,7 @@ The `ReplenishmentWorkflow` runs after each plan publication and each inventory 
 
 Planners **accept, edit or reject** recommendations. Accepted ones are exported to the ERP ([integrations §4](03-integrations.md#4-outbound-integrations)). Rejections require a reason code, which feeds back into policy tuning.
 
-**Implemented: purchase suggestions in the API** (`inventory.application.calculate`, #46). A supply planner asks for a calculation; it does not start by itself yet, and there is no screen.
+**Implemented: purchase suggestions** in the API (`inventory.application.calculate`, #46) and on the web app's `/purchases` (#552, [frontend §2](10-frontend.md#2-application-structure)). A supply planner asks the API for a calculation; it does not start by itself yet, and the screen does not ask for one.
 
 - **From what.** A published plan, or one frozen since; the levels of the run it is built on (§4); the newest stock balances. Purchases follow the number the company agreed on. MOQ and lot multiple come from the dataset `item_locations`, as they are when the calculation starts. A plan without locations is refused (`plan_without_locations`), and so are balances that are old by the rule of §9 (`inventory_balances_old`).
 - **Quantity.** Days count from `t`, the day of the calculation in UTC. `D(a, b)` is the plan's demand between two days, `L` the lead time, `R` the review period, and `E`, `SS` and `S` the run's expected demand over both, safety stock and order-up-to level:
@@ -106,11 +106,11 @@ Planners **accept, edit or reject** recommendations. Accepted ones are exported 
 - **What Horizon ordered** counts from its acceptance until the ERP shows it. Where the file has `on_order`, that is until a balance of a later day than the release. Where it has not, until one of the expected receipt or later. A tenant whose `in_transit` has all that is on order sends `on_order` as 0; otherwise a released purchase counts twice until its receipt, and the next one comes late.
 - **No suggestion** for an item-location without a balance (it is not taken as zero), without levels, or whose item is no longer sold. A calculation says how many there are of each reason.
 - **States.** `proposed`, `accepted`, `rejected`, `exported`; a proposal of a calculation that is no longer the newest is `expired`. A rejection has a reason code. Acceptances and rejections can be taken back until the release. What was accepted while a calculation ran is taken out of it before it completes, and an acceptance taken back meanwhile makes it start again.
-- **Two people at once.** A decision names the revision it saw of each suggestion, up to 500, and changes all or none (`recommendation_changed`). Decisions, releases and the end of a calculation follow one another, by a lock of the tenant.
+- **Two people at once.** A decision names the revision it saw of each suggestion, up to 500, and changes all or none: `recommendation_changed` names those that are not as they were, as they are now. Decisions, releases and the end of a calculation follow one another, by a lock of the tenant.
 - **Release.** `POST /v1/purchase-releases` gives accepted suggestions to a release, up to 50,000, for good: a suggestion has one release, and the database refuses to change it afterwards. The ERP's own process imports its lines, from the API or as a file ([integrations §4](03-integrations.md#4-outbound-integrations)).
 - **Audit.** Each calculation, change, decision and release is an event. The log keeps no quantity; the suggestion has the calculated one and the planner's.
 - **Kept.** Proposals nobody decided on go with the second calculation after theirs. The others stay until the tenant is erased. A calculation names its plan, run and balances, and does not hold them: a suggestion has the numbers it came from, so it stays whole when retention deletes those.
-- **Not yet:** the screen, calculations that start by themselves, value and expected service impact, orders beyond the next review, suppliers, shelf life and capacity.
+- **Not yet:** calculations that start by themselves, value and expected service impact, orders beyond the next review, suppliers, shelf life and capacity.
 
 Measured on 2026-12-28 (UTC) on a shared PC, on 52 weeks of one series per item-location, half of which needed a purchase. The memory is the worker's, idle included:
 

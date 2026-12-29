@@ -1,8 +1,10 @@
 import type { IntlShape } from "react-intl";
+import type { BadgeTone } from "@horizon/web-kit/design-system";
 
-import type { BadgeTone } from "../../design-system";
 import { catalogues, DEFAULT_LOCALE, type MessageId } from "../../i18n/locales";
+import type { Formatters } from "../../lib/format";
 import type { StockState } from "./api";
+import type { Reason } from "./purchases";
 
 function known(prefix: string, name: string): MessageId | undefined {
   const id = `${prefix}.${name}`;
@@ -12,6 +14,11 @@ function known(prefix: string, name: string): MessageId | undefined {
 /** The message for a problem code of the API. */
 export function errorMessage(code: string): MessageId {
   return known("inventory.error", code) ?? "inventory.error.generic";
+}
+
+/** The same on the screens of purchases. */
+export function purchaseError(code: string): MessageId {
+  return known("purchases.error", code) ?? errorMessage(code);
 }
 
 export function stateName(intl: IntlShape, state: StockState): string {
@@ -39,4 +46,13 @@ export function stateTone(state: StockState): BadgeTone {
 /** "12.5 days": to a tenth, which is more than a forecast knows. */
 export function daysOf(intl: IntlShape, days: number): string {
   return intl.formatMessage({ id: "inventory.days" }, { days: Math.round(days * 10) / 10 });
+}
+
+export function reasonName(intl: IntlShape, reason: Reason): string {
+  return intl.formatMessage({ id: `purchases.reason.${reason}` });
+}
+
+/** A quantity to buy, a minimum or a lot: every decimal that the API keeps, since it is what is ordered. */
+export function unitsOf({ number }: Formatters, value: number): string {
+  return number(value, { maximumFractionDigits: 6 });
 }

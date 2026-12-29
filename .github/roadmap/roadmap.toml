@@ -321,7 +321,7 @@ owner = "v-macrev"
 owner_team = "horizon-maintainers"
 goal = "Prospects can try Horizon alone, customers are billed automatically, and Spanish-speaking markets are reachable. Phase 2 exit."
 exit = [
-  "Self-serve trial with sample data and billing integration (p2-self-serve, p2-billing).",
+  "Self-serve trial with sample data and billing integration (p2-self-serve, p2-trial-term, p2-trial-sign-up, p2-billing).",
   "15 paying customers; ≥ 50 % run S&OP in the product; GRR ≥ 90 % (p2-exit).",
 ]
 

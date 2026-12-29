@@ -43,7 +43,7 @@ async def run_history(
     run = await get_run(unit_of_work, context, run_id)
     if run.status not in (RunStatus.RUNNING, RunStatus.COMPLETED):
         raise RunNotRunning(f"the run is {run.status.value}")
-    window = RunSettings.from_configuration(run.configuration).window
+    window = RunSettings.recorded(run.configuration).window
     snapshot = await ingestion.get_snapshot(unit_of_work, context, run.snapshot_id)
     grain = snapshot.grain
     builder = PanelBuilder(grain, as_of=run.as_of, window=window)

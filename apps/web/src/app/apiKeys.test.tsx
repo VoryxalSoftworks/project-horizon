@@ -1,15 +1,14 @@
 /** The API keys screen inside the app, against an API that keeps the keys it is asked for. */
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { Session } from "@horizon/web-kit/session";
+import { axeViolations, fakeProvider, type FakeProvider } from "@horizon/web-kit/testing";
 
-import { Session } from "../auth/session";
 import type { ApiKey } from "../features/admin/apiKeys";
 import { LOCALE_STORAGE_KEY } from "../i18n/locales";
 import { openApp } from "../test/app";
-import { axeViolations } from "../test/axe";
 import { ptBR } from "../test/intl";
 import { apiFor, meFixture } from "../test/me";
-import { fakeProvider, type FakeProvider } from "../test/provider";
 
 const PATH = "/admin/api-keys";
 const SECRET = "hzk_synthetic-text-of-a-key";
@@ -126,6 +125,7 @@ describe("the API keys screen", () => {
       apiKey({ permissions: ["data.ingest", "data.read"], expires_at: "2099-12-31T12:00:00Z" }),
       apiKey({ id: "2", name: "BI", created_by: "user-gone", expires_at: at(-1) }),
       apiKey({ id: "3", name: "Old", revoked_at: at(-2), expires_at: at(-1) }),
+      apiKey({ id: "4", name: "Directory", permissions: ["scim.provision"] }),
     ];
     open();
     const working = await rowOf("ERP");
@@ -144,6 +144,7 @@ describe("the API keys screen", () => {
     const revoked = await rowOf("Old");
     expect(revoked).toHaveTextContent(ptBR["admin.apiKeys.state.revoked"]);
     expect(within(revoked).queryByRole("button")).not.toBeInTheDocument();
+    expect(await rowOf("Directory")).toHaveTextContent(ptBR["admin.permission.scim.provision"]);
     expect(await axeViolations()).toEqual([]);
   });
 

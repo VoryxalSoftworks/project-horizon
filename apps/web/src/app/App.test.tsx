@@ -1,12 +1,13 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { Session } from "@horizon/web-kit/session";
+import { fakeProvider, type FakeProvider, ISSUER, organizationsIn } from "@horizon/web-kit/testing";
 
-import { Session, session as appSession } from "../auth/session";
+import { session as appSession } from "../auth/session";
 import { run } from "../features/forecasting/fixtures";
 import { LOCALE_STORAGE_KEY } from "../i18n/locales";
 import { en, ptBR } from "../test/intl";
 import { apiFor, meFixture } from "../test/me";
-import { ISSUER, fakeProvider, organizationsIn, type FakeProvider } from "../test/provider";
 import { App } from "./App";
 
 describe("App", () => {

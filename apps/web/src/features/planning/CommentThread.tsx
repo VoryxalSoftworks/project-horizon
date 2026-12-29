@@ -1,11 +1,9 @@
 import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from "react";
 import { useIntl } from "react-intl";
+import { Button, cx, focusRing } from "@horizon/web-kit/design-system";
+import { Failure, MoreButton, usePages } from "@horizon/web-kit/lib";
 
 import { useAccount } from "../../auth/AuthProvider";
-import { Button, cx, focusRing } from "../../design-system";
-import { Failure } from "../../lib/Failure";
-import { MoreButton } from "../../lib/MoreButton";
-import { usePages } from "../../lib/usePages";
 import { CommentForm, type Drafts } from "./CommentForm";
 import { listReplies, readComment, writeComment, type Comment, type Person } from "./comments";
 import { DeleteButton, type OnDelete } from "./DeleteComment";

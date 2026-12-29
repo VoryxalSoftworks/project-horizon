@@ -47,7 +47,8 @@ async def record(tenant: TenantContext, *days: date, warned: bool = True) -> Non
             )
 
 
-async def expire(tenant: TenantContext) -> tuple[int, int]:
+async def expire(tenant: TenantContext) -> tuple[int, int, int]:
+    """How many days, warnings and invoices went."""
     async with runtime(WORKER) as (work, _):
         return await expire_usage(work, tenant, clock=datetime.now(UTC), actor=ACTOR)
 
@@ -74,15 +75,15 @@ def test_a_month_of_usage_goes_with_its_warnings(migrated: str, tenants: list[Te
             for meter in (billing.Meter.PLANNER_SEATS, billing.Meter.STORAGE_BYTES):
                 await billing.record_daily_usage(work, acme, meter, month(0), 40, actor=ACTOR)
 
-        assert await expire(acme) == (4, 4)
+        assert await expire(acme) == (4, 4, 0)
 
         kept = [month(-1), date.today()]
         assert await left(connect, migrated, acme) == (kept, [day.replace(day=1) for day in kept])
-        assert await expire(acme) == (0, 0)
+        assert await expire(acme) == (0, 0, 0)
         async with runtime(API) as (work, _):
             wanted = audit.EventFilter(action="usage.expired")
             events, _ = await audit.list_events(work, acme, wanted, PageParams(10, None))
-        assert [event.details for event in events] == [{"days": 4, "warnings": 4}]  # a pass without any leaves none
+        assert [event.details for event in events] == [{"days": 4, "warnings": 4, "invoices": 0}]  # once
 
     asyncio.run(scenario())
 
@@ -92,7 +93,7 @@ def test_a_younger_month_and_another_tenant_stay(migrated: str, tenants: list[Te
         acme, globex = await new_tenant(tenants, "acme"), await new_tenant(tenants, "globex")
         await record(acme, month(-1))
         await record(globex, month(0))
-        assert await expire(acme) == (0, 0)
+        assert await expire(acme) == (0, 0, 0)
         assert await left(connect, migrated, globex) == ([month(0)], [month(0)])
 
     asyncio.run(scenario())
@@ -105,9 +106,9 @@ def test_twelve_months_at_a_time_the_oldest_first(
         acme = await new_tenant(tenants, "acme")
         months = [month(ago) for ago in range(13, -1, -1)]
         await record(acme, *months, warned=False)
-        assert await expire(acme) == (12, 0)
+        assert await expire(acme) == (12, 0, 0)
         assert (await left(connect, migrated, acme))[0] == months[12:]
-        assert await expire(acme) == (2, 0)
+        assert await expire(acme) == (2, 0, 0)
 
     asyncio.run(scenario())
 
@@ -119,7 +120,7 @@ def test_a_hold_keeps_the_tenants_usage(migrated: str, tenants: list[TenantConte
             await record(tenant, month(0))
         async with runtime(API) as (work, _):
             await hold_retention(work, acme, "case-1", actor=ACTOR)
-            assert (await expire(acme), await expire(globex)) == ((0, 0), (1, 2))
+            assert (await expire(acme), await expire(globex)) == ((0, 0, 0), (1, 2, 0))
             owner = await connect(OWNER, migrated)
             try:  # nor does the owner
                 await owner.execute("SELECT set_config('app.tenant_id', $1, false)", str(acme.tenant_id))
@@ -128,7 +129,7 @@ def test_a_hold_keeps_the_tenants_usage(migrated: str, tenants: list[TenantConte
             finally:
                 await owner.close()
             await release_retention(work, acme, actor=ACTOR)
-        assert await expire(acme) == (1, 2)
+        assert await expire(acme) == (1, 2, 0)
 
     asyncio.run(scenario())
 
@@ -148,7 +149,7 @@ def test_a_hold_made_meanwhile(migrated: str, tenants: list[TenantContext], conn
             await asyncio.sleep(0.5)
             assert not passing.done()  # it waits for the hold, and then sees it
             await holding.commit()
-            assert await asyncio.wait_for(passing, 5) == (0, 0)
+            assert await asyncio.wait_for(passing, 5) == (0, 0, 0)
         finally:
             await api.close()
 

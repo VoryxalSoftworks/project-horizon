@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Accepted |
-| **Last reviewed** | 2026-12-11 |
+| **Last reviewed** | 2026-12-28 |
 | **Related** | [ADR-0002](../02-adr/0002-modular-monolith.md) · [Coding standards](coding-standards.md) |
 
 Horizon is a **monorepo**. Everything that ships together lives together: backend, frontend, Bridge Agent, infrastructure, docs. This document is the target layout. Directories are created as the code arrives.
@@ -16,6 +16,7 @@ Horizon is a **monorepo**. Everything that ships together lives together: backen
 .
 ├── apps/
 │   ├── web/                      # React + TypeScript SPA
+│   ├── console/                  # the internal admin console's SPA, for the Horizon team only (ADR-0031)
 │   └── bridge-agent/             # Go: on-premise data agent
 ├── backend/
 │   ├── pyproject.toml            # uv workspace root; dependency groups per role
@@ -35,9 +36,10 @@ Horizon is a **monorepo**. Everything that ships together lives together: backen
 │   │   │   ├── notifications/
 │   │   │   ├── webhooks/
 │   │   │   ├── billing/
+│   │   │   ├── trials/
 │   │   │   └── audit/
 │   │   ├── ml/                   # forecasting engine internals (models, backtest, selection)
-│   │   ├── synthetic/            # deterministic synthetic demand data (make seed, tests, benchmarks); never imported by production code
+│   │   ├── synthetic/            # deterministic synthetic demand data (make seed, tests, benchmarks, the sample data in the worker's image); never imported by production code
 │   │   ├── benchmarks/           # benchmark harness (make bench); never imported by production code
 │   │   ├── connectors/           # connector framework + per-ERP connectors
 │   │   └── entrypoints/          # api.py, worker.py, ml.py, copilot.py
@@ -48,6 +50,7 @@ Horizon is a **monorepo**. Everything that ships together lives together: backen
 │   └── tests/
 ├── packages/
 │   ├── api-client-ts/            # generated TypeScript client
+│   ├── web-kit/                  # what the web apps share: design system, sign-in session, languages, API helpers
 │   ├── sdk-python/               # generated public Python SDK
 │   └── semantic-model/           # metric & dimension definitions (YAML, a file per version), shared by copilot and dashboards
 ├── ml-research/                  # notebooks & experiments; never imported by production code
@@ -59,9 +62,10 @@ Horizon is a **monorepo**. Everything that ships together lives together: backen
 │   │   └── envs/                 # one root module per environment (sandbox, dev, staging, production)
 │   ├── helm/                     # charts per role
 │   ├── environments/             # values per environment (sandbox, dev, staging, production…)
-│   └── docker/                   # Dockerfiles, compose for local dev
+│   └── docker/                   # Dockerfiles, compose for local dev; the admin console's two have ignore files of their own
 ├── api/
-│   └── openapi.yaml              # committed contract, diffed in CI
+│   ├── openapi.yaml              # committed contract, diffed in CI
+│   └── console.openapi.yaml      # the internal admin console's own contract, for its app only
 ├── tools/
 │   ├── workbot/                  # claims, dependencies, evidence and deployment gates (GitHub Actions)
 │   └── governance/               # applies teams, labels, environments, rulesets and the roadmap backlog; reports roadmap progress

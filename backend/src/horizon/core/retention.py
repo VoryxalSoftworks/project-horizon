@@ -32,6 +32,7 @@ class EnforcedBy(StrEnum):
     VIEW = "no rows of its own: reads"  # other tables
     LIFECYCLE = "bucket lifecycle"  # a rule of infra/lake/retention.json
     ERASURE = "erasure of the tenant (#462)"
+    PROCESS = "process"  # the one that writes the rows deletes them, as far as a policy lets it
     NOBODY = "nothing: no tenant's data"
 
 
@@ -55,6 +56,9 @@ _BUSINESS = _until_erased(RecordClass.BUSINESS)
 _MEMBER = _until_erased(RecordClass.PERSONAL, "Until the user is deleted or the tenant is erased")
 _NO_TENANT = Retention(RecordClass.TECHNICAL, "Always", EnforcedBy.NOBODY)
 _USAGE = Retention(RecordClass.EVIDENCE, "5 years after its month", EnforcedBy.FUNCTION, "billing.expire_usage")
+_INVOICE = Retention(
+    RecordClass.EVIDENCE, "5 years after the month it was due in", EnforcedBy.FUNCTION, "billing.expire_usage"
+)
 _RUN = Retention(RecordClass.DERIVED, "With its run: 400 days", EnforcedBy.FUNCTION, "forecasting.expire_runs")
 _PLAN = Retention(
     RecordClass.BUSINESS, "Frozen: 2 or 5 years, or the contract's", EnforcedBy.FUNCTION, "planning.expire_frozen_plans"
@@ -83,7 +87,13 @@ POSTGRESQL: Mapping[str, Retention] = {
         "audit.drop_expired_month",
     ),
     "audit.month_holds": _NO_TENANT,
+    "billing.invoice_lines": Retention(
+        RecordClass.EVIDENCE, "With its invoice", EnforcedBy.CASCADE, "billing.invoices"
+    ),
+    "billing.invoices": _INVOICE,
+    "billing.plan_changes": _until_erased(RecordClass.EVIDENCE),
     "billing.subscriptions": _CONFIGURATION,
+    "billing.terms": _CONFIGURATION,
     "billing.usage_daily": _USAGE,
     "billing.usage_warnings": _USAGE,
     "catalog.channels": _BUSINESS,
@@ -191,9 +201,14 @@ POSTGRESQL: Mapping[str, Retention] = {
     "tenancy.feature_flags": _CONFIGURATION,
     "tenancy.member_changes": _until_erased(RecordClass.PERSONAL),
     "tenancy.members": _MEMBER,
+    "tenancy.platform_flags": _CONFIGURATION,
     "tenancy.retention_holds": _CONFIGURATION,
+    "tenancy.scim_users": _until_erased(RecordClass.PERSONAL),
     "tenancy.sso_connections": _CONFIGURATION,
     "tenancy.sso_domains": _CONFIGURATION,
+    "tenancy.tenant_requests": Retention(
+        RecordClass.EVIDENCE, "90 days after it ended", EnforcedBy.PROCESS, "horizon.entrypoints.provisioner"
+    ),
     "tenancy.tenants": Retention(_CONFIGURATION.record_class, _ERASED.kept, _ERASED.by, _ERASED.name),
     "webhooks.deliveries": Retention(RecordClass.TECHNICAL, "90 days", EnforcedBy.WORKFLOW, "webhook-delivery"),
     "webhooks.endpoints": _CONFIGURATION,
@@ -223,6 +238,8 @@ KEPT_AFTER_ERASURE: Mapping[str, Kept] = {
         "5 years after the month of each event; its address and browser, 6 months after the event",
         "LGPD, art. 37 with art. 16, I; Marco Civil, art. 15 for the address and the browser",
     ),
+    "billing.invoice_lines": Kept("What an invoice is made of", "With its invoice", _PAPERS),
+    "billing.invoices": Kept("What was charged, and when it was due", _INVOICE.kept, _PAPERS),
     "billing.usage_daily": Kept("Supports what was charged", "5 years after its month", _PAPERS),
     "billing.usage_warnings": Kept("Supports what was charged", "5 years after its month", _PAPERS),
     "core.due_work": Kept(

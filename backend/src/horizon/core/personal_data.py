@@ -89,6 +89,17 @@ USER_DATA: tuple[UserData, ...] = (
         OnDeletion.DELETE,
     ),
     UserData(
+        "tenancy.scim_users",
+        ("user_name", "address", "former_address", "email", "external_id", "given_name", "family_name")
+        + ("display_name", "external_digest", "account_id", "refused"),
+        "What the company's directory sent about the user (SCIM)",
+        # By the address too, for somebody whose account the row does not name yet.
+        "account_id = :user OR (account_id IS NULL AND :email IN (address, former_address, lower(user_name)))",
+        ("created_at", "updated_at", "user_name", "email", "external_id", "given_name", "family_name")
+        + ("display_name", "active"),
+        OnDeletion.DELETE,
+    ),
+    UserData(
         "identity.user_preferences",
         ("user_id", "locale"),
         "The language the user chose",
@@ -207,7 +218,11 @@ OTHER_COLUMNS: Mapping[str, tuple[str, ...]] = {
         *("actor_type", "action", "target_type", "request_id", "trace_id"),
         *("address_salt", "address_proof"),
     ),
+    "billing.invoice_lines": ("kind", "plan"),
+    "billing.invoices": ("status", "review_reason", "plan", "currency"),
+    "billing.plan_changes": ("plan",),
     "billing.subscriptions": ("plan",),
+    "billing.terms": ("negotiated_plan",),
     "billing.usage_daily": ("meter",),
     "billing.usage_warnings": ("meter",),
     "catalog.channels": ("channel_code", "name", "attributes"),
@@ -316,6 +331,7 @@ OTHER_COLUMNS: Mapping[str, tuple[str, ...]] = {
     "tenancy.erasures": ("held", "reached", "certificate_sha256"),
     "tenancy.feature_flags": ("key",),
     "tenancy.member_changes": ("kind", "status", "error_code"),
+    "tenancy.platform_flags": ("key",),
     "tenancy.retention_holds": ("reference",),
     "tenancy.sso_connections": (
         "provider",
@@ -328,6 +344,8 @@ OTHER_COLUMNS: Mapping[str, tuple[str, ...]] = {
         "reminded",
     ),
     "tenancy.sso_domains": ("name", "token", "state", "error_code"),
+    # `requested_by` is a person of the Horizon team, in a realm of their own: no user of a tenant.
+    "tenancy.tenant_requests": ("slug", "name", "requested_by", "state", "reason"),
     "tenancy.tenants": ("slug", "name", "status"),
     "webhooks.deliveries": ("event_type", "data", "status", "error_code"),
     "webhooks.endpoints": ("url", "events", "secret", "secret_key", "previous_secret", "previous_secret_key"),

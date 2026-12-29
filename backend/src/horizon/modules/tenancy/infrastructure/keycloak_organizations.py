@@ -3,7 +3,8 @@ tenant provisioning, of access revocation, of members' roles and invitations, an
 
 It is the only code that calls Keycloak's admin API. It authenticates with the client credentials grant as one of two
 confidential clients of the realm, which both manage organizations (infra/keycloak/horizon-realm.json).
-`horizon-provisioner`, in the operator job (`horizon.entrypoints.admin`), manages existing users through fine-grained
+`horizon-provisioner`, in the operator job (`horizon.entrypoints.admin`) and in the provisioner, which only makes
+organizations with it (`horizon.entrypoints.provisioner`), manages existing users through fine-grained
 admin permissions: it creates none, resets no password and maps no role. `horizon-members`, in the identity worker
 (ADR-0023) and for the operator's `set-member-roles`, holds `manage-users`. No other process holds either.
 
@@ -206,6 +207,11 @@ class KeycloakOrganizations:
 
     async def disable_user(self, user_id: UUID) -> None:
         response = await self._request("PUT", f"/users/{user_id}", json={"enabled": False}, allowed=(404,))
+        if response.status_code == 404:
+            raise UserNotFound("the identity provider has no user with this id")
+
+    async def enable_user(self, user_id: UUID) -> None:
+        response = await self._request("PUT", f"/users/{user_id}", json={"enabled": True}, allowed=(404,))
         if response.status_code == 404:
             raise UserNotFound("the identity provider has no user with this id")
 

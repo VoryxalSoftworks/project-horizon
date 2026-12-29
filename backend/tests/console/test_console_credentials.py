@@ -7,7 +7,7 @@ from typing import Any
 import pytest
 from pydantic import SecretStr
 
-from horizon.core.db_roles import CONSOLE
+from horizon.core.db_roles import CONSOLE, OWNER, RUNTIME_ROLES
 from horizon.core.settings import Settings, SettingsError, load_settings
 from horizon_console.app import create_app
 
@@ -15,6 +15,7 @@ OTHERS = (
     "cache_url",
     "ch_admin_password",
     "ch_key",
+    "ch_provisioner_password",
     "gateway_agent_ca_key",
     "grant_key",
     "keycloak_members_secret",
@@ -43,6 +44,12 @@ def test_a_deployed_console_starts_with_its_own_settings_only() -> None:
 def test_the_console_refuses_to_start_with_a_credential_that_is_not_its_own(name: str) -> None:
     with pytest.raises(SettingsError, match=f"HORIZON_{name.upper()}"):
         create_app(deployed(**{name: SecretStr("synthetic")}))
+
+
+@pytest.mark.parametrize("role", [*sorted({OWNER, *RUNTIME_ROLES} - {CONSOLE}), None])
+def test_the_console_refuses_another_database_role(role: str | None) -> None:
+    with pytest.raises(SettingsError, match="HORIZON_PG_USER is not that role"):
+        create_app(deployed(pg_user=role))
 
 
 def test_every_secret_setting_is_refused_or_the_consoles_own() -> None:

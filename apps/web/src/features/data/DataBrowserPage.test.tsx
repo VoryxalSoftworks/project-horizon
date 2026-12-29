@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
+import { axeViolations } from "@horizon/web-kit/testing";
 
-import { axeViolations } from "../../test/axe";
 import { ptBR, withIntl } from "../../test/intl";
 import { withRouter } from "../../test/router";
 import type { GrainReadiness } from "./api";

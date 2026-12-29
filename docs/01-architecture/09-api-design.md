@@ -34,6 +34,7 @@ One API serves our own web app, customer integrations and partners. **The web ap
 ├── /invitations, /invitations:accept (POST)
 ├── /members, /members/{id}           (GET, DELETE; PUT /members/{id}/roles), /member-changes/{id}
 ├── /groups, /api-keys
+├── /scim/v2/Users, /scim/v2/Users/{id}  (SCIM 2.0, for a company's directory)
 ├── /items, /locations, /customers, /channels      (GET, POST; /{id}: GET, PUT, DELETE; /{id}/versions)
 ├── /suppliers
 ├── /hierarchies, /hierarchies/{hierarchy}/versions (GET, POST)
@@ -74,6 +75,7 @@ One API serves our own web app, customer integrations and partners. **The web ap
 ├── /exports, /imports
 ├── /webhooks, /webhooks/{id}          (POST, GET list; GET, DELETE; /{id}:rotate-secret, /{id}:enable)
 ├── /webhook-deliveries              (GET list)
+├── /invoices, /invoices/{id}       (GET list by month, GET with its lines; tenant admins)
 ├── /audit-events                   (GET, tenant admins)
 └── /jobs/{id}
 ```
@@ -82,26 +84,37 @@ One API serves our own web app, customer integrations and partners. **The web ap
 
 `GET /v1/notifications` lists the signed-in user's notifications in their active tenant, the newest first (`?unread=true` for the unread ones): the forecast runs they started or scheduled that finished (`run_completed`) or failed (`run_failed`), the comments on plans that mention or answer them and, for tenant admins, a certificate or client secret of the organization's sign-in that ends (`sso_ending`), for 90 days ([security §9.1](08-multi-tenancy-and-security.md#91-notifications)). `GET /v1/notifications/unread-count` counts the unread ones. `POST /v1/notifications/{id}:read` and `POST /v1/notifications:read-all` mark them read and answer `204`, also when they were read. `GET` and `PUT /v1/me/notification-preferences` say where the user wants each kind, `in_app` and by `mail`. A `PUT` leaves a kind it does not name as it is, and changes nothing that happened before. All need only a valid access token, take no user id, and answer `403 forbidden` to an API key.
 
-`GET /v1/feature-flags` answers every feature flag and whether it is on for the caller's tenant, for any role; the web app reads it at boot. `PUT /v1/feature-flags/{key}` with `{"enabled": true|false}` is a tenant admin's choice, only for a flag defined as a tenant's choice (`409 flag_not_tenant_choice` for one set per environment, `404 flag_not_found` for an unknown key), and is audited as `feature_flag.changed` with the new state and the choice it replaces (`default` when the tenant had made none). How flags are defined: [development workflow §1](../03-engineering/development-workflow.md).
+`GET /v1/feature-flags` answers every feature flag and whether it is on for the caller's tenant, for any role; the web app reads it at boot. `PUT /v1/feature-flags/{key}` with `{"enabled": true|false}` is a tenant admin's choice, only for a flag defined as a tenant's choice (`409 flag_not_tenant_choice` for one set per environment, or while the Horizon team decides it for the tenant; `404 flag_not_found` for an unknown key), and is audited as `feature_flag.changed` with the new state and the choice it replaces (`default` when the tenant had made none). How flags are defined: [development workflow §1](../03-engineering/development-workflow.md).
 
 Custom methods use the `:verb` suffix (Google AIP-136 style) for actions that are not CRUD.
 
 ### The internal admin console
 
-A service of its own, for the Horizon team only ([ADR-0031](../02-adr/0031-platform-admins-and-the-admin-console.md)). It is not part of the API or of its contract, and follows the same conventions for errors, pages and `If-Match`.
+A service of its own, for the Horizon team only ([ADR-0031](../02-adr/0031-platform-admins-and-the-admin-console.md)). It is not part of the API or of its contract, and follows the same conventions for errors, pages and `If-Match`. Its own contract is `api/console.openapi.yaml`, from `python -m horizon_console.openapi`; a test fails while it differs from the service. Only [its app](10-frontend.md#22-the-internal-admin-console) reads it, and both ship from the same commit, so it has no version and no check for breaking changes.
 
 ```
 /console/v1
+├── /plans                          (GET: each plan and its limits)
+├── /tenant-requests                (GET list, the newest first; POST: ask for a tenant)
+│   └── /{id}                       (GET: how the request goes, and why it failed)
 ├── /tenants                        (GET list by slug; ?slug= for the start of one)
 └── /tenants/{id}                   (GET: plan, limits, this month's usage; its ETag is the plan's version)
-    └── /plan                       (PUT, If-Match: plan and limits; a limit of null is the plan's)
+    ├── /plan                       (PUT, If-Match: plan and limits; a limit of null is the plan's)
+    └── /feature-flags              (GET: every flag, whether it is on, who decided it, and the version of the platform's decision)
+        └── /{key}                  (PUT, If-Match: on, off, or null to give the decision back)
 ```
+
+**Feature flags of a tenant** (#549). The platform's decision wins over the tenant's choice, and that over the environment's default (`decide` in `tenancy/domain/flags.py`, which the API, the workers and the console all use). It holds for any flag, also one that a tenant may not choose. A tenant's own choice is never changed: it holds again once the decision is given back. The change is `platform_flag.changed` in the tenant's log, with the decision it replaced. A decision's version never starts again, so one that was given back is not the same as none.
+
+The API and the workers follow a decision within 60 seconds. The console holds no credential of the cache and cannot drop the API's cached answer, so the API keeps it for 25 s: with the cache's jitter and the 30 s that this read may take at most, that stays under 60. Workers ask the database each time, and so does the API while the cache is down.
+
+**Asking for a tenant** (#550). `POST /console/v1/tenant-requests` with `{slug, name}` answers `202` with the request; the provisioner creates the tenant ([security §4.5](08-multi-tenancy-and-security.md#45-creating-a-tenant-from-the-admin-console)). It takes no `Idempotency-Key`, because it needs none: the same slug and name answer the request that goes on. After one that failed they make a new request, which completes the same tenant. A slug that a tenant has is `409 tenant_slug_taken`, one that is asked for with another name `409 tenant_request_open`, and the 21st request that would wait `409 tenant_requests_full`. A request is `waiting`, `creating`, `done` or `failed`, with a `reason` from a fixed list; no message of another system is in it. `tenant_id` can be there before `done`: the tenant exists and is not complete yet. `late` says that a request has been due for 5 minutes and nobody works on it, and `repeated_by` names the last request for the same tenant when it is a later one.
 
 ## 3. Conventions
 
 ### 3.1 Pagination
 
-Cursor-based: `?limit=100&cursor=…`; the response is `{items, next_cursor}`, with `next_cursor` null on the last page. Default limit 100, maximum 1,000. Offset pagination is not offered (unstable under concurrent writes and slow on large tables).
+Cursor-based: `?limit=100&cursor=…`; the response is `{items, next_cursor}`, with `next_cursor` null on the last page. Default limit 100, maximum 1,000. Offset pagination is not offered (unstable under concurrent writes and slow on large tables), except by SCIM, whose protocol has no other: its list has at most 10,000 people and 200 a page.
 
 Pages are keyset pages over a unique, non-null key, backed by an index that leads with `tenant_id` (`horizon.core.http.pagination`). The cursor is opaque: it holds the last row's key and a digest of the query (endpoint, filter, order). It is not signed, since RLS limits it to the caller's tenant whatever it holds; a malformed cursor, or one from another query, is `400 invalid_cursor`. A `GET` that lists answers a `CursorPage`, and a test fails a route that returns a bare list.
 
@@ -169,6 +182,8 @@ The contract declares them (`horizon.core.http.contract`). Each `/v1` operation 
 | `internal_error` | 500 | Internal error | `core.errors` |
 | `invitation_not_found` | 404 | Invitation not found | `modules.tenancy.domain.errors` |
 | `invitation_not_possible` | 409 | Invitation not possible | `modules.tenancy.domain.errors` |
+| `invalid_billing_terms` | 422 | Invalid billing terms | `modules.billing.domain.prices` |
+| `invoice_not_found` | 404 | Invoice not found | `modules.billing.domain.invoices` |
 | `invalid_agent` | 422 | Invalid agent | `modules.ingestion.domain.agents` |
 | `invalid_api_key` | 422 | Invalid API key | `modules.identity.domain.keys` |
 | `invalid_attributes` | 422 | Invalid attributes | `modules.catalog.domain.errors` |
@@ -198,11 +213,18 @@ The contract declares them (`horizon.core.http.contract`). Each `/v1` operation 
 | `notification_not_found` | 404 | Notification not found | `modules.notifications.domain.errors` |
 | `notifications_error` | 400 | Notifications request rejected | `modules.notifications.domain.errors` |
 | `invalid_webhook_url` | 422 | Invalid webhook URL | `modules.webhooks.domain.errors` |
+| `sample_data_refused` | 409 | Sample data refused | `modules.trials.domain.errors` |
+| `sample_load_failed` | 500 | Sample load failed | `modules.trials.domain.errors` |
+| `trials_error` | 400 | Trial request rejected | `modules.trials.domain.errors` |
 | `webhook_limit_reached` | 409 | Too many webhooks | `modules.webhooks.domain.errors` |
 | `webhook_not_found` | 404 | Webhook not found | `modules.webhooks.domain.errors` |
 | `webhooks_error` | 400 | Webhooks request rejected | `modules.webhooks.domain.errors` |
 | `webhooks_unavailable` | 503 | Webhooks unavailable | `modules.webhooks.domain.errors` |
 | `roles_shared` | 409 | Roles shared with another tenant | `modules.tenancy.domain.errors` |
+| `scim_busy` | 503 | A change of this user is being made | `modules.tenancy.domain.errors` |
+| `scim_invalid` | 400 | SCIM request not valid | `modules.tenancy.domain.errors` |
+| `scim_user_exists` | 409 | User exists | `modules.tenancy.domain.errors` |
+| `scim_user_not_found` | 404 | No such user | `modules.tenancy.domain.errors` |
 | `invalid_sso_settings` | 422 | Invalid single sign-on settings | `modules.tenancy.domain.errors` |
 | `roles_from_provider` | 409 | Roles come from the identity provider | `modules.tenancy.domain.errors` |
 | `sso_domain_in_use` | 409 | Domain in use | `modules.tenancy.domain.errors` |
@@ -219,6 +241,7 @@ The contract declares them (`horizon.core.http.contract`). Each `/v1` operation 
 | `export_too_large` | 422 | Export too large for XLSX | `modules.forecasting.domain.exports` |
 | `master_data_rejected` | 409 | Master data rejected | `modules.catalog.domain.errors` |
 | `method_not_allowed` | 405 | Method not allowed | `core.http.errors` |
+| `not_supported` | 501 | Not supported | `core.http.errors` |
 | `not_found` | 404 | Not found | `core.http.errors` |
 | `last_tenant_admin` | 409 | Last tenant admin | `modules.tenancy.domain.errors` |
 | `managed_member` | 409 | Managed member | `modules.tenancy.domain.errors` |
@@ -297,6 +320,9 @@ The contract declares them (`horizon.core.http.contract`). Each `/v1` operation 
 | `account_email_mismatch` | 409 | User and e-mail do not match | `modules.tenancy.domain.errors` |
 | `address_taken` | 409 | Address taken | `modules.tenancy.domain.errors` |
 | `invalid_correction` | 422 | Invalid correction | `modules.tenancy.domain.errors` |
+| `tenant_request_not_found` | 404 | Request not found | `modules.tenancy.domain.errors` |
+| `tenant_request_open` | 409 | Slug already asked for | `modules.tenancy.domain.errors` |
+| `tenant_requests_full` | 409 | Too many requests waiting | `modules.tenancy.domain.errors` |
 | `tenant_slug_taken` | 409 | Slug already taken | `modules.tenancy.domain.errors` |
 | `too_many_rows` | 422 | Too many rows | `modules.ingestion.infrastructure.parsing` |
 | `unauthenticated` | 401 | Authentication required | `core.http.errors` |
@@ -428,7 +454,7 @@ Purchase suggestions (#46, [inventory §6](06-inventory-optimization.md#6-replen
 
 1. `POST /v1/replenishment-calculations` with a `plan_version_id` → `202` with the calculation and its `Location`. The plan is published or frozen (`409 plan_version_wrong_state`). One runs at a time per tenant (`409 calculation_running`). `GET …/{id}` says `running`, `completed`, with how many purchases it proposes and why the others need none, or `failed` with an `error_code`.
 2. `GET /v1/recommendations?state=proposed` lists the suggestions of the newest calculation, the most urgent first, narrowed by `item_code` and `location_code`. The other states are `accepted`, `rejected`, `exported` and `expired`.
-3. `PUT /v1/recommendations/{id}/quantity` changes a proposal; the new quantity keeps the MOQ and the lots (`422 invalid_order_quantity`). `POST /v1/recommendations:accept`, `:reject` (with a `reason`) and `:reopen` take up to 500 suggestions, each with the `revision` the caller saw: all change, or none (`409 recommendation_changed`).
+3. `PUT /v1/recommendations/{id}/quantity` changes a proposal; the new quantity keeps the MOQ and the lots (`422 invalid_order_quantity`). `POST /v1/recommendations:accept`, `:reject` (with a `reason`) and `:reopen` take up to 500 suggestions, each with the `revision` the caller saw: all change, or none (`409 recommendation_changed`, whose problem adds as `recommendations` those that changed since, as they are now; the quantity and a release that names suggestions answer the same way).
 4. `POST /v1/purchase-releases` hands the accepted suggestions over, or those it names, up to 50,000, and says how many are `left` (`409 nothing_to_release` when there are none). Send an `Idempotency-Key`. A suggestion is in one release only.
 5. An ERP reads `GET /v1/purchase-releases/{id}/lines`, by cursor, also with an API key that has `data.read`. Or `POST /v1/purchase-releases/{id}/exports` with a `format` makes a file, as the exports above; its `kind` is `release`, it has the `release_id`, and its `run_id` is null. Each line has `suggestion_id`, item, location, quantity, order date and expected receipt.
 
@@ -471,10 +497,11 @@ Metric queries ([AI copilot §2.2](07-ai-copilot.md#22-semantic-layer-the-key-sa
 - `version`: of the semantic model, which says what the names mean. Retiring a version is a breaking change (§6).
 - `metrics` (1 to 5, of one source), `dimensions` (up to 4) and `filters` (`dimension` and `codes`; the numbers pass all of them).
 - `first`, `last` and `bucket`: the periods, as in the grid. Demand needs both days, at most five years apart. Stock has no periods.
-- `run_id`: the run whose forecast and demand are read; without it, the published run of the `default` scope. Stock is of the newest balances.
+- `run_id`: the run whose forecast and demand are read; without it, the published run of the `default` scope. Stock is of the newest balances, and a plan has a run of its own.
+- `plan_version_id`: the plan version that plan metrics are read of, in any state; without it, the one of the `default` scope that was published last. Only they have the levels of the hierarchies as dimensions, such as `location_level_3`.
 - `order_by`, a metric, the largest first, and `limit` (100, at most 1,000). There is no cursor: `truncated` says that rows were left out.
 
-The answer names the `run_id`, the `snapshot_id` and the day of the balances that it was read from, and the unit of each metric. A name or a combination that the version or the data does not have is `422 invalid_metric_query`, and so are demand types that would add up. A query that would read too much is `422 metric_query_too_large`. The rest is as for the reads of a run: `404 run_not_found`, `409 run_not_projected`, `409 inventory_balances_missing`, `503 serving_busy`.
+The answer names the `run_id`, the `snapshot_id` and the day of the balances that it was read from, and the unit of each metric. For a plan it also has the `plan_version_id`, `edits_seq` and `edits_pending`, as `seq` and `pending` in the grid, and a dimension is `null` for the series under no node of its level, or that have no such member: as in the grid, a plan whose data has no customer has one row by customer, and none for a filter on one. A name or a combination that the version or the data does not have is `422 invalid_metric_query`, and so are demand types that would add up. A query that would read too much is `422 metric_query_too_large`. The rest is as for the reads of a run: `404 run_not_found`, `409 run_not_projected`, `409 inventory_balances_missing`, `503 serving_busy`; and for a plan, as in the grid: `404 plan_version_not_found`, `409 grid_not_ready`, `409 grid_load_failed`.
 
 The edits of a plan version ([planning engine §3](05-planning-engine.md#3-event-sourced-adjustments), #431, #31) need `consensus.edit` and a draft; any role lists them:
 
@@ -508,6 +535,21 @@ The demand review of a plan version ([planning engine §2.1](05-planning-engine.
 An API key can do none of this.
 
 Later: imports for agents and connectors with load modes (`full` / `incremental` / `append`) and multipart URLs for large files, and small pushes (≤ 10,000 rows) as JSON (`POST /v1/imports:inline`).
+
+### 4.1 SCIM
+
+A company's directory provisions its people at `/v1/scim/v2` with an API key that holds `scim.provision` ([security §2.2](08-multi-tenancy-and-security.md#22-provisioning-by-a-tenants-own-directory-scim), [ADR-0033](../02-adr/0033-provision-people-over-scim.md)). It follows RFC 7643 and 7644 and not the conventions of §3 where the two differ: bodies and errors are `application/scim+json` in SCIM's own shape, also for a `401`, `413` or `429`, and a repeated `POST` answers `409` with `scimType: uniqueness` instead of taking an `Idempotency-Key`.
+
+| Supported | |
+|---|---|
+| `/Users` | `GET` with `filter`, `startIndex`, `count`; `POST`; `GET`, `PUT`, `PATCH`, `DELETE` of one |
+| `/ServiceProviderConfig`, `/ResourceTypes`, `/Schemas` | `GET` |
+| Attributes | `userName`, `externalId`, `active`, `name.givenName`, `name.familyName`, `displayName`, one address in `emails`. Others of the standard schemas are taken and dropped |
+| Filters | `eq`, joined by `and`, on `id`, `userName`, `externalId`, `active` and `emails.value` |
+| `PATCH` | `add`, `replace`, `remove`, with a path or an object of values, at most 100 operations, all or none |
+| `attributes`, `excludedAttributes` | On every answer with a user |
+
+A body has at most 64 KB. Refused: `/Groups`, `/Bulk`, `/Me` and `/.search` with `501`, any other filter with `400 invalidFilter`. There is no sorting, no `ETag` and no change of password. What a `PUT` leaves out is cleared, but for `active`, which stays as it is. `active: false` means that the end of the access was asked for; when it cannot be done, the user reads as `active: true`.
 
 ## 5. Events: WebSocket and webhooks
 
