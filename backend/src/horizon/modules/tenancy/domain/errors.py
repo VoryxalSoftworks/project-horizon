@@ -192,6 +192,22 @@ class OwnMembership(TenancyError):
     title = "Own membership"
 
 
+class MemberIsAdmin(TenancyError):
+    """A tenant admin has no data scope: they could lift it themselves."""
+
+    code = "member_is_admin"
+    status = 409
+    title = "The member is a tenant admin"
+
+
+class MemberHasDataScope(TenancyError):
+    """A member limited to a part of the data cannot be a tenant admin, who sees all of it."""
+
+    code = "member_has_data_scope"
+    status = 409
+    title = "The member has a data scope"
+
+
 class LastTenantAdmin(TenancyError):
     """The change would leave the tenant without a tenant admin, and so without anyone who manages its users (#260)."""
 

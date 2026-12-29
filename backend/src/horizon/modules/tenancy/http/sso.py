@@ -18,6 +18,7 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field, SecretStr, mo
 from horizon.core.auditing import audited, not_audited
 from horizon.core.http.contract import raises
 from horizon.core.http.conventions import api_router
+from horizon.core.http.data_scope import no_planning_data
 from horizon.core.http.idempotency import not_idempotent
 from horizon.core.http.identity import Identity
 from horizon.core.http.permissions import require_permission
@@ -59,7 +60,9 @@ from horizon.modules.tenancy.domain.sso import (
 from horizon.modules.tenancy.http.members import ETAG, Role
 from horizon.modules.tenancy.workflows.sso_change_starter import start_sso_change
 
-router = api_router(tags=["tenancy"])
+router = api_router(
+    tags=["tenancy"], dependencies=[Depends(no_planning_data("the tenant's members, sign-in and flags"))]
+)
 
 MANAGE = Depends(require_permission(Permission.SSO_MANAGE))
 _VISIBLE = r"^[\x21-\x7e]+$"

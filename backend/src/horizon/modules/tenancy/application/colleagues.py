@@ -7,15 +7,16 @@ from collections.abc import Collection
 
 from sqlalchemy.ext.asyncio import AsyncConnection
 
+from horizon.core.data_scope import DataScope
 from horizon.core.permissions import ROLES, Permission, permissions_for
 from horizon.modules.tenancy.domain.members import Member, MemberState
-from horizon.modules.tenancy.infrastructure import members_table
+from horizon.modules.tenancy.infrastructure import data_scopes_table, members_table
 
 MIN_SEARCH = 2  # characters of an address
 
 
 def can(member: Member, permission: Permission) -> bool:
-    """Whether the member can use the permission today. Data scopes, once there are any (08 §3), narrow it here."""
+    """Whether the member can use the permission today. What part of the data that is, `scopes_of` says."""
     return _holds(member.state, member.roles, permission)
 
 
@@ -27,6 +28,11 @@ async def who_can(connection: AsyncConnection, user_ids: Collection[str], permis
     """Those of these users who are members that can use the permission today, for the worker."""
     found = await members_table.standing_of_users(connection, user_ids)
     return frozenset(user_id for user_id, state, roles in found if _holds(state, roles, permission))
+
+
+async def scopes_of(connection: AsyncConnection, user_ids: Collection[str]) -> dict[str, DataScope]:
+    """The data scopes of those of these users who have one (issue #562): the others see the whole tenant."""
+    return await data_scopes_table.read_scopes(connection, user_ids) if user_ids else {}
 
 
 async def active_tenant_admins(connection: AsyncConnection) -> list[str]:

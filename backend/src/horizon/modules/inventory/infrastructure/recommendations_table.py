@@ -14,6 +14,7 @@ import pyarrow as pa
 from sqlalchemy import (
     Boolean,
     Column,
+    ColumnElement,
     Date,
     DateTime,
     Float,
@@ -24,6 +25,7 @@ from sqlalchemy import (
     Table,
     Text,
     Uuid,
+    and_,
     case,
     func,
     insert,
@@ -36,7 +38,9 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncConnection
 
+from horizon.core.data_scope import Dimension
 from horizon.core.http.pagination import PageParams, paginate, query_digest
+from horizon.modules.catalog.api import inside_scope_in
 from horizon.modules.inventory.domain.recommendations import (
     Calculation,
     CalculationStatus,
@@ -348,14 +352,33 @@ async def reopen(connection: AsyncConnection, ids: Sequence[UUID], now: datetime
     await change(connection, ids, state=State.PROPOSED.value, reopened_at=since, **nothing)
 
 
+type Conditions = Sequence[ColumnElement[bool]]  # what the rows of a limited caller pass
+
+
+async def inside(connection: AsyncConnection) -> Conditions:
+    """The suggestions inside the caller's data scope; no condition for one who has none."""
+    table = recommendations.c
+    return await inside_scope_in(
+        connection, {Dimension.PRODUCT: table.item_code, Dimension.LOCATION: table.location_code}
+    )
+
+
+async def count_some(connection: AsyncConnection, ids: Sequence[UUID], own: Conditions) -> int:
+    query = select(func.count()).select_from(recommendations).where(recommendations.c.id.in_(ids), *own)
+    found: int = (await connection.execute(query)).scalar_one()
+    return found
+
+
 async def list_recommendations(
     connection: AsyncConnection, page: PageParams, state: State, item_code: str | None, location_code: str | None
 ) -> tuple[list[Recommendation], str | None]:
-    """The most urgent first: below the reorder point, then by the days of stock left."""
+    """The most urgent first: below the reorder point, then by the days of stock left. Those inside the caller's data
+    scope."""
     table, newest = recommendations.c, await newest_calculation(connection)
     stored = State.PROPOSED if state is State.EXPIRED else state
     # Written out, since a partial index is only used for a condition that the planner can read.
     query = select(recommendations).where(table.state == literal_column(f"'{stored.value}'"))
+    query = query.where(*await inside(connection))
     if state is State.PROPOSED:
         query = query.where(table.calculation_id == newest)
     elif state is State.EXPIRED:
@@ -388,9 +411,10 @@ def _recommendation(row: RowMapping, newest: UUID | None) -> Recommendation:
 
 
 async def accepted_ids(connection: AsyncConnection, limit: int) -> tuple[list[UUID], int]:
-    """Up to `limit` accepted suggestions, the most urgent first, and how many there are in all."""
+    """Up to `limit` accepted suggestions, the most urgent first, and how many there are in all: of those inside the
+    caller's data scope."""
     table = recommendations.c
-    accepted = table.state == literal_column("'accepted'")
+    accepted = and_(table.state == literal_column("'accepted'"), *await inside(connection))
     order = (table.urgency, table.item_code, table.location_code, table.id)
     found = (await connection.execute(select(table.id).where(accepted).order_by(*order).limit(limit))).scalars().all()
     total: int = (
@@ -416,8 +440,21 @@ async def release(connection: AsyncConnection, release_id: UUID, ids: Sequence[U
     return (await connection.execute(statement, {"release": release_id, "day": day, "ids": list(ids)})).rowcount
 
 
+async def _releases(connection: AsyncConnection) -> Select[Any]:
+    """The releases. A limited caller has those with a line inside their data scope, and `lines` counts only these."""
+    own = await inside(connection)
+    if not own:
+        return select(releases)
+    of_release = (recommendations.c.tenant_id == releases.c.tenant_id) & (recommendations.c.release_id == releases.c.id)
+    lines = select(func.count()).select_from(recommendations).where(of_release, *own).scalar_subquery()
+    return select(releases.c.id, releases.c.created_at, releases.c.created_by, lines.label("lines")).where(
+        select(recommendations.c.id).where(of_release, *own).exists()
+    )
+
+
 async def get_release(connection: AsyncConnection, id_: UUID) -> Release | None:
-    row = (await connection.execute(select(releases).where(releases.c.id == id_))).mappings().first()
+    query = (await _releases(connection)).where(releases.c.id == id_)
+    row = (await connection.execute(query)).mappings().first()
     return None if row is None else _release(row)
 
 
@@ -425,7 +462,7 @@ async def list_releases(connection: AsyncConnection, page: PageParams) -> tuple[
     """The newest first."""
     rows, cursor = await paginate(
         connection,
-        select(releases),
+        await _releases(connection),
         [releases.c.created_at, releases.c.id],
         page,
         query_id=query_digest("purchase-releases"),
@@ -441,7 +478,7 @@ async def list_lines(
     table = recommendations.c
     rows, cursor = await paginate(
         connection,
-        select(recommendations).where(table.release_id == release_id),
+        select(recommendations).where(table.release_id == release_id, *await inside(connection)),
         [table.item_code, table.location_code, table.id],
         page,
         query_id=query_digest("purchase-release-lines", str(release_id)),

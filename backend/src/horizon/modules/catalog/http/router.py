@@ -9,6 +9,7 @@
 # No `from __future__ import annotations` here: `_entity_routes` annotates its routes with the models it is given,
 # and FastAPI reads those annotations as objects.
 
+from collections.abc import Callable
 from typing import Annotated
 from uuid import UUID
 
@@ -19,6 +20,7 @@ from pydantic import AwareDatetime
 from horizon.core.auditing import audited
 from horizon.core.http.contract import raises
 from horizon.core.http.conventions import api_router
+from horizon.core.http.data_scope import inside, no_planning_data, whole_tenant
 from horizon.core.http.idempotency import IdempotentRequest, idempotency
 from horizon.core.http.identity import Identity
 from horizon.core.http.pagination import CursorPage, PageParams, page_params
@@ -45,6 +47,7 @@ router = api_router(tags=["catalog"])
 
 READ = Depends(require_permission(Permission.DATA_READ))
 WRITE = Depends(require_permission(Permission.DATA_INGEST))
+NAMES = no_planning_data("names, codes and attributes of master data, which everyone may see")
 CONFIGURE = Depends(require_permission(Permission.HIERARCHIES_CONFIGURE))
 
 Page = Annotated[PageParams, Depends(page_params)]
@@ -63,6 +66,7 @@ def _entity_routes[In: schemas.EntityValues, Values: schemas.EntityValues](
     values: type[Values],
     out: type[schemas.EntityOut],
     version_out: type[schemas.VersionOut],
+    shown: Callable[..., object] = NAMES,
 ) -> None:
     """The routes of one dataset, under `/{dataset}`."""
     singular = dataset.removesuffix("s")
@@ -70,7 +74,11 @@ def _entity_routes[In: schemas.EntityValues, Values: schemas.EntityValues](
     entity = Path(alias=f"{singular}_id")
 
     @router.post(
-        path, status_code=201, response_model=schemas.CreatedOut, name=f"create_{singular}", dependencies=[WRITE]
+        path,
+        status_code=201,
+        response_model=schemas.CreatedOut,
+        name=f"create_{singular}",
+        dependencies=[WRITE, Depends(whole_tenant)],
     )
     @audited("master_data.created")
     @raises(EntityExists, InvalidDataset, InvalidAttributes, MasterDataRejected)
@@ -97,7 +105,12 @@ def _entity_routes[In: schemas.EntityValues, Values: schemas.EntityValues](
 
             return await idempotent.respond(connection, add)
 
-    @router.get(path, response_model=CursorPage[out], name=f"list_{dataset}", dependencies=[READ])  # type: ignore[valid-type]
+    @router.get(
+        path,
+        response_model=CursorPage[out],  # type: ignore[valid-type]
+        name=f"list_{dataset}",
+        dependencies=[READ, Depends(shown)],
+    )
     @raises()
     async def list_entities(
         identity: Identity,
@@ -114,7 +127,11 @@ def _entity_routes[In: schemas.EntityValues, Values: schemas.EntityValues](
         return CursorPage[schemas.EntityOut](items=[out.of(record) for record in found], next_cursor=cursor)
 
     @router.get(
-        one, response_model=out, responses={200: {"headers": ETAG}}, name=f"read_{singular}", dependencies=[READ]
+        one,
+        response_model=out,
+        responses={200: {"headers": ETAG}},
+        name=f"read_{singular}",
+        dependencies=[READ, Depends(shown)],
     )
     @raises(EntityNotFound)
     async def read_entity(
@@ -131,7 +148,11 @@ def _entity_routes[In: schemas.EntityValues, Values: schemas.EntityValues](
         return out.of(record)
 
     @router.put(
-        one, response_model=out, responses={200: {"headers": ETAG}}, name=f"replace_{singular}", dependencies=[WRITE]
+        one,
+        response_model=out,
+        responses={200: {"headers": ETAG}},
+        name=f"replace_{singular}",
+        dependencies=[WRITE, Depends(whole_tenant)],
     )
     @audited("master_data.updated")
     @raises(EntityNotFound, InvalidDataset, InvalidAttributes, MasterDataRejected)
@@ -157,7 +178,13 @@ def _entity_routes[In: schemas.EntityValues, Values: schemas.EntityValues](
         response.headers["ETag"] = quoted(record.tag)
         return out.of(record)
 
-    @router.delete(one, status_code=204, response_class=Response, name=f"deactivate_{singular}", dependencies=[WRITE])
+    @router.delete(
+        one,
+        status_code=204,
+        response_class=Response,
+        name=f"deactivate_{singular}",
+        dependencies=[WRITE, Depends(whole_tenant)],
+    )
     @audited("master_data.deactivated")
     @raises(EntityNotFound, MasterDataRejected)
     async def deactivate_entity(
@@ -172,7 +199,7 @@ def _entity_routes[In: schemas.EntityValues, Values: schemas.EntityValues](
         f"{one}/versions",
         response_model=CursorPage[version_out],  # type: ignore[valid-type]
         name=f"list_{singular}_versions",
-        dependencies=[READ],
+        dependencies=[READ, Depends(shown)],
     )
     @raises(EntityNotFound)
     async def list_versions(
@@ -191,6 +218,7 @@ _entity_routes(
     values=schemas.ItemValues,
     out=schemas.ItemOut,
     version_out=schemas.ItemVersionOut,
+    shown=inside,  # what an item costs
 )
 _entity_routes(
     router,
@@ -218,7 +246,9 @@ _entity_routes(
 )
 
 
-@router.get("/hierarchies", dependencies=[READ])
+@router.get(
+    "/hierarchies", dependencies=[READ, Depends(no_planning_data("the trees themselves, which everyone may see"))]
+)
 @raises()
 async def list_hierarchies(
     identity: Identity, database: Database, page: Page
@@ -233,7 +263,7 @@ async def list_hierarchies(
     status_code=201,
     response_model=schemas.AddedVersionOut,
     responses={200: {"model": schemas.AddedVersionOut, "description": "The tree equals the latest version"}},
-    dependencies=[CONFIGURE],
+    dependencies=[CONFIGURE, Depends(whole_tenant)],
 )
 @audited("hierarchy.version_added")
 @raises(InvalidDataset, InvalidHierarchy, HierarchyVersionConflict, MasterDataRejected)
@@ -269,7 +299,10 @@ async def add_hierarchy_version(
         return await idempotent.respond(connection, add)
 
 
-@router.get("/hierarchies/{hierarchy}/versions", dependencies=[READ])
+@router.get(
+    "/hierarchies/{hierarchy}/versions",
+    dependencies=[READ, Depends(no_planning_data("the trees themselves, which everyone may see"))],
+)
 @raises()
 async def list_hierarchy_versions(
     hierarchy: schemas.Hierarchy, identity: Identity, database: Database, page: Page
@@ -279,7 +312,10 @@ async def list_hierarchy_versions(
     return CursorPage(items=[schemas.HierarchyVersionOut.of(version) for version in found], next_cursor=cursor)
 
 
-@router.get("/hierarchies/{hierarchy}/versions/{version}", dependencies=[READ])
+@router.get(
+    "/hierarchies/{hierarchy}/versions/{version}",
+    dependencies=[READ, Depends(no_planning_data("the trees themselves, which everyone may see"))],
+)
 @raises(HierarchyVersionNotFound)
 async def read_hierarchy_version(
     hierarchy: schemas.Hierarchy, version: VersionNumber, identity: Identity, database: Database
@@ -289,7 +325,10 @@ async def read_hierarchy_version(
     return schemas.HierarchyVersionDetailOut.of_levels(found, levels)
 
 
-@router.get("/hierarchies/{hierarchy}/versions/{version}/nodes", dependencies=[READ])
+@router.get(
+    "/hierarchies/{hierarchy}/versions/{version}/nodes",
+    dependencies=[READ, Depends(no_planning_data("the trees themselves, which everyone may see"))],
+)
 @raises(HierarchyVersionNotFound)
 async def list_hierarchy_nodes(
     hierarchy: schemas.Hierarchy, version: VersionNumber, identity: Identity, database: Database, page: Page
@@ -299,7 +338,10 @@ async def list_hierarchy_nodes(
     return CursorPage(items=[schemas.NodeModel.of(node) for node in found], next_cursor=cursor)
 
 
-@router.get("/hierarchies/{hierarchy}/versions/{version}/leaves", dependencies=[READ])
+@router.get(
+    "/hierarchies/{hierarchy}/versions/{version}/leaves",
+    dependencies=[READ, Depends(no_planning_data("the trees themselves, which everyone may see"))],
+)
 @raises(HierarchyVersionNotFound)
 async def list_hierarchy_leaves(
     hierarchy: schemas.Hierarchy, version: VersionNumber, identity: Identity, database: Database, page: Page

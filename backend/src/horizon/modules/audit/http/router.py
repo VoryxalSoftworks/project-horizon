@@ -16,6 +16,7 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 from horizon.core.auditing import ACTION
 from horizon.core.http.contract import raises
 from horizon.core.http.conventions import api_router
+from horizon.core.http.data_scope import no_planning_data
 from horizon.core.http.identity import Identity
 from horizon.core.http.pagination import CursorPage, PageParams, page_params
 from horizon.core.http.permissions import require_permission
@@ -25,7 +26,7 @@ from horizon.modules.audit.application.log import list_events
 from horizon.modules.audit.domain.event import Actor, Event
 from horizon.modules.audit.infrastructure.events_table import EventFilter
 
-router = api_router(tags=["audit"])
+router = api_router(tags=["audit"], dependencies=[Depends(no_planning_data("what people did, with ids and counts"))])
 
 
 async def request_actor(request: Request, identity: Identity) -> Actor:

@@ -194,6 +194,7 @@ BODIES: dict[str, dict[str, Any]] = {
     "POST /v1/invitations": INVITATION,
     "POST /v1/invitations:accept": {},
     "PUT /v1/members/{member_id}/roles": {"roles": ["approver"]},
+    "PUT /v1/members/{member_id}/data-scope": {"limits": [{"hierarchy": "product", "level": 1, "codes": ["A"]}]},
     "POST /v1/uploads": UPLOAD,
     "POST /v1/uploads/{upload_id}:ingest": {"dataset": "demand_history", "mapping_id": "{mapping_id}"},
     "PUT /v1/me/locale": {"locale": "en"},
@@ -644,7 +645,7 @@ async def fill(world: World) -> None:
         else:
             method, template = route.split(" ", 1)
             response = await api.http.request(
-                method, template.format(**world.ids), json=body, headers=dict(api.headers[acme])
+                method, template.format(**world.ids), json=body, headers={**api.headers[acme], "If-Match": "*"}
             )
         assert response.status_code == expect, (route, response.text)
         return response.json()
@@ -730,6 +731,8 @@ async def fill(world: World) -> None:
     world.inputs["change_id"] = member["id"]
     assert await run("tenancy.member_change.apply") == "done"
     world.ids["member_id"] = member["member_id"]
+    limits = [{"hierarchy": "location", "level": 1, "codes": ["L1"]}]
+    await ask("PUT /v1/members/{member_id}/data-scope", 200, {"limits": limits})
     # The caller's own invitation, for the route that accepts it, and a change the jobs have yet to make.
     await world.admin.execute(
         "INSERT INTO tenancy.members (tenant_id, id, user_id, roles, state, expires_at) "

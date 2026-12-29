@@ -18,7 +18,7 @@ Terms used across Horizon's product, code and documentation, with the Portuguese
 | Champion | Modelo campeão | The model (or ensemble) selected for a series by backtesting |
 | Consensus forecast | Previsão de consenso | The agreed demand plan after the demand review |
 | Cycle | Ciclo | One iteration of the S&OP process (usually monthly) |
-| Data scope | Escopo de dados | The hierarchy nodes a user's permissions apply to |
+| Data scope | Escopo de dados | The hierarchy nodes that a member sees and edits; without one, the whole tenant |
 | Decision lag | Lag de decisão | Forecast lag that matters for decisions (often the lead time); used for model selection |
 | Demand sensing | Demand sensing | Short-term forecasting using recent signals (orders, POS) |
 | Disaggregation | Desagregação | Spreading an aggregate change to leaf cells |

@@ -7,7 +7,9 @@ limits. Then each route declares the rest:
 - a `GET` that lists answers a `CursorPage`, never a bare list;
 - any method but `GET` is marked `audited(actions)` or `not_audited("reason")` (horizon.core.auditing);
 - every route needs a permission, `Depends(require_permission(Permission.X))`, or says why every signed-in user
-  may call it, `Depends(no_permission_needed("reason"))` (horizon.core.http.permissions).
+  may call it, `Depends(no_permission_needed("reason"))` (horizon.core.http.permissions);
+- every route says how it keeps to the caller's data scope: `Depends(inside)`, `Depends(whole_tenant)` or
+  `Depends(no_planning_data("reason"))` (horizon.core.http.data_scope).
 
 `convention_violations(app)` lists the routes that miss any of this; a test runs it on the real app, so a new
 endpoint without the conventions fails CI.
@@ -26,6 +28,7 @@ from fastapi.routing import APIRoute, APIWebSocketRoute, iter_route_contexts
 from pydantic import BaseModel
 
 from horizon.core.auditing import audited_actions
+from horizon.core.http.data_scope import scope_declarations
 from horizon.core.http.idempotency import idempotency
 from horizon.core.http.identity import request_identity
 from horizon.core.http.live import EVENTS, live_events
@@ -96,6 +99,11 @@ def convention_violations(app: FastAPI) -> list[str]:
                 problems.append(f"{where}: declares neither a permission nor no_permission_needed(reason)")
             if guarded and open_to_all:
                 problems.append(f"{where}: declares both a permission and no_permission_needed(reason)")
+            scoped = scope_declarations(found)
+            if not scoped:
+                problems.append(f"{where}: does not say how it keeps to the caller's data scope")
+            if len(scoped) > 1:
+                problems.append(f"{where}: declares several ways to keep to the data scope ({', '.join(scoped)})")
             if (
                 method == "POST"
                 and idempotency not in found

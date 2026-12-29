@@ -13,6 +13,7 @@ from http_support import as_caller, conventions_app
 
 from horizon.core.auditing import not_audited
 from horizon.core.http.conventions import api_router, calls, convention_violations
+from horizon.core.http.data_scope import no_planning_data
 from horizon.core.http.idempotency import idempotency, not_idempotent
 from horizon.core.http.pagination import CursorPage, PageParams, page_params
 from horizon.core.http.permissions import is_open, no_permission_needed, require_permission
@@ -21,6 +22,7 @@ from horizon.core.settings import load_settings
 from horizon.entrypoints.api import create_app
 
 READ = Depends(require_permission(Permission.DATA_READ))
+NO_DATA = Depends(no_planning_data("a test"))  # what the scope declares has its own tests (test_scoped_routes.py)
 
 
 def test_the_api_follows_the_conventions() -> None:
@@ -51,7 +53,7 @@ def test_only_ones_own_profile_and_accepting_an_invitation_are_open_to_every_sig
 
 def test_routes_missing_a_convention_are_listed() -> None:
     app = conventions_app()
-    router = api_router(dependencies=[READ])
+    router = api_router(dependencies=[READ, NO_DATA])
 
     @router.post("/things")
     async def create_thing() -> None: ...
@@ -110,6 +112,7 @@ def test_routes_missing_a_convention_are_listed() -> None:
         "GET /v1/half: a CursorPage without page_params",
         "GET /v1/bare: not built with api_router (identity and rate limits)",
         "GET /v1/bare: declares neither a permission nor no_permission_needed(reason)",
+        "GET /v1/bare: does not say how it keeps to the caller's data scope",
         "GET /elsewhere: outside /v1",
         "APIWebSocketRoute /v1/socket: only API routes, built with api_router",
         "Mount /v1/sub: only API routes, built with api_router",
@@ -118,7 +121,7 @@ def test_routes_missing_a_convention_are_listed() -> None:
 
 def test_a_route_without_a_permission_is_a_violation() -> None:
     app = conventions_app()
-    router = api_router()
+    router = api_router(dependencies=[NO_DATA])
 
     @router.get("/open")
     async def open_to_all() -> None: ...
@@ -143,7 +146,7 @@ def test_a_route_without_a_permission_is_a_violation() -> None:
 
 def test_a_route_open_to_every_signed_in_user_declares_it() -> None:
     app = conventions_app()
-    router = api_router()
+    router = api_router(dependencies=[NO_DATA])
 
     @router.get("/me", dependencies=[Depends(no_permission_needed("it describes only the caller"))])
     async def me() -> None: ...
@@ -157,7 +160,7 @@ def test_a_route_open_to_every_signed_in_user_declares_it() -> None:
 
 def test_api_routes_need_an_identity() -> None:
     app = conventions_app()
-    router = api_router()
+    router = api_router(dependencies=[NO_DATA])
 
     @router.get("/me")
     async def me() -> dict[str, str]:

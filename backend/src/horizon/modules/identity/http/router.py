@@ -20,6 +20,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from horizon.core.auditing import audited, not_audited
 from horizon.core.http.contract import raises
 from horizon.core.http.conventions import api_router
+from horizon.core.http.data_scope import no_planning_data, whole_tenant
 from horizon.core.http.errors import Forbidden
 from horizon.core.http.idempotency import not_idempotent
 from horizon.core.http.identity import Identity
@@ -41,6 +42,7 @@ from horizon.modules.identity.domain.preferences import Locale
 from horizon.modules.tenancy import api as tenancy
 
 router = api_router(tags=["identity"])
+OWN_PROFILE = Depends(no_planning_data("the caller's own profile"))
 
 
 class _Model(BaseModel):
@@ -63,6 +65,9 @@ class MeOut(_Model):
     locale: Locale | None = Field(
         description="The language the user chose in this tenant; null until they choose one, and for an API key"
     )
+    data_scope: tenancy.DataScopeOut = Field(
+        description="The part of the planning data that the caller may see and edit; no limits: the whole tenant"
+    )
 
 
 class LocaleChoice(_Model):
@@ -71,7 +76,7 @@ class LocaleChoice(_Model):
 
 @router.get(
     "/me",
-    dependencies=[Depends(no_permission_needed("it describes only the caller, whatever their roles"))],
+    dependencies=[Depends(no_permission_needed("it describes only the caller, whatever their roles")), OWN_PROFILE],
 )
 @raises(tenancy.TenantNotFound)
 async def read_me(identity: Identity, database: Database, cache: Cache) -> MeOut:
@@ -79,6 +84,7 @@ async def read_me(identity: Identity, database: Database, cache: Cache) -> MeOut
     or API key may call it, also a token with no role, which gets no permissions."""
     tenant = await tenancy.get_tenant(database, identity.tenant, cache)
     locale = None if identity.is_key else await preferences.get_locale(database, identity.tenant, identity.user_id)
+    scope = None if identity.is_key else await tenancy.data_scope_of(database, identity.tenant, identity.user_id)
     return MeOut(
         user_id=identity.user_id,
         display_name=identity.display_name,
@@ -86,12 +92,16 @@ async def read_me(identity: Identity, database: Database, cache: Cache) -> MeOut
         roles=sorted(identity.roles),
         permissions=sorted(identity.permissions),
         locale=locale,
+        data_scope=tenancy.DataScopeOut.of(scope),
     )
 
 
 @router.put(
     "/me/locale",
-    dependencies=[Depends(no_permission_needed("it changes only the caller's own language, whatever their roles"))],
+    dependencies=[
+        Depends(no_permission_needed("it changes only the caller's own language, whatever their roles")),
+        OWN_PROFILE,
+    ],
 )
 @not_audited("a display preference of the caller, which changes no business data")
 @raises(Forbidden)
@@ -137,6 +147,7 @@ class NewApiKeyOut(ApiKeyOut):
     key: str = Field(description="Send it as `Authorization: Bearer <key>`. Shown once: it cannot be read again")
 
 
+# A key has no data scope, so a limited caller, who could make one that sees everything, manages none.
 MANAGE = Depends(require_permission(Permission.API_KEYS_MANAGE))
 
 
@@ -146,6 +157,7 @@ MANAGE = Depends(require_permission(Permission.API_KEYS_MANAGE))
     response_model=NewApiKeyOut,
     dependencies=[
         MANAGE,
+        Depends(whole_tenant),
         Depends(not_idempotent("the answer carries the key, which is never stored; a retry makes another")),
     ],
 )
@@ -167,7 +179,7 @@ async def create_api_key(body: ApiKeyIn, identity: Identity, actor: Caller, data
     return JSONResponse(out.model_dump(mode="json"), status_code=201, headers={"Cache-Control": "no-store"})
 
 
-@router.get("/api-keys", dependencies=[MANAGE])
+@router.get("/api-keys", dependencies=[MANAGE, Depends(whole_tenant)])
 @raises()
 async def list_api_keys(
     identity: Identity, database: Database, page: Annotated[PageParams, Depends(page_params)]
@@ -177,7 +189,9 @@ async def list_api_keys(
     return CursorPage(items=[ApiKeyOut.of(key) for key in found], next_cursor=cursor)
 
 
-@router.delete("/api-keys/{key_id}", status_code=204, response_class=Response, dependencies=[MANAGE])
+@router.delete(
+    "/api-keys/{key_id}", status_code=204, response_class=Response, dependencies=[MANAGE, Depends(whole_tenant)]
+)
 @audited("api_key.revoked")
 @raises(ApiKeyNotFound)
 async def revoke_api_key(key_id: UUID, identity: Identity, actor: Caller, database: Database) -> Response:

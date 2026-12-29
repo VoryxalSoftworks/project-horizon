@@ -12,6 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from horizon.core.http.contract import raises
 from horizon.core.http.conventions import api_router
+from horizon.core.http.data_scope import no_planning_data
 from horizon.core.http.identity import Identity
 from horizon.core.http.pagination import CursorPage, PageParams, page_params
 from horizon.core.http.permissions import require_permission
@@ -24,7 +25,7 @@ from horizon.modules.billing.domain.prices import reais
 from horizon.modules.billing.domain.usage import LimitState, Meter
 from horizon.modules.billing.infrastructure.invoice_tables import Invoice
 
-router = api_router(tags=["billing"])
+router = api_router(tags=["billing"], dependencies=[Depends(no_planning_data("how much of the plan is used"))])
 
 Month = Annotated[
     str | None,

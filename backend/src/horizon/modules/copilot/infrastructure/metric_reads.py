@@ -5,11 +5,13 @@ tenant's reader its own rows only, and every table is asked for the tenant of th
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from uuid import UUID
 
 from horizon.core.clickhouse import ClickHouseError, Row, Serving, Value
+from horizon.core.data_scope import Dimension as Hierarchy
+from horizon.core.data_scope import newest_versions, own_part
 from horizon.core.http.serving import query_serving
 from horizon.core.tenancy import TenantContext
 from horizon.modules.copilot.domain.errors import MetricQueryTooLarge
@@ -32,9 +34,12 @@ _START = {
 }
 
 
-def compiled(context: TenantContext, chosen: Chosen, data: UUID, own: Bucket | None) -> tuple[str, dict[str, Value]]:
+def compiled(
+    context: TenantContext, chosen: Chosen, data: UUID, own: Bucket | None, versions: Mapping[Hierarchy, UUID]
+) -> tuple[str, dict[str, Value]]:
     """The query and its parameters: one row more than the limit, to tell whether there are more. `data` is the run or
-    the snapshot, and `own` the length of its periods."""
+    the snapshot, and `own` the length of its periods. `versions` are the hierarchies' that the caller's data scope
+    is read by."""
     params: dict[str, Value] = {"tenant": context.tenant_id, "data": data, "limit": chosen.limit + 1}
     keys = [f"d{place}" for place in range(len(chosen.dimensions))]
     shown = [f"{_key(one, chosen.bucket, own)} AS {key}" for one, key in zip(chosen.dimensions, keys, strict=True)]
@@ -49,6 +54,8 @@ def compiled(context: TenantContext, chosen: Chosen, data: UUID, own: Bucket | N
     if chosen.last is not None:
         where += f" AND {PERIOD} <= {{last:Date}}"
         params["last"] = chosen.last
+    for one in own_part(versions, params, stock=chosen.source is Source.STOCK):
+        where += f" AND {one}"
     order = ([] if chosen.order_by is None else [f"m{chosen.order_by} DESC NULLS LAST"]) + keys
     sql = f"SELECT {', '.join(shown)} FROM {where}"  # noqa: S608 - fixed pieces and checked columns
     # A sum over nothing is a row with 0, which reads as a number of the data: no rows then, as with dimensions.
@@ -65,7 +72,7 @@ def _key(dimension: Dimension, bucket: Bucket | None, own: Bucket | None) -> str
 
 
 async def read(serving: Serving, context: TenantContext, chosen: Chosen, data: UUID, own: Bucket | None) -> list[Row]:
-    sql, params = compiled(context, chosen, data, own)
+    sql, params = compiled(context, chosen, data, own, await newest_versions())
     with within_limits():
         return await query_serving(serving, context, sql, params)
 

@@ -197,6 +197,19 @@ acceptance = [
 prereqs = ["p0-rbac", "p1-grid", "p2-semantic-layer"]
 
 [[issue]]
+key = "p2-data-scopes-web"
+milestone = "m2-copilot"
+area = "frontend"
+title = "frontend: choose a member's data scope, and work inside one"
+outcome = "A tenant admin chooses a member's data scope on the members screen, and a limited member works in the web without meeting refusals that they could not foresee."
+acceptance = [
+  "The members screen shows, sets and removes a member's data scope, by the names of the hierarchies' nodes",
+  "A limited member sees what their scope is, and hides or disables what covers the whole tenant",
+  "A grid edit, lock or comment of a limited member names their scope's nodes with its cells, so that one on a total of their part is accepted",
+]
+prereqs = ["p2-data-scopes"]
+
+[[issue]]
 key = "p2-semantic-plan"
 milestone = "m2-copilot"
 area = "copilot"

@@ -21,6 +21,7 @@ from horizon.core.unit_of_work import UnitOfWork
 from horizon.modules.audit.api import Actor, record
 from horizon.modules.planning.application import grid
 from horizon.modules.planning.application.grid import StartLoad, ready
+from horizon.modules.planning.application.inside import check_inside, edits_inside, hierarchies_of, only_inside
 from horizon.modules.planning.application.overlaps import locks_around, locks_near, overlapping
 from horizon.modules.planning.domain.demand_types import DemandType
 from horizon.modules.planning.domain.edits import (
@@ -113,7 +114,7 @@ async def measure(
     *,
     start_load: StartLoad,
 ) -> Measured:
-    """Raises what a query of the grid raises, PlanVersionWrongState or InvalidAdjustment."""
+    """Raises what a query of the grid raises, PlanVersionWrongState, InvalidAdjustment, or OutsideDataScope."""
     query = GridQuery((Level(Hierarchy.PRODUCT, 1),), (), asked.scope, None, asked.first, asked.last, asked.demand_type)
     plan = await ready(unit_of_work, context, version_id, query, start_load)
     _check_draft(plan.status)
@@ -129,6 +130,7 @@ async def measure(
         looked = year
     change = Change(asked.operation, asked.value, asked.scope, first, last, plan.query.demand_type, asked.rule, looked)
     async with unit_of_work.transaction(context) as connection:
+        await check_inside(connection, plan.versions, change.scope)
         held = await locks_around(
             connection, version_id, plan.versions, change, plan.run, places, up_to=plan.progress.seq
         )
@@ -155,6 +157,7 @@ async def preview(unit_of_work: UnitOfWork, context: TenantContext, measured: Me
     async with unit_of_work.transaction(context) as connection:
         others = await overlapping(connection, measured.version_id, measured.hierarchies, measured.change, after=0)
         found = await _worked_out(connection, measured)
+        others = await edits_inside(connection, measured.hierarchies, others)
     return Preview(measured, found, tuple(reversed(others)))
 
 
@@ -163,7 +166,8 @@ async def add_edit_in(
 ) -> tuple[Edit, list[Edit]]:
     """Add the edit to the version's log, in the caller's transaction, and say which edits its author had not seen
     changed the same scope, or locked or unlocked some of it. Raises AdjustmentStale for a total or a lock over such
-    edits (ADR-0018), PlanVersionWrongState, or what `_worked_out` raises; for a lock, TooManyLocks."""
+    edits (ADR-0018), PlanVersionWrongState, or what `_worked_out` raises; for a lock, TooManyLocks. Of the edits it
+    says only those inside the author's data scope: another one still counts."""
     version = await _draft(connection, measured.version_id)
     progress = await adjustments_table.progress(connection, version.id)
     if base_seq > progress.last:
@@ -172,12 +176,13 @@ async def add_edit_in(
     unseen = await overlapping(connection, version.id, measured.hierarchies, change, after=base_seq)
     if change.operation is Operation.LOCK:  # another lock changed no number that its author saw
         unseen = [edit for edit in unseen if edit.change.moves]
+    shown = await edits_inside(connection, measured.hierarchies, unseen)
     if unseen and change.operation in (Operation.SET_TOTAL, Operation.LOCK):
         raise AdjustmentStale(
             "later edits changed the same scope: look at the current values first",
             current=measured.totals.current + measured.totals.locked,
             seq=measured.seq,
-            edits=unseen,
+            edits=shown,
         )
     if change.operation is Operation.LOCK:
         if not measured.totals.series + measured.totals.locked_whole:
@@ -198,7 +203,7 @@ async def add_edit_in(
         by=actor.id,
     )
     await _record(connection, context, version, edit, actor)
-    return edit, unseen
+    return edit, shown
 
 
 async def _worked_out(connection: AsyncConnection, measured: Measured) -> Effect:
@@ -222,25 +227,28 @@ async def undo_edit_in(
     the same scope are never undone unseen. Raises AdjustmentBuiltOn for an edit that later ones stand on,
     AdjustmentsPending while it or they are being applied, PlanVersionNotFound, AdjustmentNotFound,
     PlanVersionWrongState or, for one that changed nothing, InvalidAdjustment. A lock made after the edit stands on it,
-    since its cells would change; one that was there before does not, since the edit left them alone."""
+    since its cells would change; one that was there before does not, since the edit left them alone. Raises
+    OutsideDataScope for an edit that is not wholly inside the caller's."""
     version = await _existing(connection, version_id)
     edit = await adjustments_table.get_edit(connection, version_id, id_=edit_id)
     if edit is None:
         raise AdjustmentNotFound("the plan version has no such edit")
+    made_with = await versions_table.hierarchy_version_ids(connection, version_id)
+    hierarchies = {Hierarchy(name): id_ for name, id_ in made_with.items()}
+    await check_inside(connection, hierarchies, edit.change.scope)
     _check_draft(version.status)
     if not edit.change.moves:
         raise InvalidAdjustment("a lock is taken away by unlocking it, and an unlock by locking again")
     if edit.status is EditStatus.FAILED:
         raise InvalidAdjustment("the edit failed and changed nothing: there is nothing to undo")
-    made_with = await versions_table.hierarchy_version_ids(connection, version_id)
-    hierarchies = {Hierarchy(name): id_ for name, id_ in made_with.items()}
     later = await overlapping(connection, version_id, hierarchies, edit.change, after=edit.seq)
     if edit.delta is None or any(one.status is EditStatus.PENDING for one in later):
         raise AdjustmentsPending("edits of the same scope are still being applied", retry_after=3)
     above = built_on(later)
     if above:
         raise AdjustmentBuiltOn(
-            "later edits changed the same scope, or locked it: undo or unlock them first, the newest first", edits=above
+            "later edits changed the same scope, or locked it: undo or unlock them first, the newest first",
+            edits=await edits_inside(connection, hierarchies, above),
         )
     last = (await adjustments_table.progress(connection, version_id)).last
     undo = await adjustments_table.insert_edit(
@@ -264,11 +272,12 @@ async def unlock_in(
 ) -> Edit:
     """Add an unlock to the version's log, in the caller's transaction: the edits after it may change the cells again.
     Any planner may, whoever made the lock. Raises PlanVersionNotFound, AdjustmentNotFound, PlanVersionWrongState or,
-    for a lock that is not in force, InvalidAdjustment."""
+    for a lock that is not in force, InvalidAdjustment; OutsideDataScope for one not wholly inside the caller's."""
     version = await _existing(connection, version_id)
     lock = await adjustments_table.get_edit(connection, version_id, id_=lock_id)
     if lock is None or lock.change.operation is not Operation.LOCK:
         raise AdjustmentNotFound("the plan version has no such lock")
+    await check_inside(connection, await hierarchies_of(connection, version_id), lock.change.scope)
     _check_draft(version.status)
     if lock.seq not in {one.seq for one in await adjustments_table.locks_in_force(connection, version_id)}:
         raise InvalidAdjustment("the lock is not in force any more")
@@ -292,11 +301,13 @@ async def unlock_in(
 async def list_locks(
     unit_of_work: UnitOfWork, context: TenantContext, version_id: UUID, page: PageParams
 ) -> tuple[list[Edit], str | None]:
-    """One page of the version's locks in force, the newest first."""
+    """One page of the version's locks in force, the newest first. A page has fewer for a limited caller: those outside
+    their data scope are left out of it."""
     async with unit_of_work.transaction(context) as connection:
         if await versions_table.get_version(connection, version_id) is None:
             raise PlanVersionNotFound("no such plan version")
-        return await adjustments_table.read_locks(connection, version_id, page)
+        found, cursor = await adjustments_table.read_locks(connection, version_id, page)
+        return await edits_inside(connection, await hierarchies_of(connection, version_id), found), cursor
 
 
 async def locks_holding(
@@ -320,6 +331,7 @@ async def locks_holding(
     change = Change(Operation.LOCK, 0.0, cells.scope, first, last, plan.query.demand_type)
     async with unit_of_work.transaction(context) as connection:
         near = await locks_near(connection, version_id, plan.versions, change, up_to=None)
+        near = await edits_inside(connection, plan.versions, near)
     if not near:
         return plan.demand_type, []
     locks = Locks.of([lock.change for lock in near])
@@ -362,11 +374,12 @@ async def _record(
 async def list_edits(
     unit_of_work: UnitOfWork, context: TenantContext, version_id: UUID, page: PageParams
 ) -> tuple[list[Edit], str | None]:
-    """One page of the version's edits, the newest first."""
+    """One page of the version's edits, the newest first, without those outside the caller's data scope."""
     async with unit_of_work.transaction(context) as connection:
         if await versions_table.get_version(connection, version_id) is None:
             raise PlanVersionNotFound("no such plan version")
-        return await adjustments_table.read_page(connection, version_id, page)
+        found, cursor = await adjustments_table.read_page(connection, version_id, page)
+        return await edits_inside(connection, await hierarchies_of(connection, version_id), found), cursor
 
 
 async def list_carried(
@@ -383,7 +396,9 @@ async def list_carried(
             return [], None
         if await adjustments_table.carried_pending(connection, version_id):
             raise AdjustmentsPending("edits of the earlier version are still being applied", retry_after=3)
-        return await adjustments_table.read_carried(connection, version_id, version.based_on, threshold, page)
+        found, cursor = await adjustments_table.read_carried(connection, version_id, version.based_on, threshold, page)
+        hierarchies = await hierarchies_of(connection, version_id)
+        return await only_inside(connection, hierarchies, found, lambda one: one[0].change.scope), cursor
 
 
 async def lost_edits(

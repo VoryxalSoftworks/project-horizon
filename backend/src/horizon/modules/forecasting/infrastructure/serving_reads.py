@@ -1,5 +1,6 @@
 """Reads of a run's projections in ClickHouse for the forecast review (#102). Every query is fixed: values travel
-as parameters, and the tenant's reader sees its own rows only (horizon.core.clickhouse.Serving)."""
+as parameters, and the tenant's reader sees its own rows only (horizon.core.clickhouse.Serving). A limited caller gets
+the part inside their data scope (`own_part_now`)."""
 
 from __future__ import annotations
 
@@ -9,6 +10,7 @@ from typing import Any
 from uuid import UUID
 
 from horizon.core.clickhouse import Row, Serving, Value
+from horizon.core.data_scope import no_codes, own_part_now
 from horizon.core.http.serving import query_serving
 from horizon.core.tenancy import TenantContext
 from horizon.modules.forecasting.domain.ranges import GroupKey
@@ -29,18 +31,16 @@ _SERIES_HEAD = (
     "WHERE run_id = {run:UUID} AND lag = 1 AND series_id >= {start:UInt64}"
 )
 _SERIES_TAIL = " ORDER BY series_id LIMIT {limit:UInt32}"
-_SERIES = _SERIES_HEAD + _SERIES_TAIL
-_SERIES_SEARCHED = _SERIES_HEAD + _SEARCH + _SERIES_TAIL
 
 
 async def list_series(
     serving: Serving, context: TenantContext, run_id: UUID, start: int, limit: int, search: str | None
 ) -> list[SeriesKeys]:
     """Up to `limit` series of the run from `start` on, by `series_id` (the table's order after the run)."""
-    sql = _SERIES_SEARCHED if search else _SERIES
     params: dict[str, Value] = {"run": run_id, "start": start, "limit": limit}
     if search:
         params["search"] = search
+    sql = _SERIES_HEAD + (_SEARCH if search else "") + await own_part_now(params) + _SERIES_TAIL
     rows = await query_serving(serving, context, sql, params)
     return [_keys(row) for row in rows]
 
@@ -48,13 +48,15 @@ async def list_series(
 async def series_forecast(
     serving: Serving, context: TenantContext, run_id: UUID, series_id: int
 ) -> tuple[SeriesKeys | None, list[ForecastPoint]]:
+    params: dict[str, Value] = {"run": run_id, "series": series_id}
+    own = await own_part_now(params)
     rows = await query_serving(
         serving,
         context,
-        "SELECT series_id, item_code, location_code, customer_code, channel_code, demand_type, period_start, lag, "
+        "SELECT series_id, item_code, location_code, customer_code, channel_code, demand_type, period_start, lag, "  # noqa: S608 - fixed pieces
         "model, forecast, quantile_levels, quantiles FROM forecast "
-        "WHERE run_id = {run:UUID} AND series_id = {series:UInt64} ORDER BY period_start",
-        {"run": run_id, "series": series_id},
+        f"WHERE run_id = {{run:UUID}} AND series_id = {{series:UInt64}}{own} ORDER BY period_start",
+        params,
     )
     if not rows:
         return None, []
@@ -76,14 +78,16 @@ async def series_history(
 ) -> dict[date, float | None]:
     """The recorded quantity of each period of the series in the snapshot, from `first` to before `before`. A
     snapshot's files cover distinct periods of a series, so the sum adds no period twice."""
+    params: dict[str, Value] = {"snapshot": snapshot_id, "series": series_id, "first": first, "before": before}
+    own = await own_part_now(params)
     rows = await query_serving(
         serving,
         context,
-        "SELECT period_start, sum(quantity) AS quantity FROM demand_history "
+        "SELECT period_start, sum(quantity) AS quantity FROM demand_history "  # noqa: S608 - fixed pieces
         "WHERE source IN (SELECT source FROM snapshot_files WHERE snapshot_id = {snapshot:UUID}) "
-        "AND series_id = {series:UInt64} AND period_start >= {first:Date} AND period_start < {before:Date} "
-        "GROUP BY period_start",
-        {"snapshot": snapshot_id, "series": series_id, "first": first, "before": before},
+        "AND series_id = {series:UInt64} AND period_start >= {first:Date} AND period_start < {before:Date}"
+        f"{own} GROUP BY period_start",
+        params,
     )
     return {
         date.fromisoformat(str(row["period_start"])): None if row["quantity"] is None else float(str(row["quantity"]))
@@ -116,6 +120,7 @@ async def group_errors(
     if after is not None:
         params |= {"code": after[0], "type": after[1]}
         beyond = f" AND ({_code(by)}, toString(demand_type)) > ({{code:String}}, {{type:String}})"
+    beyond += await own_part_now(params)
     rows = await query_serving(
         serving,
         context,
@@ -133,15 +138,23 @@ async def group_forecasts(
     serving: Serving, context: TenantContext, run_id: UUID, by: GroupKey, first: tuple[str, str], last: tuple[str, str]
 ) -> dict[tuple[str, str], list[GroupForecast]]:
     """The forecast of each group from `first` to `last` (code, demand type), by period."""
+    params: dict[str, Value] = {
+        "run": run_id,
+        "code": first[0],
+        "type": first[1],
+        "last_code": last[0],
+        "last_type": last[1],
+    }
+    own = await own_part_now(params)
     rows = await query_serving(
         serving,
         context,
         f"SELECT {_code(by)} AS code, toString(demand_type) AS type, period_start, "  # noqa: S608 - constants
         "sum(forecast) AS total, any(quantile_levels) AS levels, any(quantiles) AS spread FROM forecast "
         f"WHERE run_id = {{run:UUID}} AND ({_code(by)}, toString(demand_type)) >= ({{code:String}}, {{type:String}}) "
-        f"AND ({_code(by)}, toString(demand_type)) <= ({{last_code:String}}, {{last_type:String}}) "
-        "GROUP BY code, type, period_start ORDER BY code, type, period_start",
-        {"run": run_id, "code": first[0], "type": first[1], "last_code": last[0], "last_type": last[1]},
+        f"AND ({_code(by)}, toString(demand_type)) <= ({{last_code:String}}, {{last_type:String}})"
+        f"{own} GROUP BY code, type, period_start ORDER BY code, type, period_start",
+        params,
     )
     found: dict[tuple[str, str], list[GroupForecast]] = {}
     for row in rows:
@@ -177,13 +190,16 @@ async def list_policies(
         sql += " AND item_code >= {item:String}"  # for the primary index, which the next condition does not use
         sql += f" AND {_POLICY_KEY} > ({{item:String}}, {{location:String}}, {{type:String}})"
         params |= {"item": after[0], "location": after[1], "type": after[2]}
+    sql += await own_part_now(params, stock=True)
     sql += f" ORDER BY {_POLICY_KEY} LIMIT {{limit:UInt32}}"
     return [_policy(row) for row in await query_serving(serving, context, sql, params)]
 
 
 async def has_policies(serving: Serving, context: TenantContext, run_id: UUID) -> bool:
+    """Whether the run has any, of the caller's part or not."""
     sql = "SELECT 1 AS found FROM inventory_policies WHERE run_id = {run:UUID} LIMIT 1"
-    return bool(await query_serving(serving, context, sql, {"run": run_id}))
+    with no_codes():
+        return bool(await query_serving(serving, context, sql, {"run": run_id}))
 
 
 def _policy(row: Row) -> RunPolicy:

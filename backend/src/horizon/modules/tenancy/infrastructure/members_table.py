@@ -320,6 +320,16 @@ async def get_change(connection: AsyncConnection, change_id: UUID) -> MemberChan
     )
 
 
+async def becomes_admin(connection: AsyncConnection, member_id: UUID) -> bool:
+    """Whether a change that still runs makes the member a tenant admin."""
+    query = select(member_changes.c.id).where(
+        member_changes.c.member_id == member_id,
+        member_changes.c.status == ChangeStatus.RUNNING.value,
+        member_changes.c.roles.contains([TENANT_ADMIN]),
+    )
+    return (await connection.execute(query.limit(1))).first() is not None
+
+
 async def mark_invited(connection: AsyncConnection, change_id: UUID, member_id: UUID) -> None:
     """The invitation of a change is written, for this member: an attempt that follows only mails it."""
     await connection.execute(

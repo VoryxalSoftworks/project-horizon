@@ -15,6 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from horizon.core.auditing import audited, not_audited
 from horizon.core.http.contract import raises
 from horizon.core.http.conventions import api_router
+from horizon.core.http.data_scope import OutsideDataScope, inside
 from horizon.core.http.errors import Forbidden, InvalidCursor
 from horizon.core.http.idempotency import IdempotentRequest, idempotency, not_idempotent
 from horizon.core.http.identity import Identity
@@ -190,7 +191,7 @@ class PeopleOut(_Model):
     "/plan-versions/{plan_version_id}/comments",
     status_code=201,
     response_model=CreatedCommentOut,
-    dependencies=_WRITE,
+    dependencies=[*_WRITE, Depends(inside)],
 )
 @audited("plan_comment.added")
 @raises(
@@ -200,6 +201,7 @@ class PeopleOut(_Model):
     InvalidComment,
     UnknownMention,
     TooManyComments,
+    OutsideDataScope,
     *_OF_A_CELL,
 )
 async def create_plan_comment(
@@ -228,7 +230,7 @@ async def create_plan_comment(
 
 @router.post(
     "/plan-versions/{plan_version_id}/comments:query",
-    dependencies=[*_READ, Depends(not_idempotent("a read: it changes nothing"))],
+    dependencies=[*_READ, Depends(not_idempotent("a read: it changes nothing")), Depends(inside)],
 )
 @not_audited("a read")
 @raises(PlanVersionNotFound, InvalidComment, InvalidCursor, *_OF_A_CELL)
@@ -250,7 +252,7 @@ async def query_plan_comments(
     return CursorPage(items=[CommentOut.of(one, people) for one in found], next_cursor=cursor)
 
 
-@router.get("/plan-versions/{plan_version_id}/comments/{comment_id}", dependencies=_READ)
+@router.get("/plan-versions/{plan_version_id}/comments/{comment_id}", dependencies=[*_READ, Depends(inside)])
 @raises(PlanVersionNotFound, CommentNotFound)
 async def get_plan_comment(
     plan_version_id: UUID, comment_id: UUID, identity: Identity, database: Database
@@ -261,7 +263,7 @@ async def get_plan_comment(
     return CommentOut.of(comment, people)
 
 
-@router.get("/plan-versions/{plan_version_id}/comments/{comment_id}/replies", dependencies=_READ)
+@router.get("/plan-versions/{plan_version_id}/comments/{comment_id}/replies", dependencies=[*_READ, Depends(inside)])
 @raises(PlanVersionNotFound, CommentNotFound)
 async def list_plan_comment_replies(
     plan_version_id: UUID,
@@ -279,7 +281,7 @@ async def list_plan_comment_replies(
     "/plan-versions/{plan_version_id}/comments/{comment_id}",
     status_code=204,
     response_class=Response,
-    dependencies=_READ,
+    dependencies=[*_READ, Depends(inside)],
 )
 @audited("plan_comment.deleted")
 @raises(PlanVersionNotFound, CommentNotFound, Forbidden)
@@ -297,7 +299,7 @@ async def delete_plan_comment(
 
 @router.post(
     "/plan-versions/{plan_version_id}/grid:comments",
-    dependencies=[*_READ, Depends(not_idempotent("a read: it changes nothing"))],
+    dependencies=[*_READ, Depends(not_idempotent("a read: it changes nothing")), Depends(inside)],
 )
 @not_audited("a read")
 @raises(PlanVersionNotFound, InvalidComment, *_OF_A_CELL)
@@ -314,7 +316,7 @@ async def count_plan_grid_comments(
     )
 
 
-@router.get("/plan-versions/{plan_version_id}/people", dependencies=_WRITE)
+@router.get("/plan-versions/{plan_version_id}/people", dependencies=[*_WRITE, Depends(inside)])
 @raises(PlanVersionNotFound)
 async def find_plan_people(
     plan_version_id: UUID,

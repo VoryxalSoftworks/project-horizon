@@ -13,6 +13,7 @@ from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncConnection
 
+from horizon.core.data_scope import current_scope
 from horizon.core.ids import uuid7
 from horizon.core.lake import TenantLake
 from horizon.core.platform.object_storage import ObjectStorage, PresignedGet
@@ -79,7 +80,8 @@ async def request_plan_export(
     actor: audit.Actor,
 ) -> ExportRecord:
     """The same for a plan version of the tenant, built on `run_id`, with its edits up to `plan.edits_seq`: the caller
-    found all three. An export with other edits is another export. Raises `ExportTooLarge`."""
+    found all three. An export with other edits is another export, and so is one for another data scope:
+    a limited caller's has only what is inside theirs. Raises `ExportTooLarge`."""
     async with unit_of_work.transaction(context) as connection:
         export = await _find_or_add(connection, context, run_id, ExportKind.PLAN, fmt, plan, actor=actor)
     return await _started(start, context, export)
@@ -111,9 +113,11 @@ async def _find_or_add(
     actor: audit.Actor,
 ) -> ExportRecord:
     """The export to reuse, or a new one, audited. `of` is the run, or the release."""
-    now = _now()
-    await exports_table.lock_requests(connection, context.tenant_id, of, kind, fmt, plan)
-    found = await exports_table.latest_export(connection, of, kind, fmt, plan)
+    now, scope = _now(), current_scope()
+    if scope is not None and kind is not ExportKind.PLAN:
+        raise RuntimeError(f"a {kind.value} export has no part for a limited caller")
+    await exports_table.lock_requests(connection, context.tenant_id, of, kind, fmt, plan, scope)
+    found = await exports_table.latest_export(connection, of, kind, fmt, plan, scope)
     if found is not None and found.reusable(now):
         return found
     export = await exports_table.insert_export(
@@ -127,6 +131,7 @@ async def _find_or_add(
         expires_at=now + EXPORT_TTL,
         plan=plan,
         release_id=of if kind is ExportKind.RELEASE else None,
+        data_scope=scope,
     )
     details = {**_source(export), "format": fmt.value}
     await audit.record(
@@ -141,6 +146,8 @@ def _source(export: ExportRecord) -> dict[str, str | int | None]:
     source: dict[str, str | int | None] = {**of, "kind": export.kind.value}
     if export.plan is not None:
         source |= {"plan_version_id": str(export.plan.version_id), "edits_seq": export.plan.edits_seq}
+    if export.data_scope is not None:
+        source["data_scope_id"] = str(export.data_scope.id)
     return source
 
 
@@ -153,9 +160,19 @@ async def _started(start: StartExport, context: TenantContext, export: ExportRec
 
 
 async def get_export(unit_of_work: UnitOfWork, context: TenantContext, export_id: UUID) -> ExportRecord:
+    """Raises `ExportNotFound`, also for one that a limited caller may not have."""
     async with unit_of_work.transaction(context) as connection:
-        export = await exports_table.get_export(connection, export_id)
-    if export is None:
+        return await _get(connection, export_id)
+
+
+async def _get(connection: AsyncConnection, export_id: UUID) -> ExportRecord:
+    """A limited caller has the exports made under the data scope that they have now: a change of it makes another, and
+    the files of before are no longer theirs."""
+    export, scope = await exports_table.get_export(connection, export_id), current_scope()
+    of_caller = scope is None or (
+        export is not None and export.data_scope is not None and export.data_scope.id == scope.id
+    )
+    if export is None or not of_caller:
         raise ExportNotFound("no such export")
     return export
 
@@ -166,9 +183,7 @@ async def download_export(
     """A link to the export's file for `LINK_TTL`, audited. Raises `ExportNotFound`, `ExportNotReady` (queued or
     failed: its status says which) or `ExportExpired`."""
     async with unit_of_work.transaction(context) as connection:
-        export = await exports_table.get_export(connection, export_id)
-        if export is None:
-            raise ExportNotFound("no such export")
+        export = await _get(connection, export_id)
         if export.expired(_now()):
             raise ExportExpired("this export has expired; request it again")
         if export.status is not ExportStatus.READY:

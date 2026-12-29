@@ -15,6 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from horizon.core.auditing import audited
 from horizon.core.http.contract import raises
 from horizon.core.http.conventions import api_router
+from horizon.core.http.data_scope import no_planning_data
 from horizon.core.http.identity import Identity
 from horizon.core.http.permissions import require_permission
 from horizon.core.http.resources import Cache, Database, RuntimeSettings
@@ -23,7 +24,9 @@ from horizon.modules.audit.api import Caller
 from horizon.modules.tenancy.application import flags as service
 from horizon.modules.tenancy.domain.errors import FlagNotFound, FlagNotTenantChoice
 
-router = api_router(tags=["tenancy"])
+router = api_router(
+    tags=["tenancy"], dependencies=[Depends(no_planning_data("the tenant's members, sign-in and flags"))]
+)
 
 FlagKey = Annotated[str, Path(min_length=3, max_length=101, description="The flag's key, `<module>.<name>`")]
 

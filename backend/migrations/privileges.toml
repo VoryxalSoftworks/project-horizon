@@ -199,6 +199,7 @@
 "tenancy.feature_flags" = ["INSERT", "SELECT", "UPDATE"]
 "tenancy.members" = ["SELECT"]
 "tenancy.member_changes" = ["INSERT", "SELECT"]
+"tenancy.data_scopes" = ["INSERT", "SELECT"]
 "tenancy.sso_domains" = ["INSERT", "SELECT"]
 "tenancy.sso_domains(state)" = ["UPDATE"]
 "tenancy.sso_domains(error_code)" = ["UPDATE"]
@@ -238,7 +239,13 @@
 "webhooks.deliveries" = ["SELECT"]
 
 [worker_rt]
-# Whom a comment tells, and nothing that it says.
+# Whom a comment tells, what it is on and who sees that, and nothing that it says.
+"tenancy.data_scopes(tenant_id)" = ["SELECT"]
+"tenancy.data_scopes(id)" = ["SELECT"]
+"tenancy.data_scopes(seq)" = ["SELECT"]
+"tenancy.data_scopes(user_id)" = ["SELECT"]
+"tenancy.data_scopes(limits)" = ["SELECT"]
+"planning.comments(scope)" = ["SELECT"]
 "planning.comments(tenant_id)" = ["SELECT"]
 "planning.comments(id)" = ["SELECT"]
 "planning.comments(plan_version_id)" = ["SELECT"]
@@ -462,6 +469,7 @@
 "planning.demand_review_sign_offs(signed_at)" = ["SELECT"]
 "audit.events" = ["INSERT", "SELECT"]
 "tenancy.members" = ["DELETE", "SELECT"]
+"tenancy.data_scopes" = ["SELECT"]
 "tenancy.members(email)" = ["UPDATE"]
 "tenancy.members(updated_at)" = ["UPDATE"]
 "tenancy.member_changes(tenant_id)" = ["SELECT"]

@@ -12,6 +12,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from starlette.types import ASGIApp, Receive, Scope, Send
 
+from horizon.core.data_scope import DataScope, Dimension, Limit
 from horizon.core.http.identity import RequestIdentity
 from horizon.core.http.problems import install_problem_handlers
 from horizon.core.permissions import MATRIX, ROLES, permissions_for
@@ -22,6 +23,7 @@ from horizon.modules.identity.application import preferences
 from horizon.modules.tenancy import api as tenancy
 
 TENANT = TenantContext(uuid.UUID("7c0d1f5e-0000-4000-8000-000000000253"))
+SCOPE = DataScope(uuid.uuid4(), (Limit(Dimension.LOCATION, 3, ("South", "North")),))
 
 
 class SignedIn:
@@ -47,6 +49,10 @@ def app(monkeypatch: pytest.MonkeyPatch) -> FastAPI:
     async def get_locale(_work: object, _context: TenantContext, _user_id: str) -> str:
         return "es-419"
 
+    async def data_scope_of(_work: object, _context: TenantContext, user_id: str) -> DataScope | None:
+        return SCOPE if user_id == "limited" else None
+
+    monkeypatch.setattr(tenancy, "data_scope_of", data_scope_of)
     monkeypatch.setattr(tenancy, "get_tenant", get_tenant)
     monkeypatch.setattr(preferences, "get_locale", get_locale)
     app = FastAPI()
@@ -74,6 +80,7 @@ def test_me_answers_the_caller_and_what_their_roles_grant(app: FastAPI, roles: t
         "roles": sorted(roles),
         "permissions": sorted(set().union(*(MATRIX.get(role, frozenset()) for role in roles))),
         "locale": "es-419",
+        "data_scope": {"limits": []},
     }
     assert set(response.json()["permissions"]) == permissions_for(roles)
 
@@ -83,6 +90,12 @@ def test_a_token_with_no_role_is_answered(app: FastAPI) -> None:
 
     assert response.status_code == 200
     assert (response.json()["roles"], response.json()["permissions"]) == ([], [])
+
+
+def test_a_limited_caller_sees_their_own_scope(app: FastAPI) -> None:
+    app.add_middleware(SignedIn, identity=RequestIdentity(TENANT, "limited", frozenset({"viewer"})))
+    limits = [{"hierarchy": "location", "level": 3, "codes": ["South", "North"]}]
+    assert TestClient(app).get("/v1/me").json()["data_scope"] == {"limits": limits}
 
 
 def test_the_name_stays_out_of_logs() -> None:

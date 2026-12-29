@@ -86,7 +86,8 @@ The LLM **never writes SQL**. It produces a structured query in a small JSON DSL
 - **Tenant.** The query runs as the tenant's reader, whose row policy ClickHouse enforces, and the compiler adds the tenant of the caller's context to every table. A request has no field for a tenant.
 - **Permissions.** The route needs `data.read`, and each metric the permission that its definition names.
 - **Limits.** One source, 5 metrics, 4 dimensions and 1,000 rows a query, five years of periods, 50 million rows read, and the limits of the reader's profile. More rows to read than that is `422 metric_query_too_large`, before anything is read. A plan, and the forecast of a run that a plan is built on, are read by series and not by series and period, so 2 million series are 2 million rows. The forecast of any other run fits up to about 300,000 series × 104 weeks.
-- **Not yet:** the user's data scope, which no read has so far (#562); the levels of the hierarchies for demand and stock; accuracy metrics, since ClickHouse holds errors without what was sold; the copilot's own ClickHouse user ([data platform §4.5](02-data-platform.md#45-workload-isolation)), so these queries share the reader's 20 at once with the grid.
+- **The user's data scope** (#562) is added by the compiler to every query, as the tenant is: a plan's numbers by the hierarchy versions of the plan, all others by the newest. A request cannot name it, and the client refuses a query without it.
+- **Not yet:** the levels of the hierarchies for demand and stock; accuracy metrics, since ClickHouse holds errors without what was sold; the copilot's own ClickHouse user ([data platform §4.5](02-data-platform.md#45-workload-isolation)), so these queries share the reader's 20 at once with the grid.
 
 ### 2.3 Tools (initial catalogue)
 

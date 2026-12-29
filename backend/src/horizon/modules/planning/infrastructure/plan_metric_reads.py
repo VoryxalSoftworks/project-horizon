@@ -13,6 +13,7 @@ from uuid import UUID
 
 from horizon.core.clickhouse import Serving, Value
 from horizon.core.clickhouse_loads import COLUMNS
+from horizon.core.data_scope import own_part
 from horizon.core.http.serving import query_serving
 from horizon.core.ranges import DECIMALS
 from horizon.core.tenancy import TenantContext
@@ -39,6 +40,7 @@ def compiled(
         where.append("demand_type IN {demand_types:Array(String)}")
         params["demand_types"] = question.demand_types
     where += [condition(one, versions, f"f{place}", params) for place, one in enumerate(question.filters)]
+    where += own_part(versions, params)
     passed = " AND ".join(where)
     parts = [
         f"SELECT {COLUMNS}, forecast, {_NONE} AS added FROM {run.forecast_table} "  # noqa: S608 - fixed pieces

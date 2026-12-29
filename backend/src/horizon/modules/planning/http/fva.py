@@ -15,6 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from horizon.core.http.contract import raises
 from horizon.core.http.conventions import api_router
+from horizon.core.http.data_scope import whole_tenant
 from horizon.core.http.identity import Identity
 from horizon.core.http.permissions import require_permission
 from horizon.core.http.resources import Database
@@ -94,7 +95,10 @@ class FvaOut(_Model):
     adjusters: list[AdjusterOut] | None = Field(description="Null for an API key")
 
 
-@router.get("/plan-versions/{plan_version_id}/fva", dependencies=[Depends(require_permission(Permission.DATA_READ))])
+@router.get(
+    "/plan-versions/{plan_version_id}/fva",
+    dependencies=[Depends(require_permission(Permission.DATA_READ)), Depends(whole_tenant)],
+)
 @raises(PlanVersionNotFound, InvalidGridQuery, DemandTypeRequired)
 async def read_fva(
     plan_version_id: UUID,

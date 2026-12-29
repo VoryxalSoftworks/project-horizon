@@ -24,6 +24,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from horizon.core.auditing import audited
 from horizon.core.http.contract import raises
 from horizon.core.http.conventions import api_router
+from horizon.core.http.data_scope import inside, whole_tenant
 from horizon.core.http.errors import WorkflowsUnavailable
 from horizon.core.http.idempotency import IdempotentRequest, idempotency, not_idempotent
 from horizon.core.http.identity import Identity
@@ -151,7 +152,9 @@ def creation_router(run_pinner: Callable[[], service.PinRun]) -> APIRouter:
     """The routes that make a version. `run_pinner` is the forecasting module's dependency (`service.PinRun`)."""
     creation = api_router(tags=["planning"])
 
-    @creation.post("/plan-versions", status_code=201, response_model=PlanVersionOut, dependencies=[EDIT])
+    @creation.post(
+        "/plan-versions", status_code=201, response_model=PlanVersionOut, dependencies=[EDIT, Depends(whole_tenant)]
+    )
     @audited("plan_version.created")
     @raises()
     async def create_plan_version(
@@ -179,7 +182,10 @@ def creation_router(run_pinner: Callable[[], service.PinRun]) -> APIRouter:
         return response
 
     @creation.post(
-        "/plan-versions/{plan_version_id}:copy", status_code=201, response_model=PlanVersionOut, dependencies=[EDIT]
+        "/plan-versions/{plan_version_id}:copy",
+        status_code=201,
+        response_model=PlanVersionOut,
+        dependencies=[EDIT, Depends(whole_tenant)],
     )
     @audited("plan_version.created")
     @raises(PlanVersionNotFound, AdjustmentsPending, RunOfAnotherScope, WorkflowsUnavailable)
@@ -232,7 +238,7 @@ def creation_router(run_pinner: Callable[[], service.PinRun]) -> APIRouter:
     return creation
 
 
-@router.get("/plan-versions", dependencies=[READ])
+@router.get("/plan-versions", dependencies=[READ, Depends(inside)])
 @raises()
 async def list_plan_versions(
     identity: Identity,
@@ -246,7 +252,9 @@ async def list_plan_versions(
     return CursorPage(items=[PlanVersionOut.of(version) for version in found], next_cursor=cursor)
 
 
-@router.get("/plan-versions/{plan_version_id}", responses={200: {"headers": ETAG}}, dependencies=[READ])
+@router.get(
+    "/plan-versions/{plan_version_id}", responses={200: {"headers": ETAG}}, dependencies=[READ, Depends(inside)]
+)
 @raises(PlanVersionNotFound)
 async def read_plan_version(
     plan_version_id: UUID, identity: Identity, database: Database, response: Response
@@ -255,7 +263,9 @@ async def read_plan_version(
 
 
 @router.post(
-    "/plan-versions/{plan_version_id}:submit", responses={200: {"headers": ETAG}}, dependencies=[EDIT, ONCE, TELL]
+    "/plan-versions/{plan_version_id}:submit",
+    responses={200: {"headers": ETAG}},
+    dependencies=[EDIT, ONCE, TELL, Depends(whole_tenant)],
 )
 @audited("plan_version.submitted")
 @raises(PlanVersionNotFound, PlanVersionWrongState, AdjustmentsPending, DemandReviewOpen, WorkflowsUnavailable)
@@ -282,7 +292,9 @@ async def submit_plan_version(
 
 
 @router.post(
-    "/plan-versions/{plan_version_id}:reopen", responses={200: {"headers": ETAG}}, dependencies=[PUBLISH, ONCE, TELL]
+    "/plan-versions/{plan_version_id}:reopen",
+    responses={200: {"headers": ETAG}},
+    dependencies=[PUBLISH, ONCE, TELL, Depends(whole_tenant)],
 )
 @audited("plan_version.reopened")
 @raises(PlanVersionNotFound, PlanVersionWrongState)
@@ -297,7 +309,9 @@ async def reopen_plan_version(
 
 
 @router.post(
-    "/plan-versions/{plan_version_id}:publish", responses={200: {"headers": ETAG}}, dependencies=[PUBLISH, ONCE, TELL]
+    "/plan-versions/{plan_version_id}:publish",
+    responses={200: {"headers": ETAG}},
+    dependencies=[PUBLISH, ONCE, TELL, Depends(whole_tenant)],
 )
 @audited("plan_version.published", "plan_version.superseded")
 @raises(PlanVersionNotFound, PlanVersionWrongState)
@@ -313,7 +327,9 @@ async def publish_plan_version(
 
 
 @router.post(
-    "/plan-versions/{plan_version_id}:freeze", responses={200: {"headers": ETAG}}, dependencies=[PUBLISH, ONCE, TELL]
+    "/plan-versions/{plan_version_id}:freeze",
+    responses={200: {"headers": ETAG}},
+    dependencies=[PUBLISH, ONCE, TELL, Depends(whole_tenant)],
 )
 @audited("plan_version.frozen")
 @raises(PlanVersionNotFound, PlanVersionWrongState)

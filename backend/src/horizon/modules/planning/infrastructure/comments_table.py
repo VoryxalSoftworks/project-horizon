@@ -4,9 +4,10 @@ transaction, and names the plan version of what it reads."""
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
+from typing import Any
 from uuid import UUID
 
 from sqlalchemy import (
@@ -79,14 +80,16 @@ _LEFT = (
 _SHOWN = or_(comments.c.deleted_at.is_(None), and_(comments.c.root_id.is_(None), _LEFT > 0))
 
 
+def _filters(scope: Iterable[Mapping[str, Any]]) -> tuple[Filter, ...]:
+    return tuple(Filter(Level(Hierarchy(one["hierarchy"]), one["level"]), tuple(one["codes"])) for one in scope)
+
+
 def _comment(row: Row[tuple[object, ...]], named: Mapping[UUID, Mapping[int, str]]) -> Comment:
     found = row._mapping
     cell = None
     if found["scope_key"] is not None:
         cell = Cell(
-            tuple(
-                Filter(Level(Hierarchy(one["hierarchy"]), one["level"]), tuple(one["codes"])) for one in found["scope"]
-            ),
+            _filters(found["scope"]),
             found["first_period"],
             found["last_period"],
             None if found["demand_type"] is None else DemandType(found["demand_type"]),
@@ -98,6 +101,25 @@ def _comment(row: Row[tuple[object, ...]], named: Mapping[UUID, Mapping[int, str
 
 def _read(plan_version_id: UUID) -> Select[tuple[object, ...]]:
     return select(comments, _LEFT.label("replies")).where(comments.c.plan_version_id == plan_version_id, _SHOWN)
+
+
+@dataclass(frozen=True, slots=True)
+class Place:
+    """What a comment is on: cells, an edit, or what its thread is on."""
+
+    root_id: UUID | None
+    adjustment_id: UUID | None
+    scope: tuple[Filter, ...] | None
+
+
+async def read_place(connection: AsyncConnection, plan_version_id: UUID, comment_id: UUID) -> Place | None:
+    """Also of a deleted one, whose replies are still there."""
+    query = select(comments.c.root_id, comments.c.adjustment_id, comments.c.scope)
+    query = query.where(comments.c.plan_version_id == plan_version_id, comments.c.id == comment_id)
+    row = (await connection.execute(query)).one_or_none()
+    if row is None:
+        return None
+    return Place(row.root_id, row.adjustment_id, None if row.scope is None else _filters(row.scope))
 
 
 async def _mentions(connection: AsyncConnection, ids: Sequence[UUID]) -> dict[UUID, dict[int, str]]:

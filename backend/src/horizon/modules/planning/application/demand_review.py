@@ -68,6 +68,8 @@ async def set_review(
             colleagues = await tenancy.read_colleagues(connection, owners)
             if not all(one in colleagues and tenancy.can(colleagues[one], Permission.STAGES_APPROVE) for one in owners):
                 raise UnknownReviewOwner("somebody named is no active member of the tenant who may approve stages")
+            if await tenancy.scopes_of(connection, owners):
+                raise UnknownReviewOwner("somebody named has a data scope: a sign-off is of the whole plan")
         if review is None or due_at != review.due_at:  # one that passed stays while only the owners change
             check_deadline(due_at, datetime.now(UTC))
         if review is None:

@@ -82,9 +82,7 @@ async def load_grid(
         missing = hierarchies - await grid_loads_table.loaded_hierarchies(connection, hierarchies)
         run = await grid_loads_table.get_run_periods(connection, version.run_id)
     for hierarchy_version_id in sorted(missing):
-        members = await _load_members(unit_of_work, clickhouse, identities, context, hierarchy_version_id)
-        async with unit_of_work.transaction(context) as connection:
-            await grid_loads_table.record_hierarchy(connection, context.tenant_id, hierarchy_version_id, members)
+        await load_hierarchy(unit_of_work, clickhouse, identities, context, hierarchy_version_id)
         beat()
     if run is None or (clickhouse.by_code and not run.by_code):
         loaded = await load_run(unit_of_work, storage, clickhouse, identities, context, version.run_id, beat)
@@ -120,6 +118,15 @@ async def load_history(
     series = await load(*asked, run.forecast_table, since, run.first, periods, beat)
     async with unit_of_work.transaction(context) as connection:
         await grid_loads_table.record_history(connection, version.run_id, series)
+
+
+async def load_hierarchy(
+    unit_of_work: UnitOfWork, clickhouse: ClickHouse, identities: TenantIdentities, context: TenantContext, id_: UUID
+) -> None:
+    """Load a hierarchy version and record it. One that is there already is counted again, and not sent."""
+    members = await _load_members(unit_of_work, clickhouse, identities, context, id_)
+    async with unit_of_work.transaction(context) as connection:
+        await grid_loads_table.record_hierarchy(connection, context.tenant_id, id_, members)
 
 
 async def _load_members(

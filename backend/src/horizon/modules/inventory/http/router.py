@@ -16,6 +16,7 @@ from horizon.core.auditing import audited
 from horizon.core.canonical.contracts import MAX_DAYS
 from horizon.core.http.contract import raises
 from horizon.core.http.conventions import api_router
+from horizon.core.http.data_scope import OutsideDataScope, inside, no_planning_data, whole_tenant
 from horizon.core.http.identity import Identity
 from horizon.core.http.pagination import CursorPage, PageParams, page_params
 from horizon.core.http.permissions import require_permission
@@ -74,7 +75,13 @@ class SegmentationSettingsBody(BaseModel):
         )
 
 
-@router.get("/inventory/segmentation-settings", dependencies=[Depends(require_permission(Permission.DATA_READ))])
+@router.get(
+    "/inventory/segmentation-settings",
+    dependencies=[
+        Depends(require_permission(Permission.DATA_READ)),
+        Depends(no_planning_data("the thresholds of the classes")),
+    ],
+)
 @raises()
 async def read_segmentation_settings(identity: Identity, database: Database) -> SegmentationSettingsBody:
     """How the tenant's forecast runs segment item-locations; the defaults until it saves its own."""
@@ -83,7 +90,7 @@ async def read_segmentation_settings(identity: Identity, database: Database) -> 
 
 @router.put(
     "/inventory/segmentation-settings",
-    dependencies=[Depends(require_permission(Permission.INVENTORY_POLICIES_MANAGE))],
+    dependencies=[Depends(require_permission(Permission.INVENTORY_POLICIES_MANAGE)), Depends(whole_tenant)],
 )
 @audited("segmentation_settings.changed")
 @raises(InvalidSegmentationSettings)
@@ -163,7 +170,13 @@ class PoliciesSaved(BaseModel):
     changed: int = Field(description="Item-locations whose values were not these already")
 
 
-@router.get("/inventory/policy-defaults", dependencies=[Depends(require_permission(Permission.DATA_READ))])
+@router.get(
+    "/inventory/policy-defaults",
+    dependencies=[
+        Depends(require_permission(Permission.DATA_READ)),
+        Depends(no_planning_data("the defaults of the classes")),
+    ],
+)
 @raises()
 async def read_policy_defaults(identity: Identity, database: Database) -> PolicyDefaultsBody:
     """The lead time and review period where policies and master data have none; empty until the tenant saves some."""
@@ -172,7 +185,7 @@ async def read_policy_defaults(identity: Identity, database: Database) -> Policy
 
 @router.put(
     "/inventory/policy-defaults",
-    dependencies=[Depends(require_permission(Permission.INVENTORY_POLICIES_MANAGE))],
+    dependencies=[Depends(require_permission(Permission.INVENTORY_POLICIES_MANAGE)), Depends(whole_tenant)],
 )
 @audited("inventory_policies.changed")
 @raises(InvalidInventoryPolicy)
@@ -185,7 +198,7 @@ async def save_policy_defaults(
     return body
 
 
-@router.get("/inventory/policies", dependencies=[Depends(require_permission(Permission.DATA_READ))])
+@router.get("/inventory/policies", dependencies=[Depends(require_permission(Permission.DATA_READ)), Depends(inside)])
 @raises()
 async def list_policies(
     identity: Identity,
@@ -200,10 +213,10 @@ async def list_policies(
 
 @router.put(
     "/inventory/policies",
-    dependencies=[Depends(require_permission(Permission.INVENTORY_POLICIES_MANAGE))],
+    dependencies=[Depends(require_permission(Permission.INVENTORY_POLICIES_MANAGE)), Depends(inside)],
 )
 @audited("inventory_policies.changed")
-@raises(InvalidInventoryPolicy, UnknownItemLocations)
+@raises(OutsideDataScope, InvalidInventoryPolicy, UnknownItemLocations)
 async def save_policies(body: PoliciesBody, identity: Identity, actor: Caller, database: Database) -> PoliciesSaved:
     """Replace what these item-locations have of their own: all of them, or none if one is refused. The others stay.
     Applies to forecast runs registered from now on."""

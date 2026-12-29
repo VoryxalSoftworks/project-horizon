@@ -2316,6 +2316,35 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/members/{member_id}/data-scope": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read Data Scope
+         * @description The part of the planning data that the member may see and edit.
+         */
+        get: operations["read_data_scope_v1_members__member_id__data_scope_get"];
+        /**
+         * Set Data Scope
+         * @description Limit a member, also one who has not accepted yet, to nodes of the hierarchies. It counts from their next
+         *     request. A tenant admin cannot be limited: `409 member_is_admin`.
+         */
+        put: operations["set_data_scope_v1_members__member_id__data_scope_put"];
+        post?: never;
+        /**
+         * Remove Data Scope
+         * @description Let the member see the whole tenant again. Nothing changes for one who already does.
+         */
+        delete: operations["remove_data_scope_v1_members__member_id__data_scope_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/sso": {
         parameters: {
             query?: never;
@@ -3287,12 +3316,12 @@ export interface components {
             balance_day: string | null;
             /**
              * Proposed
-             * @description How many purchases it proposes
+             * @description How many purchases it proposes; null for a caller with a data scope
              */
             proposed: number | null;
             /**
              * Skipped
-             * @description The item-locations without a proposal, by reason: `enough_stock`, `ordered_recently`, `no_balance`, `no_longer_sold`, `no_lead_time`, `horizon_too_short`, `no_forecast`
+             * @description The item-locations without a proposal, by reason: `enough_stock`, `ordered_recently`, `no_balance`, `no_longer_sold`, `no_lead_time`, `horizon_too_short`, `no_forecast`; null as `proposed`
              */
             skipped: {
                 [key: string]: number;
@@ -4173,6 +4202,22 @@ export interface components {
              * @description Each grain of demand history, the one committed last first
              */
             grains: components["schemas"]["GrainReadinessOut"][];
+        };
+        /** DataScopeIn */
+        DataScopeIn: {
+            /**
+             * Limits
+             * @description Each hierarchy once. What the member sees is inside all of them
+             */
+            limits: components["schemas"]["ScopeLimit"][];
+        };
+        /** DataScopeOut */
+        DataScopeOut: {
+            /**
+             * Limits
+             * @description Empty when the member sees the whole tenant
+             */
+            limits: components["schemas"]["ScopeLimit"][];
         };
         /** DatasetColumnOut */
         DatasetColumnOut: {
@@ -5573,7 +5618,9 @@ export interface components {
             description: string;
             /** Uom */
             uom: string;
+            /** @description Null when it is not known, or the item is outside your data scope */
             unit_cost: components["schemas"]["Money"] | null;
+            /** @description Null when it is not known, or the item is outside your data scope */
             unit_price: components["schemas"]["Money"] | null;
             /** Lifecycle Status */
             lifecycle_status: string;
@@ -5651,7 +5698,9 @@ export interface components {
             description: string;
             /** Uom */
             uom: string;
+            /** @description Null when it is not known, or the item is outside your data scope */
             unit_cost: components["schemas"]["Money"] | null;
+            /** @description Null when it is not known, or the item is outside your data scope */
             unit_price: components["schemas"]["Money"] | null;
             /** Lifecycle Status */
             lifecycle_status: string;
@@ -6076,6 +6125,8 @@ export interface components {
              * @description The language the user chose in this tenant; null until they choose one, and for an API key
              */
             locale: ("pt-BR" | "en" | "es-419") | null;
+            /** @description The part of the planning data that the caller may see and edit; no limits: the whole tenant */
+            data_scope: components["schemas"]["DataScopeOut"];
         };
         /** MemberChangeOut */
         MemberChangeOut: {
@@ -7109,7 +7160,7 @@ export interface components {
         ReleaseIn: {
             /**
              * Recommendations
-             * @description Accepted ones; without it all that are accepted, up to 50,000
+             * @description Accepted ones; without it all that are accepted and inside the caller's data scope, up to 50,000
              */
             recommendations?: components["schemas"]["SeenIn"][] | null;
         };
@@ -7154,7 +7205,10 @@ export interface components {
             created_at: string;
             /** Created By */
             created_by: string;
-            /** Lines */
+            /**
+             * Lines
+             * @description Those inside the caller's data scope
+             */
             lines: number;
             /**
              * Left
@@ -7176,7 +7230,10 @@ export interface components {
             created_at: string;
             /** Created By */
             created_by: string;
-            /** Lines */
+            /**
+             * Lines
+             * @description Those inside the caller's data scope
+             */
             lines: number;
         };
         /** RereadModel */
@@ -7480,7 +7537,7 @@ export interface components {
              * @description When it first became its scope's published run; kept when a newer run supersedes it
              */
             published_at: string | null;
-            /** @description Holdout error at the decision lag; null until completed */
+            /** @description Holdout error at the decision lag; null until completed, and for a caller with a data scope */
             accuracy: components["schemas"]["AccuracyOut"] | null;
             /**
              * Projected
@@ -7696,6 +7753,24 @@ export interface components {
              * @description Any of them; null, alone, for the series with no code at this level. The codes of a scope have a limit of about 30,000 characters
              */
             codes: (string | null)[];
+        };
+        /** ScopeLimit */
+        ScopeLimit: {
+            /**
+             * Hierarchy
+             * @enum {string}
+             */
+            hierarchy: "product" | "location" | "customer" | "channel";
+            /**
+             * Level
+             * @description 1 for items, locations, customers or channels; nodes above it
+             */
+            level: number;
+            /**
+             * Codes
+             * @description Any of these nodes counts
+             */
+            codes: string[];
         };
         /** ScopeOut */
         ScopeOut: {
@@ -8872,7 +8947,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Forbidden */
+            /** @description Forbidden; Outside your data scope */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -8880,7 +8955,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "forbidden";
+                        code?: "forbidden" | "outside_data_scope";
                     };
                 };
             };
@@ -8995,7 +9070,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Forbidden */
+            /** @description Forbidden; Outside your data scope */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -9003,7 +9078,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "forbidden";
+                        code?: "forbidden" | "outside_data_scope";
                     };
                 };
             };
@@ -9113,7 +9188,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Forbidden */
+            /** @description Forbidden; Outside your data scope */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -9121,7 +9196,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "forbidden";
+                        code?: "forbidden" | "outside_data_scope";
                     };
                 };
             };
@@ -9311,7 +9386,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Forbidden */
+            /** @description Forbidden; Outside your data scope */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -9319,7 +9394,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "forbidden";
+                        code?: "forbidden" | "outside_data_scope";
                     };
                 };
             };
@@ -9430,7 +9505,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Forbidden */
+            /** @description Forbidden; Outside your data scope */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -9438,7 +9513,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "forbidden";
+                        code?: "forbidden" | "outside_data_scope";
                     };
                 };
             };
@@ -9565,7 +9640,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Forbidden */
+            /** @description Forbidden; Outside your data scope */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -9573,7 +9648,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "forbidden";
+                        code?: "forbidden" | "outside_data_scope";
                     };
                 };
             };
@@ -9699,7 +9774,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Forbidden */
+            /** @description Forbidden; Outside your data scope */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -9707,7 +9782,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "forbidden";
+                        code?: "forbidden" | "outside_data_scope";
                     };
                 };
             };
@@ -9829,7 +9904,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Forbidden */
+            /** @description Forbidden; Outside your data scope */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -9837,7 +9912,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "forbidden";
+                        code?: "forbidden" | "outside_data_scope";
                     };
                 };
             };
@@ -9947,7 +10022,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Forbidden */
+            /** @description Forbidden; Outside your data scope */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -9955,7 +10030,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "forbidden";
+                        code?: "forbidden" | "outside_data_scope";
                     };
                 };
             };
@@ -10080,7 +10155,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Forbidden */
+            /** @description Forbidden; Outside your data scope */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -10088,7 +10163,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "forbidden";
+                        code?: "forbidden" | "outside_data_scope";
                     };
                 };
             };
@@ -10214,7 +10289,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Forbidden */
+            /** @description Forbidden; Outside your data scope */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -10222,7 +10297,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "forbidden";
+                        code?: "forbidden" | "outside_data_scope";
                     };
                 };
             };
@@ -10357,7 +10432,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Forbidden */
+            /** @description Forbidden; Outside your data scope */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -10365,7 +10440,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "forbidden";
+                        code?: "forbidden" | "outside_data_scope";
                     };
                 };
             };
@@ -10557,7 +10632,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Forbidden */
+            /** @description Forbidden; Outside your data scope */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -10565,7 +10640,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "forbidden";
+                        code?: "forbidden" | "outside_data_scope";
                     };
                 };
             };
@@ -10661,7 +10736,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Forbidden */
+            /** @description Forbidden; Outside your data scope */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -10669,7 +10744,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "forbidden";
+                        code?: "forbidden" | "outside_data_scope";
                     };
                 };
             };
@@ -12178,7 +12253,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Identity provider unavailable */
+            /** @description Your data scope is being prepared; Identity provider unavailable; Background work unavailable */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -12186,7 +12261,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "identity_unavailable";
+                        code?: "data_scope_not_ready" | "identity_unavailable" | "workflows_unavailable";
                     };
                 };
             };
@@ -12241,7 +12316,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Forbidden */
+            /** @description Forbidden; Outside your data scope */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -12249,7 +12324,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "forbidden";
+                        code?: "forbidden" | "outside_data_scope";
                     };
                 };
             };
@@ -12436,7 +12511,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Identity provider unavailable */
+            /** @description Your data scope is being prepared; Identity provider unavailable; Background work unavailable */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -12444,7 +12519,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "identity_unavailable";
+                        code?: "data_scope_not_ready" | "identity_unavailable" | "workflows_unavailable";
                     };
                 };
             };
@@ -12491,7 +12566,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Forbidden */
+            /** @description Forbidden; Outside your data scope */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -12499,7 +12574,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "forbidden";
+                        code?: "forbidden" | "outside_data_scope";
                     };
                 };
             };
@@ -12643,7 +12718,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Forbidden */
+            /** @description Forbidden; Outside your data scope */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -12651,7 +12726,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "forbidden";
+                        code?: "forbidden" | "outside_data_scope";
                     };
                 };
             };
@@ -12860,7 +12935,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Identity provider unavailable */
+            /** @description Your data scope is being prepared; Identity provider unavailable; Background work unavailable */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -12868,7 +12943,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "identity_unavailable";
+                        code?: "data_scope_not_ready" | "identity_unavailable" | "workflows_unavailable";
                     };
                 };
             };
@@ -13048,7 +13123,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Forbidden */
+            /** @description Forbidden; Outside your data scope */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -13056,7 +13131,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "forbidden";
+                        code?: "forbidden" | "outside_data_scope";
                     };
                 };
             };
@@ -13298,7 +13373,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Forbidden */
+            /** @description Forbidden; Outside your data scope */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -13306,7 +13381,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "forbidden";
+                        code?: "forbidden" | "outside_data_scope";
                     };
                 };
             };
@@ -13450,7 +13525,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Forbidden */
+            /** @description Forbidden; Outside your data scope */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -13458,7 +13533,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "forbidden";
+                        code?: "forbidden" | "outside_data_scope";
                     };
                 };
             };
@@ -13855,7 +13930,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Forbidden */
+            /** @description Forbidden; Outside your data scope */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -13863,7 +13938,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "forbidden";
+                        code?: "forbidden" | "outside_data_scope";
                     };
                 };
             };
@@ -14105,7 +14180,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Forbidden */
+            /** @description Forbidden; Outside your data scope */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -14113,7 +14188,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "forbidden";
+                        code?: "forbidden" | "outside_data_scope";
                     };
                 };
             };
@@ -14257,7 +14332,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Forbidden */
+            /** @description Forbidden; Outside your data scope */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -14265,7 +14340,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "forbidden";
+                        code?: "forbidden" | "outside_data_scope";
                     };
                 };
             };
@@ -14662,7 +14737,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Forbidden */
+            /** @description Forbidden; Outside your data scope */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -14670,7 +14745,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "forbidden";
+                        code?: "forbidden" | "outside_data_scope";
                     };
                 };
             };
@@ -14912,7 +14987,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Forbidden */
+            /** @description Forbidden; Outside your data scope */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -14920,7 +14995,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "forbidden";
+                        code?: "forbidden" | "outside_data_scope";
                     };
                 };
             };
@@ -15064,7 +15139,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Forbidden */
+            /** @description Forbidden; Outside your data scope */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -15072,7 +15147,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "forbidden";
+                        code?: "forbidden" | "outside_data_scope";
                     };
                 };
             };
@@ -15595,7 +15670,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Forbidden */
+            /** @description Forbidden; Outside your data scope */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -15603,7 +15678,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "forbidden";
+                        code?: "forbidden" | "outside_data_scope";
                     };
                 };
             };
@@ -16175,7 +16250,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Identity provider unavailable */
+            /** @description Your data scope is being prepared; Identity provider unavailable; Background work unavailable */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -16183,7 +16258,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "identity_unavailable";
+                        code?: "data_scope_not_ready" | "identity_unavailable" | "workflows_unavailable";
                     };
                 };
             };
@@ -16238,7 +16313,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Forbidden */
+            /** @description Forbidden; Outside your data scope */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -16246,7 +16321,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "forbidden";
+                        code?: "forbidden" | "outside_data_scope";
                     };
                 };
             };
@@ -16372,7 +16447,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Forbidden */
+            /** @description Forbidden; Outside your data scope */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -16380,7 +16455,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "forbidden";
+                        code?: "forbidden" | "outside_data_scope";
                     };
                 };
             };
@@ -16574,7 +16649,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Identity provider unavailable */
+            /** @description Your data scope is being prepared; Identity provider unavailable; Background work unavailable */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -16582,7 +16657,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "identity_unavailable";
+                        code?: "data_scope_not_ready" | "identity_unavailable" | "workflows_unavailable";
                     };
                 };
             };
@@ -16714,7 +16789,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Identity provider unavailable */
+            /** @description Your data scope is being prepared; Identity provider unavailable; Background work unavailable */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -16722,7 +16797,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "identity_unavailable";
+                        code?: "data_scope_not_ready" | "identity_unavailable" | "workflows_unavailable";
                     };
                 };
             };
@@ -16765,7 +16840,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Forbidden */
+            /** @description Forbidden; Outside your data scope */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -16773,7 +16848,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "forbidden";
+                        code?: "forbidden" | "outside_data_scope";
                     };
                 };
             };
@@ -16882,7 +16957,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Forbidden */
+            /** @description Forbidden; Outside your data scope */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -16890,7 +16965,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "forbidden";
+                        code?: "forbidden" | "outside_data_scope";
                     };
                 };
             };
@@ -17259,7 +17334,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Forbidden */
+            /** @description Forbidden; Outside your data scope */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -17267,7 +17342,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "forbidden";
+                        code?: "forbidden" | "outside_data_scope";
                     };
                 };
             };
@@ -17493,7 +17568,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Forbidden */
+            /** @description Forbidden; Outside your data scope */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -17501,7 +17576,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "forbidden";
+                        code?: "forbidden" | "outside_data_scope";
                     };
                 };
             };
@@ -17683,7 +17758,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Identity provider unavailable */
+            /** @description Your data scope is being prepared; Identity provider unavailable; Background work unavailable */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -17691,7 +17766,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "identity_unavailable";
+                        code?: "data_scope_not_ready" | "identity_unavailable" | "workflows_unavailable";
                     };
                 };
             };
@@ -17829,7 +17904,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Identity provider unavailable; Serving store busy; Serving store unavailable */
+            /** @description Your data scope is being prepared; Identity provider unavailable; Serving store busy; Serving store unavailable; Background work unavailable */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -17837,7 +17912,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "identity_unavailable" | "serving_busy" | "serving_unavailable";
+                        code?: "data_scope_not_ready" | "identity_unavailable" | "serving_busy" | "serving_unavailable" | "workflows_unavailable";
                     };
                 };
             };
@@ -17961,7 +18036,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Identity provider unavailable; Serving store busy; Serving store unavailable */
+            /** @description Your data scope is being prepared; Identity provider unavailable; Serving store busy; Serving store unavailable; Background work unavailable */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -17969,7 +18044,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "identity_unavailable" | "serving_busy" | "serving_unavailable";
+                        code?: "data_scope_not_ready" | "identity_unavailable" | "serving_busy" | "serving_unavailable" | "workflows_unavailable";
                     };
                 };
             };
@@ -18108,7 +18183,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Identity provider unavailable; Serving store busy; Serving store unavailable */
+            /** @description Your data scope is being prepared; Identity provider unavailable; Serving store busy; Serving store unavailable; Background work unavailable */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -18116,7 +18191,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "identity_unavailable" | "serving_busy" | "serving_unavailable";
+                        code?: "data_scope_not_ready" | "identity_unavailable" | "serving_busy" | "serving_unavailable" | "workflows_unavailable";
                     };
                 };
             };
@@ -18254,7 +18329,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Identity provider unavailable; Serving store busy; Serving store unavailable */
+            /** @description Your data scope is being prepared; Identity provider unavailable; Serving store busy; Serving store unavailable; Background work unavailable */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -18262,7 +18337,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "identity_unavailable" | "serving_busy" | "serving_unavailable";
+                        code?: "data_scope_not_ready" | "identity_unavailable" | "serving_busy" | "serving_unavailable" | "workflows_unavailable";
                     };
                 };
             };
@@ -18405,7 +18480,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Identity provider unavailable; Serving store busy; Serving store unavailable */
+            /** @description Your data scope is being prepared; Identity provider unavailable; Serving store busy; Serving store unavailable; Background work unavailable */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -18413,7 +18488,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "identity_unavailable" | "serving_busy" | "serving_unavailable";
+                        code?: "data_scope_not_ready" | "identity_unavailable" | "serving_busy" | "serving_unavailable" | "workflows_unavailable";
                     };
                 };
             };
@@ -18557,7 +18632,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Identity provider unavailable; Serving store busy; Serving store unavailable */
+            /** @description Your data scope is being prepared; Identity provider unavailable; Serving store busy; Serving store unavailable; Background work unavailable */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -18565,7 +18640,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "identity_unavailable" | "serving_busy" | "serving_unavailable";
+                        code?: "data_scope_not_ready" | "identity_unavailable" | "serving_busy" | "serving_unavailable" | "workflows_unavailable";
                     };
                 };
             };
@@ -18697,7 +18772,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Forbidden */
+            /** @description Forbidden; Outside your data scope */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -18705,7 +18780,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "forbidden";
+                        code?: "forbidden" | "outside_data_scope";
                     };
                 };
             };
@@ -18897,7 +18972,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Forbidden */
+            /** @description Forbidden; Outside your data scope */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -18905,7 +18980,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "forbidden";
+                        code?: "forbidden" | "outside_data_scope";
                     };
                 };
             };
@@ -19077,7 +19152,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Identity provider unavailable */
+            /** @description Your data scope is being prepared; Identity provider unavailable; Background work unavailable */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -19085,7 +19160,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "identity_unavailable";
+                        code?: "data_scope_not_ready" | "identity_unavailable" | "workflows_unavailable";
                     };
                 };
             };
@@ -19125,7 +19200,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Forbidden */
+            /** @description Forbidden; Outside your data scope */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -19133,7 +19208,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "forbidden";
+                        code?: "forbidden" | "outside_data_scope";
                     };
                 };
             };
@@ -19185,7 +19260,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Identity provider unavailable */
+            /** @description Your data scope is being prepared; Identity provider unavailable; Background work unavailable */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -19193,7 +19268,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "identity_unavailable";
+                        code?: "data_scope_not_ready" | "identity_unavailable" | "workflows_unavailable";
                     };
                 };
             };
@@ -19304,7 +19379,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Identity provider unavailable */
+            /** @description Your data scope is being prepared; Identity provider unavailable; Background work unavailable */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -19312,7 +19387,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "identity_unavailable";
+                        code?: "data_scope_not_ready" | "identity_unavailable" | "workflows_unavailable";
                     };
                 };
             };
@@ -19367,7 +19442,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Forbidden */
+            /** @description Forbidden; Outside your data scope */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -19375,7 +19450,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "forbidden";
+                        code?: "forbidden" | "outside_data_scope";
                     };
                 };
             };
@@ -19569,7 +19644,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Identity provider unavailable */
+            /** @description Your data scope is being prepared; Identity provider unavailable; Background work unavailable */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -19577,7 +19652,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "identity_unavailable";
+                        code?: "data_scope_not_ready" | "identity_unavailable" | "workflows_unavailable";
                     };
                 };
             };
@@ -19691,7 +19766,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Identity provider unavailable */
+            /** @description Your data scope is being prepared; Identity provider unavailable; Background work unavailable */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -19699,7 +19774,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "identity_unavailable";
+                        code?: "data_scope_not_ready" | "identity_unavailable" | "workflows_unavailable";
                     };
                 };
             };
@@ -19741,7 +19816,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Forbidden */
+            /** @description Forbidden; Outside your data scope */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -19749,7 +19824,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "forbidden";
+                        code?: "forbidden" | "outside_data_scope";
                     };
                 };
             };
@@ -19825,7 +19900,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Identity provider unavailable */
+            /** @description Your data scope is being prepared; Identity provider unavailable; Background work unavailable */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -19833,7 +19908,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "identity_unavailable";
+                        code?: "data_scope_not_ready" | "identity_unavailable" | "workflows_unavailable";
                     };
                 };
             };
@@ -19873,7 +19948,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Forbidden */
+            /** @description Forbidden; Outside your data scope */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -19881,7 +19956,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "forbidden";
+                        code?: "forbidden" | "outside_data_scope";
                     };
                 };
             };
@@ -19957,7 +20032,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Identity provider unavailable */
+            /** @description Your data scope is being prepared; Identity provider unavailable; Background work unavailable */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -19965,7 +20040,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "identity_unavailable";
+                        code?: "data_scope_not_ready" | "identity_unavailable" | "workflows_unavailable";
                     };
                 };
             };
@@ -20005,7 +20080,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Forbidden */
+            /** @description Forbidden; Outside your data scope */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -20013,7 +20088,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "forbidden";
+                        code?: "forbidden" | "outside_data_scope";
                     };
                 };
             };
@@ -20089,7 +20164,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Identity provider unavailable */
+            /** @description Your data scope is being prepared; Identity provider unavailable; Background work unavailable */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -20097,7 +20172,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "identity_unavailable";
+                        code?: "data_scope_not_ready" | "identity_unavailable" | "workflows_unavailable";
                     };
                 };
             };
@@ -20137,7 +20212,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Forbidden */
+            /** @description Forbidden; Outside your data scope */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -20145,7 +20220,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "forbidden";
+                        code?: "forbidden" | "outside_data_scope";
                     };
                 };
             };
@@ -20221,7 +20296,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Identity provider unavailable */
+            /** @description Your data scope is being prepared; Identity provider unavailable; Background work unavailable */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -20229,7 +20304,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "identity_unavailable";
+                        code?: "data_scope_not_ready" | "identity_unavailable" | "workflows_unavailable";
                     };
                 };
             };
@@ -20340,7 +20415,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Identity provider unavailable */
+            /** @description Your data scope is being prepared; Identity provider unavailable; Background work unavailable */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -20348,7 +20423,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "identity_unavailable";
+                        code?: "data_scope_not_ready" | "identity_unavailable" | "workflows_unavailable";
                     };
                 };
             };
@@ -20403,7 +20478,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Forbidden */
+            /** @description Forbidden; Outside your data scope */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -20411,7 +20486,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "forbidden";
+                        code?: "forbidden" | "outside_data_scope";
                     };
                 };
             };
@@ -20487,7 +20562,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Identity provider unavailable */
+            /** @description Your data scope is being prepared; Identity provider unavailable; Background work unavailable */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -20495,7 +20570,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "identity_unavailable";
+                        code?: "data_scope_not_ready" | "identity_unavailable" | "workflows_unavailable";
                     };
                 };
             };
@@ -20605,7 +20680,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Identity provider unavailable */
+            /** @description Your data scope is being prepared; Identity provider unavailable; Background work unavailable */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -20613,7 +20688,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "identity_unavailable";
+                        code?: "data_scope_not_ready" | "identity_unavailable" | "workflows_unavailable";
                     };
                 };
             };
@@ -20738,7 +20813,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Identity provider unavailable */
+            /** @description Your data scope is being prepared; Identity provider unavailable; Background work unavailable */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -20746,7 +20821,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "identity_unavailable";
+                        code?: "data_scope_not_ready" | "identity_unavailable" | "workflows_unavailable";
                     };
                 };
             };
@@ -20788,7 +20863,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Forbidden */
+            /** @description Forbidden; Outside your data scope */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -20796,7 +20871,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "forbidden";
+                        code?: "forbidden" | "outside_data_scope";
                     };
                 };
             };
@@ -20983,7 +21058,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Identity provider unavailable */
+            /** @description Your data scope is being prepared; Identity provider unavailable; Background work unavailable */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -20991,7 +21066,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "identity_unavailable";
+                        code?: "data_scope_not_ready" | "identity_unavailable" | "workflows_unavailable";
                     };
                 };
             };
@@ -21046,7 +21121,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Forbidden */
+            /** @description Forbidden; Outside your data scope */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -21054,7 +21129,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "forbidden";
+                        code?: "forbidden" | "outside_data_scope";
                     };
                 };
             };
@@ -21195,7 +21270,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Forbidden */
+            /** @description Forbidden; Outside your data scope */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -21203,7 +21278,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "forbidden";
+                        code?: "forbidden" | "outside_data_scope";
                     };
                 };
             };
@@ -21399,7 +21474,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Identity provider unavailable */
+            /** @description Your data scope is being prepared; Identity provider unavailable; Background work unavailable */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -21407,7 +21482,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "identity_unavailable";
+                        code?: "data_scope_not_ready" | "identity_unavailable" | "workflows_unavailable";
                     };
                 };
             };
@@ -21450,7 +21525,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Forbidden */
+            /** @description Forbidden; Outside your data scope */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -21458,7 +21533,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "forbidden";
+                        code?: "forbidden" | "outside_data_scope";
                     };
                 };
             };
@@ -21609,7 +21684,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Forbidden */
+            /** @description Forbidden; Outside your data scope */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -21617,7 +21692,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "forbidden";
+                        code?: "forbidden" | "outside_data_scope";
                     };
                 };
             };
@@ -21768,7 +21843,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Forbidden */
+            /** @description Forbidden; Outside your data scope */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -21776,7 +21851,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "forbidden";
+                        code?: "forbidden" | "outside_data_scope";
                     };
                 };
             };
@@ -21927,7 +22002,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Forbidden */
+            /** @description Forbidden; Outside your data scope */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -21935,7 +22010,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "forbidden";
+                        code?: "forbidden" | "outside_data_scope";
                     };
                 };
             };
@@ -22181,7 +22256,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Identity provider unavailable; Serving store busy; Serving store unavailable; Background work unavailable */
+            /** @description Your data scope is being prepared; Identity provider unavailable; Serving store busy; Serving store unavailable; Background work unavailable */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -22189,7 +22264,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "identity_unavailable" | "serving_busy" | "serving_unavailable" | "workflows_unavailable";
+                        code?: "data_scope_not_ready" | "identity_unavailable" | "serving_busy" | "serving_unavailable" | "workflows_unavailable";
                     };
                 };
             };
@@ -22327,7 +22402,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Identity provider unavailable; Serving store busy; Serving store unavailable; Background work unavailable */
+            /** @description Your data scope is being prepared; Identity provider unavailable; Serving store busy; Serving store unavailable; Background work unavailable */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -22335,7 +22410,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "identity_unavailable" | "serving_busy" | "serving_unavailable" | "workflows_unavailable";
+                        code?: "data_scope_not_ready" | "identity_unavailable" | "serving_busy" | "serving_unavailable" | "workflows_unavailable";
                     };
                 };
             };
@@ -22461,7 +22536,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Identity provider unavailable; Serving store busy; Serving store unavailable; Background work unavailable */
+            /** @description Your data scope is being prepared; Identity provider unavailable; Serving store busy; Serving store unavailable; Background work unavailable */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -22469,7 +22544,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "identity_unavailable" | "serving_busy" | "serving_unavailable" | "workflows_unavailable";
+                        code?: "data_scope_not_ready" | "identity_unavailable" | "serving_busy" | "serving_unavailable" | "workflows_unavailable";
                     };
                 };
             };
@@ -22594,7 +22669,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Identity provider unavailable */
+            /** @description Your data scope is being prepared; Identity provider unavailable; Background work unavailable */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -22602,7 +22677,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "identity_unavailable";
+                        code?: "data_scope_not_ready" | "identity_unavailable" | "workflows_unavailable";
                     };
                 };
             };
@@ -22743,7 +22818,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Identity provider unavailable; Serving store busy; Serving store unavailable; Background work unavailable */
+            /** @description Your data scope is being prepared; Identity provider unavailable; Serving store busy; Serving store unavailable; Background work unavailable */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -22751,7 +22826,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "identity_unavailable" | "serving_busy" | "serving_unavailable" | "workflows_unavailable";
+                        code?: "data_scope_not_ready" | "identity_unavailable" | "serving_busy" | "serving_unavailable" | "workflows_unavailable";
                     };
                 };
             };
@@ -22893,7 +22968,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Identity provider unavailable; Background work unavailable */
+            /** @description Your data scope is being prepared; Identity provider unavailable; Background work unavailable */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -22901,7 +22976,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "identity_unavailable" | "workflows_unavailable";
+                        code?: "data_scope_not_ready" | "identity_unavailable" | "workflows_unavailable";
                     };
                 };
             };
@@ -23040,7 +23115,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Identity provider unavailable; Background work unavailable */
+            /** @description Your data scope is being prepared; Identity provider unavailable; Background work unavailable */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -23048,7 +23123,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "identity_unavailable" | "workflows_unavailable";
+                        code?: "data_scope_not_ready" | "identity_unavailable" | "workflows_unavailable";
                     };
                 };
             };
@@ -23173,7 +23248,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Identity provider unavailable */
+            /** @description Your data scope is being prepared; Identity provider unavailable; Background work unavailable */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -23181,7 +23256,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "identity_unavailable";
+                        code?: "data_scope_not_ready" | "identity_unavailable" | "workflows_unavailable";
                     };
                 };
             };
@@ -23322,7 +23397,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Identity provider unavailable; Serving store busy; Serving store unavailable; Background work unavailable */
+            /** @description Your data scope is being prepared; Identity provider unavailable; Serving store busy; Serving store unavailable; Background work unavailable */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -23330,7 +23405,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "identity_unavailable" | "serving_busy" | "serving_unavailable" | "workflows_unavailable";
+                        code?: "data_scope_not_ready" | "identity_unavailable" | "serving_busy" | "serving_unavailable" | "workflows_unavailable";
                     };
                 };
             };
@@ -23472,7 +23547,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Identity provider unavailable; Background work unavailable */
+            /** @description Your data scope is being prepared; Identity provider unavailable; Background work unavailable */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -23480,7 +23555,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "identity_unavailable" | "workflows_unavailable";
+                        code?: "data_scope_not_ready" | "identity_unavailable" | "workflows_unavailable";
                     };
                 };
             };
@@ -23606,7 +23681,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Identity provider unavailable; Serving store busy; Serving store unavailable; Background work unavailable */
+            /** @description Your data scope is being prepared; Identity provider unavailable; Serving store busy; Serving store unavailable; Background work unavailable */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -23614,7 +23689,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "identity_unavailable" | "serving_busy" | "serving_unavailable" | "workflows_unavailable";
+                        code?: "data_scope_not_ready" | "identity_unavailable" | "serving_busy" | "serving_unavailable" | "workflows_unavailable";
                     };
                 };
             };
@@ -23671,7 +23746,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Forbidden */
+            /** @description Forbidden; Outside your data scope */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -23679,7 +23754,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "forbidden";
+                        code?: "forbidden" | "outside_data_scope";
                     };
                 };
             };
@@ -23755,7 +23830,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Identity provider unavailable */
+            /** @description Your data scope is being prepared; Identity provider unavailable; Background work unavailable */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -23763,7 +23838,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "identity_unavailable";
+                        code?: "data_scope_not_ready" | "identity_unavailable" | "workflows_unavailable";
                     };
                 };
             };
@@ -23901,7 +23976,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Identity provider unavailable */
+            /** @description Your data scope is being prepared; Identity provider unavailable; Background work unavailable */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -23909,7 +23984,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "identity_unavailable";
+                        code?: "data_scope_not_ready" | "identity_unavailable" | "workflows_unavailable";
                     };
                 };
             };
@@ -24020,7 +24095,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Identity provider unavailable */
+            /** @description Your data scope is being prepared; Identity provider unavailable; Background work unavailable */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -24028,7 +24103,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "identity_unavailable";
+                        code?: "data_scope_not_ready" | "identity_unavailable" | "workflows_unavailable";
                     };
                 };
             };
@@ -24137,7 +24212,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Identity provider unavailable */
+            /** @description Your data scope is being prepared; Identity provider unavailable; Background work unavailable */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -24145,7 +24220,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "identity_unavailable";
+                        code?: "data_scope_not_ready" | "identity_unavailable" | "workflows_unavailable";
                     };
                 };
             };
@@ -24271,7 +24346,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Identity provider unavailable */
+            /** @description Your data scope is being prepared; Identity provider unavailable; Background work unavailable */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -24279,7 +24354,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "identity_unavailable";
+                        code?: "data_scope_not_ready" | "identity_unavailable" | "workflows_unavailable";
                     };
                 };
             };
@@ -24405,7 +24480,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Identity provider unavailable */
+            /** @description Your data scope is being prepared; Identity provider unavailable; Background work unavailable */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -24413,7 +24488,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "identity_unavailable";
+                        code?: "data_scope_not_ready" | "identity_unavailable" | "workflows_unavailable";
                     };
                 };
             };
@@ -24528,7 +24603,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Identity provider unavailable */
+            /** @description Your data scope is being prepared; Identity provider unavailable; Background work unavailable */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -24536,7 +24611,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "identity_unavailable";
+                        code?: "data_scope_not_ready" | "identity_unavailable" | "workflows_unavailable";
                     };
                 };
             };
@@ -24576,7 +24651,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Forbidden */
+            /** @description Forbidden; Outside your data scope */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -24584,7 +24659,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "forbidden";
+                        code?: "forbidden" | "outside_data_scope";
                     };
                 };
             };
@@ -24700,7 +24775,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Forbidden */
+            /** @description Forbidden; Outside your data scope */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -24708,7 +24783,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "forbidden";
+                        code?: "forbidden" | "outside_data_scope";
                     };
                 };
             };
@@ -24839,7 +24914,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Forbidden */
+            /** @description Forbidden; Outside your data scope */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -24847,7 +24922,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "forbidden";
+                        code?: "forbidden" | "outside_data_scope";
                     };
                 };
             };
@@ -25000,7 +25075,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Forbidden */
+            /** @description Forbidden; Outside your data scope */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -25008,7 +25083,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "forbidden";
+                        code?: "forbidden" | "outside_data_scope";
                     };
                 };
             };
@@ -25218,7 +25293,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Identity provider unavailable; Serving store busy; Serving store unavailable; Background work unavailable */
+            /** @description Your data scope is being prepared; Identity provider unavailable; Serving store busy; Serving store unavailable; Background work unavailable */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -25226,7 +25301,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "identity_unavailable" | "serving_busy" | "serving_unavailable" | "workflows_unavailable";
+                        code?: "data_scope_not_ready" | "identity_unavailable" | "serving_busy" | "serving_unavailable" | "workflows_unavailable";
                     };
                 };
             };
@@ -25352,7 +25427,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Identity provider unavailable; Background work unavailable */
+            /** @description Your data scope is being prepared; Identity provider unavailable; Background work unavailable */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -25360,7 +25435,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "identity_unavailable" | "workflows_unavailable";
+                        code?: "data_scope_not_ready" | "identity_unavailable" | "workflows_unavailable";
                     };
                 };
             };
@@ -25484,7 +25559,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Identity provider unavailable; Serving store busy; Serving store unavailable; Background work unavailable */
+            /** @description Your data scope is being prepared; Identity provider unavailable; Serving store busy; Serving store unavailable; Background work unavailable */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -25492,7 +25567,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "identity_unavailable" | "serving_busy" | "serving_unavailable" | "workflows_unavailable";
+                        code?: "data_scope_not_ready" | "identity_unavailable" | "serving_busy" | "serving_unavailable" | "workflows_unavailable";
                     };
                 };
             };
@@ -25786,7 +25861,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Idempotency-Key in use; Already a member */
+            /** @description Idempotency-Key in use; Already a member; The member has a data scope */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -25794,7 +25869,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "idempotency_key_in_use" | "member_exists";
+                        code?: "idempotency_key_in_use" | "member_exists" | "member_has_data_scope";
                     };
                 };
             };
@@ -26384,7 +26459,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Own membership */
+            /** @description The member has a data scope; Own membership */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -26392,7 +26467,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "own_membership";
+                        code?: "member_has_data_scope" | "own_membership";
                     };
                 };
             };
@@ -26559,6 +26634,444 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
                         code?: "validation_failed";
+                    };
+                };
+            };
+            /** @description Too many requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "rate_limited";
+                    };
+                };
+            };
+            /** @description Tenant context missing */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "tenant_context_missing";
+                    };
+                };
+            };
+            /** @description Identity provider unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "identity_unavailable";
+                    };
+                };
+            };
+        };
+    };
+    read_data_scope_v1_members__member_id__data_scope_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                member_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    /** @description The version, for If-Match (09-api-design §3.5) */
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataScopeOut"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "unauthenticated";
+                    };
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "forbidden";
+                    };
+                };
+            };
+            /** @description Member not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "member_not_found";
+                    };
+                };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "request_too_large";
+                    };
+                };
+            };
+            /** @description Request validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "validation_failed";
+                    };
+                };
+            };
+            /** @description Too many requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "rate_limited";
+                    };
+                };
+            };
+            /** @description Tenant context missing */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "tenant_context_missing";
+                    };
+                };
+            };
+            /** @description Identity provider unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "identity_unavailable";
+                    };
+                };
+            };
+        };
+    };
+    set_data_scope_v1_members__member_id__data_scope_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The ETag of the version the change was made from (09-api-design §3.5) */
+                "If-Match"?: string | null;
+            };
+            path: {
+                member_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DataScopeIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    /** @description The version, for If-Match (09-api-design §3.5) */
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataScopeOut"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "unauthenticated";
+                    };
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "forbidden";
+                    };
+                };
+            };
+            /** @description Member not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "member_not_found";
+                    };
+                };
+            };
+            /** @description The member is a tenant admin; Own membership */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "member_is_admin" | "own_membership";
+                    };
+                };
+            };
+            /** @description Resource changed meanwhile */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "precondition_failed";
+                    };
+                };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "request_too_large";
+                    };
+                };
+            };
+            /** @description Invalid data scope; Request validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "invalid_data_scope" | "validation_failed";
+                    };
+                };
+            };
+            /** @description If-Match required */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "precondition_required";
+                    };
+                };
+            };
+            /** @description Too many requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "rate_limited";
+                    };
+                };
+            };
+            /** @description Tenant context missing */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "tenant_context_missing";
+                    };
+                };
+            };
+            /** @description Identity provider unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "identity_unavailable";
+                    };
+                };
+            };
+        };
+    };
+    remove_data_scope_v1_members__member_id__data_scope_delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The ETag of the version the change was made from (09-api-design §3.5) */
+                "If-Match"?: string | null;
+            };
+            path: {
+                member_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "unauthenticated";
+                    };
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "forbidden";
+                    };
+                };
+            };
+            /** @description Member not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "member_not_found";
+                    };
+                };
+            };
+            /** @description Own membership */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "own_membership";
+                    };
+                };
+            };
+            /** @description Resource changed meanwhile */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "precondition_failed";
+                    };
+                };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "request_too_large";
+                    };
+                };
+            };
+            /** @description Request validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "validation_failed";
+                    };
+                };
+            };
+            /** @description If-Match required */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "precondition_required";
                     };
                 };
             };
@@ -27450,7 +27963,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Forbidden */
+            /** @description Forbidden; Outside your data scope */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -27458,7 +27971,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "forbidden";
+                        code?: "forbidden" | "outside_data_scope";
                     };
                 };
             };
@@ -27558,7 +28071,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Forbidden */
+            /** @description Forbidden; Outside your data scope */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -27566,7 +28079,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "forbidden";
+                        code?: "forbidden" | "outside_data_scope";
                     };
                 };
             };
@@ -27674,7 +28187,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Forbidden */
+            /** @description Forbidden; Outside your data scope */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -27682,7 +28195,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "forbidden";
+                        code?: "forbidden" | "outside_data_scope";
                     };
                 };
             };

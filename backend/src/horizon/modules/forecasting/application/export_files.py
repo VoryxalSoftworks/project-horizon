@@ -43,6 +43,7 @@ import pyarrow.csv as pacsv
 import pyarrow.parquet as pq
 import xlsxwriter  # type: ignore[import-untyped]  # the package ships no type hints
 
+from horizon.core.data_scope import DataScope
 from horizon.core.lake import TenantLake
 from horizon.core.platform.object_storage import ObjectStorage
 from horizon.core.tenancy import TenantContext
@@ -71,7 +72,8 @@ _OTHER_SERIES = "the run's forecast is not of the series of its snapshot"
 
 # The rows of a plan version with its edits up to a `seq`: `planning.api.read_plan_rows`, bound to a worker's clients.
 # The worker passes it in, since the modules do not import each other. The writer's thread asks for the blocks.
-PlanRows = Callable[[TenantContext, UUID, int], Awaitable[tuple[list[str], Generator[pa.Table], int]]]
+# The last argument is the data scope of whoever asked: the rows are then those inside.
+PlanRows = Callable[[TenantContext, UUID, int, DataScope | None], Awaitable[tuple[list[str], Generator[pa.Table], int]]]
 
 
 # The lines of a purchase release: `inventory.api.read_release_rows`, passed in as the plan's rows are.
@@ -110,6 +112,9 @@ async def make_export(
         if export.format is domain.ExportFormat.XLSX and rows + 1 > domain.XLSX_ROWS:
             raise domain.ExportTooLarge(f"{rows} rows do not fit in one worksheet; export it as CSV or Parquet")
 
+    if export.data_scope is not None and export.plan is None:
+        raise RuntimeError("only the export of a plan has a part for a limited member")
+
     with ExitStack() as opened:
         if run is None:
             if release_rows is None or export.release_id is None:
@@ -118,7 +123,9 @@ async def make_export(
         elif export.plan is not None:
             if plan_rows is None:
                 raise RuntimeError("the export of a plan needs ClickHouse: set HORIZON_CH_URL and HORIZON_CH_KEY")
-            header, blocks, rows = await plan_rows(context, export.plan.version_id, export.plan.edits_seq)
+            header, blocks, rows = await plan_rows(
+                context, export.plan.version_id, export.plan.edits_seq, export.data_scope
+            )
         elif export.kind is domain.ExportKind.HOLDOUT:
             header, blocks, rows = await _holdout(storage, context, run)
         else:

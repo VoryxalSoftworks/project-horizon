@@ -1,4 +1,4 @@
-"""The activities of `PlanGridLoadWorkflow`, `PlanEditsWorkflow`, `PlanRetentionWorkflow`,
+"""The activities of `PlanGridLoadWorkflow`, `HierarchyLoadWorkflow`, `PlanEditsWorkflow`, `PlanRetentionWorkflow`,
 `PlanFreezeWorkflow` and `PlanAccuracyWorkflow`, bound to a worker's clients."""
 
 from __future__ import annotations
@@ -23,7 +23,7 @@ from horizon.core.workflows.projection_queue import heartbeats
 from horizon.modules.audit.api import Actor
 from horizon.modules.planning.application.apply_edits import apply_edits
 from horizon.modules.planning.application.fva import SnapshotOfRun
-from horizon.modules.planning.application.grid_load import LoadHistory, LoadRun, load_grid, load_history
+from horizon.modules.planning.application.grid_load import LoadHistory, LoadRun, load_grid, load_hierarchy, load_history
 from horizon.modules.planning.application.plan_retention import expire_plans
 from horizon.modules.planning.application.versions import freeze_due_version
 from horizon.modules.planning.domain.errors import GridNotReady, PlanVersionNotFound
@@ -31,7 +31,7 @@ from horizon.modules.planning.infrastructure.grid_loads_table import record_fail
 from horizon.modules.planning.workflows.accuracy import MEASURE_PLANS
 from horizon.modules.planning.workflows.edits import PLAN_EDITS, PlanEditsInput
 from horizon.modules.planning.workflows.freeze import FREEZE_PLAN, PlanFreezeInput
-from horizon.modules.planning.workflows.grid_load import GRID_LOAD, GridLoadInput
+from horizon.modules.planning.workflows.grid_load import GRID_LOAD, HIERARCHY_LOAD, GridLoadInput, HierarchyLoadInput
 from horizon.modules.planning.workflows.plan_retention import EXPIRE_PLANS
 
 logger = logging.getLogger(__name__)
@@ -69,6 +69,23 @@ class GridActivities:
         context, version_id = _tenant(), UUID(arg.plan_version_id)
         await self._load(context, version_id)
         await self._load_past(context, version_id)
+
+    @activity.defn(name=HIERARCHY_LOAD)
+    @not_audited("copies a hierarchy version, which its own event records, into the serving store")
+    async def load_hierarchy(self, arg: HierarchyLoadInput) -> None:
+        try:
+            async with heartbeats():
+                await load_hierarchy(
+                    self._unit_of_work,
+                    self._clickhouse,
+                    self._identities,
+                    _tenant(),
+                    UUID(arg.hierarchy_version_id),
+                )
+        except ClickHouseError as error:
+            raise ApplicationError(str(error), type="clickhouse", non_retryable=error.code not in RETRYABLE) from None
+        except HorizonError as error:
+            raise ApplicationError(str(error), type=str(error.code), non_retryable=True) from None
 
     async def _load(self, context: TenantContext, version_id: UUID) -> None:
         async with self._failures(context, version_id), heartbeats():

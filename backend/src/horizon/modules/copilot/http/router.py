@@ -13,6 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from horizon.core.auditing import not_audited
 from horizon.core.http.contract import raises
 from horizon.core.http.conventions import api_router
+from horizon.core.http.data_scope import inside
 from horizon.core.http.errors import Forbidden, ServingBusy
 from horizon.core.http.idempotency import not_idempotent
 from horizon.core.http.identity import Identity
@@ -152,6 +153,7 @@ def metrics_router(query_sources: Callable[..., QuerySources], plan_metrics: Cal
         dependencies=[
             Depends(require_permission(Permission.DATA_READ)),
             Depends(not_idempotent("a read: it changes nothing")),
+            Depends(inside),
         ],
         openapi_extra=cost(5),
     )

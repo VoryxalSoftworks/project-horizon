@@ -219,7 +219,13 @@ async def build(stack: Any, opened: AsyncExitStack[Any]) -> Grid:  # noqa: ANN40
             client,
             task_queue=PROJECTION_TASK_QUEUE,
             workflows=list(planning.GRID_WORKFLOWS),
-            activities=[activities.load, activities.apply_edits, activities.freeze, activities.measure],
+            activities=[
+                activities.load,
+                activities.load_hierarchy,
+                activities.apply_edits,
+                activities.freeze,
+                activities.measure,
+            ],
             interceptors=[interceptor],
         )
 
