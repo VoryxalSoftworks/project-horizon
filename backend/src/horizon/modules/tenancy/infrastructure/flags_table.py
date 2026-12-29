@@ -28,6 +28,8 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 
 from horizon.modules.tenancy.domain.flags import PlatformDecision, Said
 
+READ_LIMIT = 30  # seconds the database may take to say what was said, whatever the process's own limit is
+
 _metadata = MetaData(schema="tenancy")
 feature_flags = Table(
     "feature_flags",
@@ -50,8 +52,9 @@ platform_flags = Table(
 
 
 async def read_said(connection: AsyncConnection) -> Said:
-    """What the bound tenant and the platform said of its flags. One statement, so that its time limit bounds how old
-    the answer can be (`tenancy.application.flags`)."""
+    """What the bound tenant and the platform said of its flags. One statement, whose time limit bounds how old the
+    answer can be (`tenancy.application.flags`). The limit holds until the transaction ends."""
+    await connection.execute(select(func.set_config("statement_timeout", f"{READ_LIMIT}s", True)))
     is_platform = literal(True).label("is_platform")
     is_tenant = literal(False).label("is_platform")
     rows = await connection.execute(

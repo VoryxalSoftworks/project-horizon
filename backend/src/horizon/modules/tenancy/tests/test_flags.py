@@ -8,11 +8,12 @@ from typing import get_args
 import pytest
 
 from horizon.core.cache import JITTER
-from horizon.core.settings import Environment, Settings
+from horizon.core.settings import Environment
 from horizon.modules.tenancy.application import flags as service
 from horizon.modules.tenancy.domain import flags
 from horizon.modules.tenancy.domain.errors import FlagNotFound
 from horizon.modules.tenancy.domain.flags import DecidedBy, Decision, Flag, PlatformDecision, Said, decide
+from horizon.modules.tenancy.infrastructure.flags_table import READ_LIMIT
 
 LATER = date(2099, 1, 1)
 REVIEW = Flag("forecasting.review", "forecasting", LATER, "the review screen", frozenset({"local", "ci"}))
@@ -110,7 +111,6 @@ def test_a_decision_given_back_is_another_version_than_none() -> None:
 def test_a_cached_answer_and_a_slow_read_fit_in_60_seconds() -> None:
     """The console cannot drop the API's cached answer. The oldest one was read just before the change, by a statement
     that took its whole time limit, and then kept as long as the jitter allows."""
-    slowest_read = Settings.model_fields["pg_statement_timeout_ms"].default / 1000
     longest_kept = service.SAID.ttl * (1 + JITTER)
 
-    assert slowest_read + longest_kept < service.FOLLOWED_WITHIN == 60
+    assert READ_LIMIT + longest_kept < service.FOLLOWED_WITHIN == 60

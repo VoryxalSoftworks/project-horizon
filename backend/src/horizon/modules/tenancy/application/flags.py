@@ -6,8 +6,8 @@ console sees who decided each with `read_flag_states`, and decides one with `dec
 A change is followed within `FOLLOWED_WITHIN`. What was said of a tenant's flags is one small read, kept in the tenant
 cache when one is given. A tenant's own change drops it once it commits, so every process sees that within a request.
 The console holds no credential of the cache (ADR-0031) and cannot drop it, so a decision of the platform waits for the
-kept answer to end. The oldest one was read just before the change, by a statement that took the database's time limit,
-and is kept for the TTL and its jitter: a test adds the three. A worker has no cache and asks the database each time.
+kept answer to end. The oldest one was read just before the change, by a statement that took its whole `READ_LIMIT`, and
+is kept for the TTL and its jitter: a test adds the three. A worker has no cache and asks the database each time.
 """
 
 from __future__ import annotations

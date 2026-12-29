@@ -27,6 +27,7 @@ from horizon.modules.audit import api as audit
 from horizon.modules.tenancy import api as tenancy
 from horizon.modules.tenancy.application.flags import SAID
 from horizon.modules.tenancy.domain import flags
+from horizon.modules.tenancy.infrastructure.flags_table import READ_LIMIT, read_said
 
 pytestmark = pytest.mark.integration
 
@@ -165,6 +166,51 @@ def test_two_first_decisions_at_once(migrated: str) -> None:
         return sorted(one.status_code for one in both), len(await decisions_of(acme))
 
     assert asyncio.run(scenario()) == ([200, 412], 1)
+
+
+def test_a_change_waits_for_the_one_before_it_and_then_finds_another_version(migrated: str, connect: Connect) -> None:
+    """Two people change the same decision, and the second one's request arrives while the first one's holds the row.
+    The insert before the lock does not wait for a row that is only held, so only the lock makes the second wait."""
+    waiting = "SELECT count(*) FROM pg_locks WHERE NOT granted AND pg_backend_pid() = ANY (pg_blocking_pids(pid))"
+
+    async def scenario() -> tuple[int, dict[str, Any]]:
+        acme = await make_tenant("acme")
+        first = await connect(CONSOLE, migrated)
+        try:
+            async with console() as http:
+                await decide(http, acme, SCENARIOS, True)
+                async with first.transaction():
+                    await first.execute(f"SET LOCAL {TENANT_SETTING} = '{acme.tenant_id}'")
+                    await first.execute("SELECT version FROM tenancy.platform_flags FOR UPDATE")
+                    second = asyncio.create_task(decide(http, acme, SCENARIOS, False, "1"))
+                    async with asyncio.timeout(20):
+                        while not await first.fetchval(waiting):
+                            await asyncio.sleep(0.02)
+                    await first.execute("UPDATE tenancy.platform_flags SET enabled = NULL, version = 2")
+                return (await second).status_code, (await shown(http, acme))[SCENARIOS]
+        finally:
+            await first.close()
+
+    status, now = asyncio.run(scenario())
+
+    assert (status, now["platform"], now["version"]) == (412, None, "2")
+
+
+def test_the_read_has_its_own_time_limit(migrated: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The 60 seconds count on it, so a process that lets its statements run longer does not stretch them."""
+    monkeypatch.setenv("HORIZON_PG_STATEMENT_TIMEOUT_MS", "120000")
+
+    async def scenario() -> list[str]:
+        acme = await make_tenant("acme")
+        seen = []
+        async with work_as(API) as work, work.transaction(acme) as connection:
+            for read in (False, True):
+                if read:
+                    await read_said(connection)
+                seen.append(str((await connection.exec_driver_sql("SHOW statement_timeout")).scalar_one()))
+        return seen
+
+    assert asyncio.run(scenario()) == ["2min", f"{READ_LIMIT}s"]
 
 
 def test_an_unknown_flag_and_an_erased_tenant_are_refused(migrated: str) -> None:

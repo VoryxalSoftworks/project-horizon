@@ -101,7 +101,7 @@ A service of its own, for the Horizon team only ([ADR-0031](../02-adr/0031-platf
 
 **Feature flags of a tenant** (#549). The platform's decision wins over the tenant's choice, and that over the environment's default (`decide` in `tenancy/domain/flags.py`, which the API, the workers and the console all use). It holds for any flag, also one that a tenant may not choose. A tenant's own choice is never changed: it holds again once the decision is given back. The change is `platform_flag.changed` in the tenant's log, with the decision it replaced. A decision's version never starts again, so one that was given back is not the same as none.
 
-The API and the workers follow a decision within 60 seconds. The console holds no credential of the cache and cannot drop the API's cached answer, so the API keeps it for 25 s: with the cache's jitter and the longest that the database lets a read take, that stays under 60. Workers ask the database each time, and so does the API while the cache is down.
+The API and the workers follow a decision within 60 seconds. The console holds no credential of the cache and cannot drop the API's cached answer, so the API keeps it for 25 s: with the cache's jitter and the 30 s that this read may take at most, that stays under 60. Workers ask the database each time, and so does the API while the cache is down.
 
 ## 3. Conventions
 
