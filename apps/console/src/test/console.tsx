@@ -5,6 +5,7 @@ import type { Session } from "@horizon/web-kit/session";
 
 import { App } from "../app/App";
 import { consoleSession } from "../auth/session";
+import type { TenantRequest, Wanted } from "../features/tenant-requests/api";
 import type { Plan, PlanChange, Tenant, TenantDetail } from "../features/tenants/api";
 import { catalogues } from "../i18n/locales";
 
@@ -23,6 +24,25 @@ export const PROFISSIONAL: PlanChange = {
   active_series_limit: null,
   planner_seats_limit: 12,
 };
+
+/** A request for a tenant that was just recorded. */
+export function request(over: Partial<TenantRequest> = {}): TenantRequest {
+  const now = new Date().toISOString();
+  return {
+    id: "9a1b2c3d-0000-4000-8000-0000000000aa",
+    slug: "globex",
+    name: "Globex",
+    requested_by: "platform-admin-1",
+    requested_at: now,
+    state: "waiting",
+    reason: null,
+    attempts: 0,
+    next_attempt_at: now,
+    ended_at: null,
+    tenant_id: null,
+    ...over,
+  };
+}
 
 export function problem(status: number, code: string): Response {
   return Response.json({ code, status }, { status });
@@ -47,6 +67,9 @@ export class FakeService {
   readonly asked: string[] = [];
   /** Changes that were sent: the version they named and what they asked for. */
   readonly sent: { version: string | null; change: PlanChange }[] = [];
+  requests: TenantRequest[] = [];
+  /** Tenants that were asked for. */
+  readonly wanted: Wanted[] = [];
   /** Answers in the place of the service, for the next requests that it says something about. */
   instead: (request: Request) => Response | Promise<Response> | undefined = () => undefined;
 
@@ -59,6 +82,7 @@ export class FakeService {
   readonly answer = async (request: Request): Promise<Response> => {
     const { pathname, search } = new URL(request.url);
     this.asked.push(`${request.method} ${pathname}${search}`);
+    if (pathname.startsWith("/console/v1/tenant-requests")) return this.answerRequests(request);
     const put = request.method === "PUT" ? ((await request.clone().json()) as PlanChange) : null;
     if (put !== null) this.sent.push({ version: request.headers.get("if-match"), change: put });
     const other = this.instead(request);
@@ -78,6 +102,24 @@ export class FakeService {
     }
     return Response.json(this.detail(tenant), { headers: { ETag: this.etag } });
   };
+
+  private async answerRequests(asked: Request): Promise<Response> {
+    const isNew = asked.method === "POST";
+    const wanted = isNew ? ((await asked.clone().json()) as Wanted) : undefined;
+    if (wanted !== undefined) this.wanted.push(wanted);
+    const other = this.instead(asked);
+    if (other !== undefined) return other;
+    if (wanted !== undefined) {
+      const id = `9a1b2c3d-0000-4000-8000-${String(this.requests.length).padStart(12, "0")}`;
+      const made = request({ id, ...wanted });
+      this.requests = [made, ...this.requests];
+      return Response.json(made, { status: 202 });
+    }
+    const id = new URL(asked.url).pathname.split("/tenant-requests/")[1];
+    if (id === undefined) return Response.json({ items: this.requests, next_cursor: null });
+    const found = this.requests.find((one) => one.id === id);
+    return found === undefined ? problem(404, "tenant_request_not_found") : Response.json(found);
+  }
 
   private get etag(): string {
     return `"v${String(this.version)}"`;
