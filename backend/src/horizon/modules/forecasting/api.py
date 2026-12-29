@@ -72,6 +72,7 @@ from horizon.modules.forecasting.application.forecast import (
 from horizon.modules.forecasting.application.grid_history import load_grid_history
 from horizon.modules.forecasting.application.grid_series import GridSeries, load_grid_series
 from horizon.modules.forecasting.application.inventory_health import balances_are_there, newest_balances
+from horizon.modules.forecasting.application.pretrained import weights_ready
 from horizon.modules.forecasting.application.profiling import (
     CORRECTIONS_SCHEMA,
     PROFILES_SCHEMA,
@@ -81,7 +82,7 @@ from horizon.modules.forecasting.application.profiling import (
     read_profiles,
 )
 from horizon.modules.forecasting.application.projections import project_run, projection_ready
-from horizon.modules.forecasting.application.run_history import RunHistory, run_history
+from horizon.modules.forecasting.application.run_history import RunDemand, RunHistory, run_demand, run_history
 from horizon.modules.forecasting.application.run_tables import RunTables
 from horizon.modules.forecasting.application.runs import (
     COMPLETED_TOPIC,
@@ -147,6 +148,9 @@ class WorkerResources(Protocol):
     def model_cache(self) -> Path | None: ...
 
     @property
+    def pretrained_models(self) -> bool: ...
+
+    @property
     def clickhouse(self) -> ClickHouse | None: ...
 
     @property
@@ -158,7 +162,13 @@ def worker_activities(resources: WorkerResources) -> Sequence[Callable[..., Any]
     publication waits for the run's projections."""
     projected = resources.clickhouse is not None and resources.identities is not None
     projections = (projection_ready(resources.unit_of_work),) if projected else ()
-    made = ForecastActivities(resources.unit_of_work, resources.storage, resources.code_version, projections)
+    made = ForecastActivities(
+        resources.unit_of_work,
+        resources.storage,
+        resources.code_version,
+        projections,
+        pretrained=resources.pretrained_models,
+    )
     return (made.register, made.verify, made.complete, made.projections, made.publish, made.end)
 
 
@@ -176,6 +186,12 @@ def compute_activities(resources: WorkerResources) -> Sequence[Callable[..., Any
         resources.unit_of_work, resources.storage, resources.code_version, model_cache=resources.model_cache
     )
     return (made.compute,)
+
+
+async def compute_ready(resources: WorkerResources) -> bool:
+    """Whether a worker of `FORECAST_COMPUTE_QUEUE` may take work: it has the weights of the pretrained models, which
+    every run has where they are on. A run on a worker without them would fail for good."""
+    return not resources.pretrained_models or await weights_ready(resources.storage, resources.model_cache)
 
 
 def export_activities(
@@ -226,6 +242,7 @@ __all__ = [
     "OutputsInvalid",
     "ProjectionMismatch",
     "ProjectionsNotReady",
+    "RunDemand",
     "RunHistory",
     "RunManifest",
     "RunNotCompleted",
@@ -238,6 +255,7 @@ __all__ = [
     "WorkerResources",
     "cancel_forecast_run",
     "compute_activities",
+    "compute_ready",
     "project_run",
     "projection_activities",
     "projection_ready",
@@ -247,6 +265,7 @@ __all__ = [
     "load_grid_history",
     "load_grid_series",
     "published_run",
+    "run_demand",
     "run_history",
     "read_calendar_features",
     "read_forecast",

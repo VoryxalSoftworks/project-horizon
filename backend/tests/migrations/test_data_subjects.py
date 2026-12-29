@@ -152,6 +152,10 @@ async def seed(root: asyncpg.Connection, tenant: UUID, user: User, other: User, 
             **{"id": uuid4(), "member_id": member, "kind": "invite", "email": user.email, "locale": "en"},
             **{"roles": ["viewer"], "requested_by": them},
         )
+    # The row names the account in the tenants they are a member of, and only the address in the one they left.
+    provisioned = {"user_name": user.email, "address": user.email, "email": user.email, "active": True}
+    known = {"account_id": me} if listed else {}
+    await put("tenancy.scim_users", id=uuid4(), **provisioned, **known, given_name="Synthetic")
     await put("identity.user_preferences", user_id=me, locale="en")
     await put("notifications.preferences", user_id=me, kind="run_completed", in_app=True, mail=False)
     await put("notifications.notices", id=notice, user_id=me, kind="run_completed", run_id=run, scope="s", in_app=True)
@@ -182,6 +186,8 @@ async def seed(root: asyncpg.Connection, tenant: UUID, user: User, other: User, 
     bought = {"plan_version_id": version, "run_id": run, "edits_seq": 0}
     calculation, day = uuid4(), date(2026, 1, 1)
     ended = {"status": "failed", "error_code": "calculation_failed", "finished_at": datetime.now(UTC)}
+    simulated = {"run_id": run, "scope": "{}", "changes": "[]"}
+    await put("inventory.policy_simulations", id=uuid4(), **simulated, **ended, created_by=me)
     await put("inventory.replenishment_calculations", id=calculation, **bought, **ended, created_by=me)
     await put(
         "inventory.recommendations",
@@ -217,6 +223,10 @@ async def seed(root: asyncpg.Connection, tenant: UUID, user: User, other: User, 
         "secret_key": b"0",
     }
     await put("webhooks.endpoints", id=uuid4(), **hook, created_by=me)
+    asked = {"requested_by": "of the platform", "reason": "secret of the access", "hours": 1}
+    asked |= dict.fromkeys(("requested_at", "answer_by", "answered_at", "ends_at", "ended_at"), datetime.now(UTC))
+    answered = {"answer": "approved", "answered_by": me, "ended_by_user": me}
+    await put("tenancy.support_accesses", id=uuid4(), **asked, **answered)
     await put(
         "core.outbox", event_id=uuid4(), topic="forecasting.run_completed", payload=json.dumps({"requested_by": me})
     )
@@ -421,6 +431,31 @@ def test_a_correction_reaches_every_tenant_and_names_no_value(migrated: str, con
             assert await stage.recorded(tenant) == [("user.corrected", details)]
         await stage.correct(first_name="Ana")
         assert stage.ana.sessions_ended == 1  # a name signs nobody out
+
+    on_stage(migrated, connect, scenario)
+
+
+@pytest.mark.parametrize("known_by", ["ana@example.test", "ana.silva@example.test"])
+def test_a_corrected_member_is_still_found_by_the_companys_directory(
+    migrated: str, connect: Connect, known_by: str
+) -> None:
+    """SCIM may know them by the old address only: without the account, nobody could shut them out there."""
+
+    async def scenario(stage: Stage) -> None:
+        await stage.root.execute("UPDATE tenancy.scim_users SET account_id = NULL")
+        if known_by != "ana@example.test":  # their user name is the address they sign in with
+            await stage.root.execute(
+                "UPDATE tenancy.scim_users SET address = $1 WHERE address = 'ana@example.test'", known_by
+            )
+        await stage.correct(email="ana.new@example.test")
+        for tenant in (stage.acme, stage.beta):
+            rows = await stage.root.fetch(
+                "SELECT address, account_id FROM tenancy.scim_users WHERE tenant_id = $1", tenant.tenant_id
+            )
+            assert {(row["address"], row["account_id"]) for row in rows} == {
+                (known_by, str(stage.ana.id)),
+                ("bruno@example.test", None),
+            }
 
     on_stage(migrated, connect, scenario)
 

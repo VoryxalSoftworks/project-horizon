@@ -25,8 +25,10 @@ ADMIN_ID = "9d1c6f1e-platform-admin"
 class _Verified(PlatformTokenVerifier):
     """Answers with a platform admin for every token: test_platform_identity.py covers the real checks."""
 
+    admin_id = ADMIN_ID
+
     async def _verify(self, authorization: str | None) -> Any:
-        return self._caller({"azp": self._client_id, "sub": ADMIN_ID, **_ROLES})
+        return self._caller({"azp": self._client_id, "sub": self.admin_id, **_ROLES})
 
 
 _ROLES: Mapping[str, Any] = {"resource_access": {"horizon-console": {"roles": [PLATFORM_ADMIN]}}}
@@ -42,13 +44,14 @@ async def work_as(role: str) -> AsyncIterator[UnitOfWork]:
 
 
 @asynccontextmanager
-async def console() -> AsyncIterator[httpx.AsyncClient]:
+async def console(admin_id: str = ADMIN_ID) -> AsyncIterator[httpx.AsyncClient]:
     app = create_app(load_settings(local_database_role=CONSOLE))
     async with work_as(CONSOLE) as work, httpx.AsyncClient() as unused:
         app.state.unit_of_work = work
-        app.state.token_verifier = _Verified(
+        verifier = app.state.token_verifier = _Verified(
             issuer="unused", audience="horizon-console", client_id="horizon-console-web", http=unused
         )
+        verifier.admin_id = admin_id
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://console/console/v1") as http:
             yield http

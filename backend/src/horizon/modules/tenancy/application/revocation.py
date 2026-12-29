@@ -40,6 +40,7 @@ from horizon.modules.tenancy.application.tenant_admins import CHECK_SECONDS, Adm
 from horizon.modules.tenancy.domain.errors import IdentityProviderUnavailable, TenancyError, TenantNotFound
 from horizon.modules.tenancy.infrastructure.member_lock import lock_admins, lock_user
 from horizon.modules.tenancy.infrastructure.members_table import delete_member, disable_member
+from horizon.modules.tenancy.infrastructure.scim_table import clear_marks
 
 logger = logging.getLogger("horizon.tenancy")
 
@@ -91,12 +92,20 @@ async def deactivate_user(
     `IdentityProviderUnavailable`."""
     organizations = {each.tenant_id: each for each in await directory.organizations_of(user_id) if each.tenant_id}
     tenants = sorted(organizations)
+    # Before the account is disabled: the tenant's directory may be letting them back in at this moment, and this waits.
+    unsure = [each for each in tenants if not await _not_by_scim(unit_of_work, contexts(each), user_id)]
     await directory.disable_user(user_id)
     await directory.end_sessions(user_id)
     for tenant_id in tenants:
         async with unit_of_work.transaction(contexts(tenant_id)) as connection:
             await disable_member(connection, str(user_id))
             await record(connection, tenant_id, actor, "user.deactivated", target=("user", user_id))
+    # And after: it may have been shutting them out at this moment, and have marked it since.
+    for tenant_id in tenants:
+        await _not_by_scim(unit_of_work, contexts(tenant_id), user_id, wait=True)
+    if unsure:
+        await directory.disable_user(user_id)
+        await directory.end_sessions(user_id)
     done = Deactivation(tenants, without_admin=[], unchecked=[])
     for tenant_id in tenants:  # last: the user is out and it is recorded, whatever happens here
         try:
@@ -112,6 +121,23 @@ async def deactivate_user(
             logger.exception("tenant admins not checked", extra={"tenant_id": str(tenant_id)})
             done.unchecked.append(tenant_id)
     return done
+
+
+async def _not_by_scim(unit_of_work: UnitOfWork, context: TenantContext, user_id: UUID, *, wait: bool = False) -> bool:
+    """Keep the tenant's directory from letting the user back in over SCIM (`scim_access`); `wait` for a change of the
+    user that is being made. `False` when that failed: it never stands in the way of a deactivation."""
+    try:
+        async with unit_of_work.transaction(context) as connection:
+            if wait:
+                await lock_user(connection, user_id, idle_seconds=IDLE_SECONDS)
+            await clear_marks(connection, [str(user_id)])
+    except Exception:
+        logger.exception(
+            "SCIM may let a deactivated user back in: run deactivate-user again",
+            extra={"tenant_id": str(context.tenant_id), "user_id": str(user_id)},
+        )
+        return False
+    return True
 
 
 async def remove_member(

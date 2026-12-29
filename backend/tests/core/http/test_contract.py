@@ -17,6 +17,7 @@ from horizon.core.http.errors import Forbidden
 from horizon.core.http.idempotency import idempotency, not_idempotent
 from horizon.core.http.permissions import require_permission
 from horizon.core.http.problems import PROBLEM_JSON
+from horizon.core.http.scim import SCIM_JSON, is_scim
 from horizon.core.permissions import Permission
 from horizon.core.settings import load_settings
 from horizon.entrypoints.api import create_app
@@ -60,6 +61,9 @@ def test_every_error_is_a_problem_with_its_codes() -> None:
         open_to_all = path in {"/v1/me", "/v1/invitations:accept"}
         assert ("403" in errors) != open_to_all, f"{method} {path}"
         for status, response in errors.items():
+            if is_scim(path):  # SCIM has a shape of its own, without a code
+                assert response["content"] == {SCIM_JSON: {"schema": {"$ref": "#/components/schemas/ScimError"}}}
+                continue
             assert list(response["content"]) == [PROBLEM_JSON], f"{method} {path} {status}"
             assert all(code.islower() for code in _codes(operation, status))
     assert "HTTPValidationError" not in str(spec) and "ValidationError" not in spec["components"]["schemas"]

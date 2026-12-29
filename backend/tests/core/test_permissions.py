@@ -49,8 +49,8 @@ def test_every_realm_role_has_a_row() -> None:
 
 
 @pytest.mark.whole
-def test_every_permission_is_granted_by_some_role() -> None:
-    assert set().union(*MATRIX.values()) == set(Permission)
+def test_every_permission_is_granted_by_some_role_but_the_one_of_provisioning_keys() -> None:
+    assert set().union(*MATRIX.values()) == set(Permission) - {Permission.SCIM_PROVISION}
 
 
 def test_permissions_for_unions_roles_and_ignores_unknown_ones() -> None:

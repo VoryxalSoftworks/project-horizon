@@ -37,8 +37,17 @@ def test_every_route_declares_what_it_answers() -> None:
     paths = app.openapi()["paths"]
 
     assert contract_violations(app, prefix=PREFIX) == []
-    assert {"/plans", "/tenants", "/tenants/{tenant_id}", "/tenants/{tenant_id}/plan"} == {
-        path.removeprefix(PREFIX) for path in paths if path.startswith(PREFIX)
+    # Those of support access are in test_support_routes.py.
+    named = {path.removeprefix(PREFIX) for path in paths if path.startswith(PREFIX) and "/support-accesses" not in path}
+    assert named == {
+        "/plans",
+        "/tenants",
+        "/tenants/{tenant_id}",
+        "/tenants/{tenant_id}/plan",
+        "/tenants/{tenant_id}/feature-flags",
+        "/tenants/{tenant_id}/feature-flags/{key}",
+        "/tenant-requests",
+        "/tenant-requests/{request_id}",
     }
 
 

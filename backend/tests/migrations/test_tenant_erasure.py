@@ -197,7 +197,7 @@ def test_a_look_that_finds_nothing_is_dated_and_a_leftover_undoes_it(migrated: s
         assert first["since"] == again["since"] is not None
 
         await admin.execute("INSERT INTO billing.subscriptions (tenant_id, plan) VALUES ($1, 'essencial')", ACME)
-        assert await offboard.erase() == {"billing.subscriptions": 1}
+        assert await offboard.erase() == {"billing.subscriptions": 1, "billing.plan_changes": 1}
         [record] = await offboard.fetch("SELECT * FROM tenancy.erasures")
         assert record["erased_at"] is None and record["found_at"] > first["since"]
         await offboard.fetch("SELECT tenancy.end_erasure_look(now())")
@@ -246,9 +246,9 @@ def test_a_row_written_behind_the_place_reached_goes_too(migrated: str, connect:
         await admin.execute(add, ACME, 1, 5)  # sorted before every key deleted until now
         await admin.execute("INSERT INTO billing.subscriptions (tenant_id, plan) VALUES ($1, 'essencial')", ACME)
         assert await offboard.erase(size=10) == {"catalog.numbers": 16}  # 11 left and the 5
-        with pytest.raises(asyncpg.PostgresError, match="billing.subscriptions still has rows"):
+        with pytest.raises(asyncpg.PostgresError, match="billing.plan_changes still has rows"):
             await offboard.fetch("SELECT tenancy.end_erasure_look(now())")
-        assert await offboard.erase() == {"billing.subscriptions": 1}
+        assert await offboard.erase() == {"billing.subscriptions": 1, "billing.plan_changes": 1}
         assert await admin.fetchval("SELECT count(*) FROM catalog.numbers") == 41
 
     on(connect, migrated, scenario)
@@ -294,7 +294,9 @@ def test_the_catalog_says_what_goes(migrated: str, connect: Connect) -> None:
         assert all(each.why and each.how_long and each.basis for each in KEPT_AFTER_ERASURE.values())
         assert max(row["height"] for row in tables) < 50, "the foreign keys form a circle: nothing could go first"
         of_nobody = {name for name, each in POSTGRESQL.items() if each.by is EnforcedBy.NOBODY}
-        assert {row["table_name"] for row in tables} == set(POSTGRESQL) - of_nobody - {"tenancy.tenants"}
+        # A request for a tenant is no tenant's row: the provisioner deletes it 90 days after it ended (issue #550).
+        of_no_tenant = {"tenancy.tenants", "tenancy.tenant_requests"}
+        assert {row["table_name"] for row in tables} == set(POSTGRESQL) - of_nobody - of_no_tenant
         # A kept row that references an erased one would stop the erasure half-way.
         links = await admin.fetch(
             "SELECT conrelid::regclass::text AS child, confrelid::regclass::text AS parent FROM pg_constraint "

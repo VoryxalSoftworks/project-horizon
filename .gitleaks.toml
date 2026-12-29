@@ -20,3 +20,10 @@ condition = "AND"
 # The scan reads every branch, so one that names the id fails every pull request until this is on `main`.
 paths = ['''^backend/src/horizon/modules/tenancy/infrastructure/keycloak_organizations\.py$''']
 regexes = ['''^5b0f6f0e-6d0a-4c55-9a5e-0d1f2b7c1a10$''']
+
+[[allowlists]]
+description = "A made-up key in a test, base64 of a text that says it is synthetic: the provisioner has to refuse it"
+condition = "AND"
+# As above: the scan reads every branch, so this value fails every pull request until this is on `main`.
+paths = ['''^backend/tests/entrypoints/test_provisioner\.py$''']
+regexes = ['''^c3ludGhldGljLXN5bnRoZXRpYy1zeW50aGV0aWMhISE=$''']

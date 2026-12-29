@@ -76,6 +76,7 @@ acceptance = [
   "ElastiCache (Valkey), S3 buckets with KMS, Temporal Cloud namespaces over PrivateLink",
   "ClickHouse on the Altinity operator, 3 replicas + Keeper in staging",
   "The same migrations and seed job run unchanged",
+  "The pinned weights of the pretrained forecasting models are published to each environment's lake before the first deploy (`admin publish-weights`, docs/04-operations/workers.md §4)",
 ]
 prereqs = ["p0-infra-dev", "p0-infra-staging", "p0-deploy-secrets", "p0-helm-platform"]
 
@@ -323,7 +324,7 @@ area = "forecasting"
 title = "forecasting: Chronos-Bolt small among the default challengers"
 outcome = "Chronos-Bolt small is one of the challengers every forecast run computes."
 acceptance = [
-  "Every environment's lake holds the pinned weights, and the worker's lake policy that reads `models/` is applied there",
+  "A deployed compute worker is not ready until its lake holds the pinned weights, and the environment items (#66, #94, #6) list the publish as a step",
   "`chronos_bolt_small` is in the default challengers, and the run tests cover a default run with it",
   "Runs registered before the change keep their configuration",
 ]
@@ -1308,6 +1309,21 @@ acceptance = [
 prereqs = ["p1-admin-console-web"]
 
 [[issue]]
+key = "p1-admin-console-provisioner-deploy"
+milestone = "m1-customer-platform"
+area = "platform"
+title = "platform: the deployment of the provisioner of tenants"
+outcome = "A tenant asked for in the admin console of a deployed environment is created there, by a process that nothing can connect to."
+acceptance = [
+  "The release chart deploys the provisioner with the api's image, a Secret and a ServiceAccount of its own, and an environment turns it on",
+  "Its network policy lets nothing in, and lets it reach the database, the identity provider, ClickHouse, the key service and the collector only",
+  "On AWS it creates tenants' keys and derives tenants' ClickHouse passwords, and can use no tenant's key",
+  "Alerts tell of a provisioner that stopped and of requests that wait too long, each with its runbook",
+  "CI creates a tenant from the console in the preview cluster",
+]
+prereqs = ["p1-admin-console-tenants", "p1-admin-console-deploy"]
+
+[[issue]]
 key = "p1-support-access"
 milestone = "m1-customer-platform"
 area = "platform"
@@ -1321,6 +1337,34 @@ acceptance = [
   "Without an approved access, no route or database role of the platform reads a tenant's data",
 ]
 prereqs = ["p1-admin-console-web"]
+
+[[issue]]
+key = "p1-support-access-settings"
+milestone = "m1-customer-platform"
+area = "platform"
+title = "platform: support access shows plans, schedules and settings"
+outcome = "With the tenant's approval, the Horizon team also finds why a plan, a schedule or a connection does not do what the customer expects."
+acceptance = [
+  "While an access is open, support sees plan versions with their status and times, forecast schedules, settings, source mappings with their last runs, agents, and webhook deliveries with their status",
+  "Each is a view of its own with chosen columns: no id or address of a user, no secret, key, hash or webhook address, no text of a comment",
+  "The approval in the app and its notice name the new things, and an access that was approved before shows none of them",
+  "The tests that attack the views as the console's database role cover each new view",
+]
+prereqs = ["p1-support-access"]
+
+[[issue]]
+key = "p1-support-access-numbers"
+milestone = "m1-customer-platform"
+area = "platform"
+title = "platform: support access shows the numbers of a series and a plan"
+outcome = "With the tenant's approval, the Horizon team sees the numbers the customer asks about, and no credential of the platform reads them without it."
+acceptance = [
+  "An amendment of ADR-0034 says how ClickHouse, or the process that reads it, checks the approval as strictly as PostgreSQL does, and what a member's data scope means for support",
+  "While an access is open, support sees the history, forecast and range of one series and the rows of a plan, a page at a time",
+  "Without an open access no credential that the console or its helper holds reads a row in ClickHouse, shown by a test that uses the credential directly",
+  "Each read is in the tenant's audit log before it happens, and starts no work",
+]
+prereqs = ["p1-support-access"]
 
 [[issue]]
 key = "p1-notifications"
@@ -1373,6 +1417,7 @@ outcome = "The production VPC and EKS cluster exist, are managed by Terraform, a
 acceptance = [
   "`infra-production` workflow succeeds: terraform apply + nodes Ready + `horizon` namespace present",
   "NAT gateway per AZ; cluster API restricted to approved CIDRs",
+  "The pinned weights of the pretrained forecasting models are published to the production lake before the first deploy (`admin publish-weights`, docs/04-operations/workers.md §4)",
 ]
 prereqs = ["p0-infra-staging", "p1-aws-org-security"]
 evidence = "workflow-run"

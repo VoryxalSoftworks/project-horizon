@@ -35,7 +35,7 @@ from uuid import UUID
 
 from horizon.core.clickhouse import ClickHouse, Credentials, Value
 from horizon.core.ids import made_at
-from horizon.core.schedules import put_due
+from horizon.core.schedules import enrol_due
 from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
 from horizon.modules.audit import api as audit
@@ -192,5 +192,5 @@ async def enroll_retention(unit_of_work: UnitOfWork, context: TenantContext, *, 
     """Make the tenant's weekly retention pass due at its next start, and return when. Safe to repeat."""
     due = next_weekly_start(now)
     async with unit_of_work.transaction(context) as connection:
-        await put_due(connection, context.tenant_id, RETENTION_KIND, RETENTION_ITEM, due)
+        await enrol_due(connection, context.tenant_id, RETENTION_KIND, RETENTION_ITEM, due)
     return due

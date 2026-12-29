@@ -2,7 +2,7 @@
 openapi: 3.1.0
 info:
   title: Horizon API
-  version: 0.39.0
+  version: 0.43.0
 paths:
   /v1/agents:
     post:
@@ -3868,6 +3868,280 @@ paths:
       security:
       - bearerAuth: []
       x-permission: usage.read
+  /v1/invoices:
+    get:
+      tags:
+      - billing
+      summary: List Invoices
+      description: 'The tenant''s invoices, the newest month first: one a month since the first month of its billing terms. A tenant
+
+        without terms has none.'
+      operationId: list_invoices_v1_invoices_get
+      parameters:
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 1000
+          minimum: 1
+          default: 100
+          title: Limit
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            minLength: 1
+            maxLength: 1024
+          - type: 'null'
+          title: Cursor
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CursorPage_InvoiceOut_'
+        '400':
+          description: Invalid cursor
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - invalid_cursor
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - validation_failed
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+      security:
+      - bearerAuth: []
+      x-permission: billing.manage
+  /v1/invoices/{invoice_id}:
+    get:
+      tags:
+      - billing
+      summary: Read Invoice
+      description: 'An invoice with what it is made of: the plan''s fee by day, the active series above the limit, in blocks of
+
+        1,000, and the planner seats sold beyond the plan''s.'
+      operationId: read_invoice_v1_invoices__invoice_id__get
+      parameters:
+      - name: invoice_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Invoice Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InvoiceDetailOut'
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '404':
+          description: Invoice not found
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - invoice_not_found
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - validation_failed
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+      security:
+      - bearerAuth: []
+      x-permission: billing.manage
   /v1/items:
     post:
       tags:
@@ -12351,6 +12625,305 @@ paths:
       security:
       - bearerAuth: []
       x-permission: inventory_policies.manage
+  /v1/policy-simulations:
+    post:
+      tags:
+      - inventory
+      summary: Request Policy Simulation
+      description: 'Replay the last 52 weeks of a run''s demand under its inventory policies and under others, in the background,
+
+        to compare them before one is saved. It changes no policy. One runs at a time: `409 simulation_running`, which
+
+        also starts that one again if it was lost.'
+      operationId: request_policy_simulation_v1_policy_simulations_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SimulationIn'
+        required: true
+      responses:
+        '202':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SimulationOut'
+        '400':
+          description: Invalid Idempotency-Key
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - invalid_idempotency_key
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '404':
+          description: Forecast run not found
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - run_not_found
+        '409':
+          description: Idempotency-Key in use; Forecast run is not completed; Policy simulation running
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - idempotency_key_in_use
+                      - run_not_completed
+                      - simulation_running
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Idempotency-Key reused with another request; Invalid policy simulation; Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - idempotency_key_reused
+                      - invalid_simulation
+                      - validation_failed
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Internal error; Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - idempotent_response_too_large
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable; Background work unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+                      - workflows_unavailable
+      x-rate-cost: 10
+      security:
+      - bearerAuth: []
+      x-permission: inventory_policies.manage
+      parameters:
+      - name: Idempotency-Key
+        in: header
+        required: false
+        description: Retry with the same key to get the first answer again (09-api-design §3.4)
+        schema: *id001
+  /v1/policy-simulations/{simulation_id}:
+    get:
+      tags:
+      - inventory
+      summary: Read Policy Simulation
+      description: The policies side by side once it is `completed`, in all and by segment.
+      operationId: read_policy_simulation_v1_policy_simulations__simulation_id__get
+      parameters:
+      - name: simulation_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Simulation Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SimulationOut'
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '404':
+          description: Policy simulation not found
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - simulation_not_found
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - validation_failed
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+      security:
+      - bearerAuth: []
+      x-permission: data.read
   /v1/replenishment-calculations:
     post:
       tags:
@@ -20900,7 +21473,11 @@ paths:
       summary: Query Governed Metrics
       description: 'The metrics of the semantic model (`packages/semantic-model`) by its dimensions, for the caller''s tenant.
 
-        Each metric needs its own permission too. The answer names the run, the snapshot or the day it read.'
+        Each metric needs its own permission too. The answer names the run, the snapshot, the plan version or the day
+
+        it read. A plan''s numbers are those of its grid, and the first query of a plan version may answer
+
+        `409 grid_not_ready`: ask again after `Retry-After`.'
       operationId: query_governed_metrics_v1_metrics_query_post
       requestBody:
         content:
@@ -20942,7 +21519,7 @@ paths:
                       enum:
                       - forbidden
         '404':
-          description: Forecast run not found
+          description: Plan version not found; Forecast run not found
           content:
             application/problem+json:
               schema:
@@ -20953,9 +21530,10 @@ paths:
                     code:
                       type: string
                       enum:
+                      - plan_version_not_found
                       - run_not_found
         '409':
-          description: No inventory balances to compare with; Forecast run is not projected
+          description: The grid could not be prepared; The grid is being prepared; No inventory balances to compare with; Forecast run is not projected
           content:
             application/problem+json:
               schema:
@@ -20966,6 +21544,8 @@ paths:
                     code:
                       type: string
                       enum:
+                      - grid_load_failed
+                      - grid_not_ready
                       - inventory_balances_missing
                       - run_not_projected
         '413':
@@ -21023,7 +21603,7 @@ paths:
                       enum:
                       - tenant_context_missing
         '503':
-          description: Identity provider unavailable; Serving store busy; Serving store unavailable
+          description: Identity provider unavailable; Serving store busy; Serving store unavailable; Background work unavailable
           content:
             application/problem+json:
               schema:
@@ -21037,6 +21617,7 @@ paths:
                       - identity_unavailable
                       - serving_busy
                       - serving_unavailable
+                      - workflows_unavailable
       x-rate-cost: 5
       security:
       - bearerAuth: []
@@ -21143,7 +21724,9 @@ paths:
       summary: Update Feature Flag
       description: 'Turn a flag on or off for the tenant. Only a tenant admin, and only for a flag that is a tenant''s choice:
 
-        `404 flag_not_found` for an unknown key, `409 flag_not_tenant_choice` for one set per environment.'
+        `404 flag_not_found` for an unknown key, `409 flag_not_tenant_choice` for one set per environment, or while the
+
+        Horizon team decides it for the tenant.'
       operationId: update_feature_flag_v1_feature_flags__key__put
       parameters:
       - name: key
@@ -22945,6 +23528,1076 @@ paths:
       security:
       - bearerAuth: []
       x-permission: sso.manage
+  /v1/scim/v2/Users:
+    get:
+      tags:
+      - scim
+      summary: Find Provisioned Users
+      description: The people that the company's directory provisioned, in the order they came.
+      operationId: find_provisioned_users_v1_scim_v2_Users_get
+      parameters:
+      - name: filter
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          description: 'Such as `userName eq "ana@example.com"`: `eq`, joined by `and`'
+          title: Filter
+        description: 'Such as `userName eq "ana@example.com"`: `eq`, joined by `and`'
+      - name: startIndex
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          description: The first to answer, from 1
+          title: Startindex
+        description: The first to answer, from 1
+      - name: count
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          description: How many at most; never more than 200
+          title: Count
+        description: How many at most; never more than 200
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/scim+json:
+              schema: {}
+        '400':
+          description: SCIM request not valid
+          content: &id002
+            application/scim+json:
+              schema:
+                $ref: '#/components/schemas/ScimError'
+        '401':
+          description: Authentication required
+          content: *id002
+        '403':
+          description: Forbidden
+          content: *id002
+        '413':
+          description: Request body too large
+          content: *id002
+        '429':
+          description: Too many requests
+          content: *id002
+        '500':
+          description: Tenant context missing
+          content: *id002
+        '503':
+          description: Identity provider unavailable
+          content: *id002
+      security:
+      - bearerAuth: []
+      x-permission: scim.provision
+    post:
+      tags:
+      - scim
+      summary: Provision User
+      description: 'Add a person, whose address must be in a domain that the company proved. Their account is made when they first
+
+        sign in through the company''s provider. A `password` is dropped.'
+      operationId: provision_user_v1_scim_v2_Users_post
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/scim+json:
+              schema: {}
+        '400':
+          description: SCIM request not valid
+          content: &id003
+            application/scim+json:
+              schema:
+                $ref: '#/components/schemas/ScimError'
+        '401':
+          description: Authentication required
+          content: *id003
+        '403':
+          description: Forbidden
+          content: *id003
+        '409':
+          description: User exists
+          content: *id003
+        '413':
+          description: Request body too large
+          content: *id003
+        '429':
+          description: Too many requests
+          content: *id003
+        '500':
+          description: Tenant context missing
+          content: *id003
+        '503':
+          description: A change of this user is being made; Identity provider unavailable
+          content: *id003
+      requestBody:
+        required: true
+        content:
+          application/scim+json:
+            schema:
+              type: object
+      security:
+      - bearerAuth: []
+      x-permission: scim.provision
+  /v1/scim/v2/Users/{user_id}:
+    get:
+      tags:
+      - scim
+      summary: Read Provisioned User
+      operationId: read_provisioned_user_v1_scim_v2_Users__user_id__get
+      parameters:
+      - name: user_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: User Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/scim+json:
+              schema: {}
+        '400':
+          description: SCIM request not valid
+          content: &id004
+            application/scim+json:
+              schema:
+                $ref: '#/components/schemas/ScimError'
+        '401':
+          description: Authentication required
+          content: *id004
+        '403':
+          description: Forbidden
+          content: *id004
+        '404':
+          description: No such user
+          content: *id004
+        '413':
+          description: Request body too large
+          content: *id004
+        '429':
+          description: Too many requests
+          content: *id004
+        '500':
+          description: Tenant context missing
+          content: *id004
+        '503':
+          description: Identity provider unavailable
+          content: *id004
+      security:
+      - bearerAuth: []
+      x-permission: scim.provision
+    put:
+      tags:
+      - scim
+      summary: Replace Provisioned User
+      description: 'Replace what is kept of a person. What is left out is cleared, but for `active`, which stays: nobody loses or
+
+        gets access by an omission.'
+      operationId: replace_provisioned_user_v1_scim_v2_Users__user_id__put
+      parameters:
+      - name: user_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: User Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/scim+json:
+              schema: {}
+        '400':
+          description: SCIM request not valid
+          content: &id005
+            application/scim+json:
+              schema:
+                $ref: '#/components/schemas/ScimError'
+        '401':
+          description: Authentication required
+          content: *id005
+        '403':
+          description: Forbidden
+          content: *id005
+        '404':
+          description: No such user
+          content: *id005
+        '409':
+          description: User exists
+          content: *id005
+        '413':
+          description: Request body too large
+          content: *id005
+        '429':
+          description: Too many requests
+          content: *id005
+        '500':
+          description: Tenant context missing
+          content: *id005
+        '503':
+          description: A change of this user is being made; Identity provider unavailable
+          content: *id005
+      requestBody:
+        required: true
+        content:
+          application/scim+json:
+            schema:
+              type: object
+      security:
+      - bearerAuth: []
+      x-permission: scim.provision
+    patch:
+      tags:
+      - scim
+      summary: Change Provisioned User
+      description: 'Change some attributes: all the operations, or none. `active: false` ends the person''s sessions and sign-ins
+
+        within a minute or so; an access token already issued lasts at most 5 minutes more. `active: true` lets back in
+
+        only somebody whom SCIM shut out.'
+      operationId: change_provisioned_user_v1_scim_v2_Users__user_id__patch
+      parameters:
+      - name: user_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: User Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/scim+json:
+              schema: {}
+        '400':
+          description: SCIM request not valid
+          content: &id006
+            application/scim+json:
+              schema:
+                $ref: '#/components/schemas/ScimError'
+        '401':
+          description: Authentication required
+          content: *id006
+        '403':
+          description: Forbidden
+          content: *id006
+        '404':
+          description: No such user
+          content: *id006
+        '409':
+          description: User exists
+          content: *id006
+        '413':
+          description: Request body too large
+          content: *id006
+        '429':
+          description: Too many requests
+          content: *id006
+        '500':
+          description: Tenant context missing
+          content: *id006
+        '503':
+          description: A change of this user is being made; Identity provider unavailable
+          content: *id006
+      requestBody:
+        required: true
+        content:
+          application/scim+json:
+            schema:
+              type: object
+      security:
+      - bearerAuth: []
+      x-permission: scim.provision
+    delete:
+      tags:
+      - scim
+      summary: Delete Provisioned User
+      description: 'Forget a person and end their access, as `active: false` does. What they did in Horizon keeps their id.'
+      operationId: delete_provisioned_user_v1_scim_v2_Users__user_id__delete
+      parameters:
+      - name: user_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: User Id
+      responses:
+        '204':
+          description: Successful Response
+        '401':
+          description: Authentication required
+          content: &id007
+            application/scim+json:
+              schema:
+                $ref: '#/components/schemas/ScimError'
+        '403':
+          description: Forbidden
+          content: *id007
+        '404':
+          description: No such user
+          content: *id007
+        '413':
+          description: Request body too large
+          content: *id007
+        '429':
+          description: Too many requests
+          content: *id007
+        '500':
+          description: Tenant context missing
+          content: *id007
+        '503':
+          description: A change of this user is being made; Identity provider unavailable
+          content: *id007
+      security:
+      - bearerAuth: []
+      x-permission: scim.provision
+  /v1/scim/v2/ServiceProviderConfig:
+    get:
+      tags:
+      - scim
+      summary: Read Scim Configuration
+      description: Which parts of SCIM there are.
+      operationId: read_scim_configuration_v1_scim_v2_ServiceProviderConfig_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/scim+json:
+              schema: {}
+        '401':
+          description: Authentication required
+          content: &id008
+            application/scim+json:
+              schema:
+                $ref: '#/components/schemas/ScimError'
+        '403':
+          description: Forbidden
+          content: *id008
+        '413':
+          description: Request body too large
+          content: *id008
+        '429':
+          description: Too many requests
+          content: *id008
+        '503':
+          description: Identity provider unavailable
+          content: *id008
+      security:
+      - bearerAuth: []
+      x-permission: scim.provision
+  /v1/scim/v2/ResourceTypes:
+    get:
+      tags:
+      - scim
+      summary: List Scim Resource Types
+      operationId: list_scim_resource_types_v1_scim_v2_ResourceTypes_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/scim+json:
+              schema: {}
+        '401':
+          description: Authentication required
+          content: &id009
+            application/scim+json:
+              schema:
+                $ref: '#/components/schemas/ScimError'
+        '403':
+          description: Forbidden
+          content: *id009
+        '413':
+          description: Request body too large
+          content: *id009
+        '429':
+          description: Too many requests
+          content: *id009
+        '503':
+          description: Identity provider unavailable
+          content: *id009
+      security:
+      - bearerAuth: []
+      x-permission: scim.provision
+  /v1/scim/v2/ResourceTypes/User:
+    get:
+      tags:
+      - scim
+      summary: Read Scim Resource Type
+      operationId: read_scim_resource_type_v1_scim_v2_ResourceTypes_User_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/scim+json:
+              schema: {}
+        '401':
+          description: Authentication required
+          content: &id010
+            application/scim+json:
+              schema:
+                $ref: '#/components/schemas/ScimError'
+        '403':
+          description: Forbidden
+          content: *id010
+        '413':
+          description: Request body too large
+          content: *id010
+        '429':
+          description: Too many requests
+          content: *id010
+        '503':
+          description: Identity provider unavailable
+          content: *id010
+      security:
+      - bearerAuth: []
+      x-permission: scim.provision
+  /v1/scim/v2/Schemas:
+    get:
+      tags:
+      - scim
+      summary: List Scim Schemas
+      operationId: list_scim_schemas_v1_scim_v2_Schemas_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/scim+json:
+              schema: {}
+        '401':
+          description: Authentication required
+          content: &id011
+            application/scim+json:
+              schema:
+                $ref: '#/components/schemas/ScimError'
+        '403':
+          description: Forbidden
+          content: *id011
+        '413':
+          description: Request body too large
+          content: *id011
+        '429':
+          description: Too many requests
+          content: *id011
+        '503':
+          description: Identity provider unavailable
+          content: *id011
+      security:
+      - bearerAuth: []
+      x-permission: scim.provision
+  /v1/scim/v2/Schemas/urn:ietf:params:scim:schemas:core:2.0:User:
+    get:
+      tags:
+      - scim
+      summary: Read Scim Schema
+      operationId: read_scim_schema_v1_scim_v2_Schemas_urn_ietf_params_scim_schemas_core_2_0_User_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/scim+json:
+              schema: {}
+        '401':
+          description: Authentication required
+          content: &id012
+            application/scim+json:
+              schema:
+                $ref: '#/components/schemas/ScimError'
+        '403':
+          description: Forbidden
+          content: *id012
+        '413':
+          description: Request body too large
+          content: *id012
+        '429':
+          description: Too many requests
+          content: *id012
+        '503':
+          description: Identity provider unavailable
+          content: *id012
+      security:
+      - bearerAuth: []
+      x-permission: scim.provision
+  /v1/support-accesses:
+    get:
+      tags:
+      - tenancy
+      summary: List Support Accesses
+      description: 'Every access the Horizon team asked for: waiting, open and past ones, the newest first.'
+      operationId: list_support_accesses_v1_support_accesses_get
+      parameters:
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 1000
+          minimum: 1
+          default: 100
+          title: Limit
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            minLength: 1
+            maxLength: 1024
+          - type: 'null'
+          title: Cursor
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CursorPage_SupportAccessOut_'
+        '400':
+          description: Invalid cursor
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - invalid_cursor
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - validation_failed
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+      security:
+      - bearerAuth: []
+      x-permission: support_access.manage
+  /v1/support-accesses/{access_id}:approve:
+    post:
+      tags:
+      - tenancy
+      summary: Approve Support Access
+      description: 'Let the person who asked look at the tenant''s forecast runs and data loads, read-only, from now on for the hours
+
+        asked for. Each look is in the audit log, and any tenant admin can end it at once.'
+      operationId: approve_support_access_v1_support_accesses__access_id__approve_post
+      parameters:
+      - name: access_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Access Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SupportAccessOut'
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '404':
+          description: Support access not found
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - support_access_not_found
+        '409':
+          description: The support access is in another state
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - support_access_wrong_state
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - validation_failed
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+      security:
+      - bearerAuth: []
+      x-permission: support_access.manage
+  /v1/support-accesses/{access_id}:decline:
+    post:
+      tags:
+      - tenancy
+      summary: Decline Support Access
+      description: Refuse the request. Nothing was shown, and nothing will be.
+      operationId: decline_support_access_v1_support_accesses__access_id__decline_post
+      parameters:
+      - name: access_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Access Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SupportAccessOut'
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '404':
+          description: Support access not found
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - support_access_not_found
+        '409':
+          description: The support access is in another state
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - support_access_wrong_state
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - validation_failed
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+      security:
+      - bearerAuth: []
+      x-permission: support_access.manage
+  /v1/support-accesses/{access_id}:end:
+    post:
+      tags:
+      - tenancy
+      summary: End Support Access
+      description: 'End an open access now: the next read is refused.'
+      operationId: end_support_access_v1_support_accesses__access_id__end_post
+      parameters:
+      - name: access_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Access Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SupportAccessOut'
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '404':
+          description: Support access not found
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - support_access_not_found
+        '409':
+          description: The support access is in another state
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - support_access_wrong_state
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - validation_failed
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+      security:
+      - bearerAuth: []
+      x-permission: support_access.manage
   /v1/me:
     get:
       tags:
@@ -23161,7 +24814,7 @@ paths:
       summary: Create Api Key
       description: 'An API key for one of the tenant''s own systems, shown in this answer only. It acts for this tenant, with the
 
-        permissions given here, until it expires or is revoked. At most 20 keys work at a time.'
+        permissions given here, until it expires or is revoked. At most 20 keys work at a time, 2 of them for SCIM.'
       operationId: create_api_key_v1_api_keys_post
       requestBody:
         required: true
@@ -23558,7 +25211,9 @@ paths:
 
         scheduled that finished or failed, the comments on plans that mention or answer them and, for tenant admins,
 
-        a certificate or client secret of the organization''s sign-in that ends. Kept for 90 days.'
+        a certificate or client secret of the organization''s sign-in that ends, and the Horizon team''s requests to see
+
+        the tenant''s data. Kept for 90 days.'
       operationId: list_notifications_v1_notifications_get
       parameters:
       - name: unread
@@ -24015,7 +25670,9 @@ paths:
       tags:
       - notifications
       summary: Read My Notification Preferences
-      description: Where the signed-in user wants each kind of notification in their active tenant. Everywhere until they choose.
+      description: 'Where the signed-in user wants each kind of notification in their active tenant. Everywhere until they choose.
+
+        Notices of support access have no preference: tenant admins always get them.'
       operationId: read_my_notification_preferences_v1_me_notification_preferences_get
       responses:
         '200':
@@ -25563,11 +27220,12 @@ components:
             - data.read
             - data.ingest
             - forecast_runs.start
+            - scim.provision
           type: array
           maxItems: 3
           minItems: 1
           title: Permissions
-          description: What the key may do; only permissions you hold
+          description: 'What the key may do; only permissions you hold. `scim.provision` goes alone: it is for the company''s directory, which provisions people over SCIM, and takes `users.manage` and `sso.manage` to give'
         expires_in_days:
           type: integer
           maximum: 365.0
@@ -26960,6 +28618,23 @@ components:
       - items
       - next_cursor
       title: CursorPage[InventorySnapshotOut]
+    CursorPage_InvoiceOut_:
+      properties:
+        items:
+          items:
+            $ref: '#/components/schemas/InvoiceOut'
+          type: array
+          title: Items
+        next_cursor:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Next Cursor
+      type: object
+      required:
+      - items
+      - next_cursor
+      title: CursorPage[InvoiceOut]
     CursorPage_ItemLocationPolicyBody_:
       properties:
         items:
@@ -27317,6 +28992,23 @@ components:
       - items
       - next_cursor
       title: CursorPage[SourceMappingVersionOut]
+    CursorPage_SupportAccessOut_:
+      properties:
+        items:
+          items:
+            $ref: '#/components/schemas/SupportAccessOut'
+          type: array
+          title: Items
+        next_cursor:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Next Cursor
+      type: object
+      required:
+      - items
+      - next_cursor
+      title: CursorPage[SupportAccessOut]
     CursorPage_TransferLine_:
       properties:
         items:
@@ -27955,6 +29647,13 @@ components:
       - applied
       - failed
       title: EditStatus
+    EndedBy:
+      type: string
+      enum:
+      - time
+      - tenant
+      - platform
+      title: EndedBy
     EntraIn:
       properties:
         client_id:
@@ -29381,6 +31080,181 @@ components:
       - email
       - roles
       title: InvitationIn
+    InvoiceDetailOut:
+      properties:
+        id:
+          type: string
+          format: uuid
+          title: Id
+        month:
+          type: string
+          title: Month
+          description: YYYY-MM, in UTC
+          examples:
+          - 2027-04
+        status:
+          $ref: '#/components/schemas/InvoiceStatus'
+          description: An issued invoice never changes; one that needs review has no total yet
+        review_reason:
+          anyOf:
+          - $ref: '#/components/schemas/ReviewReason'
+          - type: 'null'
+        plan:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Plan
+          description: At the end of the month
+        total:
+          anyOf:
+          - $ref: '#/components/schemas/MoneyOut'
+          - type: 'null'
+        issued_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Issued At
+        due_on:
+          anyOf:
+          - type: string
+            format: date
+          - type: 'null'
+          title: Due On
+        active_series_peak:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Active Series Peak
+          description: The month's largest daily count
+        active_series_limit:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Active Series Limit
+          description: 'The month''s largest limit: what the peak is compared with'
+        planner_seats_limit:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Planner Seats Limit
+          description: With the seats sold beyond the plan's
+        lines:
+          items:
+            $ref: '#/components/schemas/InvoiceLineOut'
+          type: array
+          title: Lines
+          description: They add up to the total
+      additionalProperties: false
+      type: object
+      required:
+      - id
+      - month
+      - status
+      - review_reason
+      - plan
+      - total
+      - issued_at
+      - due_on
+      - active_series_peak
+      - active_series_limit
+      - planner_seats_limit
+      - lines
+      title: InvoiceDetailOut
+    InvoiceLineOut:
+      properties:
+        kind:
+          $ref: '#/components/schemas/LineKind'
+        plan:
+          type: string
+          title: Plan
+        first_day:
+          type: string
+          format: date
+          title: First Day
+        last_day:
+          type: string
+          format: date
+          title: Last Day
+        quantity:
+          type: integer
+          title: Quantity
+          description: Blocks of 1,000 active series, or planner seats; 1 for the plan's fee
+        unit_price:
+          $ref: '#/components/schemas/MoneyOut'
+          description: Of a whole month
+        amount:
+          $ref: '#/components/schemas/MoneyOut'
+      additionalProperties: false
+      type: object
+      required:
+      - kind
+      - plan
+      - first_day
+      - last_day
+      - quantity
+      - unit_price
+      - amount
+      title: InvoiceLineOut
+    InvoiceOut:
+      properties:
+        id:
+          type: string
+          format: uuid
+          title: Id
+        month:
+          type: string
+          title: Month
+          description: YYYY-MM, in UTC
+          examples:
+          - 2027-04
+        status:
+          $ref: '#/components/schemas/InvoiceStatus'
+          description: An issued invoice never changes; one that needs review has no total yet
+        review_reason:
+          anyOf:
+          - $ref: '#/components/schemas/ReviewReason'
+          - type: 'null'
+        plan:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Plan
+          description: At the end of the month
+        total:
+          anyOf:
+          - $ref: '#/components/schemas/MoneyOut'
+          - type: 'null'
+        issued_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Issued At
+        due_on:
+          anyOf:
+          - type: string
+            format: date
+          - type: 'null'
+          title: Due On
+      additionalProperties: false
+      type: object
+      required:
+      - id
+      - month
+      - status
+      - review_reason
+      - plan
+      - total
+      - issued_at
+      - due_on
+      title: InvoiceOut
+    InvoiceStatus:
+      type: string
+      enum:
+      - issued
+      - needs_review
+      title: InvoiceStatus
     ItemIn:
       properties:
         attributes:
@@ -29987,6 +31861,13 @@ components:
       - route_capacity
       title: LimitedBy
       description: Why a transfer is less than what was asked for.
+    LineKind:
+      type: string
+      enum:
+      - plan_fee
+      - extra_series
+      - extra_seats
+      title: LineKind
     LocaleChoice:
       properties:
         locale:
@@ -30683,6 +32564,25 @@ components:
           - type: 'null'
           title: Balances On
           description: The day of the stock balances; null for the rest
+        plan_version_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Plan Version Id
+          description: The plan version that was read; null for the rest
+        edits_seq:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Edits Seq
+          description: The last of the plan's edits that the numbers include, as `seq` in the grid; null for the rest
+        edits_pending:
+          anyOf:
+          - type: boolean
+          - type: 'null'
+          title: Edits Pending
+          description: 'Whether later edits are still being applied: ask again to see them. null for the rest'
         bucket:
           anyOf:
           - $ref: '#/components/schemas/Bucket'
@@ -30707,6 +32607,9 @@ components:
       - run_id
       - snapshot_id
       - balances_on
+      - plan_version_id
+      - edits_seq
+      - edits_pending
       - bucket
       - rows
       - truncated
@@ -30764,7 +32667,7 @@ components:
           maxItems: 5
           minItems: 1
           title: Metrics
-          description: 'All of one source: forecast, demand or stock'
+          description: 'All of one source: forecast, demand, stock or plan'
         dimensions:
           items:
             type: string
@@ -30808,7 +32711,14 @@ components:
             format: uuid
           - type: 'null'
           title: Run Id
-          description: The forecast run that forecast and demand are read of; without it, the published run of the `default` scope. Demand is the history that the run was made from. Stock takes none
+          description: The forecast run that forecast and demand are read of; without it, the published run of the `default` scope. Demand is the history that the run was made from. Stock and a plan take none
+        plan_version_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Plan Version Id
+          description: The plan version that plan metrics are read of, in any state; without it, the one of the `default` scope that was published last. The others take none
         order_by:
           anyOf:
           - type: string
@@ -30833,10 +32743,12 @@ components:
       properties:
         dimensions:
           additionalProperties:
-            type: string
+            anyOf:
+            - type: string
+            - type: 'null'
           type: object
           title: Dimensions
-          description: The code or the first day of the period, by dimension
+          description: 'The code or the first day of the period, by dimension. null, for a plan: the series that are under no node of the level, or have no such code'
         values:
           additionalProperties:
             anyOf:
@@ -30866,6 +32778,24 @@ components:
       - amount
       title: Money
       description: An amount in the tenant's currency.
+    MoneyOut:
+      properties:
+        amount:
+          type: string
+          title: Amount
+          description: A decimal string
+          examples:
+          - '4900.00'
+        currency:
+          type: string
+          const: BRL
+          title: Currency
+      additionalProperties: false
+      type: object
+      required:
+      - amount
+      - currency
+      title: MoneyOut
     NetworkVersionOut:
       properties:
         version:
@@ -31070,6 +33000,8 @@ components:
       - comment_mention
       - comment_reply
       - sso_ending
+      - support_requested
+      - support_opened
       title: NoticeKind
       description: What happened. A kind is added with the event it comes from.
     NotificationOut:
@@ -31105,7 +33037,7 @@ components:
         scope:
           type: string
           title: Scope
-          description: The scope of the run or of the plan version. For `sso_ending`, the last day (ISO 8601)
+          description: The scope of the run or of the plan version. For `sso_ending`, the last day (ISO 8601); for `support_requested` and `support_opened`, `support`
         created_at:
           type: string
           format: date-time
@@ -31233,11 +33165,13 @@ components:
       - users.manage
       - api_keys.manage
       - sso.manage
+      - support_access.manage
       - connectors.manage
       - billing.manage
       - audit.read
       - usage.read
       - feature_flags.manage
+      - scim.provision
       - data.read
       - data.ingest
       - data_quality.configure
@@ -31292,6 +33226,7 @@ components:
           - mean
           - window_mean
           - lgbm
+          - chronos_bolt_small
           title: Model
           description: The only model of those series
         item_code:
@@ -31599,6 +33534,92 @@ components:
       type: object
       title: PolicyDefaultsBody
       description: For item-locations without a value of their own or in master data. The default service levels are by segment.
+    PolicyDifference:
+      properties:
+        cycle_service_level:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Cycle Service Level
+        fill_rate:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Fill Rate
+        average_inventory_value:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Average Inventory Value
+        orders:
+          type: integer
+          title: Orders
+        stockout_days:
+          type: integer
+          title: Stockout Days
+      additionalProperties: false
+      type: object
+      required:
+      - cycle_service_level
+      - fill_rate
+      - average_inventory_value
+      - orders
+      - stockout_days
+      title: PolicyDifference
+      description: A policy less the current one.
+    PolicyResultOut:
+      properties:
+        name:
+          type: string
+          title: Name
+        cycle_service_level:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Cycle Service Level
+          description: Share of the cycles between two receipts without demand left waiting, which is what a service level asks for. Null without a receipt
+        fill_rate:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Fill Rate
+          description: Share of the demand, at unit cost, that was served on its day
+        average_inventory_value:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Average Inventory Value
+          description: Stock at the end of each day at unit cost, on average, in the tenant's currency
+        average_inventory_quantity:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Average Inventory Quantity
+          description: In the item's unit, when the group is one item-location; units of different items do not add up
+        orders:
+          type: integer
+          title: Orders
+        stockout_days:
+          type: integer
+          title: Stockout Days
+          description: Days that ended with demand waiting, added up over the item-locations
+        against_current:
+          anyOf:
+          - $ref: '#/components/schemas/PolicyDifference'
+          - type: 'null'
+          description: Null for the current policy
+      additionalProperties: false
+      type: object
+      required:
+      - name
+      - cycle_service_level
+      - fill_rate
+      - average_inventory_value
+      - average_inventory_quantity
+      - orders
+      - stockout_days
+      - against_current
+      title: PolicyResultOut
     Preference:
       properties:
         kind:
@@ -32291,6 +34312,15 @@ components:
       - email
       - signed_at
       title: ReviewOwnerOut
+    ReviewReason:
+      type: string
+      enum:
+      - plan_missing
+      - usage_not_counted
+      - plan_price_missing
+      - series_price_missing
+      - seat_price_missing
+      title: ReviewReason
     RolesIn:
       properties:
         roles:
@@ -32753,7 +34783,7 @@ components:
             maxItems: 1000
           - type: 'null'
           title: Pins
-          description: Models chosen by hand. The pin with the most codes wins, then the first. Without this field the run has the pins of its scope's published run; an empty list removes them. A code that no series has pins nothing
+          description: Models chosen by hand. The pin with the most codes wins, then the first. Without this field the run has the pins of its scope's published run; an empty list removes them. A code that no series has pins nothing. A pretrained model cannot be pinned in a run of more than 64 periods, and such a run leaves it out of the published run's pins
       additionalProperties: false
       type: object
       required:
@@ -32964,6 +34994,24 @@ components:
       - paused
       - updated_at
       title: ScheduleOut
+    ScimError:
+      type: object
+      description: An error of SCIM (RFC 7644 §3.12). Nothing the caller sent is echoed.
+      required:
+      - schemas
+      - status
+      - detail
+      properties:
+        schemas:
+          type: array
+          items:
+            type: string
+        status:
+          type: string
+        scimType:
+          type: string
+        detail:
+          type: string
     ScopeIn:
       properties:
         hierarchy:
@@ -33207,12 +35255,247 @@ components:
       required:
       - seq
       title: SignOffIn
+    SimulatedPolicy:
+      properties:
+        name:
+          type: string
+          maxLength: 60
+          minLength: 1
+          title: Name
+          description: Any but `current`, and not twice
+        service_levels:
+          additionalProperties:
+            type: number
+            exclusiveMaximum: 1.0
+            exclusiveMinimum: 0.0
+          propertyNames:
+            enum:
+            - AX
+            - AY
+            - AZ
+            - BX
+            - BY
+            - BZ
+            - CX
+            - CY
+            - CZ
+          type: object
+          title: Service Levels
+          description: Cycle service levels by segment, 0 to 1
+        lead_time_days:
+          anyOf:
+          - type: number
+            maximum: 3650.0
+            minimum: 0.0
+          - type: 'null'
+          title: Lead Time Days
+        lead_time_deviation_days:
+          anyOf:
+          - type: number
+            maximum: 3650.0
+            minimum: 0.0
+          - type: 'null'
+          title: Lead Time Deviation Days
+        review_days:
+          anyOf:
+          - type: number
+            maximum: 3650.0
+            minimum: 0.0
+          - type: 'null'
+          title: Review Days
+          description: 0 for orders on any day
+      additionalProperties: false
+      type: object
+      required:
+      - name
+      title: SimulatedPolicy
+      description: 'A policy, as what it changes in the current one. At least one value is given, and it counts for every
+
+        item-location of the scope. What is left out stays as the run has it.'
+    SimulationGroup:
+      properties:
+        segment:
+          anyOf:
+          - type: string
+            enum:
+            - AX
+            - AY
+            - AZ
+            - BX
+            - BY
+            - BZ
+            - CX
+            - CY
+            - CZ
+          - type: 'null'
+          title: Segment
+          description: Null for all of the item-locations
+        item_locations:
+          type: integer
+          title: Item Locations
+        unpriced:
+          type: integer
+          title: Unpriced
+          description: 'Item-locations without a unit cost in master data: not in `fill_rate`, nor in the value'
+        policies:
+          items:
+            $ref: '#/components/schemas/PolicyResultOut'
+          type: array
+          title: Policies
+          description: '`current` first, then the others in the order asked'
+      additionalProperties: false
+      type: object
+      required:
+      - segment
+      - item_locations
+      - unpriced
+      - policies
+      title: SimulationGroup
+    SimulationIn:
+      properties:
+        run_id:
+          type: string
+          format: uuid
+          title: Run Id
+          description: A completed forecast run, whose history and inventory policies are used
+        policies:
+          items:
+            $ref: '#/components/schemas/SimulatedPolicy'
+          type: array
+          maxItems: 3
+          minItems: 1
+          title: Policies
+          description: Compared with the current policy, which is always there
+        scope:
+          $ref: '#/components/schemas/SimulationScope'
+      additionalProperties: false
+      type: object
+      required:
+      - run_id
+      - policies
+      title: SimulationIn
+    SimulationOut:
+      properties:
+        id:
+          type: string
+          format: uuid
+          title: Id
+        run_id:
+          type: string
+          format: uuid
+          title: Run Id
+        scope:
+          $ref: '#/components/schemas/SimulationScope'
+        policies:
+          items:
+            $ref: '#/components/schemas/SimulatedPolicy'
+          type: array
+          title: Policies
+        status:
+          $ref: '#/components/schemas/SimulationStatus'
+        error_code:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Error Code
+          description: 'Why it failed: `simulation_too_large` (over 50,000 item-locations: narrow the scope), `run_without_inventory_policies`, `run_not_found`, or `simulation_failed` for anything else'
+        created_at:
+          type: string
+          format: date-time
+          title: Created At
+        created_by:
+          type: string
+          title: Created By
+        finished_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Finished At
+        skipped:
+          anyOf:
+          - additionalProperties:
+              type: integer
+            type: object
+          - type: 'null'
+          title: Skipped
+          description: 'The item-locations left out, by reason: `no_lead_time`, `interval_too_long` (over 365 days of lead time and review), `short_history`, `no_demand`'
+        results:
+          anyOf:
+          - items:
+              $ref: '#/components/schemas/SimulationGroup'
+            type: array
+          - type: 'null'
+          title: Results
+          description: All the item-locations, then each segment that has any; null until it completes
+      additionalProperties: false
+      type: object
+      required:
+      - id
+      - run_id
+      - scope
+      - policies
+      - status
+      - error_code
+      - created_at
+      - created_by
+      - finished_at
+      - skipped
+      - results
+      title: SimulationOut
+      description: 'Every policy is replayed on the same item-locations and the same demand, so the results compare. They do not
+
+        promise a service level: the replay forecasts more simply than a run does.'
+    SimulationScope:
+      properties:
+        segments:
+          items:
+            type: string
+            enum:
+            - AX
+            - AY
+            - AZ
+            - BX
+            - BY
+            - BZ
+            - CX
+            - CY
+            - CZ
+          type: array
+          maxItems: 9
+          title: Segments
+        location_code:
+          anyOf:
+          - type: string
+            maxLength: 256
+            minLength: 1
+          - type: 'null'
+          title: Location Code
+        item_code:
+          anyOf:
+          - type: string
+            maxLength: 256
+            minLength: 1
+          - type: 'null'
+          title: Item Code
+      additionalProperties: false
+      type: object
+      title: SimulationScope
+      description: The item-locations of the run that fit all that is given; without anything, all of them.
+    SimulationStatus:
+      type: string
+      enum:
+      - running
+      - completed
+      - failed
+      title: SimulationStatus
     Source:
       type: string
       enum:
       - forecast
       - demand
       - stock
+      - plan
       title: Source
       description: Where numbers come from. The metrics of a query are all of one, so that a row never mixes two sets of rows.
     SourceGrainModel:
@@ -33848,6 +36131,97 @@ components:
       - created_by
       - locations
       title: SupplyNetworkOut
+    SupportAccessOut:
+      properties:
+        id:
+          type: string
+          format: uuid
+          title: Id
+          description: Also the `target_id` of its events in `GET /v1/audit-events`
+        requested_by:
+          type: string
+          title: Requested By
+          description: The id of the person of the Horizon team, in their own realm
+        reason:
+          type: string
+          title: Reason
+        hours:
+          type: integer
+          title: Hours
+          description: How long it lasts from the approval, 1 to 4
+        state:
+          $ref: '#/components/schemas/SupportAccessState'
+        requested_at:
+          type: string
+          format: date-time
+          title: Requested At
+        answer_by:
+          type: string
+          format: date-time
+          title: Answer By
+          description: When a request that nobody answered ends
+        answered_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Answered At
+        answered_by:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Answered By
+          description: The user who approved or declined it
+        ends_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Ends At
+          description: 'Of an approved access: when it ends by itself'
+        ended_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Ended At
+          description: When it ended, however it did
+        ended_by:
+          anyOf:
+          - $ref: '#/components/schemas/EndedBy'
+          - type: 'null'
+          description: What ended an access that was open
+        reads:
+          type: integer
+          title: Reads
+          description: How often the Horizon team looked. Each time is in the audit log
+      additionalProperties: false
+      type: object
+      required:
+      - id
+      - requested_by
+      - reason
+      - hours
+      - state
+      - requested_at
+      - answer_by
+      - answered_at
+      - answered_by
+      - ends_at
+      - ended_at
+      - ended_by
+      - reads
+      title: SupportAccessOut
+    SupportAccessState:
+      type: string
+      enum:
+      - waiting
+      - open
+      - declined
+      - withdrawn
+      - unanswered
+      - ended
+      title: SupportAccessState
     TotalsOut:
       properties:
         series:

@@ -34,8 +34,12 @@ def test_the_released_definitions_load() -> None:
     assert set(models[1].metrics) == {
         *("forecast_quantity", "demand_quantity", "demand_value"),
         *("stock_on_hand", "stock_in_transit", "stock_on_order"),
+        *("plan_quantity", "plan_forecast_quantity"),
     }
-    assert set(models[1].dimensions) == {"item", "location", "customer", "channel", "demand_type", "period"}
+    assert set(models[1].dimensions) == {
+        *("item", "location", "customer", "channel", "demand_type", "period"),
+        *(f"{tree}_level_{level}" for tree in ("product", "location", "customer", "channel") for level in range(2, 9)),
+    }
     # Every column that a source offers has a definition, so none is reachable that nobody named.
     assert {(one.source, one.column) for one in models[1].metrics.values()} == {
         (source, column) for source, columns in MEASURES.items() for column in columns

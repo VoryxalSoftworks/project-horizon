@@ -31,11 +31,13 @@ class Permission(StrEnum):
     USERS_MANAGE = "users.manage"
     API_KEYS_MANAGE = "api_keys.manage"
     SSO_MANAGE = "sso.manage"
+    SUPPORT_ACCESS_MANAGE = "support_access.manage"
     CONNECTORS_MANAGE = "connectors.manage"
     BILLING_MANAGE = "billing.manage"
     AUDIT_READ = "audit.read"
     USAGE_READ = "usage.read"
     FEATURE_FLAGS_MANAGE = "feature_flags.manage"
+    SCIM_PROVISION = "scim.provision"  # no role has it: only an API key made for it (ADR-0033)
     # Data
     DATA_READ = "data.read"
     DATA_INGEST = "data.ingest"
@@ -70,6 +72,7 @@ MATRIX: Mapping[str, frozenset[Permission]] = MappingProxyType(
                 P.USERS_MANAGE,
                 P.API_KEYS_MANAGE,
                 P.SSO_MANAGE,
+                P.SUPPORT_ACCESS_MANAGE,
                 P.CONNECTORS_MANAGE,
                 P.BILLING_MANAGE,
                 P.AUDIT_READ,

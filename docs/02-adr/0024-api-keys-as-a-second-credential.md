@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Accepted. Amends [ADR-0016](0016-tenant-context-and-least-privilege-credentials.md) |
+| **Status** | Accepted. Amended by [ADR-0033](0033-provision-people-over-scim.md): one kind of key provisions people. Amends [ADR-0016](0016-tenant-context-and-least-privilege-credentials.md) |
 | **Date** | 2026-12-23 |
 | **Deciders** | Platform and security code owners |
 | **Related** | [ADR-0011](0011-keycloak-identity.md) · [ADR-0021](0021-operator-tenant-context.md) · [Security §2, §4.1](../01-architecture/08-multi-tenancy-and-security.md#41-where-the-tenant-context-comes-from) · [API §3.7](../01-architecture/09-api-design.md#37-rate-limits) · [#399](https://github.com/VoryxalSoftworks/project-horizon/issues/399) · [#106](https://github.com/VoryxalSoftworks/project-horizon/issues/106) |

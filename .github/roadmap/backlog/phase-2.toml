@@ -113,6 +113,15 @@ outcome = "Planners compare policies by simulated service level and inventory va
 acceptance = ["Simulation over historical demand", "Side-by-side comparison of policies"]
 prereqs = ["p2-replenishment"]
 
+[[issue]]
+key = "p2-policy-comparison-screen"
+milestone = "m2-supply"
+area = "frontend"
+title = "web: compare inventory policies"
+outcome = "Supply planners compare inventory policies on a screen before they save one."
+acceptance = ["A simulation asked for from a completed run: one to three policies, and the segments, location or item to compare them on", "The policies side by side, in all and by segment, each with its difference to the current policy", "What was left out and why, what has no cost, and that the numbers compare policies and do not promise a service level, are said on the screen", "Earlier simulations listed and opened again", "Keyboard and screen reader use covered by tests"]
+prereqs = ["p2-policy-simulation"]
+
 # =========================================================================== M2.3 S&OP and scenarios
 
 [[issue]]
@@ -185,9 +194,52 @@ key = "p2-scim"
 milestone = "m2-integrations"
 area = "security"
 title = "security: SCIM user provisioning"
-outcome = "Customers provision and deprovision users and groups from their identity provider."
-acceptance = ["SCIM 2.0 users and groups", "Tested with Entra ID and Okta"]
+outcome = "Customers provision and deprovision their users from their identity provider: whoever leaves the company loses access to Horizon."
+acceptance = ["SCIM 2.0 users", "Tested with the requests that Entra ID and Okta document"]
 prereqs = ["p1-platform"]
+
+[[issue]]
+key = "p2-scim-groups"
+milestone = "m2-integrations"
+area = "security"
+title = "security: SCIM groups, and the roles they take away"
+outcome = "A change of somebody's groups at the customer's provider reaches their Horizon roles without waiting for the next sign-in. Users are provisioned already; the pairs of group and role of the SSO connection stay the only mapping, and SCIM never gives a role (ADR-0033)."
+acceptance = [
+  "SCIM 2.0 groups: created, renamed, given and taken members, and deleted, with the requests that Entra ID and Okta document",
+  "Somebody who left every group of a role loses the role and is signed out; when a pair of the role names a group that SCIM never sent, the role stays until the next sign-in",
+  "Somebody who joined a group is signed out, and the next sign-in gives the role",
+  "Members with a Horizon password keep their roles, and no request gives anybody a role",
+]
+prereqs = ["p2-scim"]
+
+[[issue]]
+key = "p2-scim-settings-screen"
+milestone = "m2-integrations"
+area = "frontend"
+title = "web: provisioning on the SSO settings screen, and a reminder before its key ends"
+outcome = "A tenant admin connects the company's directory without the API, sees whom it could not shut out, and is told before the key ends. When it ends nobody is shut out any more, and today nobody is told."
+acceptance = [
+  "A tenant admin makes, replaces and revokes the provisioning key, and sees the address to set at the provider, in Portuguese, English and Spanish",
+  "The screen shows how many people are provisioned, when the directory last called, and who is inactive there and still has access, with the reason",
+  "Tenant admins get a notice, in the app and by mail, 30 and 7 days before the key ends",
+]
+prereqs = ["p2-scim", "p1-sso-settings-screen"]
+
+[[issue]]
+key = "p2-scim-real-providers"
+milestone = "m2-integrations"
+area = "security"
+title = "security: try SCIM provisioning with a real Entra ID and a real Okta"
+outcome = "Provisioning is known to work with the two directories that most customers have. The tests send the requests they document; what the real services send, and how they retry, needs a directory of each, which a person owns."
+acceptance = [
+  "A person assigned in a real Entra ID is provisioned, signs in, loses the session when unassigned, and comes back when assigned again",
+  "The same with a real Okta",
+  "Each provider's connection test succeeds, and a revoked key shows as an error there",
+  "The names of the attributes that came are recorded, and docs/04-operations/customer-provisioning.md says what differed",
+]
+prereqs = ["p2-scim"]
+evidence = "acceptance"
+evidence_details = "A maintainer reviews the recorded results of each provider and comments /accept."
 
 # =========================================================================== M2.5 Copilot v1
 
@@ -228,6 +280,19 @@ acceptance = [
 prereqs = ["p2-semantic-layer", "p1-grid"]
 
 [[issue]]
+key = "p2-semantic-levels"
+milestone = "m2-copilot"
+area = "copilot"
+title = "copilot: hierarchy levels for demand and stock in the semantic layer"
+outcome = "Metric queries answer demand and stock by the levels of the hierarchies too, so they can be read next to the plan's numbers by region or category."
+acceptance = [
+  "Hierarchy levels as dimensions and filters of the demand and stock metrics",
+  "The answer names the hierarchy versions it used, and a query may name them",
+  "Series or items under no node of a level have a row of their own, as for a plan",
+]
+prereqs = ["p2-semantic-plan"]
+
+[[issue]]
 key = "p2-copilot"
 milestone = "m2-copilot"
 area = "copilot"
@@ -260,10 +325,75 @@ prereqs = ["p2-copilot", "p2-explanations", "p2-sop-scenarios"]
 key = "p2-self-serve"
 milestone = "m2-gtm"
 area = "product"
-title = "product: self-serve trial with sample data"
-outcome = "A prospect starts a trial alone and explores Horizon on a realistic sample dataset."
-acceptance = ["Trial tenant provisioning is automatic", "Sample data from the synthetic generator", "Trial expiry and conversion path"]
+title = "product: sample data and a first forecast for a trial tenant"
+outcome = "One command fills an empty tenant with a realistic sample dataset and ends with a published forecast."
+acceptance = [
+  "One command fills an empty tenant and ends with a published forecast",
+  "The data comes from the synthetic generator and its history ends the week before the build",
+  "A repeat or a stop half-way loads nothing twice",
+  "A tenant with data of its own, or one that is not active, is refused and unchanged, and another tenant sees nothing",
+  "The request is audited",
+]
 prereqs = ["p1-admin-console", "p0-synthetic-data"]
+
+[[issue]]
+key = "p2-trial-term"
+milestone = "m2-gtm"
+area = "product"
+title = "product: trial plan with an end date, limits and a path to customer"
+outcome = "A trial lasts 14 days within its limits, warns before it ends, closes by itself, and leads to a contract through the team."
+acceptance = [
+  "A `trial` plan ends after 14 days, and the team can extend it once by 14",
+  "A trial has at most 3 people, the sample's 500 series, 1 forecast at a time and 5 a day, and no API keys, Bridge Agents, webhooks or SSO",
+  "Its admins get a mail 3 days before the end and on the day",
+  "Access ends that day through a database function that can close only a tenant whose trial has ended, accepted in an ADR; the data waits 14 days, and erasing it stays an operator's command",
+  "A button tells the team that a prospect wants to become a customer",
+]
+prereqs = ["p2-self-serve", "p0-run-caps"]
+
+[[issue]]
+key = "p2-trial-sign-up"
+milestone = "m2-gtm"
+area = "product"
+title = "product: self-serve sign-up for a trial"
+outcome = "A prospect confirms a company address and gets a trial tenant with sample data, alone. Sign-up is off in every environment until a maintainer opens it."
+acceptance = [
+  "A stranger who confirms a company address, with a second factor, gets a trial tenant with sample data and no operator step",
+  "One trial per company domain, 10 new a day and 50 active; past that, a waiting list",
+  "Registering an address that belongs to somebody else gives no access to an invitation sent to it, settled in an ADR",
+  "Sign-up is off by default in every environment",
+]
+prereqs = ["p2-trial-term", "p1-admin-console-tenants"]
+
+[[issue]]
+key = "p2-invoices"
+milestone = "m2-gtm"
+area = "platform"
+title = "platform: monthly invoices from usage and plan"
+outcome = "Each month Horizon calculates and keeps one invoice per customer with recorded billing terms, from the plan and the metered usage. Nothing is sent or charged."
+acceptance = [
+  "An invoice is the plan's fee plus the metered peak above what the plan includes, and the extra seats sold",
+  "A change of plan inside a month is charged by day when it is an upgrade, and from the next month when it is a downgrade",
+  "A month has one invoice however often the job runs, and an issued invoice cannot be changed",
+  "A tenant without billing terms is never invoiced, and an invoice with a missing price is held for review",
+  "Only who holds `billing.manage` in the tenant reads its invoices",
+  "A customer who leaves gets a last invoice before the tenant is closed",
+]
+prereqs = ["p1-metering"]
+
+[[issue]]
+key = "p2-billing-port"
+milestone = "m2-gtm"
+area = "platform"
+title = "platform: collection, NFS-e and reminders behind a provider port"
+outcome = "Invoices go through collection, an NFS-e each and reminders against a fake provider, so that a real provider is only an adapter."
+acceptance = [
+  "An ADR with the status Proposed names the recommended provider and what must be known before it is accepted",
+  "Each issued invoice asks the provider for one charge and one NFS-e, and a repeat asks for no second one",
+  "A payment, a refusal and a cancelled NFS-e at the provider reach the invoice",
+  "Tenant admins are reminded 3 days before the due date and 1, 7 and 15 days after; after 30 days the team is told, and nothing is blocked",
+]
+prereqs = ["p2-invoices"]
 
 [[issue]]
 key = "p2-billing"
@@ -272,7 +402,7 @@ area = "platform"
 title = "platform: billing integration"
 outcome = "Customers are invoiced from metered usage and their plan, with Brazilian invoicing requirements met."
 acceptance = ["Billing reflects metered usage", "NFS-e issued per invoice", "Dunning and plan changes"]
-prereqs = ["p1-metering"]
+prereqs = ["p1-metering", "p2-invoices", "p2-billing-port", "p0-company-cnpj"]
 
 [[issue]]
 key = "p2-es419"
@@ -290,6 +420,6 @@ area = "product"
 title = "exit: 15 paying customers, ≥ 50 % running S&OP in Horizon, GRR ≥ 90 %"
 outcome = "The Phase 2 commercial exit criteria are met and reported."
 acceptance = ["Customer and S&OP usage report linked", "GRR calculation linked"]
-prereqs = ["p2-gap-to-budget", "p2-drp", "p2-copilot-summaries", "p2-integrations", "p2-self-serve", "p2-billing"]
+prereqs = ["p2-gap-to-budget", "p2-drp", "p2-copilot-summaries", "p2-integrations", "p2-self-serve", "p2-trial-term", "p2-trial-sign-up", "p2-billing"]
 evidence = "acceptance"
 evidence_details = "A maintainer reviews the commercial report and comments /accept."

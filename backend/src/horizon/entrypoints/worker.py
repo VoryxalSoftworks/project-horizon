@@ -4,7 +4,8 @@
 and gives running activities `HORIZON_WORKER_SHUTDOWN_SECONDS` to finish, so a rollout never cuts one off;
 Temporal retries any that don't. The process refuses to start without Temporal settings, and outside the local
 environments with a credential that is not its queue's (`refuse_other_credentials`). `ready_file` exists once it has
-used the grant key, reached Temporal and run a query as its database role: the readiness probe looks for it.
+used the grant key, reached Temporal and run a query as its database role: the readiness probe looks for it. A queue may
+need more (`Registration.prepare`): until it is there, its worker takes no work.
 """
 
 from __future__ import annotations
@@ -16,7 +17,7 @@ import logging
 import signal
 import sys
 import tempfile
-from collections.abc import Callable, Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import date, timedelta
@@ -62,6 +63,7 @@ from horizon.modules.ingestion import api as ingestion
 from horizon.modules.notifications import api as notifications
 from horizon.modules.planning import api as planning
 from horizon.modules.tenancy import api as tenancy
+from horizon.modules.trials import api as trials
 from horizon.modules.webhooks import api as webhooks
 
 logger = logging.getLogger("horizon.worker")
@@ -73,6 +75,7 @@ WEBHOOKS_AT_ONCE = 50  # likewise: each request waits for a customer's server, f
 
 READY_AFTER_SECONDS = 3.0  # a worker that Temporal refuses, its namespace say, has ended by then
 READY_RETRY_SECONDS = 5.0  # between looks at a database that does not answer yet
+PREPARE_RETRY_SECONDS = 30.0  # between looks for what a queue needs: one may download a model's weights again
 # Secrets that no worker uses: the api's and the gateway's.
 _NEVER_A_WORKERS = ("cache_url", "gateway_agent_ca_key", "plan_key")
 _LAKE_CREDENTIALS = ("s3_access_key", "s3_secret_key")
@@ -105,6 +108,8 @@ class Resources:
     # secrets of tenants' identity providers; and what sends, on the webhooks worker only.
     tenant_keys: TenantKeys | None = None
     webhook_sender: webhooks.Sender | None = None
+    sample_data: Path | None = None  # the files of a trial's sample data (HORIZON_SAMPLE_DATA_DIR), on the ingest queue
+    pretrained_models: bool = False  # whether every forecast run has them (HORIZON_PRETRAINED_MODELS)
 
     @property
     def storage(self) -> ObjectStorage:
@@ -135,6 +140,8 @@ class Registration:
     # Whether the queue's worker calls addresses that customers chose. Its deployment alone may reach all of the
     # internet, and it gets nothing else to reach (08 §9.2).
     sends_webhooks: bool = False
+    # What the queue's work needs before its worker takes any: whether it is there. Asked again until it is.
+    prepare: Callable[[Resources], Awaitable[bool]] | None = None
 
 
 def _outbox_activities(resources: Resources) -> Sequence[Callable[..., Any]]:
@@ -178,6 +185,7 @@ def _identity_activities(resources: Resources) -> Sequence[Callable[..., Any]]:
         *tenancy.member_activities(work, members),
         *tenancy.members_sync_activities(work, members),
         *tenancy.sso_activities(sso),
+        *tenancy.scim_activities(work, members),
     ]
 
 
@@ -251,8 +259,8 @@ REGISTRY: dict[str, Registration] = {
         sends_webhooks=True,
     ),
     ingestion.INGEST_TASK_QUEUE: Registration(
-        workflows=ingestion.WORKFLOWS,
-        activity_factories=[ingestion.worker_activities],
+        workflows=[*ingestion.WORKFLOWS, *trials.WORKFLOWS],
+        activity_factories=[ingestion.worker_activities, trials.worker_activities],
         max_concurrent_activities=ingestion.MAX_CONCURRENT_FILES,
     ),
 }
@@ -268,19 +276,25 @@ PROJECTION_QUEUE = "horizon-projection-load"
 
 def _forecast() -> Registration:
     from horizon.modules.forecasting import api as forecasting  # noqa: PLC0415 - needs the ml group
+    from horizon.modules.inventory import api as inventory  # noqa: PLC0415 - as above
 
-    return Registration(workflows=forecasting.WORKFLOWS, activity_factories=[forecasting.worker_activities])
+    return Registration(
+        workflows=(*forecasting.WORKFLOWS, inventory.PolicySimulationWorkflow),
+        activity_factories=[forecasting.worker_activities, inventory.simulation_activities],
+    )
 
 
 def _forecast_compute() -> Registration:
     from horizon.modules.forecasting import api as forecasting  # noqa: PLC0415 - needs the ml group
     from horizon.modules.inventory import api as inventory  # noqa: PLC0415 - needs the ml group
 
-    # One run holds a tenant's panel in memory: one compute at a time per process, or the segments of one run.
+    # One run holds a tenant's panel in memory: one compute at a time per process, or the segments of one run, or one
+    # policy simulation.
     return Registration(
         workflows=(),
         activity_factories=[forecasting.compute_activities, inventory.compute_activities],
         max_concurrent_activities=1,
+        prepare=forecasting.compute_ready,
     )
 
 
@@ -405,6 +419,20 @@ async def _say_ready(engine: AsyncEngine, ready: Path) -> None:
             return
 
 
+async def _wait_or_stop(stop: asyncio.Event, seconds: float) -> None:
+    with contextlib.suppress(TimeoutError):
+        await asyncio.wait_for(stop.wait(), seconds)
+
+
+async def _prepared(prepare: Callable[[Resources], Awaitable[bool]], resources: Resources, stop: asyncio.Event) -> bool:
+    """Wait until what the queue needs is there. False when the process is asked to stop first."""
+    while not stop.is_set():
+        if await prepare(resources):
+            return not stop.is_set()
+        await _wait_or_stop(stop, PREPARE_RETRY_SECONDS)
+    return False
+
+
 class _Runnable(Protocol):
     async def run(self) -> None: ...
     async def shutdown(self) -> None: ...
@@ -482,10 +510,18 @@ async def run_worker(settings: Settings, task_queue: str) -> None:
             settings.web_url if registration.sends_mail else None,
             tenant_keys(settings) if registration.sends_webhooks or registration.manages_members else None,
             webhooks.HttpsSender() if registration.sends_webhooks else None,
+            settings.sample_data_dir,
+            settings.runs_pretrained_models,
         )
         for factory in registration.activity_factories:
             activities.extend(factory(resources))
     try:
+        stop = asyncio.Event()
+        _stop_on_signals(stop)
+        if registration.prepare is not None and resources is not None:
+            if not await _prepared(registration.prepare, resources, stop):
+                logger.info("stopped before taking work")
+                return
         # Plain `def` activities (CPU-heavy or blocking work) run here, one thread per activity slot.
         with ThreadPoolExecutor(max_workers=slots) as executor:
             worker = Worker(
@@ -499,8 +535,6 @@ async def run_worker(settings: Settings, task_queue: str) -> None:
                 max_concurrent_activities=slots,
                 max_concurrent_workflow_tasks=settings.worker_max_concurrent_workflow_tasks,
             )
-            stop = asyncio.Event()
-            _stop_on_signals(stop)
             logger.info("worker started", extra={"task_queue": task_queue, "namespace": settings.temporal_namespace})
             saying = asyncio.create_task(_say_ready(unit_of_work.engine, ready_file(task_queue)))
             try:

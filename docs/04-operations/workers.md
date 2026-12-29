@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Accepted |
-| **Last reviewed** | 2026-12-27 |
+| **Last reviewed** | 2026-12-28 |
 | **Related** | [Security §4.3](../01-architecture/08-multi-tenancy-and-security.md#43-database-roles-and-runtime-credentials) · [The scheduler](scheduler.md) · [Audit integrity](audit-integrity.md) · [Incident response](incident-response.md) |
 
 ---
@@ -17,11 +17,11 @@ Each worker process (`python -m horizon.entrypoints.worker --task-queue <queue>`
 | `horizon-worker`, one container each | `horizon-ingest`, `horizon-forecast`, `horizon-forecast-compute`, `horizon-forecast-export` | Uploads, forecast runs, exports |
 | `horizon-worker-projection` | `horizon-projection-load` | Loads runs and plans for the grid, applies plan edits, retention |
 | `horizon-worker-default` | `horizon-default` | Hands outbox events to notifications and webhooks; purges |
-| `horizon-worker-billing` | `horizon-billing` | Daily usage |
+| `horizon-worker-billing` | `horizon-billing` | Daily usage, monthly invoices |
 | `horizon-worker-audit` | `horizon-audit` | Seals and checks the audit log, daily |
 | `horizon-worker-notifications` | `horizon-notifications` | Mail |
 | `horizon-worker-webhooks` | `horizon-webhooks` | Requests to customers' addresses |
-| `horizon-worker-identity` | `horizon-identity` | Member changes and invitations, the [daily comparison of members](members-sync.md), and tenants' [own identity providers](customer-sso.md) |
+| `horizon-worker-identity` | `horizon-identity` | Member changes and invitations, the [daily comparison of members](members-sync.md), tenants' [own identity providers](customer-sso.md), and the access of the people their [directories provision](customer-provisioning.md) |
 
 Two queues never share a process: a process has one database role, one set of credentials and one network policy.
 
@@ -79,6 +79,14 @@ The chart gives each worker of its own a NetworkPolicy: nothing connects to it, 
 
 ## 4. The order of a deploy
 
+**Before the first deploy to an environment, and before a deploy that pins new weights**, a person publishes the weights of the pretrained forecasting models to its lake, with the operator's credentials. `<directory>` has a copy of the pinned version ([development workflow](../03-engineering/development-workflow.md) says how to get it); the command checks it.
+
+```bash
+uv run --project backend python -m horizon.entrypoints.admin publish-weights chronos_bolt_small --from <directory>
+```
+
+The compute worker fetches them when it starts, about 200 MB for each pod, and is ready only then. Without them it takes no work and the deploy rolls back. Its log says `not ready: a model's weights are not there`, with the command. While a deploy with a new pin waits like that, runs that start can fail with `run_inputs_changed`, since the old compute worker still takes them: so publish first. If they cannot be published yet, set `HORIZON_PRETRAINED_MODELS` to `false` in the Secret `horizon-worker`: runs then go without the model.
+
 `_deploy.yml` does this on every deploy, to every environment:
 
 1. **Stop** the audit and projection workers (`infra/scripts/stop-workers.sh stop`) and wait until their pods are gone. An old audit worker that seals after a migration can lock a wrong digest for years, and an old projection worker can write over a plan's locked cells.
@@ -110,7 +118,9 @@ SEV2. No process has polled the queue for 10 minutes. Its work waits in Temporal
 
 1. `kubectl -n horizon get deployment,pods -l app.kubernetes.io/component=worker`; for the shared pod, `-l app.kubernetes.io/name=horizon-worker`. A Deployment at 0 was left by a deploy that was killed: §4.
 2. A pod that restarts: its last log line names the setting that is missing or refused (§2), Temporal or the grant key.
-3. A pod that runs and is not ready: its log says `not ready: the database does not answer`. Check the password of its role and PostgreSQL.
+3. A pod that runs and is not ready: its log says why.
+   - `not ready: the database does not answer`: check the password of its role and PostgreSQL.
+   - `not ready: a model's weights are not there`: publish them (§4). It looks again every 30 seconds.
 4. Every queue at once: Temporal, or the metrics don't arrive. Check the collector and `HORIZON_OTLP_ENDPOINT`.
 
 ### 5.2 WorkerQueueSlow

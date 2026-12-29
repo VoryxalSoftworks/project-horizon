@@ -62,11 +62,14 @@ from horizon.modules.forecasting.domain.retention import RETENTION_KIND
 from horizon.modules.forecasting.domain.run_retention import RUN_RETENTION_KIND
 from horizon.modules.forecasting.domain.runs import RunManifest
 from horizon.modules.forecasting.domain.schedules import SCHEDULE_KIND
+from horizon.modules.forecasting.workflows.first_run import FirstRuns
 from horizon.modules.forecasting.workflows.retention_starter import start_due_retention, start_due_run_retention
 from horizon.modules.forecasting.workflows.starter import start_forecast_run
+from horizon.modules.ingestion import api as ingestion
 from horizon.modules.notifications import api as notifications
 from horizon.modules.planning import api as planning
 from horizon.modules.tenancy import api as tenancy
+from horizon.modules.trials import api as trials
 from horizon.modules.webhooks import api as webhooks
 
 logger = logging.getLogger("horizon.scheduler")
@@ -90,6 +93,10 @@ def starters(unit_of_work: UnitOfWork, client: Client, grants: TenantGrants) -> 
     async def daily_usage(context: TenantContext, item_id: str, due_at: datetime, now: datetime) -> datetime | None:
         del item_id  # a tenant has one daily usage row
         return await billing.start_due_usage(client, grants, runs, context, due_at, now)
+
+    async def monthly_invoice(context: TenantContext, item_id: str, due_at: datetime, now: datetime) -> datetime | None:
+        del item_id  # a tenant has one row, once it has billing terms
+        return await billing.start_due_invoices(client, grants, runs, context, due_at, now)
 
     async def retention(context: TenantContext, item_id: str, due_at: datetime, now: datetime) -> datetime | None:
         del item_id  # a tenant has one retention row
@@ -129,6 +136,10 @@ def starters(unit_of_work: UnitOfWork, client: Client, grants: TenantGrants) -> 
         del item_id  # a tenant has one row
         return await tenancy.start_due_members_sync(client, grants, runs, context, due_at, now)
 
+    async def scim_apply(context: TenantContext, item_id: str, due_at: datetime, now: datetime) -> datetime | None:
+        del due_at  # the starter reads what is due
+        return await tenancy.start_due_scim(client, grants, runs, unit_of_work, context, item_id, now)
+
     async def erased_records(context: TenantContext, item_id: str, due_at: datetime, now: datetime) -> datetime | None:
         del item_id, due_at  # one row a tenant; the function goes by the database's clock
         return await tenancy.expire_erased_records(unit_of_work, context, now)
@@ -137,9 +148,22 @@ def starters(unit_of_work: UnitOfWork, client: Client, grants: TenantGrants) -> 
         del due_at  # it reads what ends
         return await tenancy.remind_of_sso(unit_of_work, context, item_id, now)
 
+    async def support_access(context: TenantContext, item_id: str, due_at: datetime, now: datetime) -> datetime | None:
+        del due_at, now  # an access ends by the database's clock
+        return await tenancy.lapse_support_access(unit_of_work, context, item_id)
+
+    uploads = ingestion.TemporalStarter(client, grants, runs)
+    sample_files = trials.TemporalSampleFiles(client, grants, runs)
+    first_runs = FirstRuns(unit_of_work, client, grants, runs)
+
+    async def sample_load(context: TenantContext, item_id: str, due_at: datetime, now: datetime) -> datetime | None:
+        del item_id, due_at  # one row a tenant; each step reads what the tenant has
+        return await trials.advance_sample(unit_of_work, uploads, sample_files, first_runs, context, now)
+
     return {
         SCHEDULE_KIND: forecast_run,
         billing.DAILY_KIND: daily_usage,
+        billing.INVOICE_KIND: monthly_invoice,
         audit.AUDIT_KIND: daily_audit,
         RETENTION_KIND: retention,
         RUN_RETENTION_KIND: run_retention,
@@ -149,17 +173,21 @@ def starters(unit_of_work: UnitOfWork, client: Client, grants: TenantGrants) -> 
         notifications.MAIL_KIND: notification_mail,
         webhooks.WEBHOOK_KIND: webhook_delivery,
         tenancy.SYNC_KIND: members_sync,
+        tenancy.SCIM_KIND: scim_apply,
         tenancy.ERASED_RECORDS_KIND: erased_records,
         tenancy.REMINDER_KIND: sso_reminder,
+        tenancy.SUPPORT_KIND: support_access,
+        trials.SAMPLE_KIND: sample_load,
         idempotency_purge.KIND: idempotency_purge.purge_starter(unit_of_work, client, grants),
         grant_runs_purge.KIND: grant_runs_purge.purge_starter(unit_of_work, client, grants),
         outbox_dispatch.KIND: outbox_dispatch.dispatch_starter(unit_of_work, client, grants),
     }
 
 
-# Work that goes on while a tenant is not active: a closed one's log is sealed and checked until it is erased, and what
-# an erased one keeps is deleted when its time is over. All other work waits, also of a kind added later.
-WHILE_CLOSED = frozenset({audit.AUDIT_KIND, tenancy.ERASED_RECORDS_KIND})
+# Work that goes on while a tenant is not active: a closed one's log is sealed and checked until it is erased, and gets
+# the end of a support access; what an erased one keeps is deleted when its time is over. All other work waits, also of
+# a kind added later.
+WHILE_CLOSED = frozenset({audit.AUDIT_KIND, tenancy.ERASED_RECORDS_KIND, tenancy.SUPPORT_KIND})
 
 
 def refuse_other_credentials(settings: Settings) -> None:

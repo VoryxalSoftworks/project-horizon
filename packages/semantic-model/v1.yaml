@@ -44,6 +44,20 @@ metrics:
     unit: item_units
     permission: data.read
     description: Ordered from suppliers, neither received nor in transit, on the day of the newest balances. Null when no balance says it.
+  - name: plan_quantity
+    source: plan
+    column: consensus
+    aggregate: sum
+    unit: item_units
+    permission: data.read
+    description: What a plan version expects to be sold, which is its forecast with the edits people made. The same number as the planning grid. Each item counts in its own unit.
+  - name: plan_forecast_quantity
+    source: plan
+    column: statistical
+    aggregate: sum
+    unit: item_units
+    permission: data.read
+    description: The forecast that a plan version was built on, before anybody edited it. Each item counts in its own unit.
 
 # A dimension groups or filters the metrics of every source that has its column.
 dimensions:
@@ -65,3 +79,89 @@ dimensions:
   - name: period
     column: period_start
     description: The first day of the period. A week belongs to the month and the quarter it starts in.
+  # The levels of a tenant's trees, by number, for the metrics of a plan. Level 1 is the item, location, customer or
+  # channel above. The hierarchy version that the plan was made with says what the tenant calls each, such as region.
+  - name: product_level_2
+    column: product_level_2
+    description: The code of the node at level 2 of the plan's hierarchy of products, counted from the bottom.
+  - name: product_level_3
+    column: product_level_3
+    description: The code of the node at level 3 of the plan's hierarchy of products, counted from the bottom.
+  - name: product_level_4
+    column: product_level_4
+    description: The code of the node at level 4 of the plan's hierarchy of products, counted from the bottom.
+  - name: product_level_5
+    column: product_level_5
+    description: The code of the node at level 5 of the plan's hierarchy of products, counted from the bottom.
+  - name: product_level_6
+    column: product_level_6
+    description: The code of the node at level 6 of the plan's hierarchy of products, counted from the bottom.
+  - name: product_level_7
+    column: product_level_7
+    description: The code of the node at level 7 of the plan's hierarchy of products, counted from the bottom.
+  - name: product_level_8
+    column: product_level_8
+    description: The code of the node at level 8 of the plan's hierarchy of products, counted from the bottom.
+  - name: location_level_2
+    column: location_level_2
+    description: The code of the node at level 2 of the plan's hierarchy of locations, counted from the bottom.
+  - name: location_level_3
+    column: location_level_3
+    description: The code of the node at level 3 of the plan's hierarchy of locations, counted from the bottom.
+  - name: location_level_4
+    column: location_level_4
+    description: The code of the node at level 4 of the plan's hierarchy of locations, counted from the bottom.
+  - name: location_level_5
+    column: location_level_5
+    description: The code of the node at level 5 of the plan's hierarchy of locations, counted from the bottom.
+  - name: location_level_6
+    column: location_level_6
+    description: The code of the node at level 6 of the plan's hierarchy of locations, counted from the bottom.
+  - name: location_level_7
+    column: location_level_7
+    description: The code of the node at level 7 of the plan's hierarchy of locations, counted from the bottom.
+  - name: location_level_8
+    column: location_level_8
+    description: The code of the node at level 8 of the plan's hierarchy of locations, counted from the bottom.
+  - name: customer_level_2
+    column: customer_level_2
+    description: The code of the node at level 2 of the plan's hierarchy of customers, counted from the bottom.
+  - name: customer_level_3
+    column: customer_level_3
+    description: The code of the node at level 3 of the plan's hierarchy of customers, counted from the bottom.
+  - name: customer_level_4
+    column: customer_level_4
+    description: The code of the node at level 4 of the plan's hierarchy of customers, counted from the bottom.
+  - name: customer_level_5
+    column: customer_level_5
+    description: The code of the node at level 5 of the plan's hierarchy of customers, counted from the bottom.
+  - name: customer_level_6
+    column: customer_level_6
+    description: The code of the node at level 6 of the plan's hierarchy of customers, counted from the bottom.
+  - name: customer_level_7
+    column: customer_level_7
+    description: The code of the node at level 7 of the plan's hierarchy of customers, counted from the bottom.
+  - name: customer_level_8
+    column: customer_level_8
+    description: The code of the node at level 8 of the plan's hierarchy of customers, counted from the bottom.
+  - name: channel_level_2
+    column: channel_level_2
+    description: The code of the node at level 2 of the plan's hierarchy of channels, counted from the bottom.
+  - name: channel_level_3
+    column: channel_level_3
+    description: The code of the node at level 3 of the plan's hierarchy of channels, counted from the bottom.
+  - name: channel_level_4
+    column: channel_level_4
+    description: The code of the node at level 4 of the plan's hierarchy of channels, counted from the bottom.
+  - name: channel_level_5
+    column: channel_level_5
+    description: The code of the node at level 5 of the plan's hierarchy of channels, counted from the bottom.
+  - name: channel_level_6
+    column: channel_level_6
+    description: The code of the node at level 6 of the plan's hierarchy of channels, counted from the bottom.
+  - name: channel_level_7
+    column: channel_level_7
+    description: The code of the node at level 7 of the plan's hierarchy of channels, counted from the bottom.
+  - name: channel_level_8
+    column: channel_level_8
+    description: The code of the node at level 8 of the plan's hierarchy of channels, counted from the bottom.

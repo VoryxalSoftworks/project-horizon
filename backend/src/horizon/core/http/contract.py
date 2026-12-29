@@ -5,6 +5,7 @@ FastAPI's schema knows the success responses. `install_contract` adds the rest f
   is an enum of the codes that can answer it, so a generated client branches on typed codes. The errors come
   from the operation's dependencies (identity, rate limits, roles, idempotency, pages, workflows) and from the
   route's own `raises(...)`. They replace FastAPI's default `422`, whose shape the API never answers;
+  The routes of SCIM answer in SCIM's shape (`ScimError`), which has no `code`;
 - the bearer token every `/v1` operation needs, and the permission, as `x-permission` (absent from an operation open
   to every signed-in caller). The developer portal lists what an API key can call from it;
 - the optional `Idempotency-Key` header of a `POST` that takes `Depends(idempotency)`.
@@ -31,6 +32,7 @@ from horizon.core.http.idempotency import HEADER as IDEMPOTENCY_KEY
 from horizon.core.http.idempotency import idempotency
 from horizon.core.http.permissions import declared_permission
 from horizon.core.http.problems import PROBLEM_JSON
+from horizon.core.http.scim import SCIM_JSON, is_scim
 
 BEARER = "bearerAuth"
 PERMISSION = "x-permission"  # the permission an operation needs; absent from one open to every signed-in caller
@@ -62,6 +64,18 @@ _FIELD_ERROR: dict[str, Any] = {
     "properties": {
         "location": {"type": "array", "items": {"type": ["string", "integer"]}},
         "type": {"type": "string"},
+    },
+}
+_SCIM_REF = "#/components/schemas/ScimError"
+_SCIM_ERROR: dict[str, Any] = {
+    "type": "object",
+    "description": "An error of SCIM (RFC 7644 §3.12). Nothing the caller sent is echoed.",
+    "required": ["schemas", "status", "detail"],
+    "properties": {
+        "schemas": {"type": "array", "items": {"type": "string"}},
+        "status": {"type": "string"},
+        "scimType": {"type": "string"},
+        "detail": {"type": "string"},
     },
 }
 _CREDENTIAL = "A user's access token (a JWT), or an API key of the tenant (`hzk_...`, 08 §2)"
@@ -113,18 +127,21 @@ def _declare(app: FastAPI, spec: dict[str, Any], prefix: str, credential: str) -
         for call in found:
             errors.update(declared_errors(call) or ())
         errors.add(RequestTooLarge)  # the body limit reads the declared Content-Length of any request
-        if _validated(operation):
+        scim = is_scim(path)
+        if _validated(operation) and not scim:  # SCIM's routes read the request themselves, and answer 400
             errors.add(ValidationFailed)
         if idempotency in found:
             operation.setdefault("parameters", []).append(dict(_IDEMPOTENCY_HEADER))
         responses = {s: r for s, r in operation["responses"].items() if s != "422"}  # FastAPI's shape
-        responses.update(_problems(errors))
+        responses.update(_scim_errors(errors) if scim else _problems(errors))
         operation["responses"] = dict(sorted(responses.items()))
     components = spec.setdefault("components", {})
     schemas = components.setdefault("schemas", {})
     for name in _FASTAPI_SCHEMAS:
         schemas.pop(name, None)
     schemas.update({"Problem": _PROBLEM, "ProblemFieldError": _FIELD_ERROR})
+    if any(is_scim(path) for path in spec["paths"]):
+        schemas["ScimError"] = _SCIM_ERROR
     components["schemas"] = dict(sorted(schemas.items()))
     components["securitySchemes"] = {BEARER: {"type": "http", "scheme": "bearer", "description": credential}}
 
@@ -150,6 +167,14 @@ def _problems(errors: set[type[HorizonError]]) -> dict[str, Any]:
     return responses
 
 
+def _scim_errors(errors: set[type[HorizonError]]) -> dict[str, Any]:
+    titles: dict[int, set[str]] = defaultdict(set)
+    for error in errors:
+        titles[error.status].add(error.title)
+    content = {SCIM_JSON: {"schema": {"$ref": _SCIM_REF}}}
+    return {str(s): {"description": "; ".join(sorted(found)), "content": content} for s, found in titles.items()}
+
+
 def contract_violations(app: FastAPI, *, prefix: str = PREFIX) -> list[str]:
     """`METHOD path: what is missing`, for every operation under `prefix` the contract does not fully declare."""
     spec = app.openapi()
@@ -168,13 +193,16 @@ def contract_violations(app: FastAPI, *, prefix: str = PREFIX) -> list[str]:
             if status[0] not in "45":
                 continue
             content = response.get("content", {})
-            if list(content) != [PROBLEM_JSON]:
+            if is_scim(path):
+                if content != {SCIM_JSON: {"schema": {"$ref": _SCIM_REF}}}:
+                    problems.append(f"{where}: {status} is not a ScimError")
+            elif list(content) != [PROBLEM_JSON]:
                 problems.append(f"{where}: {status} is not {PROBLEM_JSON}")
             elif content[PROBLEM_JSON].get("schema", {}).get("allOf", [{}])[0] != {"$ref": _PROBLEM_REF}:
                 problems.append(f"{where}: {status} is not a Problem")
         if "401" not in operation["responses"]:
             problems.append(f"{where}: no 401")
-        if _validated(operation) and "422" not in operation["responses"]:
+        if _validated(operation) and not is_scim(path) and "422" not in operation["responses"]:
             problems.append(f"{where}: no 422")
     if any(name in spec.get("components", {}).get("schemas", {}) for name in _FASTAPI_SCHEMAS):
         problems.append("FastAPI's HTTPValidationError is in the contract")

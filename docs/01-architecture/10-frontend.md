@@ -44,7 +44,7 @@ apps/web/src/
 ├── lib/              # ws client and what only this app shares
 └── i18n/             # pt-BR, en, es-419 message catalogues
 
-apps/console/src/     # the internal admin console's app (§2.2): app, auth, features/tenants, api, i18n
+apps/console/src/     # the internal admin console's app (§2.2): app, auth, features/{tenants,flags,tenant-requests}, api, i18n
 
 packages/web-kit/src/ # what the two apps share
 ├── design-system/    # tokens, components, their stories
@@ -67,6 +67,8 @@ The data browser (`features/data`, #21) at `/data` shows, for each grain of the 
 The members screen (`features/admin`, #413) at `/admin/members` lists a tenant's members and the people invited, and invites, changes roles and removes. It needs `users.manage`. The identity worker makes each change in the background ([ADR-0023](../02-adr/0023-identity-worker.md)): the screen reads its outcome every second, for a minute at most, and then reads the list again. A role change names the version of the member it was decided from (`If-Match`).
 
 A member who came through the company's provider is marked, and one whose roles the provider's groups decide has no form for them.
+
+The support access screen (`features/admin/support`, #551) at `/admin/support-access` lists what the Horizon team asked for: requests that wait, open accesses and past ones. It needs `support_access.manage`. A request shows the reason, the hours and what support would see; approving asks once more, declining and ending do not. An answer that another admin gave meanwhile is shown, and each access links to its reads in the audit log.
 
 The company sign-in screen (`features/admin/sso`, #546) at `/admin/sso` sets up [sign-in through a tenant's own provider](08-multi-tenancy-and-security.md#21-sign-in-through-a-tenants-own-provider), and needs `sso.manage`. It has the domains with their DNS records, what to register at the provider, the address people sign in at, and the connection with its pairs of group and role. Each change is followed as on the members screen, and one of the connection names the version it was decided from (`If-Match`). A client secret is held only in the state of the open form, which goes once it is sent; switching on or off sends the settings without it, and the API keeps the one it has. What signs people out asks first: removing a domain, other pairs, switching off. `tools/tests/test_web_labels.py` fails for a reason of failure without words.
 
@@ -143,11 +145,15 @@ The issuer is the environment's, not the build's: the app reads it from `/config
 
 - **Sign-in** is that of §2.1, in the realm `horizon-platform`, as the client `horizon-console-web`: a password and a security key. The realm has no organizations, so the app asks for the scope `openid` alone, and the token carries no name to show. The first call, for the plans, says whether the person is a platform admin; without the role the app shows nothing but the way out.
 - **Its client** is generated from the console's own contract, `api/console.openapi.yaml`. The app calls `/console/v1` on its own origin.
+- **Deployed** (#571), it has an image of its own (`infra/docker/console-web.Dockerfile`): nginx with the built app, in one pod with the service, to which it sends `/console/`. It sends the headers of the customers' app, from the same file, and its Content-Security-Policy allows the identity provider and no object store. nginx does not compress: that would make the `ETag` weak, and no change would match it. The pod has no address ([runbook](../04-operations/admin-console.md)).
 - **`/tenants`** lists the tenants by short name (slug), 50 at a time. A search by the start of the slug is kept in the address.
 - **`/tenants/$tenantId`** shows a tenant's plan, its limits and whether each is the plan's or its own, and this month's usage.
 - **A change of plan or limits** takes two steps. The form leads to a comparison of each value before and after, which warns when this month's peak is already over a new limit, and when a smaller plan would keep frozen plans for less time. Only the comparison sends, with the version that it was made from (`If-Match`).
+- **Feature flags** (#549) are a card of the tenant's page that loads by itself: each flag, whether it is on, who decided it (the environment, the tenant or Horizon) and by when it leaves the code. A decision shows what the tenant has and will have, and is sent only when confirmed. What follows on two people at once and on a lost answer holds for it too (`api/confirmed.ts`).
 - **Two people at once.** When somebody else changed the plan meanwhile, nothing is written. The screen shows what the plan was when it was opened, what it is now and what was asked for, and sends that only after another confirmation, against the new version.
 - **A lost answer:** the screen reads the tenant again. When the change is there, it says so. When it is not, it does not claim that nothing was saved, since the request may still be under way. Confirming again is safe: the version has moved if the change was made.
+- **Support access** ([security §2.3](08-multi-tenancy-and-security.md#23-support-access), #551). A tenant's page lists its accesses and asks for one, with a reason and hours. `/tenants/$tenantId/support/$accessId` shows the tenant's forecast runs and data loads while the access is open, with the hour of its end, the reads used and a line that says that each look is recorded. It reads only what is opened, never by itself again, since each read is an entry in the customer's log. Every 15 seconds it asks for the state of the access, which reads nothing of the tenant's. When that is not open, or no answer comes within 10 seconds, it clears what it shows, and only a click opens it again.
+- **Asking for a tenant** (#550). `/tenant-requests/new` takes a name and a slug, then shows both and says that the slug stays for good; only that second step sends. `/tenant-requests/$requestId` reads the request again every 3 seconds until it ends. It says in words why one failed or when the next attempt is, and warns when nobody has worked on it for 5 minutes. A failed one can be asked for again there, or leads to the one that repeated it. `/tenant-requests` lists them.
 - **Languages:** pt-BR and English, those of its realm. The rules of §5 hold for both.
 - **Content-Security-Policy:** scripts and requests to its own origin and the identity provider only. The end-to-end test runs the production build under it. It is not deployed yet: its image and its private address are the next part.
 

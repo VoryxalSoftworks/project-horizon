@@ -12,6 +12,7 @@ from horizon.core.permissions import MATRIX, TENANT_ADMIN, Permission
 from horizon.modules.identity.domain.keys import (
     GRANTABLE,
     MAX_DAYS,
+    PROVISIONING,
     InvalidApiKey,
     KeyInfo,
     NewKey,
@@ -37,7 +38,17 @@ def test_a_key_holds_only_what_can_be_granted_and_its_maker_holds() -> None:
 def test_the_route_offers_exactly_what_can_be_granted() -> None:
     [offered] = typing.get_args(ApiKeyIn.model_fields["permissions"].annotation)
 
-    assert set(typing.get_args(offered)) == GRANTABLE
+    assert set(typing.get_args(offered)) == GRANTABLE | PROVISIONING
+
+
+def test_a_provisioning_key_holds_nothing_else_and_takes_who_manages_users_and_sign_in() -> None:
+    admin = frozenset({Permission.API_KEYS_MANAGE, Permission.USERS_MANAGE, Permission.SSO_MANAGE, *GRANTABLE})
+    assert check_permissions([Permission.SCIM_PROVISION], admin) == PROVISIONING
+    with pytest.raises(InvalidApiKey):
+        check_permissions([Permission.SCIM_PROVISION, Permission.DATA_READ], admin)
+    for missing in (Permission.USERS_MANAGE, Permission.SSO_MANAGE):
+        with pytest.raises(InvalidApiKey):
+            check_permissions([Permission.SCIM_PROVISION], admin - {missing})
 
 
 def test_a_key_lasts_at_most_a_year_and_has_a_name() -> None:
