@@ -10,6 +10,7 @@ infra job sets it).
 
 from __future__ import annotations
 
+import functools
 import ipaddress
 import json
 import os
@@ -25,7 +26,8 @@ CHART = ROOT / "infra/helm/horizon"
 ENVIRONMENTS = ROOT / "infra/environments"
 DEPLOYED = ("sandbox", "dev", "staging", "production")
 ROLES = ("api", "worker", "web")
-DIGESTS = [f"--set={role}.image.digest=sha256:{str(i) * 64}" for i, role in enumerate(ROLES, start=1)]
+IMAGES = (*(f"{role}.image" for role in ROLES), "console.image", "console.webImage")
+DIGESTS = [f"--set={image}.digest=sha256:{str(i) * 64}" for i, image in enumerate(IMAGES, start=1)]
 
 HELM = shutil.which("helm")
 if HELM is None and os.environ.get("HORIZON_REQUIRE_HELM"):
@@ -35,9 +37,10 @@ pytestmark = pytest.mark.skipif(HELM is None, reason="helm not installed (the CI
 
 def values_files(env: str) -> list[str]:
     """The files `_deploy.yml` passes, in its order: the release's, then one per role."""
-    return [str(ENVIRONMENTS / env / f"{name}.values.yaml") for name in ("horizon", *ROLES)]
+    return [str(ENVIRONMENTS / env / f"{name}.values.yaml") for name in ("horizon", *ROLES, "console")]
 
 
+@functools.lru_cache(maxsize=None)  # the charts do not change while the tests run, and many ask for the same
 def _render(env: str, *extra: str) -> subprocess.CompletedProcess[str]:
     assert HELM is not None
     pinned = DIGESTS if env in DEPLOYED else []
@@ -122,9 +125,9 @@ def test_the_web_app_learns_its_identity_provider_from_the_values(env: str) -> N
     assert checksum.findall(deployment) != checksum.findall(unset[("Deployment", "horizon-web")])  # pods restart
 
 
-def mounted_files(manifests: dict[tuple[str, str], str]) -> dict[str, str]:
-    """What the `web` pod mounts from its ConfigMap: path in the container → text."""
-    config, deployment = manifests[("ConfigMap", "horizon-web")], manifests[("Deployment", "horizon-web")]
+def mounted_files(manifests: dict[tuple[str, str], str], name: str = "horizon-web") -> dict[str, str]:
+    """What the pod of an app mounts from its ConfigMap: path in the container → text."""
+    config, deployment = manifests[("ConfigMap", name)], manifests[("Deployment", name)]
     blocks = re.findall(r"^  (\S+): \|\n((?:    .*\n?|\n)+)", config, re.MULTILINE)
     data = {name: re.sub(r"^    ", "", text, flags=re.MULTILINE) for name, text in blocks}
     mounts = re.findall(r"mountPath: ([^\s,]+), subPath: ([^\s,]+)", deployment)
@@ -318,7 +321,7 @@ def test_each_worker_of_its_own_has_an_identity_of_its_own(env: str) -> None:
     for name in DEDICATED:
         assert "automountServiceAccountToken: false" in manifests[("ServiceAccount", name)]
         assert f"serviceAccountName: {name}\n" in manifests[("Deployment", name)]
-    accounts = {name for kind, name in manifests if kind == "ServiceAccount"}
+    accounts = {name for kind, name in manifests if kind == "ServiceAccount" and name.startswith("horizon-worker")}
     assert accounts == set(DEDICATED)
 
 
@@ -355,7 +358,7 @@ EVERY_ADDRESS = [
 def test_a_worker_reaches_what_it_needs_and_nothing_else(env: str) -> None:
     manifests = rendered(env, *EVERY_ADDRESS)
 
-    policies = {name for kind, name in manifests if kind == "NetworkPolicy"}
+    policies = {name for kind, name in manifests if kind == "NetworkPolicy" and name.startswith("horizon-worker")}
     assert policies == set(DEDICATED)
     for name in policies:
         text = manifests[("NetworkPolicy", name)]

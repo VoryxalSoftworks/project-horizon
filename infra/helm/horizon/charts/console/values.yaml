@@ -1,0 +1,36 @@
+# Defaults of the `console` role, the internal admin console (ADR-0031, docs/04-operations/admin-console.md). An
+# environment turns it on in infra/environments/<env>/console.values.yaml, under `console:`. values.schema.json refuses
+# every value that is not here. There is none for a Service, an Ingress or another way in, on purpose.
+enabled: false
+image:  # the service
+  repository: ghcr.io/voryxalsoftworks/horizon-console
+  # Deployments pin the image by digest; the tag is only for humans.
+  tag: ""
+  digest: ""
+  pullPolicy: IfNotPresent
+webImage:  # nginx with the app
+  repository: ghcr.io/voryxalsoftworks/horizon-console-web
+  tag: ""
+  digest: ""
+  pullPolicy: IfNotPresent
+signIn:
+  # The environment's realm `horizon-platform` as access tokens name it, over https when deployed. The app signs in
+  # there, the Content-Security-Policy allows it, and the service accepts its tokens only.
+  issuer: ""
+  # The realm's signing keys, where the cluster reaches them at another address than the browser. Empty: from the issuer.
+  jwksUrl: ""
+telemetry:
+  endpoint: ""  # HORIZON_OTLP_ENDPOINT, the collector. Empty: nothing is exported
+# What the pod may connect to besides DNS. There is no fourth destination. One without addresses is refused.
+network:
+  destinations:
+    postgres: { port: 5432, cidrs: [] }
+    # On port 443 much else listens in a private network, the Kubernetes API included: single addresses, never a range.
+    identityProvider: { port: 443, cidrs: [] }
+    collector: { port: 4318, cidrs: [] }
+resources:
+  requests: { cpu: 20m, memory: 192Mi }  # 175 MiB measured, with a sign-in and changes of a plan behind it
+  limits: { memory: 384Mi }
+webResources:
+  requests: { cpu: 5m, memory: 32Mi }
+  limits: { memory: 64Mi }

@@ -1,0 +1,118 @@
+{{- $local := has (include "horizon.role.environment" .) (list "local" "ci" "preview") }}
+{{- if and (not $local) (not (hasPrefix "https://" .Values.signIn.issuer)) }}
+{{- fail "console.signIn.issuer must be the https:// address of the realm horizon-platform in a deployed environment" }}
+{{- end }}
+{{- if and (not $local) (not .Values.webImage.digest) }}
+{{- fail "console.webImage.digest is required in a deployed environment" }}
+{{- end }}
+{{- $web := dict "Chart" .Chart "Values" (dict "global" .Values.global "image" .Values.webImage) }}
+# On AWS a workload role would be bound to an account: this one gets none.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ include "horizon.role.name" . }}
+  labels: {{- include "horizon.role.labels" . | nindent 4 }}
+automountServiceAccountToken: false
+---
+# The internal admin console (ADR-0031). There is no Service: a person reaches the pod with `kubectl port-forward`
+# (docs/04-operations/admin-console.md §3), and without one no Ingress or gateway route has anything to name.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "horizon.role.name" . }}
+  labels: {{- include "horizon.role.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {{- include "horizon.role.selector" . | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "horizon.role.labels" . | nindent 8 }}
+      annotations:
+        # A file mounted by subPath is not updated in a running pod: a changed config starts a new one.
+        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+    spec:
+      {{- with .Values.global.imagePullSecrets }}
+      imagePullSecrets: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      serviceAccountName: {{ include "horizon.role.name" . }}
+      automountServiceAccountToken: false  # no role calls the Kubernetes API
+      enableServiceLinks: false  # nor needs the other roles' addresses in its environment
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        # The door: the app, and /console/ on to the service beside it (infra/docker/console-web/nginx.conf).
+        - name: web
+          image: {{ include "horizon.role.image" $web }}
+          imagePullPolicy: {{ .Values.webImage.pullPolicy }}
+          ports:
+            - name: http
+              containerPort: 8080
+          readinessProbe:
+            httpGet: { path: /healthz, port: 8080 }
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: { path: /healthz, port: 8080 }
+            periodSeconds: 10
+          resources: {{- toYaml .Values.webResources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+            runAsUser: 101  # nginx in the unprivileged image
+          volumeMounts:
+            - { name: web-tmp, mountPath: /tmp }
+            - { name: config, mountPath: /usr/share/nginx/html/config.json, subPath: config.json, readOnly: true }
+            - { name: config, mountPath: /etc/nginx/conf.d/csp-origins.inc, subPath: csp-origins.inc, readOnly: true }
+        # On the loopback address only (infra/docker/console.Dockerfile).
+        - name: service
+          image: {{ include "horizon.role.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          # All that it is given. Each key of its Secret by name: anything else put there never reaches the process.
+          env:
+            - name: HORIZON_ENVIRONMENT
+              value: {{ include "horizon.role.environment" . | quote }}
+            - name: HORIZON_PLATFORM_OIDC_ISSUER
+              value: {{ .Values.signIn.issuer | quote }}
+            {{- with .Values.signIn.jwksUrl }}
+            - name: HORIZON_PLATFORM_OIDC_JWKS_URL
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .Values.telemetry.endpoint }}
+            - name: HORIZON_OTLP_ENDPOINT
+              value: {{ . | quote }}
+            {{- end }}
+            - name: HORIZON_PG_POOL_SIZE
+              value: "2"
+            - name: HORIZON_PG_POOL_MAX_OVERFLOW
+              value: "3"
+            - name: HORIZON_PG_USER
+              value: console_rt
+            {{- range $name, $optional := dict "HORIZON_PG_HOST" false "HORIZON_PG_PASSWORD" false "HORIZON_PG_PORT" true "HORIZON_PG_DATABASE" true }}
+            - name: {{ $name }}
+              valueFrom:
+                secretKeyRef: { name: horizon-console, key: {{ $name }}, optional: {{ $optional }} }
+            {{- end }}
+          # Through the door, the only way in. Twice as patient as nginx's own probe: when nginx hangs, it restarts alone.
+          readinessProbe:
+            httpGet: { path: /readyz, port: 8080 }
+            periodSeconds: 5
+            timeoutSeconds: 3
+          livenessProbe:
+            httpGet: { path: /livez, port: 8080 }
+            periodSeconds: 10
+            failureThreshold: 6
+          resources: {{- toYaml .Values.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+            runAsUser: 10001
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - { name: tmp, emptyDir: {} }
+        - { name: web-tmp, emptyDir: {} }
+        - name: config
+          configMap: { name: {{ include "horizon.role.name" . }} }
