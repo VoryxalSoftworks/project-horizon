@@ -140,7 +140,7 @@ def _accepted(change: MemberChange) -> JSONResponse:
     openapi_extra=cost(20),  # each one sends a mail
 )
 @audited("invitation.requested")
-@raises(MemberExists)
+@raises(MemberExists, MemberHasDataScope)
 async def invite_member(
     body: InvitationIn,
     identity: Identity,

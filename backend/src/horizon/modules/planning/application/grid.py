@@ -161,7 +161,11 @@ async def query_ranges(
     more, found = len(found) > page.limit, found[: page.limit]
     errors = {one.code: one for one in missed}
     alone = [errors[row.code].one_series for row in found if row.series == 1 and row.code in errors]
-    own = await grid_reads.read_own_ranges(serving, context, plan.run_id, alone, shown, LEVELS) if alone else {}
+    own = (
+        await grid_reads.read_own_ranges(serving, context, plan.run_id, plan.versions, alone, shown, LEVELS)
+        if alone
+        else {}
+    )
     rows = tuple(_range(row, errors.get(row.code), own) for row in found)
     cursor = encode_cursor(digest, [found[-1].code]) if more else None
     measured = min(max(plan.tested - shown.skipped, 0), shown.length)

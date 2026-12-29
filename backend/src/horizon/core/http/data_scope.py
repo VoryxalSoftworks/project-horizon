@@ -1,8 +1,8 @@
 """How a `/v1` route keeps to the caller's data scope (issue #562, 08-multi-tenancy-and-security §3). Each one declares
 one of three:
 
-- `scope: CallerScope`, **inside**: it reads and changes only what is inside the caller's scope. The parameter is the
-  scope, None for a caller who has none, and the handler passes it on.
+- `Depends(inside)`: it reads and changes only what is inside the caller's scope. The scope is bound for the request
+  (`horizon.core.data_scope`): the queries of the serving store take it from there, and are refused without it.
 - `Depends(whole_tenant)`: what it answers or does covers the whole tenant, so a limited caller is refused.
 - `Depends(no_planning_data("reason"))`: it has no planning data.
 
@@ -14,9 +14,8 @@ keys, and a key is of the tenant.
 from __future__ import annotations
 
 from collections.abc import AsyncIterator, Awaitable, Callable
-from typing import Annotated
 
-from fastapi import Depends, Request
+from fastapi import Request
 
 from horizon.core.data_scope import DataScope, use_scope
 from horizon.core.errors import HorizonError
@@ -50,11 +49,10 @@ async def _scope_of(request: Request, identity: RequestIdentity) -> DataScope | 
 
 
 @raises()
-async def caller_scope(request: Request, identity: Identity) -> AsyncIterator[DataScope | None]:
-    """The caller's scope, bound for the rest of the request (`horizon.core.data_scope`)."""
-    scope = await _scope_of(request, identity)
-    with use_scope(scope):
-        yield scope
+async def inside(request: Request, identity: Identity) -> AsyncIterator[None]:
+    """Binds the caller's scope for the rest of the request."""
+    with use_scope(await _scope_of(request, identity)):
+        yield
 
 
 @raises(OutsideDataScope)
@@ -76,10 +74,7 @@ def no_planning_data(reason: str) -> Callable[[], Awaitable[None]]:
     return declared
 
 
-CallerScope = Annotated[DataScope | None, Depends(caller_scope)]
-
-
 def scope_declarations(found: set[Callable[..., object]]) -> list[str]:
     """Which of the three the dependencies of a route declare."""
-    declared = [name for name, call in (("inside", caller_scope), ("whole tenant", whole_tenant)) if call in found]
+    declared = [name for name, call in (("inside", inside), ("whole tenant", whole_tenant)) if call in found]
     return declared + ["no planning data" for call in found if hasattr(call, "no_planning_data_reason")]

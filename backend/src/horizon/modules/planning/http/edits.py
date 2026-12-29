@@ -16,7 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from horizon.core.auditing import audited, not_audited
 from horizon.core.http.contract import raises
 from horizon.core.http.conventions import api_router
-from horizon.core.http.data_scope import whole_tenant
+from horizon.core.http.data_scope import inside
 from horizon.core.http.errors import ServingBusy, WorkflowsUnavailable
 from horizon.core.http.idempotency import IdempotentRequest, idempotency, not_idempotent
 from horizon.core.http.identity import Identity
@@ -281,7 +281,7 @@ class PreviewOut(_Model):
 @router.post(
     "/plan-versions/{plan_version_id}/adjustments:preview",
     response_model=PreviewOut,
-    dependencies=[_EDIT, Depends(not_idempotent("a read: it changes nothing")), Depends(whole_tenant)],
+    dependencies=[_EDIT, Depends(not_idempotent("a read: it changes nothing")), Depends(inside)],
     openapi_extra=cost(5),
 )
 @not_audited("a read: it says what an edit would do")
@@ -311,7 +311,7 @@ async def preview_plan_adjustment(
     "/plan-versions/{plan_version_id}/adjustments",
     status_code=202,
     response_model=CreatedAdjustmentOut,
-    dependencies=[_EDIT, TELL, Depends(whole_tenant)],
+    dependencies=[_EDIT, TELL, Depends(inside)],
     openapi_extra=cost(5),
 )
 @audited("plan_version.adjusted")
@@ -360,7 +360,7 @@ async def create_plan_adjustment(
     "/plan-versions/{plan_version_id}/adjustments/{adjustment_id}:undo",
     status_code=202,
     response_model=AdjustmentOut,
-    dependencies=[_EDIT, TELL, Depends(whole_tenant)],
+    dependencies=[_EDIT, TELL, Depends(inside)],
 )
 @audited("plan_version.adjusted")
 @raises(
@@ -411,7 +411,7 @@ async def undo_plan_adjustment(
 
 @router.get(
     "/plan-versions/{plan_version_id}/adjustments",
-    dependencies=[Depends(require_permission(Permission.DATA_READ)), Depends(whole_tenant)],
+    dependencies=[Depends(require_permission(Permission.DATA_READ)), Depends(inside)],
 )
 @raises(PlanVersionNotFound)
 async def list_plan_adjustments(
@@ -424,7 +424,7 @@ async def list_plan_adjustments(
 
 @router.get(
     "/plan-versions/{plan_version_id}/carried-adjustments",
-    dependencies=[Depends(require_permission(Permission.DATA_READ)), Depends(whole_tenant)],
+    dependencies=[Depends(require_permission(Permission.DATA_READ)), Depends(inside)],
 )
 @raises(PlanVersionNotFound, AdjustmentsPending, WorkflowsUnavailable)
 async def list_carried_adjustments(

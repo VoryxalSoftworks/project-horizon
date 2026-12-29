@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from uuid import UUID
 
 from horizon.core.clickhouse import Serving
+from horizon.core.data_scope import newest_versions
 from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
 from horizon.modules.planning.application.grid import StartLoad, loaded
@@ -68,7 +69,8 @@ async def read_run_metrics(
     if run is None:
         return None
     source = grid_reads.Run(run_id, run.forecast_table, run.by_code)
-    return await plan_metric_reads.read(serving, context, question, source, {}, None, _shown(question, run))
+    versions = {Hierarchy(name.value): id_ for name, id_ in (await newest_versions()).items()}
+    return await plan_metric_reads.read(serving, context, question, source, versions, None, _shown(question, run))
 
 
 def _shown(question: Question, run: grid_loads_table.RunPeriods) -> Columns:

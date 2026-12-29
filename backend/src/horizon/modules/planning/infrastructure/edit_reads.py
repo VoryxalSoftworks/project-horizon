@@ -15,6 +15,7 @@ from uuid import UUID
 
 from horizon.core.clickhouse import Row, Value
 from horizon.core.clickhouse_loads import COLUMNS
+from horizon.core.data_scope import own_part
 from horizon.modules.planning.domain.edits import (
     ROUNDING,
     ZERO,
@@ -116,6 +117,9 @@ def _scope(change: Change, hierarchies: Mapping[Hierarchy, UUID], params: dict[s
     if change.demand_type is not None:
         where.append("demand_type = {demand_type:String}")
         params["demand_type"] = change.demand_type.value
+    # An edit is inside its author's data scope (`application.inside`), so this leaves nothing of it out. The worker
+    # that applies it has no scope.
+    where += own_part(hierarchies, params)
     return "".join(f" AND {one}" for one in where)
 
 

@@ -13,6 +13,7 @@ from uuid import UUID
 
 from horizon.core.clickhouse import Serving, Value
 from horizon.core.clickhouse_loads import COLUMNS
+from horizon.core.data_scope import own_part
 from horizon.core.http.serving import query_serving
 from horizon.core.tenancy import TenantContext
 from horizon.modules.planning.domain.edits import Progress
@@ -162,7 +163,7 @@ def _wanted(query: GridQuery, versions: Mapping[Hierarchy, UUID], params: dict[s
         where.append("demand_type = {demand_type:String}")
         params["demand_type"] = query.demand_type.value
     where += [condition(one, versions, f"c{place}", params) for place, one in enumerate(query.conditions)]
-    return where
+    return where + own_part(versions, params)
 
 
 def condition(one: Filter, versions: Mapping[Hierarchy, UUID], name: str, params: dict[str, Value]) -> str:
@@ -297,29 +298,37 @@ async def read_errors(
 
 
 async def read_own_ranges(
-    serving: Serving, context: TenantContext, run_id: UUID, series: Sequence[str], shown: Columns, levels: Bounds
+    serving: Serving,
+    context: TenantContext,
+    run_id: UUID,
+    versions: Mapping[Hierarchy, UUID],
+    series: Sequence[str],
+    shown: Columns,
+    levels: Bounds,
 ) -> dict[str, list[Bounds]]:
     """The calibrated quantiles of single series at the two `levels`, by the periods shown; none for a series without
     them."""
+    params: dict[str, Value] = {
+        "run": run_id,
+        "series": [int(one) for one in series],
+        "skipped": shown.skipped,
+        "last": shown.skipped + shown.length,
+    }
+    own = "".join(f" AND {one}" for one in own_part(versions, params))
     rows = await query_serving(
         serving,
         context,
-        "SELECT toString(series_id) AS series, any(quantile_levels) AS levels, "
+        "SELECT toString(series_id) AS series, any(quantile_levels) AS levels, "  # noqa: S608 - fixed pieces
         "arrayMap(one -> one.2, arraySort(groupArray((lag, quantiles)))) AS spread FROM forecast "
         "WHERE run_id = {run:UUID} AND series_id IN {series:Array(UInt64)} "
-        "AND lag > {skipped:UInt32} AND lag <= {last:UInt32} GROUP BY series_id",
-        {
-            "run": run_id,
-            "series": [int(one) for one in series],
-            "skipped": shown.skipped,
-            "last": shown.skipped + shown.length,
-        },
+        f"AND lag > {{skipped:UInt32}} AND lag <= {{last:UInt32}}{own} GROUP BY series_id",
+        params,
     )
     found: dict[str, list[Bounds]] = {}
     for row in rows:
-        own = _floats(row["levels"])
-        if isinstance(row["spread"], list) and all(level in own for level in levels):
-            low, high = (own.index(level) for level in levels)
+        known = _floats(row["levels"])
+        if isinstance(row["spread"], list) and all(level in known for level in levels):
+            low, high = (known.index(level) for level in levels)
             spread = [_floats(one) for one in row["spread"]]
             found[str(row["series"])] = [(one[low], one[high]) for one in spread]
     return found

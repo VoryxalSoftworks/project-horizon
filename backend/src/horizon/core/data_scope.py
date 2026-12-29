@@ -5,13 +5,13 @@ It names nodes of up to four hierarchies. Within a hierarchy any of its nodes co
 hold: "region South and channel Retail". A member without one sees the whole tenant.
 
 A module's queries of the serving store get the scope as conditions, `conditions()`. While a scope is bound, the store's
-client refuses a query that does not have them (`unlimited`), so a read that forgot the scope fails instead of
+client refuses a query that does not have them (`check_limited`), so a read that forgot the scope fails instead of
 answering too much.
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Mapping
+from collections.abc import Awaitable, Callable, Iterator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
@@ -94,8 +94,8 @@ def _name(one: Limit) -> str:
     return f"scope_{one.hierarchy.value}"
 
 
-def conditions(
-    scope: DataScope | None, versions: Mapping[Dimension, UUID], params: dict[str, Param], *, table: str = ""
+def conditions[P](
+    scope: DataScope | None, versions: Mapping[Dimension, UUID], params: dict[str, P | Param], *, table: str = ""
 ) -> list[str]:
     """What a row of the serving store has to pass to be inside the scope, and its parameters added to `params`. None
     for a caller without one. `versions` has the hierarchy versions to read the nodes of; a hierarchy without one there
@@ -103,6 +103,8 @@ def conditions(
     if scope is None:
         return []
     where = []
+    # The store's row policy keeps the reader to its tenant; a query that names the tenant does so at every table.
+    own = "tenant_id = {tenant:UUID} AND " if "tenant" in params else ""
     for one in scope.limits:
         name, member = _name(one), f"{table}.{MEMBER[one.hierarchy]}" if table else MEMBER[one.hierarchy]
         params[name] = one.codes
@@ -114,13 +116,17 @@ def conditions(
         params[f"{name}_version"] = version if version is not None else UUID(int=0)  # no version has this id
         where.append(
             f"{member} IN (SELECT member_code FROM hierarchy_members "  # noqa: S608 - fixed pieces
-            f"WHERE hierarchy_version_id = {{{name}_version:UUID}} "
+            f"WHERE {own}hierarchy_version_id = {{{name}_version:UUID}} "
             f"AND nodes[{{{name}_level:UInt8}}] IN {{{name}:Array(String)}})"
         )
     return where
 
 
+# Finds the newest version of the hierarchies that a scope needs, once the serving store has them.
+type FindVersions = Callable[[], Awaitable[Mapping[Dimension, UUID]]]
+
 _current: ContextVar[DataScope | None] = ContextVar("data_scope", default=None)
+_newest: ContextVar[FindVersions | None] = ContextVar("data_scope_versions", default=None)
 
 
 def current_scope() -> DataScope | None:
@@ -129,13 +135,31 @@ def current_scope() -> DataScope | None:
 
 
 @contextmanager
-def use_scope(scope: DataScope | None) -> Iterator[None]:
-    """Bind the caller's scope for the duration of the block."""
-    token = _current.set(scope)
+def use_scope(scope: DataScope | None, newest: FindVersions | None = None) -> Iterator[None]:
+    """Bind the caller's scope for the duration of the block. `newest` serves the reads that are of no plan."""
+    token, versions = _current.set(scope), _newest.set(newest)
     try:
         yield
     finally:
+        _newest.reset(versions)
         _current.reset(token)
+
+
+def own_part[K: str, P](versions: Mapping[K, UUID], params: dict[str, P | Param], *, table: str = "") -> list[str]:
+    """`conditions` of the bound scope, by the hierarchy versions given: those that a plan was made with."""
+    return conditions(_current.get(), {Dimension(name): id_ for name, id_ in versions.items()}, params, table=table)
+
+
+async def newest_versions() -> Mapping[Dimension, UUID]:
+    """The hierarchy versions that the bound scope is read by for what is of no plan: a run, or stock. The newest;
+    none for a scope that needs none."""
+    scope = _current.get()
+    if scope is None or not scope.above_members:
+        return {}
+    find = _newest.get()
+    if find is None:
+        raise ScopeMissing("no way to find the hierarchy versions of the caller's data scope")
+    return await find()
 
 
 class ScopeMissing(RuntimeError):
