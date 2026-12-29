@@ -1515,6 +1515,7 @@
   "notifications.kind.sso_ending": "O certificado ou segredo do acesso da empresa vai vencer",
   "notifications.kind.support_requested": "O suporte do Horizon pede acesso aos dados da empresa",
   "notifications.kind.support_opened": "O acesso do suporte do Horizon foi aprovado",
+  "notifications.kind.urgent_purchases": "Há novas sugestões urgentes de compra",
   "notifications.preferences.title": "Preferências de notificação",
   "notifications.preferences.about": "Escolha onde receber cada tipo de notificação. Vale para o que acontecer a partir de agora.",
   "notifications.preferences.inApp": "No aplicativo",

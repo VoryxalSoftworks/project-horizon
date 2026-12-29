@@ -11,7 +11,7 @@
 It only adds.
 
 Revision ID: 7d2b5e9c4a16
-Revises: 3f7a9c1e5d24
+Revises: c3f81d6a9e27
 Create Date: 2026-12-29 21:00:00
 """
 
@@ -24,7 +24,7 @@ from alembic import op
 from horizon.core.tenant_tables import tenant_isolation_statements
 
 revision: str = "7d2b5e9c4a16"
-down_revision: str | Sequence[str] | None = "3f7a9c1e5d24"
+down_revision: str | Sequence[str] | None = "c3f81d6a9e27"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

@@ -392,7 +392,12 @@ const notificationPreferencesRoute = createRoute({
   path: "/notifications/preferences",
   staticData: { openTo: "everyone" },
   component: function PreferencesRoute() {
-    return <PreferencesPage managesSso={useCan()("sso.manage")} />;
+    return (
+      <PreferencesPage
+        managesSso={useCan()("sso.manage")}
+        managesPurchases={useCan()("recommendations.manage")}
+      />
+    );
   },
 });
 

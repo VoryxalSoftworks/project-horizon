@@ -78,6 +78,15 @@ acceptance = ["A plan's publication and newer stock balances each start one calc
 prereqs = ["p2-replenishment"]
 
 [[issue]]
+key = "p2-replenishment-switch"
+milestone = "m2-supply"
+area = "frontend"
+title = "web: turn automatic purchase calculations on and off"
+outcome = "Supply planners turn automatic purchase calculations on and off in the web app, and see whether they are on."
+acceptance = ["Whether calculations start by themselves is shown where purchase suggestions are", "Whoever may decide on suggestions turns it on or off, told what each does; others only read it", "A change that the API refuses says so and shows what is saved", "Keyboard and screen reader use covered by tests"]
+prereqs = ["p2-replenishment-automatic"]
+
+[[issue]]
 key = "p2-drp"
 milestone = "m2-supply"
 area = "inventory"

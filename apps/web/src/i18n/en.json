@@ -1515,6 +1515,7 @@
   "notifications.kind.sso_ending": "The certificate or secret of the company sign-in is about to end",
   "notifications.kind.support_requested": "Horizon support asks for access to the company's data",
   "notifications.kind.support_opened": "The access of Horizon support was approved",
+  "notifications.kind.urgent_purchases": "There are new urgent purchase suggestions",
   "notifications.preferences.title": "Notification preferences",
   "notifications.preferences.about": "Choose where you get each kind of notification. It holds for what happens from now on.",
   "notifications.preferences.inApp": "In the app",

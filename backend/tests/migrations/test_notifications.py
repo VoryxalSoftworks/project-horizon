@@ -98,7 +98,7 @@ class World:
             )
 
     async def happen(self, user: str | None, topic: str = COMPLETED, *, times: int = 1) -> uuid.UUID:
-        """A run, or a purchase calculation, of `user` in acme ends: its event, delivered `times` times. Returns its id."""
+        """A run or a purchase calculation of `user` ends: its event, delivered `times` times. Returns the id."""
         run_id, event_id = uuid.uuid4(), uuid.uuid4()
         consumers = notifications.consumers(self.work)
         async with self.work.transaction(self.acme) as connection:

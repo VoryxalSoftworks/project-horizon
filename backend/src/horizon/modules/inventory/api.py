@@ -8,8 +8,8 @@ The same step then computes the safety stock, reorder point and order-up-to leve
 forecast and what the tenant set with `save_policies`: `read_run_policies` reads them.
 
 Purchases (issue #46): `ReplenishmentWorkflow` works out what to buy, on the projection queue
-(`replenishment_activities`), and `read_release_rows` gives the lines of a release to its export. A calculation also starts
-by itself (issue #553): the outbox's worker imports `application.automatic` for its consumers, and the scheduler
+(`replenishment_activities`), and `read_release_rows` gives the lines of a release to its export. A calculation also
+starts by itself (issue #553): the outbox's worker imports `application.automatic` for its consumers, and the scheduler
 `workflows.automatic_starter`, both directly, as the API does the router. `URGENT_TOPIC` is what a calculation tells.
 
 Policy simulations (issue #128): `PolicySimulationWorkflow`, on forecasting's queue, replays a run's demand on the

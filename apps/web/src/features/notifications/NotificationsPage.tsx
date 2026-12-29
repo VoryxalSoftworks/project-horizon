@@ -12,9 +12,11 @@ import { errorMessage, kindName } from "./messages";
 
 const isSupport = (kind: Notification["kind"]) =>
   kind === "support_requested" || kind === "support_opened";
+/** Whether it is of the whole company, so that its scope says nothing. */
+const hasNoScope = (kind: Notification["kind"]) => isSupport(kind) || kind === "urgent_purchases";
 
-/** What a notification opens: its forecast run, the comment on its plan, the settings of the company's sign-in, or the
- * accesses of the Horizon team. */
+/** What a notification opens: its forecast run, the comment on its plan, the settings of the company's sign-in, the
+ * accesses of the Horizon team, or the purchase suggestions. */
 const targetOf = ({
   kind,
   run_id: runId,
@@ -25,13 +27,15 @@ const targetOf = ({
     ? ({ to: "/admin/support-access" } as const)
     : kind === "sso_ending"
       ? ({ to: "/admin/sso" } as const)
-      : runId !== null
-        ? ({ to: "/forecast-runs/$runId", params: { runId } } as const)
-        : ({
-            to: "/plans/$planId",
-            params: { planId: planId ?? "" },
-            search: { comment: comment ?? undefined },
-          } as const);
+      : kind === "urgent_purchases"
+        ? ({ to: "/purchases" } as const)
+        : runId !== null
+          ? ({ to: "/forecast-runs/$runId", params: { runId } } as const)
+          : ({
+              to: "/plans/$planId",
+              params: { planId: planId ?? "" },
+              search: { comment: comment ?? undefined },
+            } as const);
 
 export interface NotificationsPageProps {
   /** A notification was marked read: the unread count changed. */
@@ -113,7 +117,7 @@ export function NotificationsPage({ onRead }: NotificationsPageProps) {
                       }}
                     >
                       {kindName(intl, one.kind)}
-                      {!isSupport(one.kind) &&
+                      {!hasNoScope(one.kind) &&
                         `: ${one.kind === "sso_ending" ? day(one.scope) : one.scope}`}
                     </Link>
                   </th>
