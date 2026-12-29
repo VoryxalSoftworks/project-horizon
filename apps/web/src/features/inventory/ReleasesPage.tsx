@@ -52,7 +52,10 @@ export function ReleasesPage() {
       {pages.items.length > 0 && (
         <Card>
           <div className="overflow-x-auto">
-            <table className="w-full text-sm">
+            <table
+              aria-label={intl.formatMessage({ id: "purchases.releases.title" })}
+              className="w-full text-sm"
+            >
               <thead className="text-left text-fg-muted">
                 <tr>
                   {COLUMNS.map((name) => (
