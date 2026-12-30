@@ -5,7 +5,7 @@ step once."""
 from __future__ import annotations
 
 from collections.abc import Collection, Mapping, Sequence
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
 
@@ -44,6 +44,7 @@ from horizon.modules.suppliers.domain.suppliers import (
     Share,
     ShareItem,
     ShareTerms,
+    Step,
     Supplier,
 )
 
@@ -82,6 +83,7 @@ people = _table(
     Column("ended_by", Text),
     Column("ended_at", _TIME),
     Column("error_code", Text),
+    Column("tried_at", _TIME),
 )
 shares = _table(
     "shares",
@@ -123,6 +125,7 @@ copies = _table(
     Column("starts", ARRAY(Date)),
     Column("lines", Integer),
     Column("missing", ARRAY(Text)),
+    Column("missing_locations", ARRAY(Text)),
     Column("requested_by", Text),
     Column("requested_at", _TIME),
     Column("sent_by", Text),
@@ -130,6 +133,7 @@ copies = _table(
     Column("closed_by", Text),
     Column("closed_at", _TIME),
     Column("lines_deleted_at", _TIME),
+    Column("tried_at", _TIME),
 )
 copy_lines = _table(
     "copy_lines",
@@ -291,23 +295,40 @@ async def renew_person(connection: AsyncConnection, id_: UUID) -> None:
     await connection.execute(update(people).where(people.c.id == id_).values(renewed_at=_NOW))
 
 
-def _undone() -> Any:  # noqa: ANN401 - a condition
-    """What the identity worker has to make now: an account and a mail, an end by time, or what an end leaves."""
-    lapsed = or_(
-        (people.c.accepted_at.is_not(None)) & (people.c.ends_at <= func.now()),
-        (people.c.accepted_at.is_(None)) & (people.c.answer_by <= func.now()),
-    )
-    return or_(
-        (people.c.ended_at.is_(None)) & (people.c.mailed_at.is_(None)),
-        (people.c.ended_at.is_(None)) & lapsed,
-        (people.c.ended_at.is_not(None)) & (people.c.email.is_not(None)),
-    )
+RETRY = timedelta(minutes=5)  # after a step that did not work
+_GOING, _ENDED = people.c.ended_at.is_(None), people.c.ended_at.is_not(None)
+_LAPSED = or_(
+    (people.c.accepted_at.is_not(None)) & (people.c.ends_at <= _NOW),
+    (people.c.accepted_at.is_(None)) & (people.c.answer_by <= _NOW),
+)
+# What the identity worker has to do for a person, by the database's clock and nobody else's.
+_STEP = case(
+    (_ENDED, Step.FORGET.value),
+    (_LAPSED, Step.END.value),
+    (people.c.person_id.is_(None), Step.FIND_ACCOUNT.value),
+    else_=Step.MAIL.value,
+)
+_UNDONE = or_(_GOING & people.c.mailed_at.is_(None), _GOING & _LAPSED, _ENDED & people.c.email.is_not(None))
 
 
-async def next_undone(connection: AsyncConnection) -> UUID | None:
-    query = select(people.c.id).where(_undone()).order_by(people.c.id).limit(1)
-    found: UUID | None = (await connection.execute(query)).scalar()
-    return found
+async def next_step(connection: AsyncConnection) -> tuple[UUID, Step] | None:
+    """The next person with something to do. One whose step did not work waits for `RETRY`, and holds up nobody."""
+    rested = or_(people.c.tried_at.is_(None), people.c.tried_at <= _NOW - RETRY)
+    query = select(people.c.id, _STEP).where(_UNDONE, rested)
+    row = (
+        await connection.execute(query.order_by(people.c.tried_at.asc().nulls_first(), people.c.id).limit(1))
+    ).first()
+    return None if row is None else (row[0], Step(row[1]))
+
+
+async def next_retry(connection: AsyncConnection) -> datetime | None:
+    """When the next step that did not work is tried again."""
+    found: datetime | None = (await connection.execute(select(func.min(people.c.tried_at)).where(_UNDONE))).scalar()
+    return None if found is None else found + RETRY
+
+
+async def put_off(connection: AsyncConnection, id_: UUID) -> None:
+    await connection.execute(update(people).where(people.c.id == id_).values(tried_at=_NOW))
 
 
 async def next_end(connection: AsyncConnection) -> datetime | None:
@@ -341,19 +362,10 @@ async def fail_person(connection: AsyncConnection, id_: UUID, error_code: str) -
     await connection.execute(update(people).where(*going).values(ended_at=_NOW, error_code=error_code))
 
 
-async def accounts_left(connection: AsyncConnection) -> list[str]:
-    """The accounts whose access goes on, or whose end is still to be seen to."""
-    query = select(people.c.person_id).where(
-        people.c.person_id.is_not(None), or_(people.c.ended_at.is_(None), people.c.email.is_not(None))
-    )
-    return list((await connection.execute(query.distinct().order_by(people.c.person_id))).scalars())
-
-
-async def end_access_of(connection: AsyncConnection, person_id: str) -> None:
-    """Every access of the account in this tenant, with the address."""
-    of_it = people.c.person_id == person_id
-    await connection.execute(update(people).where(of_it, people.c.ended_at.is_(None)).values(ended_at=_NOW))
-    await connection.execute(update(people).where(of_it).values(email=None))
+async def people_left(connection: AsyncConnection) -> list[tuple[UUID, str | None, str | None]]:
+    """The id, account and address of each access that goes on, or whose end is still to be seen to."""
+    query = select(people.c.id, people.c.person_id, people.c.email).where(or_(_GOING, people.c.email.is_not(None)))
+    return [(row[0], row[1], row[2]) for row in await connection.execute(query.order_by(people.c.id))]
 
 
 async def forget_address(connection: AsyncConnection, id_: UUID) -> None:
@@ -482,7 +494,7 @@ def _copies() -> Select[Any]:
 def _copy(row: Row[Any]) -> Copy:
     values = dict(row._mapping)
     values["status"] = CopyStatus(values["status"])
-    for name in ("starts", "missing"):
+    for name in ("starts", "missing", "missing_locations"):
         values[name] = None if values[name] is None else tuple(values[name])
     return Copy(**values)
 
@@ -545,16 +557,20 @@ async def read_lines(connection: AsyncConnection, copy_id: UUID, page: PageParam
 # ---- the worker's side ------------------------------------------------------------------------------------ #
 
 
-async def next_preparing(connection: AsyncConnection) -> Copy | None:
-    """The oldest one. The worker's role does not see who opened a copy, so this says nothing of that."""
-    query = (
-        select(*(copies.c[name] for name in _COPY))
-        .where(copies.c.status == CopyStatus.PREPARING.value)
-        .order_by(copies.c.id)
-        .limit(1)
-    )
+async def next_preparing(connection: AsyncConnection, *, tried: bool = False) -> Copy | None:
+    """The oldest one; with `tried`, only if a worker has begun with it. The worker's role does not see who opened a
+    copy, so this says nothing of that."""
+    waiting = select(copies.c.id).where(copies.c.status == CopyStatus.PREPARING.value)
+    oldest = waiting.order_by(copies.c.id).limit(1).scalar_subquery()
+    query = select(*(copies.c[name] for name in _COPY)).where(copies.c.id == oldest)
+    if tried:
+        query = query.where(copies.c.tried_at.is_not(None))
     row = (await connection.execute(query)).one_or_none()
     return None if row is None else _copy(row)
+
+
+async def mark_tried(connection: AsyncConnection, copy_id: UUID) -> None:
+    await connection.execute(update(copies).where(copies.c.id == copy_id).values(tried_at=func.now()))
 
 
 async def still_preparing(connection: AsyncConnection, copy_id: UUID) -> bool:

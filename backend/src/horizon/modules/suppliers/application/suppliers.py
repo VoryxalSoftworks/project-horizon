@@ -116,7 +116,9 @@ async def invite_in(
     if before is not None:
         if not before.over(datetime.now(UTC)):
             raise SupplierPersonExists("this address has access already, or an invitation")
-        await tables.end_person(connection, before.id, None)  # its time is over, and nobody has written that down
+        # Its time is over, and nobody has written that down.
+        await tables.end_person(connection, before.id, None)
+        await _record(connection, context, "supplier_person.ended", before.id, before.supplier_id, actor)
     if await tables.count_people(connection, supplier_id) >= MAX_PEOPLE:
         raise SupplierLimitReached(f"a supplier has at most {MAX_PEOPLE} people")
     id_ = uuid7()

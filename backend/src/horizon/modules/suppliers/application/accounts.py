@@ -6,23 +6,32 @@ which goes once no tenant has let the person in, and the address."""
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+import logging
 from typing import Protocol
 from uuid import UUID
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection
 
+from horizon.core.errors import HorizonError
 from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
 from horizon.modules.audit.api import Actor, record
 from horizon.modules.suppliers.application.suppliers import PERSON
-from horizon.modules.suppliers.domain.suppliers import Person
+from horizon.modules.suppliers.domain.suppliers import Person, Step
 from horizon.modules.suppliers.infrastructure import tables
-from horizon.modules.tenancy.api import Account, InvitationNotPossible
+from horizon.modules.tenancy.api import Account, IdentityProviderRefused, InvitationNotPossible
 
-BATCH = 20  # people of one tenant that one attempt sees to
+BATCH = 20  # steps of one attempt
+GIVE_UP_AFTER = 3  # steps in a row that do not work: it is the identity provider, and not the people
 IDLE_SECONDS = 60  # a transaction that waits for the identity provider, before the server ends it
+logger = logging.getLogger("horizon.suppliers")
+
+
+class AccountBeingDeleted(HorizonError):
+    """The address has an account that is locked: an operator is deleting it (ADR-0027), or it was disabled."""
+
+    code = "supplier_account_locked"
 
 
 class SupplierAccounts(Protocol):
@@ -44,27 +53,49 @@ class SupplierAccounts(Protocol):
 async def see_to_people(
     unit_of_work: UnitOfWork, context: TenantContext, *, accounts: SupplierAccounts, actor: Actor
 ) -> bool:
-    """Make what the rows ask for, one person after the other. Whether more is left."""
+    """Make what the rows ask for, one step after the other. Whether more is left. A step that does not work is put off,
+    so that the people behind it have their turn; several in a row raise what the last one did."""
+    failed = 0
     for _ in range(BATCH):
         async with unit_of_work.transaction(context) as connection:
-            id_ = await tables.next_undone(connection)
-            person = None if id_ is None else await tables.get_person(connection, id_)
-        if person is None:
+            found = await tables.next_step(connection)
+            person = None if found is None else await tables.get_person(connection, found[0])
+        if found is None or person is None:
             return False
-        await _see_to(unit_of_work, context, person, accounts, actor)
+        try:
+            await _take(unit_of_work, context, person, found[1], accounts, actor)
+        except (HorizonError, IdentityProviderRefused) as error:
+            async with unit_of_work.transaction(context) as connection:
+                await tables.put_off(connection, person.id)
+            logger.warning(
+                "supplier person step failed",
+                extra={"person": str(person.id), "step": found[1].value, "error_type": type(error).__name__},
+            )
+            failed += 1
+            if failed == GIVE_UP_AFTER:
+                raise
+        else:
+            failed = 0
     return True
 
 
-async def _see_to(
-    unit_of_work: UnitOfWork, context: TenantContext, person: Person, accounts: SupplierAccounts, actor: Actor
+async def _take(
+    unit_of_work: UnitOfWork,
+    context: TenantContext,
+    person: Person,
+    step: Step,
+    accounts: SupplierAccounts,
+    actor: Actor,
 ) -> None:
-    if person.ended_at is not None:
-        await _forget(unit_of_work, context, person, accounts)
-    elif person.over(datetime.now(UTC)):
+    if step is Step.FORGET:
+        assert person.email is not None  # that is why it is a step
+        async with unit_of_work.transaction(context) as connection:
+            await forget(connection, person.id, person.person_id, person.email, accounts)
+    elif step is Step.END:
         async with unit_of_work.transaction(context) as connection:
             if await tables.end_person(connection, person.id, None):
                 await _record(connection, context, "supplier_person.ended", person, actor)
-    elif person.person_id is None:
+    elif step is Step.FIND_ACCOUNT:
         await _find_account(unit_of_work, context, person, accounts, actor)
     else:
         await accounts.mail_access_link(UUID(person.person_id))
@@ -83,6 +114,8 @@ async def _find_account(
         account_id: UUID | None = None
         try:
             account = await accounts.find_account(person.email)
+            if account is not None and not account.enabled:
+                raise AccountBeingDeleted("the account of this address is locked")
             account_id = await accounts.create_account(person.email, person.locale) if account is None else account.id
         except InvitationNotPossible:
             pass
@@ -95,14 +128,18 @@ async def _find_account(
                 await accounts.delete_account(account_id)
 
 
-async def _forget(unit_of_work: UnitOfWork, context: TenantContext, person: Person, accounts: SupplierAccounts) -> None:
-    if person.email is None:
-        return
-    async with unit_of_work.transaction(context) as connection:
-        await _lock_address(connection, person.email)
-        if person.person_id is not None and not await tables.has_customers(connection, person.person_id):
-            await accounts.delete_account(UUID(person.person_id))
-        await tables.forget_address(connection, person.id)
+async def forget(
+    connection: AsyncConnection, id_: UUID, person_id: str | None, email: str, accounts: SupplierAccounts
+) -> None:
+    """After the end of an access: delete the account that no customer has let in, and clear the address. An account
+    that was made and never written down is found by the address."""
+    await _lock_address(connection, email)
+    if person_id is None:
+        account = await accounts.find_account(email)
+        person_id = None if account is None else str(account.id)
+    if person_id is not None and not await tables.has_customers(connection, person_id):
+        await accounts.delete_account(UUID(person_id))
+    await tables.forget_address(connection, id_)
 
 
 async def _lock_address(connection: AsyncConnection, email: str) -> None:

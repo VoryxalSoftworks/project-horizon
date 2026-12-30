@@ -23,7 +23,7 @@ from collections.abc import Sequence
 from horizon.modules.planning.application.comments import ADDED_TOPIC, told_of
 from horizon.modules.planning.application.export_rows import read_plan_rows
 from horizon.modules.planning.application.plan_demand import PlanItems, read_plan_demand
-from horizon.modules.planning.application.plan_items import ItemDemand, LastPublished, read_plan_items
+from horizon.modules.planning.application.plan_items import ItemDemand, ItemsOfPlan, LastPublished, read_plan_items
 from horizon.modules.planning.application.plan_metrics import PlanAnswer
 from horizon.modules.planning.application.plan_retention import enroll_plan_retention, preview_plans
 from horizon.modules.planning.application.versions import PUBLISHED_TOPIC
@@ -80,6 +80,7 @@ __all__: list[str] = [
     "Hierarchy",
     "InvalidGridQuery",
     "ItemDemand",
+    "ItemsOfPlan",
     "Key",
     "LastPublished",
     "Level",

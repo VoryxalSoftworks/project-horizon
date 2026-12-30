@@ -108,6 +108,7 @@ The command ends by printing what is kept, for how long and why. The answer to t
 
 - `user-correct` takes an `email` only, since these accounts have no name.
 - `user-delete` ends their access at every customer and clears the address. What they opened and when stays as the customers' record, with an id that leads to nobody.
+- Rows of customers' users with the same address stay as they are: they are of the other account, and of the other request.
 - The request is recorded in the log of each customer that let them in. Tell the requester so.
 - The operator job also needs the client `horizon-supplier-accounts` (`HORIZON_SUPPLIER_OIDC_ISSUER`, `HORIZON_KEYCLOAK_SUPPLIER_ACCOUNTS_SECRET`).
 

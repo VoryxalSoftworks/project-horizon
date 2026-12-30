@@ -485,7 +485,7 @@ Support access is answered with `support_access.manage`, which only tenant admin
 
 1. `POST /v1/suppliers`, then `POST /v1/suppliers/{id}/people` with an e-mail and a language, which answers `202`: the invitation's `state` goes from `inviting` to `invited` and `active`, or to `failed`.
 2. `POST /v1/supplier-shares` says what the supplier gets: the scope of the plan, up to 2,000 items, `locations`, `by_location` and the first `periods`. `PUT` with `If-Match` replaces it, and what was sent stays.
-3. `POST /v1/supplier-copies` with up to 200 `share_ids` answers `202` with the ids of the copies. Each is `preparing`, and then `ready` or `failed`. `missing` names the items that the plan does not have.
+3. `POST /v1/supplier-copies` with up to 200 `share_ids` answers `202` with the ids of the copies. Each is `preparing`, and then `ready` or `failed`. `missing` names the items that the plan does not have, and `missing_locations` the locations of the share where it has none of them.
 4. `GET /v1/supplier-copies/{id}/lines` shows the numbers as the supplier will see them.
 5. `POST /v1/supplier-copies:send` with `copy_ids` sends all or none. The copy that the supplier read of the same share is `replaced`. `:withdraw` closes one.
 

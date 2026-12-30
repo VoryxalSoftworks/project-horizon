@@ -23,7 +23,7 @@ from horizon.modules.tenancy.api import IdentityProviderUnavailable
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("local_lake")]
 
-BIA = "bia@supplier.example"
+BIA, RUI = "bia@supplier.example", "rui@supplier.example"
 
 
 def test_an_invited_person_accepts_and_reads(migrated: str, connect: Connect, tenants: list[TenantContext]) -> None:
@@ -58,9 +58,9 @@ def test_an_ended_person_is_refused_at_the_next_request(
         assert (await acme.ask("POST", f"/suppliers/{supplier}/people/{access}:end")).status_code == 204
         assert await customers(person) == {}
         assert not await acme.accept(person)
-        with pytest.raises(IdentityProviderUnavailable):
-            await acme.work()
+        assert await acme.work() is False and acme.accounts.by_email
         acme.accounts.down = False
+        await acme.rest()
         await acme.work()
         assert acme.accounts.by_email == {}
         assert await acme.people(supplier) == {None: "ended"}  # and the address is forgotten
@@ -245,14 +245,19 @@ def test_a_suppliers_person_gets_corrects_and_deletes_their_data(
         both = [each.context.tenant_id for each in (acme, globex)]
         realm = Realm(acme.accounts, *both)
         of = {"user_id": UUID(person), "reference": "DSR-1", "actor": Actor.operator("test")}
-        how = {"directory": realm, "contexts": operator_context}
+        how = {"directory": realm, "contexts": operator_context, "of_suppliers": True}
 
         async def wait(_: float) -> None: ...
+
+        # The same address as a customer's user, whom only the company's directory knows: another realm's request.
+        other = "INSERT INTO tenancy.scim_users (tenant_id, id, user_name, address, email, active) VALUES "
+        await acme.sql.admin(other + "($1, $2, $3, $3, $3, true)", globex.context.tenant_id, uuid4(), BIA)
 
         async with work_as(SUBJECT) as work:
             found = (await tenancy.export_user(work, **of, **how)).document["tenants"]
             assert sorted(each["tenant_id"] for each in found) == sorted(both)
             shown = str(found)
+            assert "SCIM" not in shown
             assert BIA in shown and access in shown and "rui@" not in shown and "user-ana" not in shown
 
             def corrected(email: str) -> Any:  # noqa: ANN401
@@ -270,6 +275,8 @@ def test_a_suppliers_person_gets_corrects_and_deletes_their_data(
         assert await customers(person) == {} and person not in map(str, realm.users)
         assert await acme.people(here) == {None: "ended", "rui@supplier.example": "active"}
         assert await acme.work() is False  # nothing is left to the identity worker
+        kept = "SELECT id FROM tenancy.scim_users WHERE tenant_id = $1"
+        assert await acme.sql.admin(kept, globex.context.tenant_id) == "SELECT 1"
 
     with_companies(migrated, connect, tenants, scenario)
 
@@ -289,9 +296,12 @@ def test_an_erased_tenant_takes_the_accounts_that_nobody_else_let_in(
             blind = SupplierAccountStore(work, acme.context, None)
             assert len(await blind.refusals()) == 1  # an erasure never leaves a store out
             store = SupplierAccountStore(work, acme.context, acme.accounts)
-            assert (await store.refusals(), await store.held()) == ([], {"accounts": 2})
+            assert (await store.refusals(), await store.held()) == ([], {"people": 2})
+            with pytest.raises(tenancy.ErasureRefused):  # nor one that goes on
+                await blind.erase(go_on)
+            assert await store.held() == {"people": 2}
             assert await store.erase(go_on) == 2
-            assert (await store.held(), await store.erase(go_on), await store.traces()) == ({"accounts": 0}, 0, [])
+            assert (await store.held(), await store.erase(go_on), await store.traces()) == ({"people": 0}, 0, [])
             assert (await blind.refusals()) == []
         assert set(acme.accounts.by_email) == {BIA}
 
@@ -329,5 +339,100 @@ def test_letting_people_in_and_choosing_what_they_see_are_two_permissions(
             answer = await acme.ask("POST", "/supplier-copies", {"share_ids": [supplier]}, role)
             assert answer.status_code == 403, role
         assert (await globex.ask("GET", f"/suppliers/{supplier}")).status_code == 404
+
+    with_companies(migrated, connect, tenants, scenario)
+
+
+def test_a_person_whose_step_fails_holds_up_nobody(
+    migrated: str, connect: Connect, tenants: list[TenantContext]
+) -> None:
+    async def scenario(acme: Company, _: Company) -> None:
+        supplier = await acme.supplier()
+        acme.accounts.unmailable.add(BIA)
+        await acme.invite(supplier, BIA)
+        await acme.invite(supplier, RUI)
+        assert await acme.work() is False
+        assert await acme.people(supplier) == {BIA: "inviting", RUI: "invited"}
+        acme.accounts.unmailable.clear()
+        assert await acme.work() is False and len(acme.accounts.mailed) == 1  # not yet
+        await acme.rest()
+        await acme.work()
+        assert (await acme.people(supplier))[BIA] == "invited"
+
+    with_companies(migrated, connect, tenants, scenario)
+
+
+def test_an_identity_provider_that_is_down_is_told_after_a_few(
+    migrated: str, connect: Connect, tenants: list[TenantContext]
+) -> None:
+    async def scenario(acme: Company, _: Company) -> None:
+        supplier = await acme.supplier()
+        for name in "abcd":
+            await acme.invite(supplier, f"{name}@supplier.example")
+        acme.accounts.down = True
+        with pytest.raises(IdentityProviderUnavailable):
+            await acme.work()
+        tried = "SELECT id FROM suppliers.people WHERE tried_at IS NOT NULL"
+        assert await acme.sql.admin(tried) == "SELECT 3"
+
+    with_companies(migrated, connect, tenants, scenario)
+
+
+def test_an_account_that_nobody_wrote_down_goes_too(
+    migrated: str, connect: Connect, tenants: list[TenantContext]
+) -> None:
+    async def scenario(acme: Company, globex: Company) -> None:
+        here, there = await acme.supplier(), await globex.supplier()
+        access = (await acme.invite(here, BIA)).json()["id"]
+        await acme.accounts.create_account(BIA, "en")  # and the worker died
+        assert (await acme.ask("POST", f"/suppliers/{here}/people/{access}:end")).status_code == 204
+        await acme.work()
+        assert acme.accounts.by_email == {}
+        # One that another customer has let in stays.
+        access = (await acme.invite(here, RUI)).json()["id"]
+        _, person = await globex.joined(there, RUI)
+        assert (await acme.ask("POST", f"/suppliers/{here}/people/{access}:end")).status_code == 204
+        await acme.work()
+        assert acme.accounts.by_email == {RUI: UUID(person)}
+
+    with_companies(migrated, connect, tenants, scenario)
+
+
+def test_an_account_that_is_being_deleted_lets_nobody_in(
+    migrated: str, connect: Connect, tenants: list[TenantContext]
+) -> None:
+    async def scenario(acme: Company, globex: Company) -> None:
+        _, person = await acme.joined(await acme.supplier(), BIA)
+        there = await globex.supplier()
+        acme.accounts.locked.add(BIA)
+        await globex.invite(there, BIA)
+        await globex.work()
+        assert await globex.people(there) == {BIA: "inviting"}
+        await acme.accounts.delete_account(UUID(person))
+        await globex.rest()
+        await globex.work()
+        assert await globex.people(there) == {BIA: "invited"}
+        assert str(acme.accounts.by_email[BIA]) != person
+
+    with_companies(migrated, connect, tenants, scenario)
+
+
+def test_the_databases_clock_decides_the_step(migrated: str, connect: Connect, tenants: list[TenantContext]) -> None:
+    """One access that is over ends, with its event, and gets no mail."""
+
+    async def scenario(acme: Company, _: Company) -> None:
+        supplier = await acme.supplier()
+        access, _account = await acme.joined(supplier, BIA)
+        past = "UPDATE suppliers.people SET ends_at = clock_timestamp() - interval '1 minute' WHERE id = $1"
+        await acme.sql.admin(past, UUID(access))
+        mails = len(acme.accounts.mailed)
+        assert await acme.work() is False
+        assert len(acme.accounts.mailed) == mails and acme.accounts.by_email == {}
+        assert (await acme.log(access))[-1] == "supplier_person.ended"
+        # And one that a new invitation ends.
+        access, _account = await acme.joined(supplier, RUI)
+        await acme.sql.admin(past, UUID(access))
+        assert (await acme.invite(supplier, RUI)).status_code == 202
+        assert (await acme.log(access))[-1] == "supplier_person.ended"
 
     with_companies(migrated, connect, tenants, scenario)

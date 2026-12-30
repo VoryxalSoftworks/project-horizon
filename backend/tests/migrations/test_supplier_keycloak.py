@@ -158,7 +158,7 @@ async def read(acme: Company, me: httpx.AsyncClient, supplier: str) -> None:
     assert (await me.get(path)).json()["code"] == "supplier_copy_not_found"  # nobody sent it yet
     ready = (
         "UPDATE suppliers.copies SET status = 'ready', starts = '{2027-01-04,2027-01-11,2027-01-18}', lines = 450, "
-        "missing = '{GONE}' WHERE id = $1"
+        "missing = '{GONE}', missing_locations = '{}' WHERE id = $1"
     )
     await acme.sql.run(WORKER, tenant, ready, copy)
     await acme.sql.run(API, tenant, SEND, copy)

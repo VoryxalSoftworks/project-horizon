@@ -78,6 +78,15 @@ class Person:
         return PersonState.INVITING if self.mailed_at is None else PersonState.INVITED
 
 
+class Step(StrEnum):
+    """What the identity worker does for a person."""
+
+    FIND_ACCOUNT = "find_account"  # or make it
+    MAIL = "mail"
+    END = "end"  # its time is over, and nobody has written that down
+    FORGET = "forget"  # the address, and the account that no customer has
+
+
 @dataclass(frozen=True, slots=True)
 class ShareItem:
     item_code: str
@@ -157,6 +166,7 @@ class Copy:
     starts: tuple[date, ...] | None  # the first day of each period, and the day after the last one
     lines: int | None
     missing: tuple[str, ...] | None  # items of the share that the plan does not have
+    missing_locations: tuple[str, ...] | None  # locations where the plan has none of its items
     requested_by: str
     requested_at: datetime
     sent_by: str | None

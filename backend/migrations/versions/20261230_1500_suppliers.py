@@ -71,6 +71,7 @@ TABLES = {
             ended_by text CHECK (ended_by <> ''),
             ended_at timestamptz,
             error_code text CHECK (error_code ~ '^[a-z][a-z0-9_]{0,63}$'),
+            tried_at timestamptz,               -- a step that did not work: the others go first, and it goes later
             PRIMARY KEY (tenant_id, id),
             FOREIGN KEY (tenant_id, supplier_id) REFERENCES suppliers.suppliers (tenant_id, id),
             CHECK (ended_at IS NOT NULL OR email IS NOT NULL),
@@ -141,6 +142,7 @@ TABLES = {
             starts date[],                      -- the first day of each period, and the day after the last one
             lines integer CHECK (lines >= 0),
             missing text[],                     -- items of the share that the plan does not have
+            missing_locations text[],           -- and locations, for these items
             requested_by text NOT NULL CHECK (requested_by <> ''),
             requested_at timestamptz NOT NULL DEFAULT now(),
             sent_by text CHECK (sent_by <> ''),
@@ -148,13 +150,14 @@ TABLES = {
             closed_by text CHECK (closed_by <> ''),
             closed_at timestamptz,
             lines_deleted_at timestamptz,
+            tried_at timestamptz,               -- when a worker last began to prepare it
             PRIMARY KEY (tenant_id, id),
             FOREIGN KEY (tenant_id, share_id, supplier_id) REFERENCES suppliers.shares (tenant_id, id, supplier_id),
             CHECK ((status = 'failed') = (error_code IS NOT NULL)),
             CHECK ((sent_at IS NULL) = (sent_by IS NULL)),
             CHECK (status <> 'open' OR sent_at IS NOT NULL),
             CHECK ((status IN ('failed', 'replaced', 'withdrawn')) = (closed_at IS NOT NULL)),
-            CHECK (status NOT IN ('ready', 'open') OR num_nulls(starts, lines, missing) = 0)
+            CHECK (status NOT IN ('ready', 'open') OR num_nulls(starts, lines, missing, missing_locations) = 0)
         )
     """,
     "copy_lines": """
@@ -254,6 +257,9 @@ BEGIN
     IF NEW.mailed_at IS DISTINCT FROM OLD.mailed_at THEN
         NEW.mailed_at := clock;
     END IF;
+    IF NEW.tried_at IS NOT NULL AND NEW.tried_at IS DISTINCT FROM OLD.tried_at THEN
+        NEW.tried_at := clock;
+    END IF;
     IF NEW.renewed_at IS DISTINCT FROM OLD.renewed_at THEN
         NEW.renewed_at := clock;
         NEW.ends_at := clock + interval '12 months';
@@ -311,7 +317,8 @@ BEGIN
        (OLD.tenant_id, OLD.id, OLD.share_id, OLD.supplier_id, OLD.share_revision, OLD.name, OLD.by_location,
         OLD.plan_version_id, OLD.plan_published_at, OLD.edits_seq, OLD.requested_by, OLD.requested_at)
        OR (OLD.status <> 'preparing'
-           AND (NEW.starts, NEW.lines, NEW.missing) IS DISTINCT FROM (OLD.starts, OLD.lines, OLD.missing)) THEN
+           AND (NEW.starts, NEW.lines, NEW.missing, NEW.missing_locations)
+               IS DISTINCT FROM (OLD.starts, OLD.lines, OLD.missing, OLD.missing_locations)) THEN
         RAISE EXCEPTION 'what a copy says does not change' {REFUSED};
     END IF;
     IF NEW.status = OLD.status THEN
@@ -585,7 +592,8 @@ GRANTS = (
     "ON suppliers.suppliers TO api_rt",
     "GRANT SELECT, INSERT (tenant_id, id, supplier_id, email, locale, invited_by), "
     "UPDATE (renewed_at, ended_by, ended_at) ON suppliers.people TO api_rt",
-    "GRANT SELECT, UPDATE (email, person_id, mailed_at, ended_at, error_code) ON suppliers.people TO identity_rt",
+    "GRANT SELECT, UPDATE (email, person_id, mailed_at, ended_at, error_code, tried_at) ON suppliers.people "
+    "TO identity_rt",
     "GRANT SELECT, INSERT (tenant_id, id, supplier_id, name, scope, by_location, locations, periods, revision, lines, "
     "created_by), UPDATE (name, scope, by_location, locations, periods, revision, lines, changed_by, "
     "changed_at, ended_by, ended_at) ON suppliers.shares TO api_rt",
@@ -593,12 +601,14 @@ GRANTS = (
     "GRANT SELECT ON suppliers.shares, suppliers.share_items, suppliers.copies TO worker_rt",
     "GRANT SELECT, INSERT (tenant_id, id, share_id, supplier_id, share_revision, name, by_location, plan_version_id, "
     "plan_published_at, edits_seq, requested_by), UPDATE (status, sent_by, closed_by) ON suppliers.copies TO api_rt",
-    "GRANT UPDATE (status, error_code, starts, lines, missing, lines_deleted_at) ON suppliers.copies TO worker_rt",
+    "GRANT UPDATE (status, error_code, starts, lines, missing, missing_locations, lines_deleted_at, tried_at) "
+    "ON suppliers.copies TO worker_rt",
     "GRANT SELECT ON suppliers.copy_lines, suppliers.copy_openings TO api_rt",
     "GRANT SELECT, INSERT, DELETE ON suppliers.copy_lines TO worker_rt",
     "GRANT EXECUTE ON FUNCTION suppliers.has_customers(text) TO identity_rt, offboard_rt",
     "GRANT USAGE ON SCHEMA supplier_portal TO supplier_rt",
-    "GRANT SELECT (tenant_id, person_id, email, ended_at), UPDATE (email, ended_at) ON suppliers.people TO offboard_rt",
+    "GRANT SELECT (tenant_id, id, person_id, email, ended_at), UPDATE (email, ended_at) ON suppliers.people "
+    "TO offboard_rt",
     # Of a record of the tenant: ids, times and who made it, never what it says (ADR-0027).
     "GRANT SELECT (tenant_id, id, person_id, email, locale, invited_by, invited_at, accepted_at, renewed_at, ends_at, "
     "ended_by, ended_at), UPDATE (email, ended_at) ON suppliers.people TO subject_rt",

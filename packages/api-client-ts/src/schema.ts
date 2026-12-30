@@ -1453,8 +1453,8 @@ export interface paths {
         /**
          * Invite Supplier Person
          * @description Let somebody of the supplier read what is sent to it, in the supplier portal and nowhere else. They get a mail
-         *     whose link works for 3 days, and have access until a year after the invitation, once they accept. At most 20 people a supplier. An address
-         *     of your own company is refused: its people are members.
+         *     whose link works for 3 days, and have access until a year after the invitation, once they accept.
+         *     At most 20 people a supplier. An address of your own company is refused: its people are members.
          */
         post: operations["invite_supplier_person_v1_suppliers__supplier_id__people_post"];
         delete?: never;
@@ -9162,6 +9162,11 @@ export interface components {
              * @description Items of the share that the plan does not have
              */
             missing: string[] | null;
+            /**
+             * Missing Locations
+             * @description Locations of the share where the plan has none of its items: nothing of them is in the numbers
+             */
+            missing_locations: string[] | null;
             /** Requested By */
             requested_by: string;
             /**

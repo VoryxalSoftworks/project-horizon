@@ -52,8 +52,14 @@ def test_everybody_signs_in_with_a_second_factor() -> None:
         "webauthn-authenticator",
     } <= used
     assert "identity-provider-redirector" not in used
-    ways = json.dumps(flow(REALM, REALM["browserFlow"]))
-    assert '["CONDITIONAL"' in ways or '["REQUIRED"' in ways
+    # No other way than a session that is open already, and in it no step that can be left out.
+    cookie, (needed, forms) = flow(REALM, REALM["browserFlow"])  # type: ignore[misc]
+    assert (cookie, needed) == (("ALTERNATIVE", "auth-cookie"), "ALTERNATIVE")
+    assert [need for need, _ in forms] == ["REQUIRED", "REQUIRED"]
+    _, (_, second) = forms
+    assert second == flow(CUSTOMERS, "horizon second factor")
+    _, (_, code) = second
+    assert code[-1] == ("REQUIRED", "auth-otp-form")
 
 
 def test_a_password_is_as_strong_and_a_session_as_short_as_the_customers() -> None:

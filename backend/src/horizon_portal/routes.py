@@ -22,6 +22,7 @@ from horizon_portal.identity import Person, Tenant, person
 
 PREFIX = "/portal/v1"
 PAGE = 200  # lines
+MAX_PLACE = 2**31 - 1  # of the column
 router = APIRouter(prefix=PREFIX, dependencies=[Depends(person)])
 
 
@@ -151,6 +152,8 @@ async def list_forecast_lines(
     if cursor is not None:
         [place] = decode_cursor(cursor, query, [int])
         after = int(str(place))
+        if not 0 <= after <= MAX_PLACE:
+            raise InvalidCursor("the cursor is not valid for this list")
     found, more = await suppliers.portal.lines(database, tenant, who, forecast_id, after=after, limit=limit)
     lines = [LineOut.of(one) for one in found]
     return CursorPage(items=lines, next_cursor=encode_cursor(query, [lines[-1].place]) if more else None)

@@ -35,7 +35,8 @@ NEW_LINE = (
     "VALUES ($1, $2, 1, $3, '{1,2,3,4}')"
 )
 READY = (
-    "UPDATE suppliers.copies SET status = 'ready', starts = '{2027-01-04,2027-01-11}', lines = 1, missing = '{}' "
+    "UPDATE suppliers.copies SET status = 'ready', starts = '{2027-01-04,2027-01-11}', lines = 1, missing = '{}', "
+    "missing_locations = '{}' "
     "WHERE id = $1"
 )
 SEND = "UPDATE suppliers.copies SET status = 'open', sent_by = 'a-planner' WHERE id = $1"

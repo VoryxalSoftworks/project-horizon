@@ -33,6 +33,7 @@ from horizon.core.http.contract import contract_violations
 from horizon.core.http.conventions import calls
 from horizon.core.http.errors import declared_errors
 from horizon.core.http.live import EVENTS, Close
+from horizon.core.http.pagination import encode_cursor, query_digest
 from horizon.core.platform.object_storage import ObjectStorage
 from horizon.core.settings import load_settings
 from horizon.core.unit_of_work import UnitOfWork
@@ -191,6 +192,22 @@ def test_a_suppliers_person_gets_in() -> None:
             return (await walk(http._transport.app, http, headers))[f"GET {PREFIX}/customers"]
 
     assert asyncio.run(scenario()) == (500, "internal_error")  # past the door there is no database here
+
+
+@pytest.mark.parametrize("place", [-1, 2**31, 10**19])
+def test_a_place_that_no_line_can_have_is_refused(place: int) -> None:
+    async def scenario() -> tuple[int, str]:
+        tenant, forecast = str(uuid.uuid4()), str(uuid.uuid4())
+        made = encode_cursor(query_digest("portal.lines", tenant, forecast), [place])
+        async with the_portal() as http:
+            http._transport.app.state.unit_of_work = UnitOfWork(create_database_engine(load_settings()))  # not asked
+            path = f"{PREFIX}/customers/{tenant}/forecasts/{forecast}/lines"
+            found = await http.get(
+                path, params={"cursor": made}, headers={"Authorization": f"Bearer {supplier_token()}"}
+            )
+        return found.status_code, found.json()["code"]
+
+    assert asyncio.run(scenario()) == (400, "invalid_cursor")
 
 
 def test_a_portal_without_an_issuer_lets_nobody_in() -> None:

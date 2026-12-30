@@ -2,8 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterable, Sequence
-from datetime import date
+from collections.abc import Sequence
 
 from sqlalchemy.exc import DBAPIError
 from temporalio import activity
@@ -18,7 +17,7 @@ from horizon.core.unit_of_work import UnitOfWork
 from horizon.core.workflows.conventions import TenantScoped
 from horizon.core.workflows.projection_queue import heartbeats
 from horizon.modules.audit.api import Actor
-from horizon.modules.planning.api import ItemDemand, read_plan_items
+from horizon.modules.planning.api import ItemsOfPlan, read_plan_items
 from horizon.modules.suppliers.application.accounts import SupplierAccounts, see_to_people
 from horizon.modules.suppliers.application.prepare import give_up, prepare_next
 from horizon.modules.suppliers.domain.suppliers import Copy, Share, ShareItem
@@ -66,9 +65,7 @@ class CopyActivities:
         self._unit_of_work = unit_of_work
         self._serving = serving
 
-    async def _read(
-        self, context: TenantContext, copy: Copy, share: Share, items: Sequence[ShareItem]
-    ) -> tuple[list[date], AsyncIterable[ItemDemand]]:
+    async def _read(self, context: TenantContext, copy: Copy, share: Share, items: Sequence[ShareItem]) -> ItemsOfPlan:
         return await read_plan_items(
             self._unit_of_work,
             self._serving,

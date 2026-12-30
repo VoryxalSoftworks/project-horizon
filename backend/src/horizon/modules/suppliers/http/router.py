@@ -286,8 +286,8 @@ async def invite_supplier_person(
     database: Database,
 ) -> Response:
     """Let somebody of the supplier read what is sent to it, in the supplier portal and nowhere else. They get a mail
-    whose link works for 3 days, and have access until a year after the invitation, once they accept. At most 20 people a supplier. An address
-    of your own company is refused: its people are members."""
+    whose link works for 3 days, and have access until a year after the invitation, once they accept.
+    At most 20 people a supplier. An address of your own company is refused: its people are members."""
     async with database.transaction(identity.tenant) as connection:
 
         async def invite() -> Response:

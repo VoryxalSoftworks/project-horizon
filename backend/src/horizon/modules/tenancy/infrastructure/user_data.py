@@ -87,15 +87,12 @@ async def forget_rows(connection: AsyncConnection, place: UserData, person: Pers
     return done.rowcount
 
 
-async def address_of_another(connection: AsyncConnection, email: str, user_id: str) -> bool:
-    """Whether another member of the bound tenant has the address, or another person of its suppliers."""
-    found = await connection.execute(
-        text(
-            "SELECT 1 FROM tenancy.members WHERE email = :email AND user_id <> :user UNION ALL "
-            "SELECT 1 FROM suppliers.people WHERE email = :email AND person_id IS DISTINCT FROM :user LIMIT 1"
-        ),
-        {"email": email, "user": user_id},
-    )
+async def address_of_another(connection: AsyncConnection, email: str, user_id: str, *, of_suppliers: bool) -> bool:
+    """Whether another member of the bound tenant has the address or, for a person of its suppliers, another of them:
+    the two have accounts in realms of their own."""
+    members_ = "SELECT 1 FROM tenancy.members WHERE email = :email AND user_id <> :user LIMIT 1"
+    people = "SELECT 1 FROM suppliers.people WHERE email = :email AND person_id IS DISTINCT FROM :user LIMIT 1"
+    found = await connection.execute(text(people if of_suppliers else members_), {"email": email, "user": user_id})
     return found.first() is not None
 
 

@@ -36,8 +36,9 @@ async def start_due_access(
     if item_id != ALL:
         return None  # not a row the trigger writes: drop it
     async with unit_of_work.transaction(context) as connection:
-        if await tables.next_undone(connection) is None:
-            return await tables.next_end(connection)
+        if await tables.next_step(connection) is None:
+            later = (await tables.next_retry(connection), await tables.next_end(connection))
+            return min((each for each in later if each is not None), default=None)
     await _start(client, grants, runs, context, SupplierAccessWorkflow, ACCESS_KIND, IDENTITY_TASK_QUEUE)
     return now + LOOK
 

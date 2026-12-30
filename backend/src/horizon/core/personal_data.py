@@ -369,7 +369,7 @@ OTHER_COLUMNS: Mapping[str, tuple[str, ...]] = {
     "platform.grant_runs": ("grant_digest", "first_run_id"),
     "platform.idempotency_keys": ("key", "request_hash"),
     "public.alembic_version": ("version_num",),
-    "suppliers.copies": ("name", "status", "error_code", "missing"),
+    "suppliers.copies": ("name", "status", "error_code", "missing", "missing_locations"),
     "suppliers.copy_lines": (
         *("item_code", "own_code", "description", "unit"),
         *("location_code", "location_name"),

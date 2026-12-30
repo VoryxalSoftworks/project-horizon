@@ -20,7 +20,7 @@ from horizon.modules.planning.domain.errors import PlanVersionNotFound
 from horizon.modules.planning.domain.grid import step
 from horizon.modules.planning.infrastructure import grid_loads_table, versions_table
 from horizon.modules.planning.infrastructure.edit_reads import Numbers
-from horizon.modules.planning.infrastructure.export_reads import count_series, read_items
+from horizon.modules.planning.infrastructure.export_reads import count_series, locations_with, read_items
 
 ITEMS_AT_ONCE = 500  # of one query
 
@@ -39,6 +39,15 @@ class ItemDemand:
     item_code: str
     location_code: str | None  # None: the locations added up
     demand: tuple[float, ...]  # a number per period asked for
+
+
+@dataclass(frozen=True, slots=True)
+class ItemsOfPlan:
+    """What a plan says of a list of items."""
+
+    starts: list[date]  # the first day of each period, and of the one after the last
+    locations: frozenset[str]  # of those asked for by name, the ones where the plan has one of the items
+    rows: AsyncGenerator[ItemDemand]
 
 
 async def last_published(
@@ -65,7 +74,7 @@ async def read_plan_items(
     locations: Sequence[str] | None,
     by_location: bool,
     periods: int,
-) -> tuple[list[date], AsyncGenerator[ItemDemand]]:
+) -> ItemsOfPlan:
     """The first day of each of the plan's first `periods` (fewer when the plan has fewer) and of the one after them,
     and the demand of the items by code, over all customers, channels and demand types, and over `locations` (None:
     all), each by itself or added up. An item that the plan does not have there is not among them. Raises
@@ -92,4 +101,7 @@ async def read_plan_items(
             for row in await read_items(ask, numbers, asked, locations, by_location=by_location, periods=shown):
                 yield ItemDemand(*row)
 
-    return [step(run.first, place, run.bucket) for place in range(shown + 1)], rows()
+    there = (
+        await locations_with(ask, version.run_id, run.forecast_table, items, locations) if locations else frozenset()
+    )
+    return ItemsOfPlan([step(run.first, place, run.bucket) for place in range(shown + 1)], there, rows())

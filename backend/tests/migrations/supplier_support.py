@@ -37,12 +37,14 @@ class InMemoryAccounts:
     by_email: dict[str, UUID] = field(default_factory=dict)
     mailed: list[UUID] = field(default_factory=list)
     refused: set[str] = field(default_factory=set)
+    unmailable: set[str] = field(default_factory=set)
+    locked: set[str] = field(default_factory=set)  # disabled, as while an operator deletes them
     down: bool = False
 
     async def find_account(self, email: str) -> Account | None:
         self._answers()
         id_ = self.by_email.get(email)
-        return None if id_ is None else Account(id_, email, True)
+        return None if id_ is None else Account(id_, email, email not in self.locked)
 
     async def create_account(self, email: str, locale: str) -> UUID:
         self._answers()
@@ -53,10 +55,13 @@ class InMemoryAccounts:
 
     async def mail_access_link(self, user_id: UUID) -> None:
         self._answers()
+        if user_id in {self.by_email.get(email) for email in self.unmailable}:
+            raise IdentityProviderUnavailable("the mail server refused the address")
         self.mailed.append(user_id)
 
     async def delete_account(self, user_id: UUID) -> None:
         self._answers()
+        self.locked -= {email for email, id_ in self.by_email.items() if id_ == user_id}
         self.by_email = {email: id_ for email, id_ in self.by_email.items() if id_ != user_id}
 
     def _answers(self) -> None:
@@ -106,6 +111,10 @@ class Company:
         """What the activity of the identity worker does."""
         async with work_as(IDENTITY) as work:
             return await see_to_people(work, self.context, accounts=self.accounts, actor=SYSTEM)
+
+    async def rest(self) -> None:
+        """The time after which a step that did not work is tried again."""
+        await self.sql.admin("UPDATE suppliers.people SET tried_at = NULL WHERE tried_at IS NOT NULL")
 
     async def tick(self) -> None:
         """The scheduler, as it registers its work, with nothing left that needs a workflow."""

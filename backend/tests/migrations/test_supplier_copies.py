@@ -26,6 +26,7 @@ from test_plan_adjustments import Plan
 from test_plan_grid import UNPLACED, WEEKS, Grid, build, series
 
 from horizon.core.clickhouse import Serving
+from horizon.core.clickhouse_loads import ProjectionMismatch
 from horizon.core.db_roles import API
 from horizon.core.permissions import APPROVER, DEMAND_PLANNER, SUPPLY_PLANNER, VIEWER
 from horizon.core.workflows.conventions import workflow_id
@@ -33,6 +34,7 @@ from horizon.core.workflows.interceptor import TenantGrantInterceptor
 from horizon.core.workflows.projection_queue import PROJECTION_TASK_QUEUE
 from horizon.core.workflows.runs import GrantRuns, StartedRuns
 from horizon.modules.audit.api import Actor
+from horizon.modules.planning.domain import edits
 from horizon.modules.suppliers import api as suppliers
 from horizon.modules.suppliers.application.prepare import give_up, prepare_next
 from horizon.modules.suppliers.workflows.activities import CopyActivities
@@ -367,14 +369,14 @@ def test_a_failed_read_leaves_no_copy_with_less(shop: Run) -> None:
         copy = asked.json()["copies"][0]["id"]
 
         async def broken(*of: Any) -> Any:  # noqa: ANN401
-            starts, rows = await s.made._read(*of)
+            plan = await s.made._read(*of)
 
             async def one() -> Any:  # noqa: ANN401
-                async for row in rows:
+                async for row in plan.rows:
                     yield row
                     raise RuntimeError("the connection broke")
 
-            return starts, one()
+            return replace(plan, rows=one())
 
         with pytest.raises(RuntimeError, match="broke"):
             await prepare_next(s.grid.work, s.grid.acme, broken, actor=SYSTEM)
@@ -384,6 +386,42 @@ def test_a_failed_read_leaves_no_copy_with_less(shop: Run) -> None:
         assert (failed["status"], failed["error_code"]) == ("failed", "preparation_failed")
         assert same_actions(await actions(s, copy), "requested", "failed")
         await s.sent(share)  # asked for again, it goes
+
+    shop(scenario)
+
+
+def test_giving_up_fails_the_copy_that_was_tried_and_no_other(shop: Run) -> None:
+    async def scenario(s: Shop) -> None:
+        supplier, _ = await s.reader()
+        shares = [await s.share(supplier, item) for item in ("I1", "I2")]
+        asked = await s.ask("POST", "/supplier-copies", json={"share_ids": shares})
+        first, second = (each["id"] for each in asked.json()["copies"])
+
+        async def broken(*_: Any) -> Any:  # noqa: ANN401
+            raise RuntimeError("the connection broke")
+
+        with pytest.raises(RuntimeError, match="broke"):
+            await prepare_next(s.grid.work, s.grid.acme, broken, actor=SYSTEM)
+        tried = min(first, second)
+        assert (await s.ask("POST", f"/supplier-copies/{tried}:withdraw")).status_code == 200
+        await give_up(s.grid.work, s.grid.acme, actor=SYSTEM)
+        assert (await s.copy(max(first, second)))["status"] == "preparing"
+        assert await prepare_next(s.grid.work, s.grid.acme, s.made._read, actor=SYSTEM)
+
+    shop(scenario)
+
+
+def test_a_location_that_the_plan_does_not_have_is_named(shop: Run) -> None:
+    async def scenario(s: Shop) -> None:
+        supplier, _ = await s.reader()
+        known = sorted(keys["location"] for keys in series() if keys["product"] == "I1")[0]
+        for by_location in (False, True):
+            share = await s.share(supplier, "I1", locations=[known, "L-NONE"], by_location=by_location)
+            [copy] = await s.prepare(share)
+            found = await s.copy(copy)
+            assert (found["status"], found["missing"], found["missing_locations"]) == ("ready", [], ["L-NONE"])
+        [copy] = await s.prepare(await s.share(supplier, "I1"))
+        assert (await s.copy(copy))["missing_locations"] == []
 
     shop(scenario)
 
@@ -434,20 +472,49 @@ def test_the_workflow_writes_what_was_asked_for(shop: Run) -> None:
     shop(scenario)
 
 
-def test_another_plan_does_not_change_what_was_sent(shop: Run) -> None:
-    """The last test: it publishes the plan that the others would find."""
+def test_a_plan_that_is_not_all_there_makes_no_copy(shop: Run) -> None:
+    async def scenario(s: Shop) -> None:
+        supplier, _ = await s.reader()
+        asked = await s.ask("POST", "/supplier-copies", json={"share_ids": [await s.share(supplier, "I1")]})
+        count = "UPDATE planning.grid_loads SET rows = rows + $1 WHERE kind = 'run'"
+        await s.sql.admin(count, 1)
+        try:
+            with pytest.raises(ProjectionMismatch, match="ClickHouse holds"):
+                await prepare_next(s.grid.work, s.grid.acme, s.made._read, actor=SYSTEM)
+        finally:
+            await s.sql.admin(count, -1)
+        assert await s.shown(asked.json()["copies"][0]["id"]) == {}
+        assert await prepare_next(s.grid.work, s.grid.acme, s.made._read, actor=SYSTEM)
+
+    shop(scenario)
+
+
+def test_another_plan_does_not_change_what_was_sent(shop: Run, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The last test: it publishes the plan that the others would find. That one has a fold of its first edits, one
+    that failed, and one after the fold."""
 
     async def scenario(s: Shop) -> None:
         supplier, person = await s.reader()
-        share = await s.share(supplier, "I1", "I2")
+        share = await s.share(supplier, "I1", "I2", "I3")
         first = await s.sent(share)
         [waiting] = await s.prepare(share)
         before = await s.read(person)
-        same(before[first], s.expected({"I1", "I2"}, None, 4, by_location=False))
+        same(before[first], s.expected({"I1", "I2", "I3"}, None, 4, by_location=False))
 
         published = replace(s.plan)
         draft = await Plan.new(s.grid)
-        await draft.edit("scale", 3)
+        with monkeypatch.context() as patched:
+            patched.setattr(edits, "FOLD_ROWS", 0)
+            await draft.edit("scale", 3)
+            nothing = ("product", 1, ["I3"])
+            for operation, value in (("set_total", 0), ("scale", 2)):
+                assert (await draft.post(operation, value, nothing)).status_code == 202
+            await draft.apply()
+            draft.expect("set_total", 0, nothing)
+            assert (await draft.ask("GET", "/adjustments")).json()["items"][0]["status"] == "failed"
+        folds = "SELECT seq FROM planning.adjustment_folds WHERE plan_version_id = $1"
+        assert await s.sql.admin(folds, uuid.UUID(draft.id)) != "SELECT 0"
+        await draft.edit("scale", 5, ("product", 1, ["I1"]))
         again = await s.prepare(share)  # a draft is nothing to a supplier
         same(await s.shown(again[0]), before[first])
         await s.publish(draft)
@@ -457,7 +524,7 @@ def test_another_plan_does_not_change_what_was_sent(shop: Run) -> None:
         refused(await s.send(again[0]), 409, "supplier_copy_outdated")
         await s.sent(share)
         [now] = (await s.read(person)).values()
-        same(now, s.expected({"I1", "I2"}, None, 4, by_location=False))
+        same(now, s.expected({"I1", "I2", "I3"}, None, 4, by_location=False))
         assert now != before[first]
 
     shop(scenario)

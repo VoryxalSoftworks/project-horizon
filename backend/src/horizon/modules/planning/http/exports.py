@@ -1,6 +1,6 @@
 """The plan version of an export (issue #314), of a purchase calculation (issue #46) or of a copy for a supplier (issue
 #145), each as a dependency of another module's route: `forecasting.http.router.plan_exports_router`,
-`inventory.http.replenishment.calculations_router` and `suppliers.http.shares.copies_router`."""
+`inventory.http.replenishment.calculations_router` and `suppliers.http.copies.copies_router`."""
 
 from __future__ import annotations
 

@@ -477,6 +477,8 @@
 "suppliers.copies(starts)" = ["UPDATE"]
 "suppliers.copies(lines)" = ["UPDATE"]
 "suppliers.copies(missing)" = ["UPDATE"]
+"suppliers.copies(missing_locations)" = ["UPDATE"]
+"suppliers.copies(tried_at)" = ["UPDATE"]
 "suppliers.copies(lines_deleted_at)" = ["UPDATE"]
 "suppliers.copy_lines" = ["DELETE", "INSERT", "SELECT"]
 
@@ -544,6 +546,7 @@
 "suppliers.people(mailed_at)" = ["UPDATE"]
 "suppliers.people(ended_at)" = ["UPDATE"]
 "suppliers.people(error_code)" = ["UPDATE"]
+"suppliers.people(tried_at)" = ["UPDATE"]
 
 [offboard_rt]
 "audit.events" = ["INSERT"]
@@ -555,6 +558,7 @@
 "tenancy.closings(reference)" = ["INSERT"]
 "tenancy.closings(reopened_at)" = ["UPDATE"]  # the times and the tenant's status are the triggers'
 "suppliers.people(tenant_id)" = ["SELECT"]
+"suppliers.people(id)" = ["SELECT"]
 "suppliers.people(person_id)" = ["SELECT"]
 "suppliers.people(email)" = ["SELECT", "UPDATE"]
 "suppliers.people(ended_at)" = ["SELECT", "UPDATE"]

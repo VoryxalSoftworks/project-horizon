@@ -658,6 +658,7 @@ async def _export_user(settings: Settings, user_id: UUID, reference: str, realm:
                 actor=Actor.operator("user-export"),
                 directory=_subjects(settings, http, realm),
                 contexts=operator_context,
+                of_suppliers=realm != CUSTOMERS,
             )
     finally:
         await engine.dispose()
@@ -677,6 +678,7 @@ async def _correct_user(
                 actor=Actor.operator("user-correct"),
                 directory=_subjects(settings, http, realm),
                 contexts=operator_context,
+                of_suppliers=realm != CUSTOMERS,
             )
     finally:
         await engine.dispose()
@@ -697,6 +699,7 @@ async def _delete_user(
                 actor=Actor.operator("user-delete"),
                 directory=_subjects(settings, http, realm),
                 contexts=operator_context,
+                of_suppliers=realm != CUSTOMERS,
             )
     finally:
         await engine.dispose()

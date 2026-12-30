@@ -100,6 +100,18 @@ async def count_series(ask: Ask, run_id: UUID, forecast_table: str) -> int:
     return int(str(row["series"]))
 
 
+async def locations_with(
+    ask: Ask, run_id: UUID, forecast_table: str, items: Sequence[str], locations: Sequence[str]
+) -> frozenset[str]:
+    """Those of the locations where the run has one of the items."""
+    rows = await ask(
+        f"SELECT DISTINCT location_code FROM {forecast_table} WHERE run_id = {{run:UUID}} "  # noqa: S608 - fixed pieces
+        "AND item_code IN {items:Array(String)} AND location_code IN {locations:Array(String)}",
+        {"run": run_id, "items": list(items), "locations": list(locations)},
+    )
+    return frozenset(str(row["location_code"]) for row in rows)
+
+
 async def read_items(
     ask: Ask,
     numbers: Numbers,

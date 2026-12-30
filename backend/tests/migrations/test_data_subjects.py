@@ -587,7 +587,7 @@ def test_a_correction_that_stopped_still_ends_the_sessions(
         await stage.correct(email="ana.new@example.test")
         assert stage.ana.sessions_ended == 1
 
-        async def nobody(*_: object) -> bool:  # another member gets the address after the check
+        async def nobody(*_: object, **_of: object) -> bool:  # another member gets the address after the check
             return False
 
         monkeypatch.setattr(data_subjects, "address_of_another", nobody)

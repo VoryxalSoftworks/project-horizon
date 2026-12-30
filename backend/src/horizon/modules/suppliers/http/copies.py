@@ -71,6 +71,9 @@ class SupplierCopyOut(Model):
     until: date | None = Field(description="The day after the last period")
     lines: int | None
     missing: list[str] | None = Field(description="Items of the share that the plan does not have")
+    missing_locations: list[str] | None = Field(
+        description="Locations of the share where the plan has none of its items: nothing of them is in the numbers"
+    )
     requested_by: str
     requested_at: datetime
     sent_by: str | None
@@ -86,6 +89,7 @@ class SupplierCopyOut(Model):
             "periods": None if one.starts is None else list(one.starts[:-1]),
             "until": None if one.starts is None else one.starts[-1],
             "missing": None if one.missing is None else list(one.missing),
+            "missing_locations": None if one.missing_locations is None else list(one.missing_locations),
         }
         return cls(**{name: getattr(one, name) for name in cls.model_fields if name not in apart}, **apart)
 
