@@ -197,6 +197,7 @@ POSTGRESQL: Mapping[str, Retention] = {
     ),
     "platform.idempotency_keys": Retention(RecordClass.TECHNICAL, "24 hours", EnforcedBy.WORKFLOW, "idempotency-purge"),
     "public.alembic_version": _NO_TENANT,
+    "tenancy.clickhouse_users": _until_erased(RecordClass.TECHNICAL),
     "tenancy.closings": _ERASED,
     "tenancy.erasures": _ERASED,
     "tenancy.feature_flags": _CONFIGURATION,

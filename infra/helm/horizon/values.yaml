@@ -38,11 +38,10 @@ provisioner:
   issuer: ""  # the customers' realm, `horizon`, where the pod reaches it; https when deployed
   telemetry:
     endpoint: ""  # HORIZON_OTLP_ENDPOINT, the collector. Empty: nothing is exported, and no alert can work
-  # What the pod may connect to besides DNS. There is no sixth destination. One without addresses is refused.
+  # What the pod may connect to besides DNS. There is no fifth destination: ClickHouse is not one. One without addresses is refused.
   network:
     destinations:
       postgres: { port: 5432, cidrs: [] }
-      clickhouse: { port: 8443, cidrs: [] }
       collector: { port: 4318, cidrs: [] }
       # On port 443 much else listens in a private network, the Kubernetes API included: single addresses (/32), never a
       # range.

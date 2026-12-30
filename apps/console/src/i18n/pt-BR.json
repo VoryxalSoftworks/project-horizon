@@ -212,7 +212,7 @@
   "tenantRequests.openLast": "Abrir o último pedido",
   "tenantRequests.openTenant": "Abrir o cliente",
   "tenantRequests.reason.clickhouse_refused": "O banco de dados das análises (ClickHouse) recusou o serviço que cria clientes. A configuração precisa de correção.",
-  "tenantRequests.reason.clickhouse_unavailable": "O banco de dados das análises (ClickHouse) não respondeu.",
+  "tenantRequests.reason.clickhouse_unavailable": "O novo cliente não foi preparado a tempo no banco de dados das análises (ClickHouse).",
   "tenantRequests.reason.daily_limit": "O limite de clientes criados em 24 horas foi atingido. O pedido continua sozinho quando houver lugar.",
   "tenantRequests.reason.identity_provider_refused": "O Keycloak recusou o serviço que cria clientes. A configuração dele precisa de correção.",
   "tenantRequests.reason.identity_provider_unavailable": "O Keycloak não respondeu.",

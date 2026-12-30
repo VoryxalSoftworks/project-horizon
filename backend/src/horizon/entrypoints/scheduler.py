@@ -138,6 +138,11 @@ def starters(unit_of_work: UnitOfWork, client: Client, grants: TenantGrants) -> 
         del item_id  # a tenant has one row
         return await tenancy.start_due_members_sync(client, grants, runs, context, due_at, now)
 
+    async def clickhouse_users(context: TenantContext, item_id: str, due_at: datetime, now: datetime) -> None:
+        del item_id, due_at, now  # a tenant has one row, which goes with the start
+        queue = billing.BILLING_TASK_QUEUE  # the light worker that reaches ClickHouse and holds its key
+        await tenancy.start_due_clickhouse_users(client, grants, runs, context, task_queue=queue)
+
     async def scim_apply(context: TenantContext, item_id: str, due_at: datetime, now: datetime) -> datetime | None:
         del due_at  # the starter reads what is due
         return await tenancy.start_due_scim(client, grants, runs, unit_of_work, context, item_id, now)
@@ -179,6 +184,7 @@ def starters(unit_of_work: UnitOfWork, client: Client, grants: TenantGrants) -> 
         notifications.MAIL_KIND: notification_mail,
         webhooks.WEBHOOK_KIND: webhook_delivery,
         tenancy.SYNC_KIND: members_sync,
+        tenancy.USERS_KIND: clickhouse_users,
         tenancy.SCIM_KIND: scim_apply,
         tenancy.ERASED_RECORDS_KIND: erased_records,
         tenancy.REMINDER_KIND: sso_reminder,

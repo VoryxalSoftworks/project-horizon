@@ -576,7 +576,7 @@ The first production cell is sized from the result of this test ([infrastructure
 | PostgreSQL: `ingestion.demand_snapshot_files`, `ingestion.demand_snapshots`, `ingestion.dq_readiness` | business | The last 26 versions, and those in use | database function `ingestion.remove_demand_snapshots` |
 | PostgreSQL: `ingestion.dq_batch_profiles`, `ingestion.dq_reports`, `ingestion.dq_series` | derived | Until the tenant is erased | erasure of the tenant (#462) |
 | PostgreSQL: `ingestion.inventory_snapshot_files`, `ingestion.inventory_snapshots` | business | The last 26 versions, and those in use | database function `ingestion.remove_inventory_snapshots` |
-| PostgreSQL: `ingestion.retention_sweeps`, `ingestion.source_mapping_runs` | technical | Until the tenant is erased | erasure of the tenant (#462) |
+| PostgreSQL: `ingestion.retention_sweeps`, `ingestion.source_mapping_runs`, `tenancy.clickhouse_users` | technical | Until the tenant is erased | erasure of the tenant (#462) |
 | PostgreSQL: `notifications.deliveries` | personal | With its notice | foreign key `notifications.notices` |
 | PostgreSQL: `notifications.notices` | personal | 90 days | scheduled workflow `notification-mail` |
 | PostgreSQL: `planning.comment_mentions` | personal | With its comment | foreign key `planning.comments` |

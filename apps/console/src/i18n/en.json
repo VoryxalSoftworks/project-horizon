@@ -212,7 +212,7 @@
   "tenantRequests.openLast": "Open the last request",
   "tenantRequests.openTenant": "Open the tenant",
   "tenantRequests.reason.clickhouse_refused": "The analytics database (ClickHouse) refused the service that creates tenants. Its configuration needs to be corrected.",
-  "tenantRequests.reason.clickhouse_unavailable": "The analytics database (ClickHouse) did not answer.",
+  "tenantRequests.reason.clickhouse_unavailable": "The new tenant was not prepared in time in the analytics database (ClickHouse).",
   "tenantRequests.reason.daily_limit": "The limit of tenants created in 24 hours is reached. The request goes on by itself once there is room.",
   "tenantRequests.reason.identity_provider_refused": "Keycloak refused the service that creates tenants. Its configuration needs to be corrected.",
   "tenantRequests.reason.identity_provider_unavailable": "Keycloak did not answer.",

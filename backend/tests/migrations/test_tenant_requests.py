@@ -9,6 +9,7 @@ import uuid
 from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
 from datetime import timedelta
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -19,21 +20,17 @@ import pytest
 from console_support import ADMIN_ID, console, make_tenant, work_as
 from organizations_support import InMemoryOrganizations, no_key
 
-from horizon.core.clickhouse import (
-    UNREACHABLE,
-    ClickHouse,
-    ClickHouseError,
-    TenantIdentities,
-    admin_credentials,
-    ensure_provisioner,
-)
-from horizon.core.db_roles import ADMIN, API, CONSOLE, PROVISIONER
+from horizon.core.clickhouse import ClickHouse, TenantIdentities, admin_credentials, ensure_service_users
+from horizon.core.db_roles import ADMIN, API, CONSOLE, PROVISIONER, WORKER
 from horizon.core.platform.key_service import KeyServiceError
 from horizon.core.settings import load_settings
+from horizon.core.tenancy import TenantContext
 from horizon.entrypoints import provisioner
 from horizon.entrypoints.provisioner import Stores, open_stores, run_due
 from horizon.modules.audit.api import Actor
 from horizon.modules.tenancy import api as tenancy
+from horizon.modules.tenancy.application.clickhouse_users import make_users
+from horizon.modules.tenancy.domain.clickhouse_users import WAIT_AT_MOST
 from horizon.modules.tenancy.domain.tenant_requests import (
     A_DAY_AT_MOST,
     ATTEMPT_TIMEOUT,
@@ -57,7 +54,7 @@ class Faulty(InMemoryOrganizations):
 
     def __init__(self) -> None:
         super().__init__()
-        self.before: dict[str, Fault] = {}  # by step: `organization`, `key`, `users`
+        self.before: dict[str, Fault] = {}  # by step: `organization`, `key`, `users` (asking for them)
         self.after: dict[str, Fault] = {}
         self.users: list[uuid.UUID] = []
 
@@ -140,19 +137,33 @@ async def events(connect: Connect, database: str) -> list[tuple[str, str, str]]:
 
 
 def test_a_request_becomes_one_active_tenant(migrated: str, clickhouse_database: str, connect: Connect) -> None:
-    """With ClickHouse's own provisioner user, which is not the administrator."""
+    """With the users made by a worker, which alone reaches ClickHouse."""
 
     async def scenario() -> None:
         settings = load_settings(local_database_role=ADMIN)
         clickhouse, admin = ClickHouse.from_settings(settings), admin_credentials(settings)
-        assert clickhouse is not None and admin is not None and settings.ch_provisioner_password is not None
-        await ensure_provisioner(clickhouse, admin, settings.ch_provisioner_password)
+        identities = TenantIdentities.from_settings(settings)
+        assert clickhouse is not None and admin is not None and identities is not None
+        await ensure_service_users(clickhouse, admin, identities)
         organizations = Faulty()
-        async with console() as http, open_stores(load_settings(local_database_role=PROVISIONER)) as real:
+        async with (
+            console() as http,
+            work_as(PROVISIONER) as own,
+            work_as(WORKER) as worker,
+            open_stores(load_settings(local_database_role=PROVISIONER), own) as real,
+        ):
             asked = await ask(http)
             assert (asked["state"], asked["reason"], asked["tenant_id"]) == ("waiting", None, None)
             stores = Stores(organizations, real.create_key, real.create_users)
-            assert await attempt(stores) == ["done"]
+            asking = asyncio.create_task(attempt(stores))
+            due = "SELECT tenant_id FROM core.due_work WHERE kind = 'clickhouse-users'"
+            async with asyncio.timeout(20):
+                while not (rows := await as_admin(connect, migrated, due)):
+                    await asyncio.sleep(0.05)
+            # It says so only when they are there.
+            assert (await http.get(f"/tenant-requests/{asked['id']}")).json()["state"] == "creating"
+            await make_users(worker, clickhouse, identities, TenantContext(rows[0]["tenant_id"]))
+            assert await asking == ["done"]
 
             seen = (await http.get(f"/tenant-requests/{asked['id']}")).json()
             tenant = (await http.get(f"/tenants/{seen['tenant_id']}")).json()
@@ -160,13 +171,11 @@ def test_a_request_becomes_one_active_tenant(migrated: str, clickhouse_database:
             assert (tenant["slug"], tenant["name"], tenant["status"]) == ("acme", "Acme Foods", "active")
             assert await attempt(stores) == []
 
-        due = await as_admin(connect, migrated, "SELECT kind FROM core.due_work WHERE tenant_id = $1", tenant["id"])
-        assert {row["kind"] for row in due} == {
-            *("daily-usage", "daily-audit", "members-sync"),
+        rows = await as_admin(connect, migrated, "SELECT kind FROM core.due_work WHERE tenant_id = $1", tenant["id"])
+        assert {row["kind"] for row in rows} == {
+            *("daily-usage", "daily-audit", "members-sync", "clickhouse-users"),
             *("projection-retention", "plan-retention", "run-retention"),
         }
-        identities = TenantIdentities.from_settings(settings)
-        assert identities is not None
         reader = await identities.reader(uuid.UUID(tenant["id"]))  # its password and its tenant setting work
         assert await clickhouse.query(reader, "SELECT count() AS n FROM forecast") == [{"n": 0}]
         await clickhouse.aclose()
@@ -187,8 +196,7 @@ FAILURES: list[tuple[str, Exception, str, str]] = [
     ("organization", tenancy.IdentityProviderRefused("synthetic"), "failed", "identity_provider_refused"),
     ("organization", tenancy.IdentityProviderUnavailable("synthetic"), "waiting", "identity_provider_unavailable"),
     ("key", KeyServiceError("synthetic"), "waiting", "key_service_unavailable"),
-    ("users", ClickHouseError(UNREACHABLE, "ConnectError"), "waiting", "clickhouse_unavailable"),
-    ("users", ClickHouseError(516, "AUTHENTICATION_FAILED"), "waiting", "clickhouse_refused"),
+    ("users", tenancy.ClickHouseUsersNotMade("synthetic"), "waiting", "clickhouse_unavailable"),
     ("users", RuntimeError("synthetic"), "waiting", "unexpected"),
     ("key", TimeoutError(), "waiting", "unexpected"),
 ]
@@ -218,15 +226,48 @@ def test_the_log_says_what_failed(migrated: str, monkeypatch: pytest.MonkeyPatch
 
     async def scenario() -> None:
         world = Faulty()
-        world.before["users"] = ClickHouseError(516, "AUTHENTICATION_FAILED")
+        world.before["users"] = tenancy.ClickHouseUsersNotMade("no worker made them in 75 s")
         async with console() as http:
             await ask(http)
             await attempt(world.stores)
 
     asyncio.run(scenario())
     [one] = said
-    assert "AUTHENTICATION_FAILED" in one["error"] and one["reason"] == "clickhouse_refused"
+    assert "no worker made them" in one["error"] and one["reason"] == "clickhouse_unavailable"
     assert "acme" not in str(one).lower()
+
+
+def test_users_that_are_not_made_in_time_are_an_outage(
+    migrated: str, connect: Connect, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No worker runs. What was asked for stays asked for, and the next attempt finds the users."""
+    assert WAIT_AT_MOST < ATTEMPT_TIMEOUT
+    real = tenancy.have_users_made
+    monkeypatch.setattr(tenancy, "have_users_made", partial(real, wait=timedelta(seconds=0.3), every=timedelta(0)))
+
+    async def scenario() -> None:
+        organizations = Faulty()
+        async with (
+            console() as http,
+            work_as(PROVISIONER) as own,
+            open_stores(load_settings(local_database_role=PROVISIONER), own) as opened,
+        ):
+            stores = Stores(organizations, opened.create_key, opened.create_users)
+            asked = await ask(http)
+            for _ in range(2):
+                assert await attempt(stores) == ["waiting"]
+                seen = (await http.get(f"/tenant-requests/{asked['id']}")).json()
+                assert seen["reason"] == "clickhouse_unavailable"
+                await make_due(connect, migrated)
+            due = "SELECT count(*) AS n FROM core.due_work WHERE kind = 'clickhouse-users'"
+            assert [row["n"] for row in await as_admin(connect, migrated, due)] == [1]
+
+            await as_admin(
+                connect, migrated, "INSERT INTO tenancy.clickhouse_users (tenant_id) SELECT id FROM tenancy.tenants"
+            )
+            assert await attempt(stores) == ["done"]
+
+    asyncio.run(scenario())
 
 
 def test_an_attempt_that_hangs_ends_before_its_lease(migrated: str, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -267,7 +308,7 @@ def test_an_outage_is_tried_again_and_then_fails(migrated: str, connect: Connect
 def test_an_outage_that_ends_leaves_a_tenant(migrated: str, connect: Connect) -> None:
     async def scenario() -> None:
         world = Faulty()
-        world.before["users"] = ClickHouseError(UNREACHABLE, "ConnectError")
+        world.before["users"] = tenancy.ClickHouseUsersNotMade("synthetic")
         async with console() as http:
             asked = await ask(http)
             assert await attempt(world.stores) == ["waiting"]
@@ -482,7 +523,7 @@ def test_a_repeat_completes_a_failed_request(migrated: str, connect: Connect) ->
 
     async def scenario() -> None:
         world = Faulty()
-        world.before["users"] = ClickHouseError(UNREACHABLE, "ConnectError")
+        world.before["users"] = tenancy.ClickHouseUsersNotMade("synthetic")
         async with console() as http:
             first = await ask(http)
             for _ in range(MAX_ATTEMPTS):
@@ -663,7 +704,7 @@ def test_the_day_counts_what_was_begun_and_not_only_what_ended(migrated: str, co
     async def scenario() -> None:
         await as_admin(connect, migrated, ENDED, A_DAY_AT_MOST - 1, timedelta(hours=1))
         world = Faulty()
-        world.before["users"] = ClickHouseError(UNREACHABLE, "ConnectError")
+        world.before["users"] = tenancy.ClickHouseUsersNotMade("synthetic")
         async with console() as http:
             await ask(http)
             await ask(http, "globex", "Globex")
