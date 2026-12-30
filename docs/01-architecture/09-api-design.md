@@ -37,7 +37,10 @@ One API serves our own web app, customer integrations and partners. **The web ap
 ├── /groups, /api-keys
 ├── /scim/v2/Users, /scim/v2/Users/{id}  (SCIM 2.0, for a company's directory)
 ├── /items, /locations, /customers, /channels      (GET, POST; /{id}: GET, PUT, DELETE; /{id}/versions)
-├── /suppliers
+├── /suppliers                      (GET list, POST; /{id}: GET, PUT, :end)
+│   └── /{id}/people                (GET list, POST: invite; /{person}:renew, :end)
+├── /supplier-shares                (GET list, POST; /{id}: GET, PUT with If-Match, :end)
+├── /supplier-copies                (GET list of a share, POST: prepare; :send; /{id}: GET, :withdraw; /{id}/lines)
 ├── /hierarchies, /hierarchies/{hierarchy}/versions (GET, POST)
 │   └── /{v}, /{v}/nodes, /{v}/leaves
 ├── /connectors, /connectors/{id}/runs
@@ -114,6 +117,20 @@ The reads under a support access ([security §2.3](08-multi-tenancy-and-security
 The API and the workers follow a decision within 60 seconds. The console holds no credential of the cache and cannot drop the API's cached answer, so the API keeps it for 25 s: with the cache's jitter and the 30 s that this read may take at most, that stays under 60. Workers ask the database each time, and so does the API while the cache is down.
 
 **Asking for a tenant** (#550). `POST /console/v1/tenant-requests` with `{slug, name}` answers `202` with the request; the provisioner creates the tenant ([security §4.5](08-multi-tenancy-and-security.md#45-creating-a-tenant-from-the-admin-console)). It takes no `Idempotency-Key`, because it needs none: the same slug and name answer the request that goes on. After one that failed they make a new request, which completes the same tenant. A slug that a tenant has is `409 tenant_slug_taken`, one that is asked for with another name `409 tenant_request_open`, and the 21st request that would wait `409 tenant_requests_full`. A request is `waiting`, `creating`, `done` or `failed`, with a `reason` from a fixed list; no message of another system is in it. `tenant_id` can be there before `done`: the tenant exists and is not complete yet. `late` says that a request has been due for 5 minutes and nobody works on it, and `repeated_by` names the last request for the same tenant when it is a later one.
+
+### The supplier portal
+
+A service of its own, for people of suppliers ([ADR-0036](../02-adr/0036-let-suppliers-in-through-a-door-of-their-own.md), [security §2.4](08-multi-tenancy-and-security.md#24-people-of-suppliers)). It is not part of the API or of its contract, and follows the same conventions for errors and pages. Its own contract is `api/portal.openapi.yaml`, from `python -m horizon_portal.openapi`; a test fails while it differs from the service.
+
+```
+/portal/v1/customers                (GET: who let the person in, and whose invitation waits; at most 50)
+└── /{tenant_id}:accept             (POST: 204, also a second time)
+    /{tenant_id}/forecasts          (GET: the copies that the person's supplier reads now)
+    └── /{id}                       (GET; the first time is recorded for the customer)
+        └── /lines                  (GET, by cursor, at most 200)
+```
+
+It takes tokens of the realm `horizon-suppliers` and nothing else. A customer who did not let the person in is not told apart from one that does not exist: `404 supplier_access_not_found` for an acceptance, `404 supplier_copy_not_found` for a forecast, and empty lists. The lines of a forecast that is replaced or withdrawn meanwhile come back empty.
 
 ## 3. Conventions
 
@@ -463,6 +480,16 @@ Each answers `202` with a change and its `Location`. `GET /v1/member-changes/{id
 A tenant's sign-in through its own identity provider is set up with `sso.manage` ([security §2.1](08-multi-tenancy-and-security.md#21-sign-in-through-a-tenants-own-provider)), and made by the same worker. `GET /v1/sso` answers the domains, the connection, what to register at the provider and, as `ETag`, the connection's version. `POST /v1/sso/domains` adds a domain and answers the DNS record that proves it; `POST /v1/sso/domains/{id}:verify` looks it up; `DELETE /v1/sso/domains/{id}` removes it. `PUT /v1/sso/connection` with `If-Match` makes the connection exactly what it says, on or off. The last three answer `202`: `GET /v1/sso` says how each ended. A client secret goes in and never comes out.
 
 Support access is answered with `support_access.manage`, which only tenant admins have ([security §2.3](08-multi-tenancy-and-security.md#23-support-access)). `GET /v1/support-accesses` lists what the Horizon team asked for, the newest first, with its `state`: `waiting`, `open`, `declined`, `withdrawn`, `unanswered` or `ended`. `POST …/{id}:approve` and `:decline` answer one that waits, and `:end` ends an open one at once. Each works once; after that, or when somebody else was faster, it is `409 support_access_wrong_state`. The reads are the events `support_access.read` of `GET /v1/audit-events?target_id={id}`.
+
+**Forecasts for suppliers** ([security §2.4](08-multi-tenancy-and-security.md#24-people-of-suppliers)). `suppliers.manage` creates suppliers and lets people in; only it reads their addresses. `supplier_shares.manage` decides what is sent. Any role with `data.read` reads suppliers, shares and copies.
+
+1. `POST /v1/suppliers`, then `POST /v1/suppliers/{id}/people` with an e-mail and a language, which answers `202`: the invitation's `state` goes from `inviting` to `invited` and `active`, or to `failed`.
+2. `POST /v1/supplier-shares` says what the supplier gets: the scope of the plan, up to 2,000 items, `locations`, `by_location` and the first `periods`. `PUT` with `If-Match` replaces it, and what was sent stays.
+3. `POST /v1/supplier-copies` with up to 200 `share_ids` answers `202` with the ids of the copies. Each is `preparing`, and then `ready` or `failed`. `missing` names the items that the plan does not have.
+4. `GET /v1/supplier-copies/{id}/lines` shows the numbers as the supplier will see them.
+5. `POST /v1/supplier-copies:send` with `copy_ids` sends all or none. The copy that the supplier read of the same share is `replaced`. `:withdraw` closes one.
+
+A tenant has at most 500 suppliers in use, 20 people and 5 shares a supplier, 5,000 lines a copy and 100,000 lines in all shares together.
 
 A forecast run that `failed` has an `error_code` too: `history_too_short`, `run_inputs_changed`, `run_outputs_invalid` or `model_weights_unavailable` of the table in §3.3, `run_timed_out`, `run_lost` when it stopped and nobody marked its end, or `run_failed` for anything else ([forecasting engine §12.1](04-forecasting-engine.md)). It is null for a run that failed before reasons were kept.
 

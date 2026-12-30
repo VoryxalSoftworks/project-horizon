@@ -77,9 +77,57 @@ key = "p3-cpfr-portal"
 milestone = "m3-finance"
 area = "planning"
 title = "planning: supplier collaboration portal (CPFR)"
-outcome = "Suppliers see the forecasts shared with them and commit or flag capacity."
-acceptance = ["External users limited to shared data", "Commit and exception workflow"]
+outcome = "A customer sends forecasts to its suppliers, whose people read what was sent to them and nothing else."
+acceptance = [
+  "External users limited to shared data",
+  "A supplier's person reads the forecast that was sent to them, through the portal's own service",
+]
 prereqs = ["p2-replenishment", "p2-scim"]
+
+[[issue]]
+key = "p3-cpfr-screens"
+milestone = "m3-finance"
+area = "planning"
+title = "planning: the screens of the supplier portal (CPFR)"
+outcome = "A planner sends a forecast and a supplier reads it, each on a screen, without a file sent by mail."
+acceptance = [
+  "A supplier's person signs in, accepts and reads the forecast on a screen",
+  "A customer invites people, shares, looks at the numbers and sends them on a screen",
+  "Both go through axe and the keyboard in the three languages",
+]
+prereqs = ["p3-cpfr-portal"]
+
+[[issue]]
+key = "p3-cpfr-commitments"
+milestone = "m3-finance"
+area = "planning"
+title = "planning: suppliers commit or flag capacity (CPFR)"
+outcome = "A supplier answers a shared forecast with what they can deliver, and the planner decides on every shortage before the deadline."
+acceptance = ["Commit and exception workflow", "Notices to both sides", "A supplier sees only their own answers"]
+prereqs = ["p3-cpfr-screens"]
+
+[[issue]]
+key = "p3-cpfr-portal-deploy"
+milestone = "m3-finance"
+area = "platform"
+title = "platform: the images and the public address of the supplier portal"
+outcome = "Suppliers reach the portal of a deployed environment at an address of its own, which leads to nothing else of the product."
+acceptance = [
+  "Images, address and credentials of its own",
+  "Requests limited by address and by person",
+  "The portal's database role can write no large object",
+  "A runbook to turn it on and to close it at once",
+]
+prereqs = ["p3-cpfr-screens"]
+
+[[issue]]
+key = "p3-cpfr-purchases"
+milestone = "m3-finance"
+area = "inventory"
+title = "inventory: supplier commitments beside purchase suggestions"
+outcome = "Whoever decides on a purchase sees that a supplier cannot deliver all of what the plan needs."
+acceptance = ["A shortage is shown at the suggestion it concerns", "No suggested quantity changes because of a commitment"]
+prereqs = ["p3-cpfr-commitments"]
 
 # =========================================================================== M3.5 Enterprise and scale
 

@@ -33,6 +33,7 @@ Resolução 2/2022 (art. 14) doubles some periods for small-size agents. Do not 
 | The request is about | Horizon is | Do |
 |---|---|---|
 | The person's own account, as a user of Horizon | The controller | Sections 4 to 8 |
+| A person of a supplier, who reads forecasts in the supplier portal | The controller of the account ⚖️ | Sections 4 to 8, with `--realm suppliers` |
 | A person inside a customer's data: a client or supplier in a file, a name in a comment | The operator (processor) | Section 9 |
 
 ## 4. Confirm who is asking
@@ -102,6 +103,13 @@ The command ends by printing what is kept, for how long and why. The answer to t
 **If a forecast run was going**, it still leaves a notice with the user's id when it ends. Run the same command again the next day: it deletes that too, and works without the account.
 
 **After a restore from a backup**, before users come back: run `user-delete` again for each deletion of the register made after the restored moment. It also works when the account is already gone.
+
+**A person of a supplier** ([ADR-0036](../02-adr/0036-let-suppliers-in-through-a-door-of-their-own.md)) has an account in the realm `horizon-suppliers`: look for the id there, and give each command `--realm suppliers`. The same person can also have an account as a customer's user: answer for both.
+
+- `user-correct` takes an `email` only, since these accounts have no name.
+- `user-delete` ends their access at every customer and clears the address. What they opened and when stays as the customers' record, with an id that leads to nobody.
+- The request is recorded in the log of each customer that let them in. Tell the requester so.
+- The operator job also needs the client `horizon-supplier-accounts` (`HORIZON_SUPPLIER_OIDC_ISSUER`, `HORIZON_KEYCLOAK_SUPPLIER_ACCOUNTS_SECRET`).
 
 ## 8. When a command fails
 
