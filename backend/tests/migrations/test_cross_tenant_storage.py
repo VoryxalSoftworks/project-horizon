@@ -338,9 +338,10 @@ SUPPORT = {"support.reading"}
 # test_supplier_isolation.py attacks each.
 SUPPLIERS = {
     "supplier_portal.accept",
+    "supplier_portal.copies",
+    "supplier_portal.copy_lines",
     "supplier_portal.customers",
     "supplier_portal.mark_opened",
-    "supplier_portal.reading",
     "suppliers.has_customers",
 }
 # They act only on a tenant whose erasure has begun, and not for another one: test_tenant_erasure.py.

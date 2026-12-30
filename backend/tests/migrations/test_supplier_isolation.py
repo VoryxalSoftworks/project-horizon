@@ -1,10 +1,9 @@
 """The supplier portal, attacked as its own database role (issue #145, ADR-0036): what the database refuses whatever the
-portal's code does. The views come from the catalog, so one added later is attacked as it is."""
+portal's code does."""
 
 from __future__ import annotations
 
 import asyncio
-import re
 from collections.abc import Awaitable, Callable
 from datetime import timedelta
 from uuid import UUID, uuid4
@@ -16,9 +15,9 @@ from supplier_attacks import (
     NEW_COPY,
     NEW_LINE,
     NEW_SHARE,
+    READS,
     READY,
     SEND,
-    VIEWS,
     Attacker,
     Connect,
     Supplier,
@@ -26,15 +25,15 @@ from supplier_attacks import (
     attacker,
 )
 
-from horizon.core.db_roles import ADMIN, API, IDENTITY, OWNER, RUNTIME_ROLES, SUPPLIER, WORKER
+from horizon.core.db_roles import API, IDENTITY, OWNER, RUNTIME_ROLES, SUPPLIER, WORKER
 from horizon.core.tenant_tables import PERSON_DIRECTORY, PERSON_SETTING, TENANT_SETTING, UNISOLATED_TENANT_TABLES
 
 pytestmark = pytest.mark.integration
 
-FIRST_VIEWS = {"copies", "copy_lines"}
 END_PERSON = "UPDATE suppliers.people SET ended_by = 'an-admin', ended_at = now() WHERE id = $1"
 END_SUPPLIER = "UPDATE suppliers.suppliers SET ended_by = 'an-admin', ended_at = now() WHERE id = $1"
 WITHDRAW = "UPDATE suppliers.copies SET status = 'withdrawn', closed_by = 'a-planner' WHERE id = $1"
+LINES = "SELECT * FROM supplier_portal.copy_lines($1, 0, 200)"
 CUSTOMERS = "SELECT tenant_id, accepted FROM supplier_portal.customers()"
 
 
@@ -42,13 +41,13 @@ class Scene:
     """Acme shares with two suppliers, and globex with one. Ana reads for acme's first, and Bia for its second. Ana's
     account has access to globex too, for another supplier."""
 
-    def __init__(self, work: Work, portal: Attacker, views: list[str], ana: Supplier, bia: Supplier, far: Supplier):
-        self.work, self.portal, self.views = work, portal, views
+    def __init__(self, work: Work, portal: Attacker, copies: list[UUID], ana: Supplier, bia: Supplier, far: Supplier):
+        self.work, self.portal, self.copies = work, portal, copies
         self.ana, self.bia, self.far = ana, bia, far
-        self.one, self.nothing = dict.fromkeys(views, 1), dict.fromkeys(views, 0)
+        self.one, self.nothing = {"copies": 1, "copy_lines": 1}, {"copies": 0, "copy_lines": 0}
 
     async def sees(self, who: Supplier, **changes: str) -> dict[str, int]:
-        return await self.portal.look(who.tenant, who.person, self.views, **changes)
+        return await self.portal.look(who.tenant, who.person, self.copies, **changes)
 
 
 Attack = Callable[[Scene], Awaitable[None]]
@@ -62,9 +61,7 @@ def attacked(database: str, connect: Connect, attack: Attack) -> None:
         bia = await work.reading(acme, "bia", "ITEM-OF-BIA")
         far = await work.reading(globex, "ana", "ITEM-OF-GLOBEX")
         async with attacker(connect, database) as portal:
-            views = [row["relname"] for row in await portal.connection.fetch(VIEWS)]
-            assert set(views) >= FIRST_VIEWS
-            await attack(Scene(work, portal, views, ana, bia, far))
+            await attack(Scene(work, portal, [ana.copy, bia.copy, far.copy], ana, bia, far))
 
     asyncio.run(scenario())
 
@@ -74,15 +71,16 @@ def test_a_person_reads_only_what_was_sent_to_their_supplier(migrated: str, conn
 
     async def attack(scene: Scene) -> None:
         for who, item in ((scene.ana, "ITEM-OF-ANA"), (scene.bia, "ITEM-OF-BIA"), (scene.far, "ITEM-OF-GLOBEX")):
-            copies = await scene.portal.call(who.tenant, who.person, "SELECT id FROM supplier_portal.copies")
-            lines = await scene.portal.call(who.tenant, who.person, "SELECT * FROM supplier_portal.copy_lines")
+            copies = await scene.portal.call(who.tenant, who.person, "SELECT id FROM supplier_portal.copies()")
             assert [row["id"] for row in copies] == [who.copy]
-            assert [(row["copy_id"], row["item_code"]) for row in lines] == [(who.copy, item)]
+            assert await scene.sees(who) == scene.one  # of the three copies that there are
+            lines = await scene.portal.call(who.tenant, who.person, LINES, who.copy)
+            assert [row["item_code"] for row in lines] == [item]
 
     attacked(migrated, connect, attack)
 
 
-def test_every_view_refuses_every_attack(migrated: str, connect: Connect) -> None:
+def test_every_reading_refuses_every_attack(migrated: str, connect: Connect) -> None:
     async def attack(scene: Scene) -> None:
         ana, bia, work, portal = scene.ana, scene.bia, scene.work, scene.portal
         assert await scene.sees(ana) == scene.one
@@ -95,13 +93,13 @@ def test_every_view_refuses_every_attack(migrated: str, connect: Connect) -> Non
             (scene.far.tenant, "bia"),  # a customer that did not let her in
             (ana.tenant, str(ana.access)),  # the row's id is no account
         ):
-            assert await portal.look(tenant, person, scene.views) == scene.nothing, (tenant, person)
+            assert await portal.look(tenant, person, scene.copies) == scene.nothing, (tenant, person)
         # A level that would go on seeing an access that ended meanwhile.
         assert await scene.sees(ana, isolation="repeatable_read") == scene.nothing
         assert await scene.sees(ana, isolation="serializable") == scene.nothing
 
         await work.invite(ana.tenant, ana.id, "invited-only")
-        assert await portal.look(ana.tenant, "invited-only", scene.views) == scene.nothing
+        assert await portal.look(ana.tenant, "invited-only", scene.copies) == scene.nothing
 
         await work.older(bia.access, timedelta(days=364))
         assert await scene.sees(bia) == scene.one
@@ -120,12 +118,35 @@ def test_every_view_refuses_every_attack(migrated: str, connect: Connect) -> Non
 
 def test_an_end_is_seen_inside_an_open_transaction(migrated: str, connect: Connect) -> None:
     async def attack(scene: Scene) -> None:
-        query = "SELECT count(*) FROM supplier_portal.copy_lines"
-        async with scene.portal.connection.transaction():
-            await scene.portal.bind(scene.ana.tenant, "ana")
-            assert await scene.portal.connection.fetchval(query) == 1
-            await scene.work.run(API, scene.ana.tenant, END_PERSON, scene.ana.access)
-            assert await scene.portal.connection.fetchval(query) == 0
+        connection, ana = scene.portal.connection, scene.ana
+        async with connection.transaction():
+            await connection.execute(  # before anybody is named: its snapshot is older than the end
+                f"DECLARE early CURSOR FOR SELECT * FROM supplier_portal.copy_lines('{ana.copy}', 0, 200)"  # noqa: S608
+            )
+            await scene.portal.bind(ana.tenant, "ana")
+            assert len(await connection.fetch(LINES, ana.copy)) == 1
+            await scene.work.run(API, ana.tenant, END_PERSON, ana.access)
+            assert await connection.fetch(LINES, ana.copy) == []
+            assert await connection.fetch("FETCH ALL FROM early") == []
+
+    attacked(migrated, connect, attack)
+
+
+def test_a_plan_of_a_query_says_nothing_of_other_rows(migrated: str, connect: Connect) -> None:
+    """`EXPLAIN ANALYZE` counts the rows that each step met. Over a view it counted those of others that a condition of
+    the caller found, before the door was asked: by halves, their item codes could be read."""
+
+    async def attack(scene: Scene) -> None:
+        plans = []
+        for item in ("ITEM-OF-BIA", "ITEM-THAT-NOBODY-HAS"):
+            for name, source in READS.items():
+                where = " WHERE item_code = $2" if name == "copy_lines" else ""
+                sql = f"EXPLAIN (ANALYZE, TIMING off, SUMMARY off) SELECT * FROM {source}{where}"  # noqa: S608
+                args = [scene.copies, item] if where else []
+                rows = await scene.portal.call(scene.ana.tenant, "ana", sql, *args)
+                plans.append("\n".join(row[0] for row in rows).replace(item, "?"))
+        assert plans[:2] == plans[2:]
+        assert not any(" on suppliers" in plan or "Index" in plan for plan in plans), plans
 
     attacked(migrated, connect, attack)
 
@@ -149,7 +170,9 @@ def test_a_copy_is_visible_only_while_it_is_open(migrated: str, connect: Connect
         copy = await work.prepare(ana.tenant, ana.id, share, "ITEM-NEW")
 
         async def items() -> list[str]:
-            found = await scene.portal.call(ana.tenant, "ana", "SELECT item_code FROM supplier_portal.copy_lines")
+            source = READS["copy_lines"]
+            sql = f"SELECT item_code FROM {source}"  # noqa: S608 - a constant
+            found = await scene.portal.call(ana.tenant, "ana", sql, [*scene.copies, copy])
             return sorted(row["item_code"] for row in found)
 
         assert await items() == ["ITEM-OF-ANA"]  # preparing
@@ -167,42 +190,38 @@ def test_a_copy_is_visible_only_while_it_is_open(migrated: str, connect: Connect
 
 
 def test_a_tenant_changed_inside_a_statement_opens_nothing(migrated: str, connect: Connect) -> None:
-    """The door is asked once a statement, and row-level security reads the bound tenant at each scan. Bia has access to
-    acme only: a statement that binds globex half-way must not carry acme's answer over to it."""
+    """Bia has access to acme only: a statement that binds globex half-way must not carry acme's answer over to it."""
 
     async def attack(scene: Scene) -> None:
         acme, globex = scene.bia.tenant, scene.far.tenant
-        connection = scene.portal.connection
-        for view in scene.views:
+        for column, call, own in (
+            ("id", "supplier_portal.copies()", scene.bia.copy),
+            ("item_code", "supplier_portal.copy_lines(every.copy, 0, 200)", "ITEM-OF-BIA"),
+        ):
             statement = (
-                "SELECT v.tenant FROM unnest($1::uuid[]) v(tenant) "  # noqa: S608 - the views come from the catalog
+                f"SELECT shown.{column} AS seen FROM unnest($1::uuid[]) v(tenant) "  # noqa: S608 - the two calls above
                 f"CROSS JOIN LATERAL (SELECT set_config('{TENANT_SETTING}', v.tenant::text, true) AS s OFFSET 0) bound "
-                f"CROSS JOIN LATERAL (SELECT * FROM supplier_portal.{view} WHERE bound.s IS NOT NULL OFFSET 0) shown"
+                "CROSS JOIN unnest($2::uuid[]) every(copy) "
+                f"CROSS JOIN LATERAL (SELECT * FROM {call} WHERE bound.s IS NOT NULL OFFSET 0) shown"
             )
-            seen = {}
-            for name, tenants in (("own first", [acme, globex]), ("other first", [globex, acme])):
-                async with connection.transaction():
-                    await scene.portal.bind(acme, "bia")
-                    for method in ("material", "hashjoin", "mergejoin", "memoize"):  # each tenant gets its own scan
-                        await connection.execute(f"SET LOCAL enable_{method} = off")
-                    seen[name] = [row["tenant"] for row in await connection.fetch(statement, tenants)]
-            assert globex not in seen["own first"] + seen["other first"], view
-            assert seen["own first"] == [acme], view  # the statement does read, so it would show the hole
+            seen = []
+            for tenants in ([acme, globex], [globex, acme], [globex]):
+                seen += await scene.portal.call(acme, "bia", statement, tenants, scene.copies)
+            assert {row["seen"] for row in seen} == {own}  # it does read, so it would show the hole
 
     attacked(migrated, connect, attack)
 
 
-def test_a_person_changed_inside_a_statement_reads_the_first_ones_rows_at_most(migrated: str, connect: Connect) -> None:
+def test_a_person_changed_inside_a_statement_reads_their_own_rows(migrated: str, connect: Connect) -> None:
     async def attack(scene: Scene) -> None:
         statement = (
-            "SELECT v.person, shown.item_code FROM unnest($1::text[]) v(person) "  # noqa: S608 - a constant
+            "SELECT v.person, shown.item_code FROM unnest($1::text[]) v(person) "  # noqa: S608 - constants
             f"CROSS JOIN LATERAL (SELECT set_config('{PERSON_SETTING}', v.person, true) AS s OFFSET 0) bound "
-            "CROSS JOIN LATERAL (SELECT * FROM supplier_portal.copy_lines WHERE bound.s IS NOT NULL OFFSET 0) shown"
+            "CROSS JOIN unnest($2::uuid[]) every(copy) CROSS JOIN LATERAL (SELECT * FROM "
+            "supplier_portal.copy_lines(every.copy, 0, 200) WHERE bound.s IS NOT NULL OFFSET 0) shown"
         )
-        rows = await scene.portal.call(scene.ana.tenant, "ana", statement, ["ana", "nobody"])
-        assert {row["item_code"] for row in rows} <= {"ITEM-OF-ANA"}  # whoever is named, one door and its rows
-        rows = await scene.portal.call(scene.ana.tenant, "nobody", statement, ["nobody"])
-        assert rows == []
+        rows = await scene.portal.call(scene.ana.tenant, "ana", statement, ["nobody", "ana"], scene.copies)
+        assert {(row["person"], row["item_code"]) for row in rows} == {("ana", "ITEM-OF-ANA")}
 
     attacked(migrated, connect, attack)
 
@@ -242,10 +261,10 @@ def test_an_acceptance_is_the_persons_own(migrated: str, connect: Connect) -> No
         accept = "SELECT supplier_portal.accept() AS yes"
         assert not (await scene.portal.call(tenant, "nobody", accept))[0]["yes"]
         assert not (await scene.portal.call(None, "carla", accept))[0]["yes"]
-        assert await scene.portal.look(tenant, "carla", scene.views) == scene.nothing
+        assert await scene.portal.look(tenant, "carla", scene.copies) == scene.nothing
         assert (await scene.portal.call(tenant, "carla", accept))[0]["yes"]
         assert (await scene.portal.call(tenant, "carla", accept))[0]["yes"]  # again: she has access, nothing is written
-        assert await scene.portal.look(tenant, "carla", scene.views) == scene.one
+        assert await scene.portal.look(tenant, "carla", scene.copies) == scene.one
         events = "SELECT count(*) FROM audit.events WHERE action = 'supplier_person.accepted' AND target_id = $1"
         assert await work.value(API, tenant, events, str(access)) == 1
         for role in (API, IDENTITY):  # nobody accepts for a person
@@ -287,14 +306,14 @@ def test_the_role_reaches_no_table(migrated: str, connect: Connect) -> None:
                  AND n.nspname NOT LIKE 'pg\\_%'"""
         )
         assert len(relations) > 60  # it looked at the whole database
-        assert {row["name"] for row in relations if row["reads"]} == {f"supplier_portal.{v}" for v in scene.views}
+        assert [row["name"] for row in relations if row["reads"]] == []
         assert [row["name"] for row in relations if row["writes"]] == []
         functions = await scene.portal.connection.fetch(
             """SELECT n.nspname || '.' || p.proname AS name FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
                WHERE n.nspname <> 'information_schema' AND n.nspname NOT LIKE 'pg\\_%'
                  AND has_schema_privilege(n.oid, 'USAGE') AND has_function_privilege(p.oid, 'EXECUTE')"""
         )
-        names = ("accept", "customers", "mark_opened", "reading")
+        names = ("accept", "copies", "copy_lines", "customers", "mark_opened")
         assert sorted(row["name"] for row in functions) == [f"supplier_portal.{name}" for name in names]
         for sql in (
             "SELECT * FROM suppliers.people",
@@ -307,8 +326,7 @@ def test_the_role_reaches_no_table(migrated: str, connect: Connect) -> None:
             "SELECT * FROM tenancy.tenants",
             "SELECT * FROM core.due_work",
             "INSERT INTO audit.events (tenant_id) VALUES (gen_random_uuid())",
-            "UPDATE supplier_portal.copies SET name = 'x'",
-            "DELETE FROM supplier_portal.copy_lines",
+            "SELECT suppliers.reading()",
             "CREATE OR REPLACE FUNCTION supplier_portal.accept() RETURNS boolean LANGUAGE sql AS 'SELECT true'",
             "CREATE TABLE supplier_portal.mine (id int)",
             "SET LOCAL ROLE horizon_owner",
@@ -324,54 +342,42 @@ def test_the_role_reaches_no_table(migrated: str, connect: Connect) -> None:
     attacked(migrated, connect, attack)
 
 
-def test_the_views_show_only_the_listed_columns(migrated: str, connect: Connect) -> None:
+def test_the_portal_shows_only_the_listed_columns(migrated: str, connect: Connect) -> None:
     """Reviewed by hand: no id of a person or of the plan, no number of locations, no price, stock or sale."""
 
     async def attack(scene: Scene) -> None:
         rows = await scene.portal.connection.fetch(
-            "SELECT c.relname, a.attname FROM pg_class c JOIN pg_attribute a ON a.attrelid = c.oid "
-            "WHERE c.relnamespace = 'supplier_portal'::regnamespace AND c.relkind = 'v' AND a.attnum > 0 "
-            "ORDER BY c.relname, a.attnum"
+            "SELECT proname, pg_get_function_result(oid) AS answer, prosecdef, provolatile FROM pg_proc "
+            "WHERE pronamespace = 'supplier_portal'::regnamespace"
         )
-        shown: dict[str, list[str]] = {}
-        for row in rows:
-            shown.setdefault(row["relname"], []).append(row["attname"])
-        assert shown == {
-            "copies": ["id", "name", "by_location", "starts", "lines", "plan_published_at", "sent_at"],
-            "copy_lines": [
-                *("copy_id", "place", "item_code", "own_code", "description", "unit", "location_code"),
-                *("location_name", "quantities"),
-            ],
+        assert all(row["prosecdef"] and row["provolatile"] == b"v" for row in rows)
+        assert {row["proname"]: row["answer"] for row in rows} == {
+            "accept": "boolean",
+            "copies": "TABLE(id uuid, name text, by_location boolean, starts date[], lines integer, "
+            "plan_published_at timestamp with time zone, sent_at timestamp with time zone)",
+            "copy_lines": "TABLE(place integer, item_code text, own_code text, description text, unit text, "
+            "location_code text, location_name text, quantities double precision[])",
+            "customers": "TABLE(tenant_id uuid, customer text, supplier text, accepted boolean, "
+            "answer_by timestamp with time zone, ends_at timestamp with time zone)",
+            "mark_opened": "boolean",
         }
 
     attacked(migrated, connect, attack)
 
 
-def test_every_view_asks_the_door_and_only_the_portal_reads_them(migrated: str, connect: Connect) -> None:
-    async def attack(scene: Scene) -> None:
+def test_only_the_portal_calls_its_functions(migrated: str, connect: Connect) -> None:
+    async def attack(_: Scene) -> None:
         owner = await connect(OWNER, migrated)
         try:
-            views = await owner.fetch(
-                "SELECT c.relname AS name, r.rolname AS owner, coalesce(c.reloptions, '{}') AS options, "
-                "pg_get_viewdef(c.oid) AS query FROM pg_class c JOIN pg_roles r ON r.oid = c.relowner "
-                "WHERE c.relnamespace = 'supplier_portal'::regnamespace AND c.relkind = 'v'"
-            )
-            readers = await owner.fetch(
-                "SELECT DISTINCT r.rolname FROM pg_roles r CROSS JOIN pg_class c WHERE r.rolname = ANY($1::text[]) "
-                "AND c.relnamespace = 'supplier_portal'::regnamespace AND c.relkind = 'v' "
-                "AND has_table_privilege(r.oid, c.oid, 'SELECT')",
+            callers = await owner.fetch(
+                "SELECT DISTINCT r.rolname FROM pg_roles r CROSS JOIN pg_proc p WHERE r.rolname = ANY($1::text[]) "
+                "AND p.pronamespace = 'supplier_portal'::regnamespace "
+                "AND has_function_privilege(r.oid, p.oid, 'EXECUTE')",
                 list(RUNTIME_ROLES),
             )
         finally:
             await owner.close()
-        assert {row["rolname"] for row in readers} == {SUPPLIER}
-        assert {view["name"] for view in views} == set(scene.views)
-        door = "(tenant_id, supplier_id) = ( SELECT r.tenant_id, r.supplier_id FROM supplier_portal.reading() r"
-        for view in views:
-            assert view["owner"] == OWNER and "security_barrier=true" in view["options"], view["name"]
-            assert "security_invoker=true" not in view["options"], view["name"]
-            query = " ".join(view["query"].replace("c.", "").split())
-            assert door in query and "status = 'open'::text" in query, query
+        assert {row["rolname"] for row in callers} == {SUPPLIER}
 
     attacked(migrated, connect, attack)
 
@@ -460,7 +466,13 @@ def test_an_access_takes_its_steps_once_and_the_database_writes_the_times(migrat
             change = "UPDATE suppliers.people SET {} WHERE id = $1"
             await owner.execute(change.format("person_id = 'dora', ends_at = '2099-01-01'"), access)
             assert await owner.fetchval("SELECT ends_at FROM suppliers.people WHERE id = $1", access) == row["ends_at"]
-            for wrong in ("person_id = 'eva'", "supplier_id = gen_random_uuid()", "answer_by = '2099-01-01'"):
+            for wrong in (
+                "person_id = 'eva'",
+                "email = 'y@supplier.example'",
+                "email = NULL",
+                "supplier_id = gen_random_uuid()",
+                "answer_by = '2099-01-01'",
+            ):
                 with pytest.raises(asyncpg.CheckViolationError):
                     await owner.execute(change.format(wrong), access)
             await owner.execute(change.format("renewed_at = '2099-01-01'"), access)
@@ -493,7 +505,7 @@ def test_a_copy_goes_one_way_and_does_not_change(migrated: str, connect: Connect
 
         await refused(API, "status = 'open', sent_by = 'a-planner'")  # nothing to send yet
         await work.run(WORKER, ana.tenant, READY, copy)
-        with pytest.raises(asyncpg.InsufficientPrivilegeError):  # the worker writes no line of one that is ready
+        with pytest.raises((asyncpg.InsufficientPrivilegeError, asyncpg.CheckViolationError)):  # one that is ready
             await work.run(WORKER, ana.tenant, NEW_LINE.replace("$2, 1", "$2, 2"), ana.tenant, copy, "ITEM-LATE")
         delete = "DELETE FROM suppliers.copy_lines WHERE copy_id = $1"
         assert await work.run(WORKER, ana.tenant, delete, copy) == "DELETE 0"
@@ -536,37 +548,72 @@ def test_a_copy_is_of_the_supplier_of_its_share(migrated: str, connect: Connect)
     attacked(migrated, connect, attack)
 
 
-def test_the_pages_of_the_portal_follow_an_index(migrated: str, connect: Connect) -> None:
-    """A copy's page reads its own lines, however many the tenant has."""
+def test_lines_that_a_lost_writer_still_holds_never_reach_a_copy_that_is_ready(migrated: str, connect: Connect) -> None:
+    """An attempt that was given up for lost can go on. What a planner saw is what is sent, all the same."""
 
     async def attack(scene: Scene) -> None:
-        ana = scene.ana
-        admin = await connect(ADMIN, migrated)
+        work, ana = scene.work, scene.ana
+        share = await work.share(ana.tenant, ana.id)
+        copy = await work.prepare(ana.tenant, ana.id, share, "ITEM-SEEN")
+        late = await connect(WORKER, migrated)
         try:
-            await admin.execute("SET session_replication_role = replica")
-            await admin.execute(
-                "INSERT INTO suppliers.copy_lines (tenant_id, copy_id, place, item_code, quantities) "
-                "SELECT $1, md5(g::text || $2)::uuid, n, 'ITEM', '{1}' FROM generate_series(1, 40) g, "
-                "generate_series(1, 1000) n",
-                ana.tenant,
-                "synthetic",
-            )
-            await admin.execute(
-                "INSERT INTO suppliers.copy_lines (tenant_id, copy_id, place, item_code, quantities) "
-                "SELECT $1, $2, n, 'ITEM', '{1}' FROM generate_series(2, 5000) n",
-                ana.tenant,
-                ana.copy,
-            )
-            await admin.execute("ANALYZE suppliers.copy_lines")
+            lost = late.transaction()
+            await lost.start()
+            await late.execute(f"SELECT set_config('{TENANT_SETTING}', $1, true)", str(ana.tenant))
+            await late.execute("DELETE FROM suppliers.copy_lines WHERE copy_id = $1", copy)
+            ready = asyncio.create_task(work.run(WORKER, ana.tenant, READY, copy))
+            done, _ = await asyncio.wait({ready}, timeout=1)
+            assert not done  # it waits for the writer
+            await lost.rollback()
+            assert await ready == "UPDATE 1"
+            async with late.transaction():
+                await late.execute(f"SELECT set_config('{TENANT_SETTING}', $1, true)", str(ana.tenant))
+                delete = "DELETE FROM suppliers.copy_lines WHERE copy_id = $1"
+                assert await late.execute(delete, copy) == "DELETE 0"
         finally:
-            await admin.close()
-        page = (
-            "EXPLAIN (ANALYZE, BUFFERS, FORMAT TEXT) SELECT * FROM supplier_portal.copy_lines "
-            "WHERE copy_id = $1 AND place > 4000 LIMIT 201"
-        )
-        plan = "\n".join(row[0] for row in await scene.portal.call(ana.tenant, "ana", page, ana.copy))
-        assert "copy_lines_pkey" in plan and "Seq Scan on copy_lines" not in plan, plan
-        read = re.search(r"copy_lines_pkey on copy_lines[^\n]*\n.*?shared hit=(\d+)", plan, re.DOTALL)
-        assert read is not None and int(read[1]) < 50, plan
+            await late.close()
+
+    attacked(migrated, connect, attack)
+
+
+def test_what_ended_stays_ended(migrated: str, connect: Connect) -> None:
+    async def attack(scene: Scene) -> None:
+        work, ana = scene.work, scene.ana
+        share = await work.share(ana.tenant, ana.id)
+        copy = await work.prepare(ana.tenant, ana.id, share, "ITEM-NEW")
+        await work.run(WORKER, ana.tenant, READY, copy)
+        end = "UPDATE suppliers.{} SET ended_by = 'an-admin', ended_at = '2001-01-01' WHERE id = $1"
+        await work.run(API, ana.tenant, end.format("shares"), share)
+        with pytest.raises(asyncpg.CheckViolationError, match="share has ended"):  # nothing of it is sent any more
+            await work.run(API, ana.tenant, SEND, copy)
+        await work.run(API, ana.tenant, end.format("suppliers"), ana.id)
+        for table, id_ in (("shares", share), ("suppliers", ana.id)):
+            since = f"SELECT now() - ended_at < interval '1 hour' FROM suppliers.{table} WHERE id = $1"  # noqa: S608
+            assert await work.value(API, ana.tenant, since, id_)  # the database wrote the time
+            for change in ("ended_by = NULL, ended_at = NULL", "name = 'x'"):
+                with pytest.raises(asyncpg.CheckViolationError, match="has ended"):
+                    sql = f"UPDATE suppliers.{table} SET {change} WHERE id = $1"  # noqa: S608 - the names above
+                    await work.run(API, ana.tenant, sql, id_)
+
+    attacked(migrated, connect, attack)
+
+
+def test_a_page_of_a_large_copy_is_fast_and_bounded(migrated: str, connect: Connect) -> None:
+    """A page reads its own lines by the primary key, however many the tenant has, and never more than 201."""
+
+    async def attack(scene: Scene) -> None:
+        ana, fill = scene.ana, "INSERT INTO suppliers.copy_lines (tenant_id, copy_id, place, item_code, quantities) "
+        await work_lines(scene, fill)
+        pages = "SELECT count(*), min(place), max(place) FROM supplier_portal.copy_lines($1, 4000, 100000)"
+        started = asyncio.get_running_loop().time()
+        [row] = await scene.portal.call(ana.tenant, "ana", pages, ana.copy)
+        assert tuple(row) == (201, 4001, 4201)
+        assert asyncio.get_running_loop().time() - started < 2  # it reads 200 lines, and not 50,000
+
+    async def work_lines(scene: Scene, fill: str) -> None:
+        others = "SELECT $1, md5(g::text)::uuid, n, 'ITEM', '{1}' FROM generate_series(1, 45) g, "
+        await scene.work.admin(fill + others + "generate_series(1, 1000) n", scene.ana.tenant)
+        own = "SELECT $1, $2, n, 'ITEM', '{1}' FROM generate_series(2, 5000) n"
+        await scene.work.admin(fill + own, scene.ana.tenant, scene.ana.copy)
 
     attacked(migrated, connect, attack)

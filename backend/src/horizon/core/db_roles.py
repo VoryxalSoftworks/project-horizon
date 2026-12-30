@@ -18,8 +18,8 @@
 - `provision_rt`, the provisioner (ADR-0031): creates the tenants that the console asked for. It reads the requests, one
   tenant's row at a time and the ids in `core.due_work`, where it adds rows and changes none. It has no grant on
   business data.
-- `supplier_rt`, the supplier portal (ADR-0036): people from outside a tenant. It has no grant on a table, only on the
-  views and functions of the schema `supplier_portal`, which answer to a person whom the tenant let in.
+- `supplier_rt`, the supplier portal (ADR-0036): people from outside a tenant. It has no grant on a table or a
+  view, only on the functions of the schema `supplier_portal`, which answer to a person whom the tenant let in.
 
 Roles belong to the cluster, not to the schema, so migrations never create them (that would put passwords in the
 history). `bootstrap_statements` creates or updates them and prepares one database: locally and in CI through

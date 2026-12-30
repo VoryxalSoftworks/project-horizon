@@ -15,10 +15,12 @@ from horizon.core.db_roles import ADMIN, API, IDENTITY, SUPPLIER, WORKER
 from horizon.core.tenant_tables import PERSON_SETTING, TENANT_SETTING
 
 Connect = Callable[[str, str], Awaitable[asyncpg.Connection]]
-VIEWS = (
-    "SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
-    "WHERE n.nspname = 'supplier_portal' AND c.relkind IN ('v', 'm', 'r', 'p', 'f') ORDER BY 1"
-)
+# Every function that answers rows of a supplier, called for each copy that there is ($1): one added later fails
+# `test_the_role_reaches_no_table` until it is known there, and is attacked once it is here.
+READS = {
+    "copies": "supplier_portal.copies()",
+    "copy_lines": "unnest($1::uuid[]) AS every(copy) CROSS JOIN LATERAL supplier_portal.copy_lines(every.copy, 0, 200)",
+}
 NEW_SHARE = (
     "INSERT INTO suppliers.shares (tenant_id, id, supplier_id, name, scope, by_location, periods, lines, created_by) "
     "VALUES ($1, $2, $3, 'Synthetic share', 'default', false, 4, 1, 'a-planner')"
@@ -165,15 +167,15 @@ class Attacker:
         await self.connection.execute(f"SELECT set_config('{PERSON_SETTING}', $1, true)", person or "")
 
     async def look(
-        self, tenant: UUID | None, person: str | None, views: list[str], isolation: str = "read_committed"
+        self, tenant: UUID | None, person: str | None, copies: list[UUID], isolation: str = "read_committed"
     ) -> dict[str, int]:
-        """How many rows each view shows."""
+        """How many rows each function answers, asked for all of these copies."""
         found = {}
-        for view in views:
+        for name, source in READS.items():
             async with self.connection.transaction(isolation=isolation):  # type: ignore[arg-type]
                 await self.bind(tenant, person)
-                sql = f"SELECT count(*) FROM supplier_portal.{view}"  # noqa: S608 - the names come from the catalog
-                found[view] = int(await self.connection.fetchval(sql))
+                sql = f"SELECT count(*) FROM {source}"  # noqa: S608 - the constants above
+                found[name] = int(await self.connection.fetchval(sql, *([copies] if "$1" in source else [])))
         return found
 
     async def call(self, tenant: UUID | None, person: str | None, sql: str, *args: object) -> list[asyncpg.Record]:

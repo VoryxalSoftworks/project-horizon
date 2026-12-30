@@ -7,10 +7,11 @@
   tenants, by one more policy: the owner's functions see the rows of the person that the transaction names. A trigger
   of `people` writes it, and no role does.
 - `suppliers.shares`, `share_items`: what a supplier gets. `copies`, `copy_lines`: the numbers of a published plan as
-  they were sent; they never change. `copy_openings`: who opened one.
-- The schema `supplier_portal` is all that `supplier_rt` reaches: two views and four functions, and no table. A view
-  answers only while `supplier_portal.reading` holds: the person that the transaction names has accepted an access of
-  its tenant that has not ended, for a supplier that is in use.
+  they were sent; they never change, and only one of a share in use is sent. `copy_openings`: who opened one.
+- The schema `supplier_portal` is all that `supplier_rt` reaches: five functions, and no table or view. They answer only
+  while `suppliers.reading` holds: the person that the transaction names has accepted an access of its tenant that has
+  not ended, for a supplier that is in use. Functions and not views, because a view's plan is the caller's: `EXPLAIN
+  ANALYZE` counts the rows that a condition of the caller meets before the door is asked.
 - `audit.events` accepts the actor type `supplier_user`.
 
 Revision ID: 7b2e9f4c6a18
@@ -228,6 +229,9 @@ BEGIN
        (OLD.tenant_id, OLD.id, OLD.supplier_id, OLD.locale, OLD.invited_by, OLD.invited_at, OLD.answer_by) THEN
         RAISE EXCEPTION 'an invitation does not change' {REFUSED};
     END IF;
+    IF NEW.email IS DISTINCT FROM OLD.email AND (NEW.email IS NOT NULL OR OLD.ended_at IS NULL) THEN
+        RAISE EXCEPTION 'an address is only forgotten, and once the access has ended' {REFUSED};
+    END IF;
     IF OLD.person_id IS NOT NULL AND NEW.person_id IS DISTINCT FROM OLD.person_id THEN
         RAISE EXCEPTION 'an access stays with its account' {REFUSED};
     END IF;
@@ -242,11 +246,29 @@ BEGIN
     IF NEW.ended_at IS NOT NULL AND OLD.ended_at IS NULL THEN
         NEW.ended_at := clock;
     END IF;
+    IF NEW.mailed_at IS DISTINCT FROM OLD.mailed_at THEN
+        NEW.mailed_at := clock;
+    END IF;
     IF NEW.renewed_at IS DISTINCT FROM OLD.renewed_at THEN
         NEW.renewed_at := clock;
         NEW.ends_at := clock + interval '12 months';
     ELSE
         NEW.ends_at := OLD.ends_at;
+    END IF;
+    RETURN NEW;
+END
+$$
+"""
+
+# Of a supplier and of a share: each ends once, at the database's time.
+ENDS_ONCE = f"""
+CREATE FUNCTION suppliers.ends_once() RETURNS trigger LANGUAGE plpgsql {SAFE} AS $$
+BEGIN
+    IF OLD.ended_at IS NOT NULL THEN
+        RAISE EXCEPTION 'it has ended' {REFUSED};
+    END IF;
+    IF NEW.ended_at IS NOT NULL THEN
+        NEW.ended_at := clock_timestamp();
     END IF;
     RETURN NEW;
 END
@@ -301,6 +323,19 @@ BEGIN
     ) THEN
         RAISE EXCEPTION 'a copy does not go from % to %', OLD.status, NEW.status {REFUSED};
     END IF;
+    IF NEW.status = 'open' THEN
+        -- The locks make an end that is being written wait, or make this wait for it and see it.
+        PERFORM 1 FROM suppliers.suppliers s WHERE s.tenant_id = NEW.tenant_id AND s.id = NEW.supplier_id
+            AND s.ended_at IS NULL FOR SHARE;
+        IF NOT FOUND THEN
+            RAISE EXCEPTION 'the supplier has ended' {REFUSED};
+        END IF;
+        PERFORM 1 FROM suppliers.shares s WHERE s.tenant_id = NEW.tenant_id AND s.id = NEW.share_id
+            AND s.ended_at IS NULL FOR SHARE;
+        IF NOT FOUND THEN
+            RAISE EXCEPTION 'the share has ended' {REFUSED};
+        END IF;
+    END IF;
     NEW.sent_at := CASE NEW.status WHEN 'open' THEN clock ELSE OLD.sent_at END;
     NEW.sent_by := CASE NEW.status WHEN 'open' THEN NEW.sent_by ELSE OLD.sent_by END;
     NEW.closed_at := CASE WHEN NEW.status IN ('failed', 'replaced', 'withdrawn') THEN clock END;
@@ -321,18 +356,42 @@ END
 $$
 """  # noqa: S608 - module constants only
 
-# The door of the views. It answers with the access, and each view compares its rows with the answer: row-level security
-# alone reads `app.tenant_id` again at each scan, and a statement can change that setting half-way.
-ACCESS = "CREATE TYPE supplier_portal.access AS (tenant_id uuid, supplier_id uuid, person uuid)"
+# The lines of a copy are written while it is prepared, by whoever holds its row: a writer that was given up for lost
+# and goes on makes `ready` wait, or finds that the copy is past it. The policies below read the state without a lock.
+LINE_STEPS = f"""
+CREATE FUNCTION suppliers.copy_line_steps() RETURNS trigger LANGUAGE plpgsql {SAFE} AS $$
+DECLARE
+    touched record;
+    state record;
+BEGIN
+    IF current_user <> 'worker_rt' THEN  -- no other role may write lines, but for the owner, who erases a tenant
+        RETURN NULL;
+    END IF;
+    FOR touched IN SELECT DISTINCT r.tenant_id, r.copy_id FROM changed r LOOP
+        SELECT c.status, c.closed_at INTO state FROM suppliers.copies c
+        WHERE c.tenant_id = touched.tenant_id AND c.id = touched.copy_id FOR SHARE;
+        IF (state.status = 'preparing' OR (TG_OP = 'DELETE' AND state.closed_at < now() - interval '90 days'))
+           IS NOT TRUE THEN
+            RAISE EXCEPTION 'the lines of a copy are final once it is ready' {REFUSED};
+        END IF;
+    END LOOP;
+    RETURN NULL;
+END
+$$
+"""  # noqa: S608 - module constants only
+
+# The door: the access of the person that the transaction names, or NULL. `VOLATILE`, so that it reads what is committed
+# now, also inside a cursor that was opened before.
+ACCESS = "CREATE TYPE suppliers.access AS (tenant_id uuid, supplier_id uuid, person uuid)"
 BOUND = "EXISTS (SELECT 1 FROM pg_roles WHERE rolname = current_user AND (rolsuper OR rolbypassrls))"
 READING = f"""
-CREATE FUNCTION supplier_portal.reading() RETURNS supplier_portal.access
-LANGUAGE plpgsql STABLE SECURITY DEFINER {SAFE} AS $$
+CREATE FUNCTION suppliers.reading() RETURNS suppliers.access
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER {SAFE} AS $$
 DECLARE
     tenant uuid := {TENANT};
     who text := {PERSON};
     clock timestamptz := clock_timestamp();
-    found supplier_portal.access;
+    found suppliers.access;
 BEGIN
     -- `read committed`: any other level would go on seeing an access that the tenant has ended meanwhile.
     -- RLS binds the owner only while it is neither a superuser nor BYPASSRLS: show nothing otherwise.
@@ -409,7 +468,7 @@ BEGIN
                 accepted.id::text, jsonb_build_object('supplier_id', accepted.supplier_id));
         RETURN true;
     END IF;
-    RETURN (supplier_portal.reading()).person IS NOT NULL;
+    RETURN (suppliers.reading()).person IS NOT NULL;
 END
 $$
 """  # noqa: S608 - module constants only
@@ -418,7 +477,7 @@ MARK_OPENED = f"""
 CREATE FUNCTION supplier_portal.mark_opened(copy uuid) RETURNS boolean
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER {SAFE} AS $$
 DECLARE
-    reader supplier_portal.access := supplier_portal.reading();
+    reader suppliers.access := suppliers.reading();
 BEGIN
     IF reader.person IS NULL OR NOT EXISTS (
         SELECT 1 FROM suppliers.copies c WHERE c.tenant_id = reader.tenant_id AND c.id = copy
@@ -457,20 +516,55 @@ END
 $$
 """  # noqa: S608 - module constants only
 
-MINE = "(c.tenant_id, c.supplier_id) = (SELECT r.tenant_id, r.supplier_id FROM supplier_portal.reading() r)"
-VIEWS = {
-    "copies": f"""
-        SELECT c.id, c.name, c.by_location, c.starts, c.lines, c.plan_published_at, c.sent_at
-        FROM suppliers.copies c WHERE {MINE} AND c.status = 'open' ORDER BY c.sent_at DESC, c.id DESC
-    """,  # noqa: S608 - module constants only
-    "copy_lines": f"""
-        SELECT l.copy_id, l.place, l.item_code, l.own_code, l.description, l.unit, l.location_code, l.location_name,
-               l.quantities
-        FROM suppliers.copy_lines l JOIN suppliers.copies c ON c.tenant_id = l.tenant_id AND c.id = l.copy_id
-        WHERE {MINE} AND c.status = 'open' ORDER BY l.copy_id, l.place
-    """,  # noqa: S608 - module constants only
-}
-PORTAL_FUNCTIONS = ("reading()", "customers()", "accept()", "mark_opened(uuid)")
+COPIES = f"""
+CREATE FUNCTION supplier_portal.copies()
+RETURNS TABLE (id uuid, name text, by_location boolean, starts date[], lines integer, plan_published_at timestamptz,
+               sent_at timestamptz)
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER {SAFE} AS $$
+#variable_conflict use_column
+DECLARE
+    reader suppliers.access := suppliers.reading();
+BEGIN
+    IF reader.person IS NULL THEN
+        RETURN;
+    END IF;
+    RETURN QUERY
+        SELECT c.id, c.name, c.by_location, c.starts, c.lines, c.plan_published_at, c.sent_at FROM suppliers.copies c
+        WHERE c.tenant_id = reader.tenant_id AND c.supplier_id = reader.supplier_id AND c.status = 'open'
+        ORDER BY c.sent_at DESC, c.id DESC LIMIT 100;
+END
+$$
+"""
+# The lines after `place`, of an open copy of the person's supplier.
+COPY_LINES = f"""
+CREATE FUNCTION supplier_portal.copy_lines(copy uuid, after integer, most integer)
+RETURNS TABLE (place integer, item_code text, own_code text, description text, unit text, location_code text,
+               location_name text, quantities double precision[])
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER {SAFE} AS $$
+#variable_conflict use_column
+DECLARE
+    reader suppliers.access := suppliers.reading();
+BEGIN
+    IF reader.person IS NULL OR NOT EXISTS (
+        SELECT 1 FROM suppliers.copies c WHERE c.tenant_id = reader.tenant_id AND c.id = copy
+        AND c.supplier_id = reader.supplier_id AND c.status = 'open'
+    ) THEN
+        RETURN;
+    END IF;
+    RETURN QUERY
+        SELECT l.place, l.item_code, l.own_code, l.description, l.unit, l.location_code, l.location_name, l.quantities
+        FROM suppliers.copy_lines l WHERE l.tenant_id = reader.tenant_id AND l.copy_id = copy AND l.place > after
+        ORDER BY l.place LIMIT least(most, 201);  -- a page, and one more that says whether there is another
+END
+$$
+"""
+PORTAL_FUNCTIONS = (
+    "customers()",
+    "accept()",
+    "copies()",
+    "copy_lines(uuid, integer, integer)",
+    "mark_opened(uuid)",
+)
 
 GRANTS = (
     "GRANT USAGE ON SCHEMA suppliers TO api_rt, worker_rt, identity_rt, offboard_rt",
@@ -479,7 +573,8 @@ GRANTS = (
     "GRANT SELECT, INSERT (tenant_id, id, supplier_id, email, locale, invited_by), "
     "UPDATE (renewed_at, ended_by, ended_at) ON suppliers.people TO api_rt",
     "GRANT SELECT, UPDATE (email, person_id, mailed_at, ended_at, error_code) ON suppliers.people TO identity_rt",
-    "GRANT SELECT, INSERT, UPDATE (name, scope, by_location, locations, periods, revision, lines, changed_by, "
+    "GRANT SELECT, INSERT (tenant_id, id, supplier_id, name, scope, by_location, locations, periods, revision, lines, "
+    "created_by), UPDATE (name, scope, by_location, locations, periods, revision, lines, changed_by, "
     "changed_at, ended_by, ended_at) ON suppliers.shares TO api_rt",
     "GRANT SELECT, INSERT, DELETE ON suppliers.share_items TO api_rt",
     "GRANT SELECT ON suppliers.shares, suppliers.share_items, suppliers.copies TO worker_rt",
@@ -502,10 +597,22 @@ POLICIES = (
     f"CREATE POLICY of_the_person ON suppliers.directory FOR SELECT TO horizon_owner USING (person_id = {PERSON})",
 )
 TRIGGERS = (
-    ("people_steps", "BEFORE INSERT OR UPDATE", "people"),
-    ("people_follow", "AFTER INSERT OR UPDATE", "people"),
-    ("copy_steps", "BEFORE UPDATE", "copies"),
-    ("copy_follow", "AFTER INSERT OR UPDATE", "copies"),
+    ("people_steps", "BEFORE INSERT OR UPDATE ON suppliers.people FOR EACH ROW", "people_steps"),
+    ("people_follow", "AFTER INSERT OR UPDATE ON suppliers.people FOR EACH ROW", "people_follow"),
+    ("suppliers_end", "BEFORE UPDATE ON suppliers.suppliers FOR EACH ROW", "ends_once"),
+    ("shares_end", "BEFORE UPDATE ON suppliers.shares FOR EACH ROW", "ends_once"),
+    ("copy_steps", "BEFORE UPDATE ON suppliers.copies FOR EACH ROW", "copy_steps"),
+    ("copy_follow", "AFTER INSERT OR UPDATE ON suppliers.copies FOR EACH ROW", "copy_follow"),
+    (
+        "lines_written",
+        "AFTER INSERT ON suppliers.copy_lines REFERENCING NEW TABLE AS changed FOR EACH STATEMENT",
+        "copy_line_steps",
+    ),
+    (
+        "lines_deleted",
+        "AFTER DELETE ON suppliers.copy_lines REFERENCING OLD TABLE AS changed FOR EACH STATEMENT",
+        "copy_line_steps",
+    ),
 )
 
 
@@ -528,38 +635,34 @@ def upgrade() -> None:
     for index in INDEXES:
         op.execute(index)
     op.execute(ACCESS)
-    functions = (PEOPLE_STEPS, PEOPLE_FOLLOW, COPY_STEPS, COPY_FOLLOW, READING, CUSTOMERS, ACCEPT, MARK_OPENED)
-    for function in (*functions, ELSEWHERE):
+    steps = (PEOPLE_STEPS, PEOPLE_FOLLOW, ENDS_ONCE, COPY_STEPS, COPY_FOLLOW, LINE_STEPS)
+    for function in (*steps, READING, CUSTOMERS, ACCEPT, COPIES, COPY_LINES, MARK_OPENED, ELSEWHERE):
         op.execute(function)
     op.execute("REVOKE ALL ON ALL FUNCTIONS IN SCHEMA suppliers, supplier_portal FROM PUBLIC")
-    for name, when, table in TRIGGERS:
-        op.execute(
-            f"CREATE TRIGGER {name} {when} ON suppliers.{table} FOR EACH ROW EXECUTE FUNCTION suppliers.{name}()"
-        )
+    for name, when, function in TRIGGERS:
+        op.execute(f"CREATE TRIGGER {name} {when} EXECUTE FUNCTION suppliers.{function}()")
     for statement in (*POLICIES, *GRANTS):
         op.execute(statement)
-    for name, query in VIEWS.items():
-        op.execute(f"CREATE VIEW supplier_portal.{name} WITH (security_barrier) AS {query}")
-        op.execute(f"GRANT SELECT ON supplier_portal.{name} TO supplier_rt")
     for function in PORTAL_FUNCTIONS:
         op.execute(f"GRANT EXECUTE ON FUNCTION supplier_portal.{function} TO supplier_rt")
-    _actor_types(*ACTORS, "supplier_user")
+    # Not validated: every row passed the list before, which this one contains, and a look at them all would hold up every
+    # audited change meanwhile.
+    _actor_types(*ACTORS, "supplier_user", checked=" NOT VALID")
 
 
 def downgrade() -> None:
     """Suppliers, their people and everything sent to them go. The accounts stay in the realm."""
     op.execute("SET LOCAL lock_timeout = '5s'")
     _actor_types(*ACTORS, checked=" NOT VALID")  # the log is append-only: the old check holds for new rows only
-    for name in VIEWS:
-        op.execute(f"DROP VIEW supplier_portal.{name}")
     for function in PORTAL_FUNCTIONS:
         op.execute(f"DROP FUNCTION supplier_portal.{function}")
-    op.execute("DROP TYPE supplier_portal.access")
     op.execute("DROP SCHEMA supplier_portal")
     for name in reversed(TABLES):
         op.execute(f"DROP TABLE suppliers.{name}")
     op.execute("DROP FUNCTION suppliers.has_customers(text)")
-    for name, _, _ in TRIGGERS:
-        op.execute(f"DROP FUNCTION suppliers.{name}()")
+    op.execute("DROP FUNCTION suppliers.reading()")
+    op.execute("DROP TYPE suppliers.access")
+    for function in sorted({function for _, _, function in TRIGGERS}):
+        op.execute(f"DROP FUNCTION suppliers.{function}()")
     op.execute("DROP SCHEMA suppliers")
     op.execute("DELETE FROM core.due_work WHERE kind IN ('supplier-access', 'supplier-copies')")
