@@ -35,7 +35,7 @@ One API serves our own web app, customer integrations and partners. **The web ap
 ├── /members, /members/{id}           (GET, DELETE; PUT /members/{id}/roles), /member-changes/{id}
 ├── /support-accesses                (GET list, tenant admins; /{id}:approve, :decline, :end)
 ├── /groups, /api-keys
-├── /scim/v2/Users, /scim/v2/Users/{id}  (SCIM 2.0, for a company's directory)
+├── /scim/v2/Users, /scim/v2/Users/{id}, /scim/v2/Groups, /scim/v2/Groups/{id}  (SCIM 2.0, for a company's directory)
 ├── /items, /locations, /customers, /channels      (GET, POST; /{id}: GET, PUT, DELETE; /{id}/versions)
 ├── /suppliers
 ├── /hierarchies, /hierarchies/{hierarchy}/versions (GET, POST)
@@ -119,7 +119,7 @@ The API and the workers follow a decision within 60 seconds. The console holds n
 
 ### 3.1 Pagination
 
-Cursor-based: `?limit=100&cursor=…`; the response is `{items, next_cursor}`, with `next_cursor` null on the last page. Default limit 100, maximum 1,000. Offset pagination is not offered (unstable under concurrent writes and slow on large tables), except by SCIM, whose protocol has no other: its list has at most 10,000 people and 200 a page.
+Cursor-based: `?limit=100&cursor=…`; the response is `{items, next_cursor}`, with `next_cursor` null on the last page. Default limit 100, maximum 1,000. Offset pagination is not offered (unstable under concurrent writes and slow on large tables), except by SCIM, whose protocol has no other: its lists have at most 10,000 people or 1,000 groups, and 200 a page.
 
 Pages are keyset pages over a unique, non-null key, backed by an index that leads with `tenant_id` (`horizon.core.http.pagination`). The cursor is opaque: it holds the last row's key and a digest of the query (endpoint, filter, order). It is not signed, since RLS limits it to the caller's tenant whatever it holds; a malformed cursor, or one from another query, is `400 invalid_cursor`. A `GET` that lists answers a `CursorPage`, and a test fails a route that returns a bare list.
 
@@ -226,7 +226,9 @@ The contract declares them (`horizon.core.http.contract`). Each `/v1` operation 
 | `webhooks_error` | 400 | Webhooks request rejected | `modules.webhooks.domain.errors` |
 | `webhooks_unavailable` | 503 | Webhooks unavailable | `modules.webhooks.domain.errors` |
 | `roles_shared` | 409 | Roles shared with another tenant | `modules.tenancy.domain.errors` |
-| `scim_busy` | 503 | A change of this user is being made | `modules.tenancy.domain.errors` |
+| `scim_busy` | 503 | A change of this user or group is being made | `modules.tenancy.domain.errors` |
+| `scim_group_exists` | 409 | Group exists | `modules.tenancy.domain.errors` |
+| `scim_group_not_found` | 404 | No such group | `modules.tenancy.domain.errors` |
 | `scim_invalid` | 400 | SCIM request not valid | `modules.tenancy.domain.errors` |
 | `scim_user_exists` | 409 | User exists | `modules.tenancy.domain.errors` |
 | `scim_user_not_found` | 404 | No such user | `modules.tenancy.domain.errors` |
@@ -555,13 +557,15 @@ A company's directory provisions its people at `/v1/scim/v2` with an API key tha
 | Supported | |
 |---|---|
 | `/Users` | `GET` with `filter`, `startIndex`, `count`; `POST`; `GET`, `PUT`, `PATCH`, `DELETE` of one |
+| `/Groups` | As `/Users`. A `PATCH` answers `204`, or the group when `attributes` is sent |
 | `/ServiceProviderConfig`, `/ResourceTypes`, `/Schemas` | `GET` |
-| Attributes | `userName`, `externalId`, `active`, `name.givenName`, `name.familyName`, `displayName`, one address in `emails`. Others of the standard schemas are taken and dropped |
-| Filters | `eq`, joined by `and`, on `id`, `userName`, `externalId`, `active` and `emails.value` |
-| `PATCH` | `add`, `replace`, `remove`, with a path or an object of values, at most 100 operations, all or none |
-| `attributes`, `excludedAttributes` | On every answer with a user |
+| Attributes of a group | `displayName`, `externalId`, `members`: the ids of provisioned users, without name or address. `GET` of one group has them all; a list has them only with `attributes=members`, and then at most 10,000 in all |
+| Attributes of a user | `userName`, `externalId`, `active`, `name.givenName`, `name.familyName`, `displayName`, one address in `emails`. Others of the standard schemas are taken and dropped |
+| Filters | `eq`, joined by `and`, on `id`, `userName`, `externalId`, `active` and `emails.value`; for groups on `id`, `displayName`, `externalId` and `members` |
+| `PATCH` | `add`, `replace`, `remove`, with a path or an object of values, at most 100 operations for a user and 10,000 for a group, all or none |
+| `attributes`, `excludedAttributes` | On every answer with a user or a group |
 
-A body has at most 64 KB. Refused: `/Groups`, `/Bulk`, `/Me` and `/.search` with `501`, any other filter with `400 invalidFilter`. There is no sorting, no `ETag` and no change of password. What a `PUT` leaves out is cleared, but for `active`, which stays as it is. `active: false` means that the end of the access was asked for; when it cannot be done, the user reads as `active: true`.
+A body has at most 64 KB for a user and 2 MB for a group, so that it can name all of its 10,000 members. Refused: `/Bulk`, `/Me` and `/.search` with `501`, any other filter with `400 invalidFilter`. There is no sorting, no `ETag` and no change of password. What a `PUT` leaves out is cleared, but for `active`, which stays as it is; of a group, what is left out stays. A member to add who is not a provisioned user is `400`, and nothing of that request is made. A group among the members is accepted and not followed. `active: false` means that the end of the access was asked for; when it cannot be done, the user reads as `active: true`.
 
 ## 5. Events: WebSocket and webhooks
 

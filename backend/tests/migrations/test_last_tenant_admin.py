@@ -15,6 +15,7 @@ from uuid import UUID
 import pytest
 from members_support import InMemoryDirectory, User
 from scim_support import prove
+from sqlalchemy import text
 from test_member_changes import ADMIN, ANY, SYSTEM, Tenant, with_tenants
 
 from horizon.core.http.pagination import PageParams
@@ -22,10 +23,12 @@ from horizon.core.tenancy import TenantContext
 from horizon.modules.audit import api as audit
 from horizon.modules.tenancy import api as tenancy
 from horizon.modules.tenancy.application import member_requests as requests
-from horizon.modules.tenancy.application import scim_requests, tenant_admins
+from horizon.modules.tenancy.application import scim_group_requests, scim_requests, tenant_admins
 from horizon.modules.tenancy.application.scim_access import apply_changes, look_again
+from horizon.modules.tenancy.application.scim_group_access import apply_group_changes
 from horizon.modules.tenancy.domain.members import ChangeStatus, MemberState
 from horizon.modules.tenancy.domain.scim import Person, ScimUser
+from horizon.modules.tenancy.domain.scim_groups import created
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("local_lake")]
 
@@ -376,11 +379,11 @@ def test_changes_of_every_kind_at_once_all_end(migrated: str, tenants: list[Tena
 # ---- the company's directory, over SCIM (issue #134) ------------------------------------------------------------- #
 
 
-async def scim_out(tenant: Tenant, *users: User) -> list[ScimUser]:
-    """The company's directory provisions these people as inactive."""
+async def scim_out(tenant: Tenant, *users: User, active: bool = False) -> list[ScimUser]:
+    """The company's directory provisions these people, as inactive unless it says otherwise."""
     await prove(tenant.api, tenant.context, "example.test")
     return [
-        await scim_requests.create_person(tenant.api, tenant.context, Person(user.email, active=False), actor=SYSTEM)
+        await scim_requests.create_person(tenant.api, tenant.context, Person(user.email, active=active), actor=SYSTEM)
         for user in users
     ]
 
@@ -408,6 +411,32 @@ def test_scim_never_shuts_out_the_last_admin(migrated: str, tenants: list[Tenant
         assert (last.enabled, last.sessions_ended, bruno.enabled) == (True, 0, False)
         assert await actions(acme, last) == ["member.deactivation_refused"]
         assert [await scim_reads(acme, each) for each in found] == [True, False]
+
+    with_tenants(tenants, scenario)
+
+
+def test_groups_never_take_the_last_admin(migrated: str, tenants: list[TenantContext]) -> None:
+    async def scenario(acme: Tenant, _: Tenant) -> None:
+        [last] = await people(acme, "last")
+        bruno = acme.directory.user("bruno@example.test", acme.context.tenant_id, roles={"tenant-admin"})
+        bruno.federated, bruno.providers = True, {f"t-{acme.context.tenant_id}"}
+        found = await scim_out(acme, last, bruno, active=True)
+        async with acme.api.transaction(acme.context) as connection:
+            await connection.execute(
+                text(
+                    "INSERT INTO tenancy.sso_connections (tenant_id, provider, settings, pairs, enabled, sign_out, "
+                    "version, status) VALUES (:tenant, 'okta', '{}', CAST(:pairs AS jsonb), true, false, 1, 'done')"
+                ),
+                {"tenant": acme.context.tenant_id, "pairs": '[{"group": "Admins", "role": "tenant-admin"}]'},
+            )
+        members, held = [{"value": str(each.id)} for each in found], set(last.roles)
+        group = await scim_group_requests.create_group(
+            acme.api, acme.context, created({"displayName": "Admins", "members": members}), actor=SYSTEM
+        )
+        await scim_group_requests.delete_group(acme.api, acme.context, group.id, actor=SYSTEM)
+        while await apply_group_changes(acme.work, acme.context, actor=SYSTEM, directory=acme.directory):
+            pass
+        assert (last.roles, last.sessions_ended, bruno.roles) == (held, 0, set())
 
     with_tenants(tenants, scenario)
 

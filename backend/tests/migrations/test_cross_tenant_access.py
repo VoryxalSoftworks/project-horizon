@@ -88,7 +88,7 @@ from horizon.modules.ingestion import api as ingestion
 from horizon.modules.notifications.infrastructure.mailer import Mail, MailServerDown
 from horizon.modules.tenancy import api as tenancy
 from horizon.modules.tenancy.domain import flags
-from horizon.modules.tenancy.domain.scim_filter import CORE
+from horizon.modules.tenancy.domain.scim_filter import CORE, GROUP
 from horizon.modules.webhooks.infrastructure.sender import Unanswered
 from horizon_gateway import app as gateway_entrypoint
 
@@ -223,6 +223,12 @@ BODIES: dict[str, dict[str, Any]] = {
     },
     f"POST {SCIM_PREFIX}/Users": {"userName": "ana@example.test"},
     f"PUT {SCIM_PREFIX}/Users/{{user_id}}": {"userName": "before@example.test", "displayName": "Changed"},
+    f"POST {SCIM_PREFIX}/Groups": {"displayName": "Planners"},
+    f"PUT {SCIM_PREFIX}/Groups/{{group_id}}": {"displayName": "Changed", "members": []},
+    f"PATCH {SCIM_PREFIX}/Groups/{{group_id}}": {
+        "schemas": ["urn:ietf:params:scim:api:messages:2.0:PatchOp"],
+        "Operations": [{"op": "remove", "path": "members"}],
+    },
     f"PATCH {SCIM_PREFIX}/Users/{{user_id}}": {
         "schemas": ["urn:ietf:params:scim:api:messages:2.0:PatchOp"],
         "Operations": [{"op": "replace", "path": "active", "value": False}],
@@ -286,7 +292,10 @@ NOT_ATTACKED = {
     **dict.fromkeys(
         (
             f"GET {SCIM_PREFIX}/{path}"
-            for path in ("ServiceProviderConfig", "ResourceTypes", "ResourceTypes/User", "Schemas", f"Schemas/{CORE}")
+            for path in (
+                *("ServiceProviderConfig", "ResourceTypes", "ResourceTypes/User", "ResourceTypes/Group"),
+                *("Schemas", f"Schemas/{CORE}", f"Schemas/{GROUP}"),
+            )
         ),
         "what SCIM there is, the same for every tenant",
     ),
@@ -671,6 +680,10 @@ async def scim_surface(world: World) -> AsyncIterator[Surface]:
         )
         assert made.status_code == 201, made.text
         world.ids["user_id"] = made.json()["id"]
+        group = {"displayName": "Synthetic group", "members": [{"value": made.json()["id"]}]}
+        made = await http.post(f"{SCIM_PREFIX}/Groups", json=group, headers=headers[world.acme])
+        assert made.status_code == 201, made.text
+        world.ids["group_id"] = made.json()["id"]
         yield surface
 
 

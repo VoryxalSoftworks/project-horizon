@@ -49,6 +49,13 @@ _BUSINESS_RECORD = "The customer's business record. Without the account and the 
 _RECORD_LIFE = "As long as the record"
 
 
+# By the row of `tenancy.scim_users`, which goes after these.
+_OF_DIRECTORY = (
+    "user_id IN (SELECT s.id FROM tenancy.scim_users s WHERE s.account_id = :user OR (s.account_id IS NULL "
+    "AND :email IN (s.address, s.former_address, lower(s.user_name))))"
+)
+
+
 def _author(
     table: str,
     column: str,
@@ -86,6 +93,22 @@ USER_DATA: tuple[UserData, ...] = (
         "The tenant's list of members",
         "user_id = :user",
         ("created_at", "updated_at", "email", "locale", "roles", "state", "federated"),
+        OnDeletion.DELETE,
+    ),
+    UserData(
+        "tenancy.scim_group_changes",
+        ("left_roles", "joined_roles", "taking"),
+        "Roles to look at, since the user's groups changed at the company's directory (SCIM)",
+        _OF_DIRECTORY,
+        ("changed_at", "left_roles", "joined_roles"),
+        OnDeletion.DELETE,
+    ),
+    UserData(
+        "tenancy.scim_group_members",
+        (),  # ids only
+        "The groups of the company's directory that the user is in (SCIM)",
+        _OF_DIRECTORY,
+        ("group_id",),
         OnDeletion.DELETE,
     ),
     UserData(
@@ -335,10 +358,12 @@ OTHER_COLUMNS: Mapping[str, tuple[str, ...]] = {
     "tenancy.member_changes": ("kind", "status", "error_code"),
     "tenancy.platform_flags": ("key",),
     "tenancy.retention_holds": ("reference",),
+    "tenancy.scim_groups": ("display_name", "external_id"),
     "tenancy.sso_connections": (
         "provider",
         "settings",
         "pairs",
+        "earlier_pairs",
         "secret",
         "secret_key",
         "status",

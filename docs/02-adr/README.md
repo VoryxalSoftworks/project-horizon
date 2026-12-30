@@ -38,5 +38,6 @@ Use [`template.md`](template.md). Number ADRs sequentially. Open them as pull re
 | [0030](0030-agent-service-accounts-and-updater.md) | Run the Bridge Agent with few rights, and update it from a separate privileged part | Accepted | 2026-12-28 |
 | [0031](0031-platform-admins-and-the-admin-console.md) | Give platform admins a realm and a console process of their own | Accepted, amended by 0034 | 2026-12-28 |
 | [0032](0032-sign-in-through-a-tenants-own-provider.md) | Sign in through a tenant's own identity provider, for proven domains only | Accepted, extended by 0033 | 2026-12-28 |
-| [0033](0033-provision-people-over-scim.md) | Provision people over SCIM with a key that can only end and restore access | Accepted | 2026-12-29 |
+| [0033](0033-provision-people-over-scim.md) | Provision people over SCIM with a key that can only end and restore access | Accepted, amended by 0035 | 2026-12-29 |
 | [0034](0034-support-access-approved-by-the-tenant.md) | Open a tenant's data to support only through an approval that the database checks | Accepted | 2026-12-29 |
+| [0035](0035-take-roles-away-by-scim-groups.md) | Take roles away by SCIM groups, and leave giving them to the sign-in | Accepted | 2026-12-29 |

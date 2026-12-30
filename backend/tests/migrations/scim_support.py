@@ -23,6 +23,10 @@ from horizon.core.unit_of_work import UnitOfWork
 from horizon.modules.audit import api as audit
 from horizon.modules.tenancy import api as tenancy
 from horizon.modules.tenancy.application.scim_access import apply_changes, look_again
+from horizon.modules.tenancy.application.scim_group_access import apply_group_changes, tidy_groups
+from horizon.modules.tenancy.domain.scim_filter import GROUP
+from horizon.modules.tenancy.domain.sso import GroupRole, Provider, ProviderSettings
+from horizon.modules.tenancy.infrastructure import sso_table
 
 SYSTEM = audit.Actor.system("t-synthetic:scim-apply:people")
 CORE = "urn:ietf:params:scim:schemas:core:2.0:User"
@@ -78,6 +82,57 @@ class Company:
     async def patch(self, user: dict[str, Any], *operations: dict[str, Any]) -> httpx.Response:
         return await self.call("PATCH", f"/Users/{user['id']}", {"schemas": [PATCH], "Operations": list(operations)})
 
+    async def add_group(self, name: str, *members: dict[str, Any], **attributes: object) -> dict[str, Any]:
+        body = {"schemas": [GROUP], "displayName": name, "members": named(*members), **attributes}
+        answer = await self.call("POST", "/Groups", body)
+        assert answer.status_code == 201, answer.text
+        found: dict[str, Any] = answer.json()
+        return found
+
+    async def patch_group(self, group: dict[str, Any], *operations: dict[str, Any]) -> httpx.Response:
+        return await self.call("PATCH", f"/Groups/{group['id']}", {"schemas": [PATCH], "Operations": list(operations)})
+
+    async def join(self, group: dict[str, Any], *members: dict[str, Any]) -> None:
+        answer = await self.patch_group(group, {"op": "Add", "path": "members", "value": named(*members)})
+        assert answer.status_code == 204, answer.text
+
+    async def leave(self, group: dict[str, Any], *members: dict[str, Any]) -> None:
+        answer = await self.patch_group(group, {"op": "Remove", "path": "members", "value": named(*members)})
+        assert answer.status_code == 204, answer.text
+
+    async def members_of(self, group: dict[str, Any]) -> set[str]:
+        answer = await self.call("GET", f"/Groups/{group['id']}")
+        assert answer.status_code == 200, answer.text
+        return {each["value"] for each in answer.json()["members"]}
+
+    async def pair(self, *pairs: tuple[str, str], status: str = "done") -> None:
+        """Ask for these pairs of group and role, as the settings of the connection do, and say how it ended. Nothing is
+        made in Keycloak."""
+        async with runtime(API) as (api, _), api.transaction(self.context) as connection:
+            now = await sso_table.get_connection(connection)
+            version = 1 if now is None else now.version + 1
+            settings = ProviderSettings(Provider.OKTA, client_id="synthetic", host="synthetic.okta.com")
+            assert await sso_table.put_connection(
+                connection,
+                self.context.tenant_id,
+                settings,
+                [GroupRole(*pair) for pair in pairs],
+                enabled=True,
+                secret_ends_on=None,
+                secret=None,
+                sign_out=False,
+                version=version,
+            )
+        if status != "running":
+            async with runtime(IDENTITY) as (work, _), work.transaction(self.context) as connection:
+                error = None if status == "done" else "change_not_made"
+                await sso_table.finish_connection(connection, version, error_code=error)
+
+    async def to_look_at(self) -> list[dict[str, Any]]:
+        async with runtime(API) as (api, _), api.transaction(self.context) as connection:
+            found = await connection.execute(text("SELECT * FROM tenancy.scim_group_changes ORDER BY user_id"))
+            return [dict(row) for row in found.mappings()]
+
     async def set_active(self, user: dict[str, Any], active: bool) -> dict[str, Any]:  # noqa: FBT001
         answer = await self.patch(user, {"op": "replace", "value": {"active": active}})
         assert answer.status_code == 200, answer.text
@@ -103,11 +158,15 @@ class Company:
         async with runtime(IDENTITY) as (work, _):
             while await apply_changes(work, self.context, actor=SYSTEM, directory=self.keycloak):
                 pass
+            while await apply_group_changes(work, self.context, actor=SYSTEM, directory=self.keycloak):
+                pass
 
     async def next_day(self) -> int:
         async with runtime(IDENTITY) as (work, _):
             await tenancy.sync_members(work, self.context, actor=SYSTEM, directory=self.keycloak)
-            return await look_again(work, self.context, actor=SYSTEM, directory=self.keycloak)
+            found = await look_again(work, self.context, actor=SYSTEM, directory=self.keycloak)
+            await tidy_groups(work, self.context)
+            return found
 
     async def listed(self, user: User) -> tuple[str, set[str]] | None:
         """The member's state and roles in the tenant's list."""
@@ -133,6 +192,10 @@ class Company:
         kinds = kinds or ("scim.", "member.")
         wanted = [each for each in found if each.action.startswith(kinds) and each.action != "member.list_corrected"]
         return [each for each in reversed(wanted) if user is None or each.target_id == str(user)]
+
+
+def named(*members: dict[str, Any]) -> list[dict[str, Any]]:
+    return [{"value": each["id"]} for each in members]
 
 
 def with_companies(tenants: list[TenantContext], scenario: Callable[[Company, Company], Awaitable[None]]) -> None:
