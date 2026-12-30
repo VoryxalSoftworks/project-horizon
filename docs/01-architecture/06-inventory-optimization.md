@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Accepted |
-| **Last reviewed** | 2026-12-28 |
+| **Last reviewed** | 2026-12-29 |
 | **Related** | [Forecasting engine §9](04-forecasting-engine.md#9-uncertainty-and-calibration) · [Planning engine](05-planning-engine.md) |
 
 Inventory optimization is where a probabilistic forecast pays off in money. It is also the clearest functional gap in the leading Brazilian competitor's published offer ([competitive analysis](../00-product/competitive-analysis.md)). We ship it in the MVP.
@@ -131,7 +131,7 @@ Before changing a policy, the planner can **simulate** it over history and over 
 - **Historical replay:** the last 52 weeks with the proposed policy and actual demand. Output: service level achieved, average inventory, number of orders, stockout days.
 - **Forward simulation** (not yet): Monte Carlo over the forecast distribution for the next N periods.
 
-**Implemented: the replay in the API** (`ml.policy_replay`, `inventory.application.simulate`, #128; the screen is #564, the routes are in [API design §4](09-api-design.md#4-bulk-data-endpoints)). A planner names a completed run and one to three policies. Each says what it changes in the run's own policy: service levels by segment, lead time, its deviation, review period. The run's own is always there, as `current`. Nothing that the tenant set changes. It runs in one process on forecasting's compute queue, without Ray.
+**Implemented: the replay in the API** (`ml.policy_replay`, `inventory.application.simulate`, #128; the screens are #564 ([frontend §2](10-frontend.md#2-application-structure)), the routes are in [API design §4](09-api-design.md#4-bulk-data-endpoints)). A planner names a completed run and one to three policies. Each says what it changes in the run's own policy: service levels by segment, lead time, its deviation, review period. The run's own is always there, as `current`. Nothing that the tenant set changes. It runs in one process on forecasting's compute queue, without Ray.
 
 - **A day**, in this order: what arrives serves the demand that waits first; on a review day (every day for a review period of 0), an order brings the position (on hand, less waiting, plus on order) up to the level, with the MOQ and lots of §6; the day's demand is served, and what is not waits; the stock left is counted. Demand that waits is what the levels of §4 assume. The demand of a week or month is spread evenly over its days.
 - **Demand** is the recorded one, and in a stockout that the run found, its estimate ([forecasting engine](04-forecasting-engine.md)). A period without a record has no demand, and its days are not counted.
@@ -147,10 +147,10 @@ Before changing a policy, the planner can **simulate** it over history and over 
 | `average_inventory_value` | Stock at the end of each day at unit cost, on average |
 | `orders`, `stockout_days` | Orders placed, and days that ended with demand waiting, added up |
 
-- **Left out**, for all the policies alike and with the count of each reason: `no_lead_time`, `interval_too_long` (over 365 days), `short_history` (under 26 weeks before the run-in), `no_demand`. Item-locations without a unit cost are `unpriced`: they count for service cycles and orders only.
+- **Left out**, for all the policies alike and with the count of each reason: `no_lead_time`, `interval_too_long` (over 365 days), `short_history` (under 26 weeks before the run-in), `no_demand`. Item-locations without a unit cost are `unpriced`: they count for service cycles, orders and days out of stock only.
 - **What the numbers are for.** They compare policies on the same demand. They do not promise a service level: the replay forecasts more simply than a run does.
 - **Same every time.** The run and its history never change, and costs, MOQs and lots are read as of the request. An attempt that was lost starts again. One simulation runs at a time per tenant.
-- **Not yet:** the forward simulation, policies suggested by the optimizer (§5), lost sales instead of waiting demand, and a list of earlier simulations.
+- **Not yet:** the forward simulation, policies suggested by the optimizer (§5), and lost sales instead of waiting demand.
 
 **Example.** Demand of 10 a day for 28 days, a lead time of 3 days, a review every 7, a cost of 2.00 and a level that stays the same. An order goes out on days 7, 14 and 21:
 

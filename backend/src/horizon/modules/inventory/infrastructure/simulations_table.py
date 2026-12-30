@@ -25,6 +25,7 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncConnection
 
+from horizon.core.http.pagination import PageParams, paginate, query_digest
 from horizon.modules.inventory.domain.simulations import (
     GroupResult,
     PolicyChange,
@@ -32,6 +33,7 @@ from horizon.modules.inventory.domain.simulations import (
     Scope,
     Simulation,
     SimulationStatus,
+    SimulationSummary,
 )
 
 simulations = Table(
@@ -53,6 +55,10 @@ simulations = Table(
     Column("groups", JSONB),
 )
 _RUNNING = simulations.c.status == literal_column("'running'")
+_SUMMARY = [
+    simulations.c[name]
+    for name in ("id", "run_id", "scope", "changes", "status", "error_code", "created_at", "created_by", "finished_at")
+]
 
 
 async def lock_simulations(connection: AsyncConnection, tenant_id: UUID) -> None:
@@ -78,6 +84,19 @@ async def insert_simulation(
 async def get_simulation(connection: AsyncConnection, id_: UUID) -> Simulation | None:
     row = (await connection.execute(select(simulations).where(simulations.c.id == id_))).mappings().first()
     return None if row is None else _simulation(row)
+
+
+async def list_simulations(connection: AsyncConnection, page: PageParams) -> tuple[list[SimulationSummary], str | None]:
+    """The newest first, without what they found."""
+    rows, cursor = await paginate(
+        connection,
+        select(*_SUMMARY),
+        [simulations.c.id],  # time-ordered (uuid7), and the primary key has this order
+        page,
+        query_id=query_digest("policy-simulations"),
+        descending=True,
+    )
+    return [SimulationSummary(**_facts(row._mapping)) for row in rows], cursor
 
 
 async def running_simulation(connection: AsyncConnection) -> UUID | None:
@@ -124,19 +143,21 @@ async def _end(
     return (await connection.execute(statement.values(status=status.value, finished_at=ended, **facts))).rowcount == 1
 
 
-def _simulation(row: RowMapping) -> Simulation:
+def _facts(row: RowMapping) -> dict[str, Any]:
+    """The fields of a `SimulationSummary`."""
     scope = row["scope"]
+    return {
+        **{name: row[name] for name in ("id", "run_id", "error_code", "created_at", "created_by", "finished_at")},
+        "scope": Scope(tuple(scope["segments"]), scope["location_code"], scope["item_code"]),
+        "changes": tuple(PolicyChange(**change) for change in row["changes"]),
+        "status": SimulationStatus(row["status"]),
+    }
+
+
+def _simulation(row: RowMapping) -> Simulation:
     groups = row["groups"]
     return Simulation(
-        id=row["id"],
-        run_id=row["run_id"],
-        scope=Scope(tuple(scope["segments"]), scope["location_code"], scope["item_code"]),
-        changes=tuple(PolicyChange(**change) for change in row["changes"]),
-        status=SimulationStatus(row["status"]),
-        error_code=row["error_code"],
-        created_at=row["created_at"],
-        created_by=row["created_by"],
-        finished_at=row["finished_at"],
+        **_facts(row),
         skipped=row["skipped"],
         groups=None if groups is None else tuple(_group(group) for group in groups),
     )
