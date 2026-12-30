@@ -254,6 +254,9 @@ BODIES: dict[str, dict[str, Any]] = {
     "POST /v1/recommendations:reopen": {"recommendations": [{"id": "{reopen_recommendation_id}", "revision": 1}]},
     "POST /v1/purchase-releases": {"recommendations": [{"id": "{release_recommendation_id}", "revision": 1}]},
     "POST /v1/purchase-releases/{release_id}/exports": {"format": "csv"},
+    "POST /v1/transfer-releases": {"recommendations": [{"id": "{release_transfer_recommendation_id}", "revision": 1}]},
+    "POST /v1/transfer-releases/{release_id}/exports": {"format": "csv"},
+    "PUT /v1/inventory/supply-network": {"base_version": 1, "locations": [{"location_code": "L1"}]},
     "PUT /v1/inventory/policy-defaults": {"lead_time_days": 9},
     "PUT /v1/inventory/policies": {"policies": [{"item_code": "A", "lead_time_days": 9}]},
     "PUT /v1/inventory/replenishment-settings": {"automatic": True},
@@ -839,6 +842,17 @@ async def fill(world: World) -> None:
     # With the key and body of the sweep, so acme's own request there replays these creations.
     for entity in ("item", "location", "customer", "channel"):
         world.ids[f"{entity}_id"] = (await ask(f"POST /v1/{entity}s", 201))["id"]
+    saved = await ask(
+        "PUT /v1/inventory/supply-network",
+        200,
+        {"base_version": 0, "locations": [{"location_code": "L1", "sells_directly": False}]},
+    )
+    world.ids["GET /v1/inventory/supply-network/versions/{version} version"] = str(saved["version"])
+    # Globex has a first version too, without locations: both can then save the sweep's network, made from it.
+    await world.admin.execute(
+        "INSERT INTO inventory.supply_networks (tenant_id, version, created_by, locations) VALUES ($1, 1, 'user-1', 0)",
+        world.globex.tenant_id,
+    )
     member = await ask("POST /v1/invitations", 202, {**INVITATION, "email": "bia@example.test"})
     world.inputs["change_id"] = member["id"]
     assert await run("tenancy.member_change.apply") == "done"
@@ -992,6 +1006,12 @@ async def buy(world: World, published: str) -> None:
         "INSERT INTO inventory.purchase_releases (tenant_id, id, created_by, lines) VALUES ($1, $2, 'user-1', 1)",
         *(acme, release),
     )
+    transfers = uuid.uuid4()
+    await world.admin.execute(
+        "INSERT INTO inventory.purchase_releases (tenant_id, id, kind, created_by, lines) "
+        "VALUES ($1, $2, 'transfer', 'user-1', 1)",
+        *(acme, transfers),
+    )
     for use, state in (
         *(("", "proposed"), ("accept_", "proposed"), ("reject_", "proposed")),
         *(("reopen_", "accepted"), ("release_", "accepted"), ("released_", "exported")),
@@ -1008,6 +1028,21 @@ async def buy(world: World, published: str) -> None:
             *(acme, one, done, state, use or "L1"),
             *((release, date(2026, 12, 1)) if state == "exported" else (None, None)),
         )
+    for use, state in (("release_transfer_", "accepted"), ("released_transfer_", "exported")):
+        one = uuid.uuid4()
+        world.ids[f"{use}recommendation_id"] = str(one)
+        await world.admin.execute(
+            "INSERT INTO inventory.recommendations (tenant_id, id, calculation_id, kind, state, urgency, item_code, "
+            "location_code, source_location_code, order_date, lead_time_days, review_days, expected_receipt, quantity, "
+            "suggested_quantity, requested_quantity, need, position, reorder_point, order_up_to, below_reorder_point, "
+            "decided_at, decided_by, release_id, released_on, counts_until) "
+            "VALUES ($1, $2, $3, 'transfer', $4, 0, 'A', $5, 'L2', current_date, 1, 7, current_date, 5, 5, 5, 5, 0, 5, "
+            "5, true, now(), 'user-1', $6, $7, $7)",
+            *(acme, one, done, state, use),
+            *((transfers, date(2026, 12, 1)) if state == "exported" else (None, None)),
+        )
+    for route in ("GET {}", "GET {}/lines", "POST {}/exports"):
+        world.ids[f"{route.format('/v1/transfer-releases/{release_id}')} release_id"] = str(transfers)
     world.ids |= {"calculation_id": str(done), "release_id": str(release), "published_plan_version_id": published}
     route = "POST /v1/replenishment-calculations"  # the sweep sends the same key again, and gets this one
     asked = await world.request(world.surfaces[0], route, world.acme)

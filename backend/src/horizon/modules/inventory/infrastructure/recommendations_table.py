@@ -1,9 +1,10 @@
 """`inventory.replenishment_calculations`, `inventory.recommendations` and `inventory.purchase_releases` (migration
-4e9a7c2d5b81). Every function runs inside a tenant transaction. Decisions, releases and the end of a calculation take
-the tenant's lock first, so they happen one after the other."""
+4e9a7c2d5b81 and 5f1c8e3a9d27). Every function runs inside a tenant transaction. Decisions, releases and the end of a
+calculation take the tenant's lock first, so they happen one after the other."""
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
@@ -23,7 +24,9 @@ from sqlalchemy import (
     Select,
     Table,
     Text,
+    TextClause,
     Uuid,
+    and_,
     case,
     func,
     insert,
@@ -41,6 +44,8 @@ from horizon.modules.inventory.domain.automatic import Inputs
 from horizon.modules.inventory.domain.recommendations import (
     Calculation,
     CalculationStatus,
+    Kind,
+    LimitedBy,
     Recommendation,
     RejectionReason,
     Release,
@@ -66,6 +71,8 @@ calculations = Table(
     Column("balance_snapshot_id", Uuid),
     Column("balance_day", Date),
     Column("proposed", Integer),
+    Column("transfers", Integer, nullable=False),
+    Column("network_version", Integer),
     Column("skipped", JSONB),
 )
 recommendations = Table(
@@ -74,17 +81,21 @@ recommendations = Table(
     Column("tenant_id", Uuid, primary_key=True),
     Column("id", Uuid, primary_key=True),
     Column("calculation_id", Uuid, nullable=False),
+    Column("kind", Text, nullable=False),
     Column("state", Text, nullable=False),
     Column("revision", Integer, nullable=False),
     Column("urgency", Integer, nullable=False),
     Column("item_code", Text, nullable=False),
     Column("location_code", Text, nullable=False),
+    Column("source_location_code", Text),
     Column("order_date", Date, nullable=False),
     Column("lead_time_days", Float, nullable=False),
     Column("review_days", Float, nullable=False),
     Column("expected_receipt", Date, nullable=False),
     Column("quantity", Float, nullable=False),
     Column("suggested_quantity", Float, nullable=False),
+    Column("requested_quantity", Float),
+    Column("limited_by", Text),
     Column("need", Float, nullable=False),
     Column("minimum_order_quantity", Float),
     Column("lot_multiple", Float),
@@ -106,6 +117,7 @@ releases = Table(
     _metadata,
     Column("tenant_id", Uuid, primary_key=True),
     Column("id", Uuid, primary_key=True),
+    Column("kind", Text, nullable=False),
     Column("created_at", DateTime(timezone=True), nullable=False),
     Column("created_by", Text, nullable=False),
     Column("lines", Integer, nullable=False),
@@ -204,8 +216,9 @@ async def end_calculation(connection: AsyncConnection, id_: UUID, status: Calcul
 
 
 async def has_new_urgent(connection: AsyncConnection, calculation_id: UUID) -> bool:
-    """Whether the calculation, whose proposals are all there, has one below the reorder point for an item-location that
-    had none in the one completed before it, whatever was decided on that one. In a transaction of its own.
+    """Whether the calculation, whose proposals are all there, has a purchase below the reorder point for an
+    item-location that had none in the one completed before it, whatever was decided on that one. A transfer is no
+    purchase, in either. In a transaction of its own.
 
     The rows of the calculation were just added, so the database does not know how many there are: without nested loops
     it reads each side once, whatever it guesses."""
@@ -214,9 +227,10 @@ async def has_new_urgent(connection: AsyncConnection, calculation_id: UUID) -> b
         """
         SELECT EXISTS (
             SELECT 1 FROM inventory.recommendations r
-            WHERE r.calculation_id = :id AND r.state = 'proposed' AND r.below_reorder_point AND NOT EXISTS (
+            WHERE r.calculation_id = :id AND r.kind = 'purchase' AND r.state = 'proposed' AND r.below_reorder_point
+            AND NOT EXISTS (
                 SELECT 1 FROM inventory.recommendations p
-                WHERE p.calculation_id = :before AND p.below_reorder_point
+                WHERE p.calculation_id = :before AND p.kind = 'purchase' AND p.below_reorder_point
                     AND p.tenant_id = r.tenant_id AND p.item_code = r.item_code AND p.location_code = r.location_code
             )
         )
@@ -237,15 +251,19 @@ def _calculation(row: RowMapping) -> Calculation:
 
 _ARRAYS = {
     "id": "uuid",
+    "kind": "text",
     "urgency": "integer",
     "item_code": "text",
     "location_code": "text",
+    "source_location_code": "text",
     "order_date": "date",
     "lead_time_days": "double precision",
     "review_days": "double precision",
     "expected_receipt": "date",
     "quantity": "double precision",
     "suggested_quantity": "double precision",
+    "requested_quantity": "double precision",
+    "limited_by": "text",
     "need": "double precision",
     "minimum_order_quantity": "double precision",
     "lot_multiple": "double precision",
@@ -271,14 +289,31 @@ async def insert_proposals(
 
 async def ordered(connection: AsyncConnection, balance_day: date) -> pa.Table:
     """What was accepted and is not in the balances of `balance_day`, by item-location: `shown` where they say what is
-    on order, `unshown` where they do not; and the day of the last one accepted. All of the tenant's at once: old
-    releases are left out by an index, so it does not grow with the history."""
+    on order, `unshown` where they do not; and the day of the last one accepted, but for a transfer that was cut, which
+    did not cover the need. All of the tenant's at once: old releases are left out by an index, so it does not grow
+    with the history."""
+    return await _table(connection, _ORDERED, {"day": balance_day}, _ORDERED_SCHEMA)
+
+
+async def promised(connection: AsyncConnection, balance_day: date) -> pa.Table:
+    """What locations send that their balances of `balance_day` do not show, by item and the location it leaves."""
+    return await _table(connection, _PROMISED, {"day": balance_day}, _PROMISED_SCHEMA)
+
+
+async def sent(connection: AsyncConnection, first: date, before: datetime) -> list[RowMapping]:
+    """What was accepted to be sent from the day `first` on, and before `before`, by source, location and day."""
+    return list((await connection.execute(_SENT, {"first": first, "before": before})).mappings())
+
+
+async def _table(
+    connection: AsyncConnection, query: TextClause, params: Mapping[str, object], of: pa.Schema
+) -> pa.Table:
     batches = []
-    async for part in (await connection.stream(_ORDERED, {"day": balance_day})).partitions(READ_ROWS):
+    async for part in (await connection.stream(query, params)).partitions(READ_ROWS):
         columns = zip(*part, strict=True)
-        arrays = [pa.array(list(values), field.type) for values, field in zip(columns, _ORDERED_SCHEMA, strict=True)]
-        batches.append(pa.RecordBatch.from_arrays(arrays, schema=_ORDERED_SCHEMA))
-    return pa.Table.from_batches(batches, schema=_ORDERED_SCHEMA)
+        arrays = [pa.array(list(values), field.type) for values, field in zip(columns, of, strict=True)]
+        batches.append(pa.RecordBatch.from_arrays(arrays, schema=of))
+    return pa.Table.from_batches(batches, schema=of)
 
 
 # A balance is of the start of its day, so what was released on that day or later is not in it.
@@ -288,7 +323,7 @@ _ORDERED = text(
         coalesce(sum(quantity) FILTER (WHERE state = 'accepted' OR released_on >= :day), 0) AS shown,
         coalesce(sum(quantity) FILTER (
             WHERE state = 'accepted' OR released_on + CAST(ceil(lead_time_days) AS integer) > :day), 0) AS unshown,
-        max((decided_at AT TIME ZONE 'UTC')::date) AS last_accepted
+        max((decided_at AT TIME ZONE 'UTC')::date) FILTER (WHERE limited_by IS NULL) AS last_accepted
     FROM inventory.recommendations
     WHERE state = 'accepted' OR (state = 'exported' AND counts_until >= :day)
     GROUP BY item_code, location_code
@@ -304,17 +339,119 @@ _ORDERED_FIELDS: list[pa.Field[pa.DataType]] = [
 _ORDERED_SCHEMA = pa.schema(_ORDERED_FIELDS)
 
 
-async def drop_accepted_meanwhile(connection: AsyncConnection, calculation_id: UUID, since: datetime) -> int:
+# As in `_ORDERED`: what was released on the balance's day or later has not left the location in that balance.
+_PROMISED = text(
+    """
+    SELECT item_code, source_location_code AS location_code, sum(quantity) AS promised
+    FROM inventory.recommendations
+    WHERE kind = 'transfer'
+        AND (state = 'accepted' OR (state = 'exported' AND counts_until >= :day AND released_on >= :day))
+    GROUP BY item_code, source_location_code
+    """
+)
+_PROMISED_FIELDS: list[pa.Field[pa.DataType]] = [
+    pa.field("item_code", pa.string()),
+    pa.field("location_code", pa.string()),
+    pa.field("promised", pa.float64()),
+]
+_PROMISED_SCHEMA = pa.schema(_PROMISED_FIELDS)
+_SENT = text(
+    """
+    SELECT source_location_code, location_code, (decided_at AT TIME ZONE 'UTC')::date AS day, sum(quantity) AS quantity
+    FROM inventory.recommendations
+    WHERE kind = 'transfer' AND state IN ('accepted', 'exported')
+        AND decided_at >= CAST(:first AS date)::timestamp AT TIME ZONE 'UTC' AND decided_at < :before
+    GROUP BY source_location_code, location_code, day
+    """
+)
+
+
+async def drop_accepted_meanwhile(connection: AsyncConnection, calculation_id: UUID, since: datetime) -> Counter[Kind]:
     """Take back the proposals of item-locations with one accepted since `since`: the calculation did not count it."""
-    statement = text(
-        """
+    return await _drop(connection, _TWICE, {"since": since, "calculation": calculation_id})
+
+
+async def drop_promised_meanwhile(connection: AsyncConnection, calculation_id: UUID, since: datetime) -> Counter[Kind]:
+    """The same for the transfers of an item from a location of which one was accepted since `since`: the stock that
+    was shared had that part too."""
+    return await _drop(connection, _SHARED, {"since": since, "calculation": calculation_id})
+
+
+async def drop_over_limits(
+    connection: AsyncConnection, calculation_id: UUID, since: datetime, rooms: Sequence[tuple[str, str | None, float]]
+) -> Counter[Kind]:
+    """The same for what no longer fits under a limit, the least urgent first. `rooms` has what each limit left for
+    this calculation: of all that a location sends, or of what it sends to one. Nothing was accepted meanwhile: it only
+    looks that up."""
+    dropped: Counter[Kind] = Counter()
+    for statement, some in (
+        (_OVER_CENTRE, [(source, "", room) for source, location, room in rooms if location is None]),
+        (_OVER_ROUTE, [(source, location, room) for source, location, room in rooms if location is not None]),
+    ):
+        if some:
+            sources, locations, room = zip(*some, strict=True)
+            values = {"sources": list(sources), "locations": list(locations), "rooms": list(room)}
+            dropped += await _drop(connection, statement, {"since": since, "calculation": calculation_id, **values})
+    return dropped
+
+
+async def _drop(connection: AsyncConnection, gone: TextClause, params: Mapping[str, object]) -> Counter[Kind]:
+    rows = await connection.execute(gone, params)
+    return Counter({Kind(kind): count for kind, count in rows.all()})
+
+
+_TWICE = text(
+    """
+    WITH gone AS (
         DELETE FROM inventory.recommendations r USING inventory.recommendations o
         WHERE o.state IN ('accepted', 'exported') AND o.decided_at >= :since
             AND r.tenant_id = o.tenant_id AND r.item_code = o.item_code AND r.location_code = o.location_code
             AND r.state = 'proposed' AND r.calculation_id = :calculation
-        """
+        RETURNING r.id, r.kind
+    ) SELECT kind, count(*) FROM gone GROUP BY kind
+    """
+)
+_SHARED = text(
+    """
+    WITH gone AS (
+        DELETE FROM inventory.recommendations r USING inventory.recommendations o
+        WHERE o.kind = 'transfer' AND o.state IN ('accepted', 'exported') AND o.decided_at >= :since
+            AND r.tenant_id = o.tenant_id AND r.item_code = o.item_code AND r.kind = 'transfer'
+            AND r.source_location_code = o.source_location_code
+            AND r.state = 'proposed' AND r.calculation_id = :calculation
+        RETURNING r.id, r.kind
+    ) SELECT kind, count(*) FROM gone GROUP BY kind
+    """
+)
+
+
+def _over(same_route: str, by: str) -> TextClause:
+    return text(
+        f"""
+        WITH room AS (
+            SELECT u.source, u.location, u.room - sum(o.quantity) AS room
+            FROM unnest(CAST(:sources AS text[]), CAST(:locations AS text[]), CAST(:rooms AS double precision[]))
+                AS u (source, location, room)
+            JOIN inventory.recommendations o ON o.source_location_code = u.source {same_route.format("o")}
+            WHERE o.kind = 'transfer' AND o.state IN ('accepted', 'exported') AND o.decided_at >= :since
+            GROUP BY u.source, u.location, u.room
+        ), each AS (
+            SELECT r.id, u.room, sum(r.quantity) OVER (
+                PARTITION BY {by} ORDER BY r.urgency, r.item_code, r.location_code) AS until
+            FROM inventory.recommendations r
+            JOIN room u ON r.source_location_code = u.source {same_route.format("r")}
+            WHERE r.kind = 'transfer' AND r.state = 'proposed' AND r.calculation_id = :calculation
+        ), gone AS (
+            DELETE FROM inventory.recommendations r USING each
+            WHERE r.id = each.id AND r.state = 'proposed' AND each.until > each.room + 0.000001
+            RETURNING r.id, r.kind
+        ) SELECT kind, count(*) FROM gone GROUP BY kind
+        """  # noqa: S608 - constants
     )
-    return (await connection.execute(statement, {"since": since, "calculation": calculation_id})).rowcount
+
+
+_OVER_CENTRE = _over("", "r.source_location_code")
+_OVER_ROUTE = _over("AND {}.location_code = u.location", "r.source_location_code, r.location_code")
 
 
 async def delete_proposals_of(connection: AsyncConnection, calculation_id: UUID, limit: int) -> int:
@@ -383,13 +520,19 @@ async def reopen(connection: AsyncConnection, ids: Sequence[UUID], now: datetime
 
 
 async def list_recommendations(
-    connection: AsyncConnection, page: PageParams, state: State, item_code: str | None, location_code: str | None
+    connection: AsyncConnection,
+    page: PageParams,
+    kind: Kind,
+    state: State,
+    item_code: str | None,
+    location_code: str | None,
+    source_location_code: str | None,
 ) -> tuple[list[Recommendation], str | None]:
     """The most urgent first: below the reorder point, then by the days of stock left."""
     table, newest = recommendations.c, await newest_calculation(connection)
     stored = State.PROPOSED if state is State.EXPIRED else state
     # Written out, since a partial index is only used for a condition that the planner can read.
-    query = select(recommendations).where(table.state == literal_column(f"'{stored.value}'"))
+    query = select(recommendations).where(table.state == literal_column(f"'{stored.value}'"), table.kind == kind.value)
     if state is State.PROPOSED:
         query = query.where(table.calculation_id == newest)
     elif state is State.EXPIRED:
@@ -399,12 +542,15 @@ async def list_recommendations(
         query = query.where(table.item_code == item_code)
     if location_code is not None:
         query = query.where(table.location_code == location_code)
+    if source_location_code is not None:
+        query = query.where(table.source_location_code == source_location_code)
+    only = (item_code or "", location_code or "", source_location_code or "")
     rows, cursor = await paginate(
         connection,
         query,
         [table.urgency, table.item_code, table.location_code, table.id],
         page,
-        query_id=query_digest("recommendations", state.value, str(newest), item_code or "", location_code or ""),
+        query_id=query_digest("recommendations", kind.value, state.value, str(newest), *only),
     )
     return [_recommendation(row._mapping, newest) for row in rows], cursor
 
@@ -415,16 +561,19 @@ def _recommendation(row: RowMapping, newest: UUID | None) -> Recommendation:
         state = State.EXPIRED
     values = {name: row[name] for name in Recommendation.__dataclass_fields__}
     reason = None if row["reason"] is None else RejectionReason(row["reason"])
-    return Recommendation(**{**values, "state": state, "reason": reason})
+    limited = None if row["limited_by"] is None else LimitedBy(row["limited_by"])
+    return Recommendation(
+        **{**values, "kind": Kind(row["kind"]), "state": state, "reason": reason, "limited_by": limited}
+    )
 
 
 # ---- releases ---------------------------------------------------------------------------------------------- #
 
 
-async def accepted_ids(connection: AsyncConnection, limit: int) -> tuple[list[UUID], int]:
-    """Up to `limit` accepted suggestions, the most urgent first, and how many there are in all."""
+async def accepted_ids(connection: AsyncConnection, kind: Kind, limit: int) -> tuple[list[UUID], int]:
+    """Up to `limit` accepted suggestions of a kind, the most urgent first, and how many there are in all."""
     table = recommendations.c
-    accepted = table.state == literal_column("'accepted'")
+    accepted = and_(table.state == literal_column("'accepted'"), table.kind == kind.value)
     order = (table.urgency, table.item_code, table.location_code, table.id)
     found = (await connection.execute(select(table.id).where(accepted).order_by(*order).limit(limit))).scalars().all()
     total: int = (
@@ -433,8 +582,10 @@ async def accepted_ids(connection: AsyncConnection, limit: int) -> tuple[list[UU
     return list(found), total
 
 
-async def insert_release(connection: AsyncConnection, tenant_id: UUID, id_: UUID, by: str, lines: int) -> Release:
-    statement = insert(releases).values(tenant_id=tenant_id, id=id_, created_by=by, lines=lines)
+async def insert_release(
+    connection: AsyncConnection, tenant_id: UUID, id_: UUID, kind: Kind, by: str, lines: int
+) -> Release:
+    statement = insert(releases).values(tenant_id=tenant_id, id=id_, kind=kind.value, created_by=by, lines=lines)
     return _release((await connection.execute(statement.returning(*releases.c))).mappings().one())
 
 
@@ -455,14 +606,14 @@ async def get_release(connection: AsyncConnection, id_: UUID) -> Release | None:
     return None if row is None else _release(row)
 
 
-async def list_releases(connection: AsyncConnection, page: PageParams) -> tuple[list[Release], str | None]:
+async def list_releases(connection: AsyncConnection, kind: Kind, page: PageParams) -> tuple[list[Release], str | None]:
     """The newest first."""
     rows, cursor = await paginate(
         connection,
-        select(releases),
+        select(releases).where(releases.c.kind == kind.value),
         [releases.c.created_at, releases.c.id],
         page,
-        query_id=query_digest("purchase-releases"),
+        query_id=query_digest(f"{kind.value}-releases"),
         descending=True,
     )
     return [_release(row._mapping) for row in rows], cursor
@@ -503,7 +654,7 @@ async def read_lines(
 
 
 def _release(row: RowMapping) -> Release:
-    return Release(row["id"], row["created_at"], row["created_by"], row["lines"])
+    return Release(row["id"], Kind(row["kind"]), row["created_at"], row["created_by"], row["lines"])
 
 
 async def clock(connection: AsyncConnection) -> datetime:

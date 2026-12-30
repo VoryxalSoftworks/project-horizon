@@ -9,7 +9,23 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import Column, DateTime, Float, MetaData, Table, Text, Uuid, func, insert, or_, select, text, tuple_
+from sqlalchemy import (
+    ARRAY,
+    Column,
+    DateTime,
+    Float,
+    MetaData,
+    Table,
+    Text,
+    Uuid,
+    cast,
+    func,
+    insert,
+    or_,
+    select,
+    text,
+    tuple_,
+)
 from sqlalchemy.engine import RowMapping
 from sqlalchemy.ext.asyncio import AsyncConnection
 from sqlalchemy.sql.selectable import Subquery
@@ -83,6 +99,17 @@ async def read_some(connection: AsyncConnection, of: Sequence[ItemLocation]) -> 
     )
     found = [_policy(row) for row in (await connection.execute(query)).mappings()]
     return {policy.of: policy.values for policy in found}
+
+
+async def read_times(connection: AsyncConnection, locations: Sequence[str]) -> list[tuple[str, str, float, float]]:
+    """The item, location, lead time and review period of the item-locations at `locations` that have either now."""
+    latest = select(policies).distinct(policies.c.item_code, policies.c.location_code)
+    latest = latest.where(policies.c.location_code == func.any(cast(list(locations), ARRAY(Text))))
+    order = (policies.c.item_code, policies.c.location_code, policies.c.recorded_at.desc(), policies.c.id.desc())
+    last = latest.order_by(*order).subquery("latest")
+    query = select(last.c.item_code, last.c.location_code, last.c.lead_time_days, last.c.review_days)
+    query = query.where(or_(last.c.lead_time_days.is_not(None), last.c.review_days.is_not(None)))
+    return [tuple(row) for row in (await connection.execute(query)).all()]
 
 
 async def list_policies(

@@ -160,6 +160,7 @@ USER_DATA: tuple[UserData, ...] = (
     _author("inventory.policy_simulations", "created_by", "Policy simulations the user asked for"),
     _author("inventory.recommendations", "decided_by", "Purchase suggestions the user decided on", at="decided_at"),
     _author("inventory.purchase_releases", "created_by", "Purchase releases the user made"),
+    _author("inventory.supply_networks", "created_by", "Supply networks the user saved", names="version"),
     _author("planning.demand_reviews", "set_by", "Demand reviews the user set", at="set_at", names="plan_version_id"),
     _author("planning.demand_review_owners", "user_id", "Demand reviews the user owns", names="plan_version_id"),
     _author(
@@ -246,7 +247,7 @@ OTHER_COLUMNS: Mapping[str, tuple[str, ...]] = {
     "catalog.hierarchy_levels": ("name",),
     "catalog.hierarchy_nodes": ("node_code", "name"),
     "catalog.hierarchy_versions": ("content_sha256",),
-    "catalog.item_locations": ("item_code", "location_code"),
+    "catalog.item_locations": ("item_code", "location_code", "source_location_code"),
     "catalog.items": ("item_code", "description", "uom", "lifecycle_status", "attributes"),
     "catalog.items_history": ("item_code", "description", "uom", "lifecycle_status", "attributes"),
     "catalog.locations": (
@@ -319,9 +320,19 @@ OTHER_COLUMNS: Mapping[str, tuple[str, ...]] = {
     ),
     "inventory.policies": ("item_code", "location_code"),
     "inventory.policy_simulations": ("scope", "changes", "status", "error_code", "method", "skipped", "groups"),
-    "inventory.recommendations": ("state", "item_code", "location_code", "reason"),
+    "inventory.purchase_releases": ("kind",),
+    "inventory.recommendations": (
+        "kind",
+        "state",
+        "item_code",
+        "location_code",
+        "source_location_code",
+        "limited_by",
+        "reason",
+    ),
     "inventory.replenishment_calculations": ("status", "error_code", "skipped"),
     "inventory.segmentation_settings": ("service_levels",),
+    "inventory.supply_network_locations": ("location_code", "source_location_code"),
     "notifications.notices": ("kind", "scope", "sop_stage"),
     "notifications.preferences": ("kind",),
     "planning.adjustments": (
