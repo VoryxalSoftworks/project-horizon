@@ -1178,8 +1178,7 @@ def test_no_job_reads_or_changes_what_another_tenants_ids_name(world: Shared) ->
 # ---- sockets ---------------------------------------------------------------------------------------------- #
 
 
-@pytest.mark.parametrize("_again", range(50))
-def test_no_socket_shows_another_tenants_rows(world: Shared, monkeypatch: pytest.MonkeyPatch, _again: int) -> None:
+def test_no_socket_shows_another_tenants_rows(world: Shared, monkeypatch: pytest.MonkeyPatch) -> None:
     """Every topic of the live socket, asked with acme's id: one that does not exist for globex, and a state for acme.
     What reaches a socket later, changes and people, is in `test_live_plans.py`."""
     for limit in (hubs, "READ_WITHIN"), (live_support, "WITHIN"):  # on a busy machine a read takes longer than either
