@@ -576,6 +576,30 @@ def test_lines_that_a_lost_writer_still_holds_never_reach_a_copy_that_is_ready(m
     attacked(migrated, connect, attack)
 
 
+def test_a_copy_without_all_its_lines_is_never_ready(migrated: str, connect: Connect) -> None:
+    """The lost writer of above goes through with it: the copy is not ready then, and nothing less is sent."""
+
+    async def attack(scene: Scene) -> None:
+        work, ana = scene.work, scene.ana
+        copy = await work.prepare(ana.tenant, ana.id, await work.share(ana.tenant, ana.id), "ITEM-SEEN")
+        late = await connect(WORKER, migrated)
+        try:
+            async with late.transaction():
+                await late.execute(f"SELECT set_config('{TENANT_SETTING}', $1, true)", str(ana.tenant))
+                await late.execute("DELETE FROM suppliers.copy_lines WHERE copy_id = $1", copy)
+                ready = asyncio.create_task(work.run(WORKER, ana.tenant, READY, copy))
+                done, _ = await asyncio.wait({ready}, timeout=1)
+                assert not done
+            with pytest.raises(asyncpg.CheckViolationError, match="all its lines"):
+                await ready
+        finally:
+            await late.close()
+        status = "SELECT status FROM suppliers.copies WHERE id = $1"
+        assert await work.value(API, ana.tenant, status, copy) == "preparing"  # the next attempt writes it
+
+    attacked(migrated, connect, attack)
+
+
 def test_what_ended_stays_ended(migrated: str, connect: Connect) -> None:
     async def attack(scene: Scene) -> None:
         work, ana = scene.work, scene.ana

@@ -323,8 +323,16 @@ BEGIN
     ) THEN
         RAISE EXCEPTION 'a copy does not go from % to %', OLD.status, NEW.status {REFUSED};
     END IF;
+    -- This has the row by now, so a lost writer is done: what it left has to be what the copy says.
+    IF NEW.status = 'ready' AND NEW.lines IS DISTINCT FROM (
+        SELECT count(*) FROM suppliers.copy_lines l WHERE l.tenant_id = NEW.tenant_id AND l.copy_id = NEW.id
+    ) THEN
+        RAISE EXCEPTION 'a copy has all its lines when it is ready' {REFUSED};
+    END IF;
     IF NEW.status = 'open' THEN
-        -- The locks make an end that is being written wait, or make this wait for it and see it.
+        -- The locks make an end that is being written wait, or make this wait for it and see it. A transaction that
+        -- changes a share or a supplier too changes it before its copies, and holds the tenant's lock (`tables`):
+        -- without that lock, a send and an end could wait for each other.
         PERFORM 1 FROM suppliers.suppliers s WHERE s.tenant_id = NEW.tenant_id AND s.id = NEW.supplier_id
             AND s.ended_at IS NULL FOR SHARE;
         IF NOT FOUND THEN
@@ -342,7 +350,7 @@ BEGIN
     RETURN NEW;
 END
 $$
-"""
+"""  # noqa: S608 - module constants only
 COPY_FOLLOW = f"""
 CREATE FUNCTION suppliers.copy_follow() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER {SAFE} AS $$
 BEGIN
@@ -534,7 +542,7 @@ BEGIN
         ORDER BY c.sent_at DESC, c.id DESC LIMIT 100;
 END
 $$
-"""
+"""  # noqa: S608 - module constants only
 # The lines after `place`, of an open copy of the person's supplier.
 COPY_LINES = f"""
 CREATE FUNCTION supplier_portal.copy_lines(copy uuid, after integer, most integer)
@@ -557,7 +565,7 @@ BEGIN
         ORDER BY l.place LIMIT least(most, 201);  -- a page, and one more that says whether there is another
 END
 $$
-"""
+"""  # noqa: S608 - module constants only
 PORTAL_FUNCTIONS = (
     "customers()",
     "accept()",
@@ -645,8 +653,8 @@ def upgrade() -> None:
         op.execute(statement)
     for function in PORTAL_FUNCTIONS:
         op.execute(f"GRANT EXECUTE ON FUNCTION supplier_portal.{function} TO supplier_rt")
-    # Not validated: every row passed the list before, which this one contains, and a look at them all would hold up every
-    # audited change meanwhile.
+    # Not validated: every row passed the list before, which this one contains, and a look at them all would hold up
+    # every audited change meanwhile.
     _actor_types(*ACTORS, "supplier_user", checked=" NOT VALID")
 
 
