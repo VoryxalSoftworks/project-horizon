@@ -4,7 +4,6 @@
 !backend/src/**
 # The internal admin console (ADR-0031) is in its own two images only: infra/docker/console*.Dockerfile, each with an
 # ignore file of its own beside it, which Docker reads instead of this one.
-backend/src/horizon_console
 !backend/migrations/**
 !package.json
 !pnpm-lock.yaml
