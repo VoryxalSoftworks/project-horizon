@@ -13,21 +13,24 @@ import { useFormat } from "@horizon/web-kit/lib";
 
 import type { Me } from "../auth/me";
 import { getPlan, type Plan } from "../features/planning/api";
+import type { Levels } from "../features/planning/view";
 import { meetsLocks, type Edit } from "../features/planning/edits";
 import { errorMessage, refusalMessage, statusName } from "../features/planning/messages";
 import { PreviewWarning } from "../features/planning/PreviewWarning";
 import type { MessageId } from "../i18n/locales";
 import type { Problem } from "./changes";
+import { describeView } from "./describe";
 import { failureOf } from "./failure";
 import { planName } from "./ReadPlan";
 import { readAll } from "./reading";
 import { canSend, isReady, MAX_CHANGES, Review, type Line } from "./review";
-import { codesOf, type Snapshot } from "./snapshot";
+import { codesOf } from "./snapshot";
 import { readSheet, refreshSheet, type Sheet } from "./workbook";
 
 interface Found {
   sheet: Sheet;
   plan: Plan;
+  levels: Levels;
 }
 
 /** How often the numbers are read again until they have the edits that were sent. */
@@ -38,10 +41,19 @@ const AGAIN_MS = 1000;
 async function readOpen(): Promise<Found | null> {
   const sheet = await readSheet();
   if (sheet === undefined) return null;
-  return { sheet, plan: (await getPlan(sheet.snapshot.planId)).plan };
+  return { sheet, ...(await getPlan(sheet.snapshot.planId)) };
 }
 
-export function SheetChanges({ me }: { me: Me }) {
+const NOBODY = () => () => undefined;
+const NOT = () => false;
+
+export interface SheetChangesProps {
+  me: Me;
+  /** Whether cells are on their way, so that nothing else may take the place of this sheet now. */
+  onSending: (sending: boolean) => void;
+}
+
+export function SheetChanges({ me, onSending }: SheetChangesProps) {
   const intl = useIntl();
   /** undefined: not looked at yet; null: the sheet is of no plan. */
   const [found, setFound] = useState<Found | null>();
@@ -85,6 +97,14 @@ export function SheetChanges({ me }: { me: Me }) {
       });
   }, [say, intl]);
   useEffect(() => () => review?.close(), [review]);
+  // Closing the review now would leave cells unsent, or lose the key that makes sending one again safe.
+  const sending = useSyncExternalStore(review?.subscribe ?? NOBODY, review?.isSending ?? NOT);
+  useEffect(() => {
+    onSending(sending);
+    return () => {
+      onSending(false);
+    };
+  }, [sending, onSending]);
 
   const check = () =>
     run(async () => {
@@ -131,8 +151,9 @@ export function SheetChanges({ me }: { me: Me }) {
         say(intl.formatMessage({ id: "excel.sheet.behind" }), true);
         return;
       }
-      if (!(await refreshSheet(sheet, rows, sent))) {
-        say(intl.formatMessage({ id: "excel.sheet.gone" }), true);
+      const refreshed = await refreshSheet(sheet, rows, sent);
+      if (refreshed !== "done") {
+        say(intl.formatMessage({ id: `excel.sheet.${refreshed}` }), true);
         return;
       }
       await look();
@@ -145,14 +166,14 @@ export function SheetChanges({ me }: { me: Me }) {
     <Card title={intl.formatMessage({ id: "excel.sheet.title" })}>
       <div className="flex flex-col gap-3">
         {found === null && <p>{intl.formatMessage({ id: "excel.sheet.none" })}</p>}
-        {found !== null && found !== undefined && <PlanLine me={me} plan={found.plan} />}
+        {found !== null && found !== undefined && <PlanLine me={me} found={found} />}
         {said !== undefined && <p role={said.failed ? "alert" : "status"}>{said.text}</p>}
         {busy && said === undefined && (
           <p role="status">{intl.formatMessage({ id: "common.loading" })}</p>
         )}
         <div className="flex flex-wrap gap-2">
           {found !== null && found !== undefined && mayWrite(me, found.plan) && (
-            <Button size="sm" disabled={busy} onClick={() => void check()}>
+            <Button size="sm" disabled={busy || sending} onClick={() => void check()}>
               {intl.formatMessage({ id: "excel.sheet.review" })}
             </Button>
           )}
@@ -169,7 +190,7 @@ export function SheetChanges({ me }: { me: Me }) {
           <Button
             size="sm"
             variant="ghost"
-            disabled={busy}
+            disabled={busy || sending}
             onClick={() => {
               setReview(undefined);
               void run(async () => {
@@ -183,7 +204,6 @@ export function SheetChanges({ me }: { me: Me }) {
         {review !== undefined && found !== null && found !== undefined && (
           <Sending
             review={review}
-            snapshot={found.sheet.snapshot}
             me={me}
             onEnded={(lines) => {
               setReview(undefined);
@@ -202,11 +222,12 @@ export function SheetChanges({ me }: { me: Me }) {
 const mayWrite = (me: Me, plan: Plan): boolean =>
   me.permissions.includes("consensus.edit") && plan.status === "draft";
 
-function PlanLine({ me, plan }: { me: Me; plan: Plan }) {
+function PlanLine({ me, found: { plan, levels, sheet } }: { me: Me; found: Found }) {
   const intl = useIntl();
   return (
     <div>
       <p className="font-medium">{`${planName(intl, plan)} (${statusName(intl, plan.status)})`}</p>
+      <p>{describeView(intl, sheet.snapshot.view, levels)}</p>
       {!me.permissions.includes("consensus.edit") ? (
         <p>{intl.formatMessage({ id: "excel.sheet.notAllowed" })}</p>
       ) : (
@@ -248,12 +269,10 @@ function Problems({ problems }: { problems: Problem[] }) {
 
 function Sending({
   review,
-  snapshot,
   me,
   onEnded,
 }: {
   review: Review;
-  snapshot: Snapshot;
   me: Me;
   /** Nothing is on its way any more, and something was applied. */
   onEnded: (lines: readonly Line[]) => void;
@@ -285,13 +304,7 @@ function Sending({
     >
       <ul className="flex flex-col gap-3">
         {lines.map((line) => (
-          <ChangeLine
-            key={line.change.key}
-            line={line}
-            review={review}
-            outside={snapshot.outside}
-            me={me}
-          />
+          <ChangeLine key={line.change.key} line={line} review={review} me={me} />
         ))}
       </ul>
       {stopped && (
@@ -340,12 +353,10 @@ const isOnItsWay = (kind: Line["state"]["kind"]): boolean =>
 function ChangeLine({
   line: { change, seen, state },
   review,
-  outside,
   me,
 }: {
   line: Line;
   review: Review;
-  outside: string;
   me: Me;
 }) {
   const intl = useIntl();
@@ -358,7 +369,11 @@ function ChangeLine({
       <p className="font-medium">
         {intl.formatMessage(
           { id: "excel.problem.where" },
-          { row: codesOf(change.path, outside).join(" · "), period: day(change.period) },
+          {
+            // The app's word, not the workbook's: a workbook could name a code with it.
+            row: codesOf(change.path, intl.formatMessage({ id: "planning.outside" })).join(" · "),
+            period: day(change.period),
+          },
         )}
       </p>
       <dl className="grid grid-cols-3 gap-2">

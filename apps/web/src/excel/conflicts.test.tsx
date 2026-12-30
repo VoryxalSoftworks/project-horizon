@@ -160,3 +160,39 @@ it("sends a surprising total only after its warning was ticked", async () => {
   fireEvent.click(tick);
   await button("Enviar 1 mudança");
 });
+
+it("leaves nothing to take the sheet's place while cells are on their way", async () => {
+  const { api, book } = scene;
+  api.quick = false;
+  typeIn(book, "BEB", 1200);
+  await press(ptBR["excel.sheet.review"]);
+  await button("Enviar 1 mudança");
+  giveReason("Campanha");
+  await send(1);
+  await (await line("BEB")).findByText(ptBR["planning.edits.pending"]);
+  const off = async (name: string) => ((await button(name)) as HTMLButtonElement).disabled;
+  expect(await off(ptBR["excel.sheet.review"])).toBe(true);
+  expect(await off(ptBR["excel.sheet.look"])).toBe(true);
+  expect(await off(ptBR["excel.read.do"])).toBe(true);
+  const [edit] = api.edits;
+  if (edit !== undefined) edit.status = "applied";
+  await screen.findByText(ptBR["excel.sheet.refreshed"], undefined, { timeout: 4000 });
+  expect(await off(ptBR["excel.read.do"])).toBe(false);
+});
+
+it("checks a cell again, with no conflict, when another edit of it was still being applied", async () => {
+  const { api, book } = scene;
+  api.refusals["/adjustments"] = [() => refuse("adjustments_pending")];
+  typeIn(book, "BEB", 1200);
+  await press(ptBR["excel.sheet.review"]);
+  await button("Enviar 1 mudança");
+  giveReason("Campanha");
+  await send(1);
+  await waitFor(() => {
+    expect(api.previews).toHaveLength(2);
+  });
+  await send(1);
+  await screen.findByText(ptBR["excel.sheet.refreshed"]);
+  expect(screen.queryByText(ptBR["excel.conflict"])).toBeNull();
+  expect(api.edits.map(({ value }) => value)).toEqual([1200]);
+});

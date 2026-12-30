@@ -1,10 +1,22 @@
+import { cleanup, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AUTHORIZE, fakeProvider, LOGOUT, type FakeProvider } from "@horizon/web-kit/testing";
 
 import { isOfIssuer, runDialog } from "./dialog";
 import { DIALOG_PATH, paneSession, type PaneSession } from "./signIn";
 import { emptyWorkbook, installStandIn } from "./standIn";
-import { config, officeDialog } from "./testing";
+import { LOCALE_STORAGE_KEY } from "../i18n/locales";
+import { ptBR } from "../test/intl";
+import {
+  button,
+  config,
+  giveReason,
+  officeDialog,
+  openPane,
+  press,
+  readPlan,
+  typeIn,
+} from "./testing";
 
 let provider: FakeProvider;
 let dialog: ReturnType<typeof officeDialog>;
@@ -48,25 +60,37 @@ describe("the sign-in of the pane", () => {
   });
 
   it("no token in storage, in the workbook, in a message or in an address", async () => {
-    const book = emptyWorkbook();
-    installStandIn(book);
-    dialog = officeDialog(provider);
-    await pane.signIn();
-    await pane.session.fetch(new Request("http://localhost:3000/api/v1/me"));
-    await pane.signOut();
-    await vi.waitFor(() => {
-      expect(dialog.addresses.at(-1)?.startsWith(LOGOUT)).toBe(true);
-    });
-    expect(provider.issued).not.toHaveLength(0);
-    const everywhere = JSON.stringify([
-      Object.entries(sessionStorage),
-      Object.entries(localStorage),
-      document.cookie,
-      book,
-      dialog.messages,
-      dialog.addresses,
-    ]);
-    for (const token of provider.issued) expect(everywhere).not.toContain(token);
+    localStorage.setItem(LOCALE_STORAGE_KEY, "pt-BR");
+    // A plan read and a cell sent: the workbook has all that the pane writes in it.
+    const scene = openPane();
+    try {
+      await readPlan(scene);
+      typeIn(scene.book, "BEB", 1200);
+      await press(ptBR["excel.sheet.review"]);
+      await button("Enviar 1 mudança");
+      giveReason("Campanha");
+      await press("Enviar 1 mudança");
+      await screen.findByText(ptBR["excel.sheet.refreshed"]);
+      expect(scene.api.sent).toHaveLength(1);
+      await press(ptBR["auth.signOut"]);
+      await vi.waitFor(() => {
+        expect(scene.dialog.addresses.at(-1)?.startsWith(LOGOUT)).toBe(true);
+      });
+      expect(scene.provider.issued).not.toHaveLength(0);
+      expect(Object.keys(scene.book.parts)).toHaveLength(1);
+      const everywhere = JSON.stringify([
+        Object.entries(sessionStorage),
+        Object.entries(localStorage),
+        document.cookie,
+        scene.book,
+        scene.dialog.messages,
+        scene.dialog.addresses,
+      ]);
+      for (const token of scene.provider.issued) expect(everywhere).not.toContain(token);
+    } finally {
+      cleanup();
+      scene.pane.session.close();
+    }
   });
 
   it("refuses a state that is not its own", async () => {

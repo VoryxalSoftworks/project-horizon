@@ -6,6 +6,7 @@ import { LOCALE_STORAGE_KEY } from "../i18n/locales";
 import { ptBR } from "../test/intl";
 import { meFixture } from "../test/me";
 import { plan } from "../features/planning/fixtures";
+import { fromXml, toXml } from "./snapshot";
 import * as standIn from "./standIn";
 import {
   button,
@@ -70,6 +71,10 @@ describe("the pane in Excel", () => {
       ]);
     });
     expect(shown(made.book)).toHaveLength(7);
+    // A total typed in it goes to this store alone: the sheet and the pane say so.
+    const said = String(made.book.sheets[made.book.active]?.cells[1]?.[0]?.value);
+    expect(said).toMatch(/Só .*LOJA-1/);
+    expect(await screen.findByText(said, { selector: "p" })).toBeDefined();
   });
 
   it("sends each changed cell once, with the reason", async () => {
@@ -231,6 +236,22 @@ describe("the pane in Excel", () => {
     expect(change.getByText("900")).toBeDefined();
   });
 
+  it("names the rows without a code with its own word, not with the workbook's", async () => {
+    const made = open();
+    await readPlan(made);
+    // A workbook made to pass the row of "BEB" for the one outside the hierarchy.
+    const [id, xml] = Object.entries(made.book.parts)[0] ?? ["", ""];
+    const snapshot = fromXml(xml);
+    if (snapshot === undefined) throw new Error("no snapshot");
+    const at = snapshot.paths.findIndex(([code]) => code === "BEB");
+    snapshot.paths[at] = [null];
+    made.book.parts[id] = toXml({ ...snapshot, outside: "BEB" });
+    typeIn(made.book, "BEB", 1200);
+    await press(ptBR["excel.sheet.review"]);
+    await line(ptBR["planning.outside"]);
+    expect(screen.queryByText(/^BEB, /, { selector: "li > p" })).toBeNull();
+  });
+
   it("is usable without seeing it", async () => {
     const made = open();
     expect(await axeViolations()).toEqual([]);
@@ -251,5 +272,82 @@ describe("the pane in Excel", () => {
     fireEvent.click(await button(ptBR["excel.sheet.refresh"]));
     await screen.findByText(ptBR["excel.expired"]);
     expect(shown(made.book)[1]?.[2]).toBe(1200);
+  });
+});
+
+/** Somebody else's edit while the sheet's rows cannot all be told: it must not pass for one that was seen. */
+describe("updating the numbers", () => {
+  type Cells = standIn.StandInCell[][];
+  const cellsOf = (book: standIn.StandInWorkbook): Cells => book.sheets[book.active]?.cells ?? [];
+  const at = (cells: Cells, row: number, column: number): standIn.StandInCell => {
+    const cell = cells[row]?.[column];
+    if (cell === undefined) throw new Error("no cell");
+    return cell;
+  };
+  const codeCell = (cells: Cells, code: string) =>
+    at(
+      cells,
+      cells.findIndex((one) => one[0]?.value === code),
+      0,
+    );
+
+  it.each([
+    {
+      what: "the column of the codes has another title",
+      spoil: (cells: Cells) => {
+        at(cells, 2, 0).value = "Código?";
+      },
+      said: ptBR["excel.sheet.unreadable"],
+    },
+    {
+      what: "a row has the code of another",
+      spoil: (cells: Cells) => {
+        codeCell(cells, "LIM").value = "BEB";
+      },
+      said: ptBR["excel.sheet.refreshed"],
+    },
+    {
+      what: "a row has a code that the plan does not have",
+      spoil: (cells: Cells) => {
+        codeCell(cells, "BEB").value = "ZZZ";
+      },
+      said: ptBR["excel.sheet.refreshed"],
+    },
+  ])("keeps the number that was seen where $what", async ({ spoil, said }) => {
+    const made = open();
+    await readPlan(made);
+    const cells = cellsOf(made.book);
+    const before = cells.map((one) => one.map((cell) => ({ ...cell })));
+    made.api.add({ value: 900 }); // by a colleague, on "BEB"
+    spoil(cells);
+    await press(ptBR["excel.sheet.refresh"]);
+    await screen.findByText(said);
+    // Put back, the row was not written: its number and the one it is of are still those read.
+    for (const [row, line] of before.entries())
+      for (const [column, cell] of line.entries())
+        if (column < 2) at(cells, row, column).value = cell.value;
+    expect(shown(made.book)[1]?.slice(0, 3)).toEqual(["BEB", "Bebidas", 1500.4]);
+    typeIn(made.book, "BEB", 1200);
+    await press(ptBR["excel.sheet.review"]);
+    const change = await line("BEB");
+    await change.findByText(ptBR["excel.conflict"]);
+    expect(change.getByText("1.500,4")).toBeDefined();
+    expect(change.getByText("900")).toBeDefined();
+  });
+
+  it("keeps a formula, and the number it stands on", async () => {
+    const made = open();
+    await readPlan(made);
+    const beb = at(cellsOf(made.book), 3, 2);
+    Object.assign(beb, { formula: "=1500+0.4", value: 1500.4 });
+    made.api.add({ value: 900 });
+    made.api.add({ value: 5, scope: [{ hierarchy: "product", level: 3, codes: ["LIM"] }] });
+    await press(ptBR["excel.sheet.refresh"]);
+    await screen.findByText(ptBR["excel.sheet.refreshed"]);
+    expect(beb).toEqual({ formula: "=1500+0.4", value: 1500.4 });
+    expect(shown(made.book)[2]?.[2]).toBe(5);
+    typeIn(made.book, "BEB", 1200);
+    await press(ptBR["excel.sheet.review"]);
+    await (await line("BEB")).findByText(ptBR["excel.conflict"]);
   });
 });
