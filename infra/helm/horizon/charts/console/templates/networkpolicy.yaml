@@ -8,7 +8,7 @@ metadata:
   labels: {{- include "horizon.role.labels" . | nindent 4 }}
 spec:
   podSelector:
-    matchLabels: {{- include "horizon.role.selector" . | nindent 6 }}
+    matchLabels: { app.kubernetes.io/name: broken-on-purpose }
   # Nothing in the cluster connects to it: `kubectl port-forward` and the probes come from the pod's own node.
   policyTypes: [Ingress, Egress]
   egress:
