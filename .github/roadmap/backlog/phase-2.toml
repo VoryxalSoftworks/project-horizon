@@ -152,6 +152,15 @@ acceptance = ["Stage gates and task assignment", "Deadline reminders through not
 prereqs = ["p1-publish-fva", "p1-notifications"]
 
 [[issue]]
+key = "p2-sop-screen"
+milestone = "m2-sop"
+area = "frontend"
+title = "web: S&OP cycle screen"
+outcome = "Planners and approvers run the S&OP cycle of a scope in the web app: they see its stage, its tasks and its deadlines, and pass the stages there."
+acceptance = ["The cycles listed by scope and state, and one shown with its five stages, their owners, deadlines and tasks, its plan, and who passed or reopened what", "A planning admin makes a cycle, sets the owners and deadlines of its stages and cancels it; a planner gives it its plan", "An owner passes the current stage, told before what still holds it, and that the last one publishes the plan; a reopening asks for the reason and says what is passed again", "Tasks assigned, changed, marked done, reopened and cancelled, each only by who may", "The page of a plan in a running cycle leads to the cycle instead of offering to publish or reopen it, and a notice of a deadline opens its cycle", "Keyboard and screen reader use covered by tests"]
+prereqs = ["p2-sop-scenarios"]
+
+[[issue]]
 key = "p2-scenarios"
 milestone = "m2-sop"
 area = "planning"

@@ -128,7 +128,8 @@ USER_DATA: tuple[UserData, ...] = (
         ("user_id",),
         "What the user was told",
         "user_id = :user",
-        ("created_at", "id", "kind", "run_id", "plan_version_id", "comment_id", "scope", "in_app", "read_at"),
+        ("created_at", "id", "kind", "run_id", "plan_version_id", "comment_id", "scope", "in_app", "read_at")
+        + ("sop_cycle_id", "sop_stage", "sop_task_id"),
         OnDeletion.DELETE,
     ),
     UserData(
@@ -169,6 +170,15 @@ USER_DATA: tuple[UserData, ...] = (
         at="signed_at",
         names="plan_version_id",
     ),
+    _author("sop.cycles", "created_by", "S&OP cycles the user made"),
+    _author(
+        "sop.stages", "passed_by", "S&OP stages the user passed", at="passed_at", names="cycle_id", more=("stage",)
+    ),
+    _author("sop.stage_owners", "user_id", "S&OP stages the user owns", names="cycle_id", more=("stage",)),
+    _author("sop.stage_moves", "made_by", "S&OP stages the user passed or reopened", at="made_at", more=("kind",)),
+    _author("sop.tasks", "assignee", "S&OP tasks assigned to the user"),
+    _author("sop.tasks", "created_by", "S&OP tasks the user made"),
+    _author("sop.tasks", "ended_by", "S&OP tasks the user marked done or cancelled", at="ended_at"),
     _author(
         "planning.fva_results",
         "adjuster",
@@ -323,7 +333,7 @@ OTHER_COLUMNS: Mapping[str, tuple[str, ...]] = {
     "inventory.replenishment_calculations": ("status", "error_code", "skipped"),
     "inventory.segmentation_settings": ("service_levels",),
     "inventory.supply_network_locations": ("location_code", "source_location_code"),
-    "notifications.notices": ("kind", "scope"),
+    "notifications.notices": ("kind", "scope", "sop_stage"),
     "notifications.preferences": ("kind",),
     "planning.adjustments": (
         *("operation", "scope", "demand_type", "reason", "status", "error_code"),
@@ -340,6 +350,12 @@ OTHER_COLUMNS: Mapping[str, tuple[str, ...]] = {
     "platform.grant_runs": ("grant_digest", "first_run_id"),
     "platform.idempotency_keys": ("key", "request_hash"),
     "public.alembic_version": ("version_num",),
+    "sop.cycles": ("scope", "status", "stage"),
+    # Titles and reasons are the customer's record, as the reason of an edit is.
+    "sop.stage_moves": ("stage", "kind", "reason"),
+    "sop.stage_owners": ("stage",),
+    "sop.stages": ("stage",),
+    "sop.tasks": ("stage", "title", "status"),
     "tenancy.closings": ("reference",),
     "tenancy.erasures": ("held", "reached", "certificate_sha256"),
     "tenancy.feature_flags": ("key",),

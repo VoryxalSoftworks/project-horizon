@@ -2,7 +2,7 @@
 openapi: 3.1.0
 info:
   title: Horizon API
-  version: 0.44.0
+  version: 0.45.0
 paths:
   /v1/agents:
     post:
@@ -17303,7 +17303,9 @@ paths:
       tags:
       - planning
       summary: Reopen Plan Version
-      description: Send a version under review back to draft. The owners of its demand review, if it has one, sign again.
+      description: 'Send a version under review back to draft. The owners of its demand review, if it has one, sign again.
+
+        `409 plan_in_sop_cycle` for one in a running S&OP cycle: reopen the cycle''s demand stage.'
       operationId: reopen_plan_version_v1_plan_versions__plan_version_id__reopen_post
       parameters:
       - name: plan_version_id
@@ -17375,7 +17377,7 @@ paths:
                       enum:
                       - plan_version_not_found
         '409':
-          description: Plan version is in another state
+          description: Plan is in an S&OP cycle; Plan version is in another state
           content:
             application/problem+json:
               schema:
@@ -17386,6 +17388,7 @@ paths:
                     code:
                       type: string
                       enum:
+                      - plan_in_sop_cycle
                       - plan_version_wrong_state
         '412':
           description: Resource changed meanwhile
@@ -17488,7 +17491,9 @@ paths:
       summary: Publish Plan Version
       description: 'Publish a version under review. It never goes back to draft, and the scope''s published version, if there is one,
 
-        becomes `superseded`. A frozen one stays.'
+        becomes `superseded`. A frozen one stays. `409 plan_in_sop_cycle` for one in a running S&OP cycle: its last stage
+
+        publishes it.'
       operationId: publish_plan_version_v1_plan_versions__plan_version_id__publish_post
       parameters:
       - name: plan_version_id
@@ -17560,7 +17565,7 @@ paths:
                       enum:
                       - plan_version_not_found
         '409':
-          description: Plan version is in another state
+          description: Plan is in an S&OP cycle; Plan version is in another state
           content:
             application/problem+json:
               schema:
@@ -17571,6 +17576,7 @@ paths:
                     code:
                       type: string
                       enum:
+                      - plan_in_sop_cycle
                       - plan_version_wrong_state
         '412':
           description: Resource changed meanwhile
@@ -17849,6 +17855,2236 @@ paths:
       security:
       - bearerAuth: []
       x-permission: plans.publish
+  /v1/sop-cycles:
+    post:
+      tags:
+      - sop
+      summary: Create Sop Cycle
+      description: 'Make the scope''s cycle of a month, with the owners and the deadline of its five stages. It begins at the demand
+
+        stage. A day before each deadline, and as it passes, the owners of a stage that was not passed get a notice.'
+      operationId: create_sop_cycle_v1_sop_cycles_post
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CycleIn'
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SopCycleOut'
+        '400':
+          description: Invalid Idempotency-Key
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - invalid_idempotency_key
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '409':
+          description: Idempotency-Key in use; The month has a cycle already
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - idempotency_key_in_use
+                      - sop_cycle_exists
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Idempotency-Key reused with another request; Invalid S&OP cycle; Unknown member; Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - idempotency_key_reused
+                      - invalid_sop_cycle
+                      - unknown_sop_member
+                      - validation_failed
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Internal error; Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - idempotent_response_too_large
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+      security:
+      - bearerAuth: []
+      x-permission: sop_templates.configure
+      parameters:
+      - name: Idempotency-Key
+        in: header
+        required: false
+        description: Retry with the same key to get the first answer again (09-api-design §3.4)
+        schema: *id001
+    get:
+      tags:
+      - sop
+      summary: List Sop Cycles
+      description: The newest first.
+      operationId: list_sop_cycles_v1_sop_cycles_get
+      parameters:
+      - name: scope
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            pattern: ^[a-z][a-z0-9_-]{0,63}$
+          - type: 'null'
+          description: Only this scope's
+          title: Scope
+        description: Only this scope's
+      - name: status
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - $ref: '#/components/schemas/CycleStatus'
+          - type: 'null'
+          description: Only those in this state
+          title: Status
+        description: Only those in this state
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 1000
+          minimum: 1
+          default: 100
+          title: Limit
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            minLength: 1
+            maxLength: 1024
+          - type: 'null'
+          title: Cursor
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CursorPage_SopCycleLineOut_'
+        '400':
+          description: Invalid cursor
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - invalid_cursor
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - validation_failed
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+      security:
+      - bearerAuth: []
+      x-permission: data.read
+  /v1/sop-cycles/{cycle_id}:
+    get:
+      tags:
+      - sop
+      summary: Read Sop Cycle
+      description: The cycle with its stages, its tasks and its newest passes and reopenings.
+      operationId: read_sop_cycle_v1_sop_cycles__cycle_id__get
+      parameters:
+      - name: cycle_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Cycle Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SopCycleOut'
+          headers:
+            ETag:
+              description: The cycle's revision, for If-Match
+              schema:
+                type: string
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '404':
+          description: S&OP cycle not found
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - sop_cycle_not_found
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - validation_failed
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+      security:
+      - bearerAuth: []
+      x-permission: data.read
+  /v1/sop-cycles/{cycle_id}/stages/{stage}:
+    put:
+      tags:
+      - sop
+      summary: Set Sop Stage
+      description: Other owners or another deadline for a stage that was not passed. Another deadline is reminded of again.
+      operationId: set_sop_stage_v1_sop_cycles__cycle_id__stages__stage__put
+      parameters:
+      - name: cycle_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Cycle Id
+      - name: stage
+        in: path
+        required: true
+        schema:
+          $ref: '#/components/schemas/Stage'
+      - name: If-Match
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          description: The ETag of the version the change was made from (09-api-design §3.5)
+          title: If-Match
+        description: The ETag of the version the change was made from (09-api-design §3.5)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StageIn'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SopCycleOut'
+          headers:
+            ETag:
+              description: The cycle's revision, for If-Match
+              schema:
+                type: string
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '404':
+          description: S&OP cycle not found
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - sop_cycle_not_found
+        '409':
+          description: The S&OP cycle is over; The stage was passed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - sop_cycle_over
+                      - sop_stage_passed
+        '412':
+          description: Resource changed meanwhile
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - precondition_failed
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Invalid S&OP cycle; Unknown member; Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - invalid_sop_cycle
+                      - unknown_sop_member
+                      - validation_failed
+        '428':
+          description: If-Match required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - precondition_required
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+      security:
+      - bearerAuth: []
+      x-permission: sop_templates.configure
+  /v1/sop-cycles/{cycle_id}/plan:
+    put:
+      tags:
+      - sop
+      summary: Set Sop Cycle Plan
+      description: 'Give the cycle its plan version, or another one, while demand is its current stage. A plan is in one running
+
+        cycle at most. From then on only the cycle publishes it or sends it back to draft.'
+      operationId: set_sop_cycle_plan_v1_sop_cycles__cycle_id__plan_put
+      parameters:
+      - name: cycle_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Cycle Id
+      - name: If-Match
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          description: The ETag of the version the change was made from (09-api-design §3.5)
+          title: If-Match
+        description: The ETag of the version the change was made from (09-api-design §3.5)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CyclePlanIn'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SopCycleOut'
+          headers:
+            ETag:
+              description: The cycle's revision, for If-Match
+              schema:
+                type: string
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '404':
+          description: Plan version not found; S&OP cycle not found
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - plan_version_not_found
+                      - sop_cycle_not_found
+        '409':
+          description: The S&OP cycle is over; The cycle cannot take this plan; It is not this stage's turn
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - sop_cycle_over
+                      - sop_plan_refused
+                      - sop_stage_not_current
+        '412':
+          description: Resource changed meanwhile
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - precondition_failed
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - validation_failed
+        '428':
+          description: If-Match required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - precondition_required
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+      security:
+      - bearerAuth: []
+      x-permission: consensus.edit
+  /v1/sop-cycles/{cycle_id}/stages/{stage}:complete:
+    post:
+      tags:
+      - sop
+      summary: Complete Sop Stage
+      description: 'Pass the current stage, as one of its owners. Its tasks are done or cancelled, and the cycle''s plan is in review:
+
+        after the demand stage, still as it passed that stage. The publish stage needs `plans.publish`: it publishes the
+
+        plan, and ends the cycle.'
+      operationId: complete_sop_stage_v1_sop_cycles__cycle_id__stages__stage__complete_post
+      parameters:
+      - name: cycle_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Cycle Id
+      - name: stage
+        in: path
+        required: true
+        schema:
+          $ref: '#/components/schemas/Stage'
+      - name: If-Match
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          description: The ETag of the version the change was made from (09-api-design §3.5)
+          title: If-Match
+        description: The ETag of the version the change was made from (09-api-design §3.5)
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SopCycleOut'
+          headers:
+            ETag:
+              description: The cycle's revision, for If-Match
+              schema:
+                type: string
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '404':
+          description: S&OP cycle not found
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - sop_cycle_not_found
+        '409':
+          description: The S&OP cycle is over; The cycle's plan has changed; The cycle's plan is not in review; It is not this stage's turn; The stage has open tasks
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - sop_cycle_over
+                      - sop_plan_changed
+                      - sop_plan_not_ready
+                      - sop_stage_not_current
+                      - sop_tasks_open
+        '412':
+          description: Resource changed meanwhile
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - precondition_failed
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - validation_failed
+        '428':
+          description: If-Match required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - precondition_required
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+      security:
+      - bearerAuth: []
+      x-permission: stages.approve
+  /v1/sop-cycles/{cycle_id}/stages/{stage}:reopen:
+    post:
+      tags:
+      - sop
+      summary: Reopen Sop Stage
+      description: 'Go back to a stage that was passed: it and those after it are passed again. Reopening demand sends the plan back
+
+        to draft, also while the stage waits with a plan in review. Not after the publication.'
+      operationId: reopen_sop_stage_v1_sop_cycles__cycle_id__stages__stage__reopen_post
+      parameters:
+      - name: cycle_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Cycle Id
+      - name: stage
+        in: path
+        required: true
+        schema:
+          $ref: '#/components/schemas/Stage'
+      - name: If-Match
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          description: The ETag of the version the change was made from (09-api-design §3.5)
+          title: If-Match
+        description: The ETag of the version the change was made from (09-api-design §3.5)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReopenIn'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SopCycleOut'
+          headers:
+            ETag:
+              description: The cycle's revision, for If-Match
+              schema:
+                type: string
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '404':
+          description: S&OP cycle not found
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - sop_cycle_not_found
+        '409':
+          description: The S&OP cycle is over; The stage was not passed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - sop_cycle_over
+                      - sop_stage_not_passed
+        '412':
+          description: Resource changed meanwhile
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - precondition_failed
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - validation_failed
+        '428':
+          description: If-Match required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - precondition_required
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+      security:
+      - bearerAuth: []
+      x-permission: plans.publish
+  /v1/sop-cycles/{cycle_id}:cancel:
+    post:
+      tags:
+      - sop
+      summary: Cancel Sop Cycle
+      description: 'End a cycle that is not to go on. Its plan stays as it is, and is published or reopened by itself again. The
+
+        month can have another cycle.'
+      operationId: cancel_sop_cycle_v1_sop_cycles__cycle_id__cancel_post
+      parameters:
+      - name: cycle_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Cycle Id
+      - name: If-Match
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          description: The ETag of the version the change was made from (09-api-design §3.5)
+          title: If-Match
+        description: The ETag of the version the change was made from (09-api-design §3.5)
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SopCycleOut'
+          headers:
+            ETag:
+              description: The cycle's revision, for If-Match
+              schema:
+                type: string
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '404':
+          description: S&OP cycle not found
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - sop_cycle_not_found
+        '409':
+          description: The S&OP cycle is over
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - sop_cycle_over
+        '412':
+          description: Resource changed meanwhile
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - precondition_failed
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - validation_failed
+        '428':
+          description: If-Match required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - precondition_required
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+      security:
+      - bearerAuth: []
+      x-permission: sop_templates.configure
+  /v1/sop-cycles/{cycle_id}/tasks:
+    post:
+      tags:
+      - sop
+      summary: Create Sop Task
+      description: 'Assign a task of a stage that was not passed, as an owner of the stage or with `sop_templates.configure`. The
+
+        answer is the cycle. While the task is open the stage is not passed. Its assignee is told of its deadline.'
+      operationId: create_sop_task_v1_sop_cycles__cycle_id__tasks_post
+      parameters:
+      - name: cycle_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Cycle Id
+      - name: Idempotency-Key
+        in: header
+        required: false
+        description: Retry with the same key to get the first answer again (09-api-design §3.4)
+        schema: *id001
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TaskIn'
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SopCycleOut'
+        '400':
+          description: Invalid Idempotency-Key
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - invalid_idempotency_key
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '404':
+          description: S&OP cycle not found
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - sop_cycle_not_found
+        '409':
+          description: Idempotency-Key in use; The S&OP cycle is over; The stage was passed; The stage has too many tasks
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - idempotency_key_in_use
+                      - sop_cycle_over
+                      - sop_stage_passed
+                      - too_many_sop_tasks
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Idempotency-Key reused with another request; Invalid S&OP cycle; Unknown member; Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - idempotency_key_reused
+                      - invalid_sop_cycle
+                      - unknown_sop_member
+                      - validation_failed
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Internal error; Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - idempotent_response_too_large
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+      security:
+      - bearerAuth: []
+      x-permission: comments.write
+  /v1/sop-cycles/{cycle_id}/tasks/{task_id}:
+    patch:
+      tags:
+      - sop
+      summary: Change Sop Task
+      description: 'Another title, assignee or deadline for an open task, as an owner of its stage or with
+
+        `sop_templates.configure`.'
+      operationId: change_sop_task_v1_sop_cycles__cycle_id__tasks__task_id__patch
+      parameters:
+      - name: cycle_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Cycle Id
+      - name: task_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Task Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TaskChangeIn'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SopCycleOut'
+          headers:
+            ETag:
+              description: The cycle's revision, for If-Match
+              schema:
+                type: string
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '404':
+          description: S&OP cycle not found; Task not found
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - sop_cycle_not_found
+                      - sop_task_not_found
+        '409':
+          description: The S&OP cycle is over; The stage was passed; The task is in another state
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - sop_cycle_over
+                      - sop_stage_passed
+                      - sop_task_wrong_state
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Invalid S&OP cycle; Unknown member; Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - invalid_sop_cycle
+                      - unknown_sop_member
+                      - validation_failed
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+      security:
+      - bearerAuth: []
+      x-permission: comments.write
+  /v1/sop-cycles/{cycle_id}/tasks/{task_id}:complete:
+    post:
+      tags:
+      - sop
+      summary: Complete Sop Task
+      description: Mark an open task done, as its assignee or an owner of its stage.
+      operationId: complete_sop_task_v1_sop_cycles__cycle_id__tasks__task_id__complete_post
+      parameters:
+      - name: cycle_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Cycle Id
+      - name: task_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Task Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SopCycleOut'
+          headers:
+            ETag:
+              description: The cycle's revision, for If-Match
+              schema:
+                type: string
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '404':
+          description: S&OP cycle not found; Task not found
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - sop_cycle_not_found
+                      - sop_task_not_found
+        '409':
+          description: The S&OP cycle is over; The stage was passed; The task is in another state
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - sop_cycle_over
+                      - sop_stage_passed
+                      - sop_task_wrong_state
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - validation_failed
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+      security:
+      - bearerAuth: []
+      x-permission: comments.write
+  /v1/sop-cycles/{cycle_id}/tasks/{task_id}:reopen:
+    post:
+      tags:
+      - sop
+      summary: Reopen Sop Task
+      description: Mark a task that was done as open again, as its assignee or an owner of its stage.
+      operationId: reopen_sop_task_v1_sop_cycles__cycle_id__tasks__task_id__reopen_post
+      parameters:
+      - name: cycle_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Cycle Id
+      - name: task_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Task Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SopCycleOut'
+          headers:
+            ETag:
+              description: The cycle's revision, for If-Match
+              schema:
+                type: string
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '404':
+          description: S&OP cycle not found; Task not found
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - sop_cycle_not_found
+                      - sop_task_not_found
+        '409':
+          description: The S&OP cycle is over; The stage was passed; The task is in another state
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - sop_cycle_over
+                      - sop_stage_passed
+                      - sop_task_wrong_state
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - validation_failed
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+      security:
+      - bearerAuth: []
+      x-permission: comments.write
+  /v1/sop-cycles/{cycle_id}/tasks/{task_id}:cancel:
+    post:
+      tags:
+      - sop
+      summary: Cancel Sop Task
+      description: Cancel a task, as an owner of its stage or with `sop_templates.configure`. It never comes back.
+      operationId: cancel_sop_task_v1_sop_cycles__cycle_id__tasks__task_id__cancel_post
+      parameters:
+      - name: cycle_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Cycle Id
+      - name: task_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Task Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SopCycleOut'
+          headers:
+            ETag:
+              description: The cycle's revision, for If-Match
+              schema:
+                type: string
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '404':
+          description: S&OP cycle not found; Task not found
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - sop_cycle_not_found
+                      - sop_task_not_found
+        '409':
+          description: The S&OP cycle is over; The stage was passed; The task is in another state
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - sop_cycle_over
+                      - sop_stage_passed
+                      - sop_task_wrong_state
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - validation_failed
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+      security:
+      - bearerAuth: []
+      x-permission: comments.write
   /v1/plan-versions/{plan_version_id}/grid:query:
     post:
       tags:
@@ -29357,6 +31593,23 @@ components:
       - items
       - next_cursor
       title: CursorPage[SimulationSummaryOut]
+    CursorPage_SopCycleLineOut_:
+      properties:
+        items:
+          items:
+            $ref: '#/components/schemas/SopCycleLineOut'
+          type: array
+          title: Items
+        next_cursor:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Next Cursor
+      type: object
+      required:
+      - items
+      - next_cursor
+      title: CursorPage[SopCycleLineOut]
     CursorPage_SourceMappingOut_:
       properties:
         items:
@@ -29667,6 +31920,46 @@ components:
       - valid_to
       - batch_id
       title: CustomerVersionOut
+    CycleIn:
+      properties:
+        scope:
+          type: string
+          pattern: ^[a-z][a-z0-9_-]{0,63}$
+          title: Scope
+          description: The scope of the plan versions it takes
+        month:
+          type: string
+          pattern: ^20[0-9]{2}-(0[1-9]|1[0-2])$
+          title: Month
+          description: The month of the cycle, `YYYY-MM`. A scope has one cycle a month
+        stages:
+          $ref: '#/components/schemas/StagesIn'
+      additionalProperties: false
+      type: object
+      required:
+      - scope
+      - month
+      - stages
+      title: CycleIn
+    CyclePlanIn:
+      properties:
+        plan_version_id:
+          type: string
+          format: uuid
+          title: Plan Version Id
+          description: A draft of the cycle's scope, or one in review
+      additionalProperties: false
+      type: object
+      required:
+      - plan_version_id
+      title: CyclePlanIn
+    CycleStatus:
+      type: string
+      enum:
+      - running
+      - published
+      - cancelled
+      title: CycleStatus
     DataReadinessOut:
       properties:
         score:
@@ -33401,6 +35694,8 @@ components:
       - sso_ending
       - support_requested
       - support_opened
+      - deadline_soon
+      - deadline_passed
       - urgent_purchases
       title: NoticeKind
       description: What happened. A kind is added with the event it comes from.
@@ -33426,7 +35721,7 @@ components:
             format: uuid
           - type: 'null'
           title: Plan Version Id
-          description: The plan version that was commented on; null for the other kinds
+          description: The plan version that was commented on, or whose deadline it is; null for the other kinds, and for a deadline of a cycle that has no plan
         comment_id:
           anyOf:
           - type: string
@@ -33434,6 +35729,26 @@ components:
           - type: 'null'
           title: Comment Id
           description: The comment, which may have been deleted since; null for the other kinds
+        sop_cycle_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Sop Cycle Id
+          description: The S&OP cycle whose deadline it is; null for the other kinds
+        sop_stage:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Sop Stage
+          description: The stage of the cycle; null without one
+        sop_task_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Sop Task Id
+          description: The task of the stage, when the deadline is a task's
         calculation_id:
           anyOf:
           - type: string
@@ -33444,7 +35759,7 @@ components:
         scope:
           type: string
           title: Scope
-          description: The scope of the run or of the plan version. For `sso_ending`, the last day (ISO 8601); for `support_requested` and `support_opened`, `support`; for `urgent_purchases`, `purchases`
+          description: The scope of the run, of the plan version or of the S&OP cycle. For `sso_ending`, the last day (ISO 8601); for `support_requested` and `support_opened`, `support`; for `urgent_purchases`, `purchases`
         created_at:
           type: string
           format: date-time
@@ -33464,6 +35779,9 @@ components:
       - run_id
       - plan_version_id
       - comment_id
+      - sop_cycle_id
+      - sop_stage
+      - sop_task_id
       - calculation_id
       - scope
       - created_at
@@ -34053,7 +36371,7 @@ components:
           items:
             $ref: '#/components/schemas/Preference'
           type: array
-          maxItems: 6
+          maxItems: 8
           minItems: 1
           title: Preferences
       additionalProperties: false
@@ -34675,6 +36993,20 @@ components:
       - created_by
       - lines
       title: ReleaseOut
+    ReopenIn:
+      properties:
+        reason:
+          type: string
+          maxLength: 1000
+          minLength: 1
+          pattern: ^[^\x00]*$
+          title: Reason
+          description: Why, for those who pass the stages again
+      additionalProperties: false
+      type: object
+      required:
+      - reason
+      title: ReopenIn
     ReplenishmentSettings:
       properties:
         automatic:
@@ -35960,6 +38292,285 @@ components:
       - finished_at
       title: SimulationSummaryOut
       description: 'A simulation without its results: read it by its `id` for them.'
+    SopCycleLineOut:
+      properties:
+        id:
+          type: string
+          format: uuid
+          title: Id
+        scope:
+          type: string
+          title: Scope
+        month:
+          type: string
+          title: Month
+          description: '`YYYY-MM`'
+        status:
+          $ref: '#/components/schemas/CycleStatus'
+        stage:
+          $ref: '#/components/schemas/Stage'
+          description: The current stage; the last one once published
+        due_at:
+          type: string
+          format: date-time
+          title: Due At
+          description: The deadline of the current stage
+        overdue:
+          type: boolean
+          title: Overdue
+        plan_version_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Plan Version Id
+        created_at:
+          type: string
+          format: date-time
+          title: Created At
+        ended_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Ended At
+      additionalProperties: false
+      type: object
+      required:
+      - id
+      - scope
+      - month
+      - status
+      - stage
+      - due_at
+      - overdue
+      - plan_version_id
+      - created_at
+      - ended_at
+      title: SopCycleLineOut
+    SopCycleOut:
+      properties:
+        id:
+          type: string
+          format: uuid
+          title: Id
+        scope:
+          type: string
+          title: Scope
+        month:
+          type: string
+          title: Month
+          description: '`YYYY-MM`'
+        status:
+          $ref: '#/components/schemas/CycleStatus'
+          description: running, published or cancelled
+        stage:
+          $ref: '#/components/schemas/Stage'
+          description: The current stage; the last one once published
+        plan_version_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Plan Version Id
+          description: Its plan. Null before it has one, and once retention deleted it
+        created_at:
+          type: string
+          format: date-time
+          title: Created At
+        created_by:
+          $ref: '#/components/schemas/SopPersonOut'
+        ended_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Ended At
+        stages:
+          items:
+            $ref: '#/components/schemas/SopStageOut'
+          type: array
+          title: Stages
+          description: All five, in their order
+        tasks:
+          items:
+            $ref: '#/components/schemas/SopTaskOut'
+          type: array
+          title: Tasks
+          description: The oldest first, the cancelled ones too
+        moves:
+          items:
+            $ref: '#/components/schemas/SopStageMoveOut'
+          type: array
+          title: Moves
+          description: 'The stages passed and reopened, the newest first: 50 at most'
+      additionalProperties: false
+      type: object
+      required:
+      - id
+      - scope
+      - month
+      - status
+      - stage
+      - plan_version_id
+      - created_at
+      - created_by
+      - ended_at
+      - stages
+      - tasks
+      - moves
+      title: SopCycleOut
+    SopPersonOut:
+      properties:
+        user_id:
+          type: string
+          title: User Id
+        email:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Email
+          description: Null for one who is no member any more
+      additionalProperties: false
+      type: object
+      required:
+      - user_id
+      - email
+      title: SopPersonOut
+    SopStageMoveOut:
+      properties:
+        stage:
+          $ref: '#/components/schemas/Stage'
+        kind:
+          $ref: '#/components/schemas/StageMoveKind'
+        round:
+          type: integer
+          title: Round
+        plan_version_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Plan Version Id
+          description: The cycle's plan then
+        reason:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Reason
+          description: Of a reopening
+        made_at:
+          type: string
+          format: date-time
+          title: Made At
+        made_by:
+          $ref: '#/components/schemas/SopPersonOut'
+      additionalProperties: false
+      type: object
+      required:
+      - stage
+      - kind
+      - round
+      - plan_version_id
+      - reason
+      - made_at
+      - made_by
+      title: SopStageMoveOut
+    SopStageOut:
+      properties:
+        stage:
+          $ref: '#/components/schemas/Stage'
+        owners:
+          items:
+            $ref: '#/components/schemas/SopPersonOut'
+          type: array
+          title: Owners
+        due_at:
+          type: string
+          format: date-time
+          title: Due At
+        overdue:
+          type: boolean
+          title: Overdue
+          description: Whether the deadline has passed and the stage has not been, in a running cycle
+        round:
+          type: integer
+          title: Round
+          description: Grows each time the stage is reopened
+        passed_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Passed At
+        passed_by:
+          anyOf:
+          - $ref: '#/components/schemas/SopPersonOut'
+          - type: 'null'
+      additionalProperties: false
+      type: object
+      required:
+      - stage
+      - owners
+      - due_at
+      - overdue
+      - round
+      - passed_at
+      - passed_by
+      title: SopStageOut
+    SopTaskOut:
+      properties:
+        id:
+          type: string
+          format: uuid
+          title: Id
+        stage:
+          $ref: '#/components/schemas/Stage'
+        title:
+          type: string
+          title: Title
+        assignee:
+          $ref: '#/components/schemas/SopPersonOut'
+        due_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Due At
+        status:
+          $ref: '#/components/schemas/TaskStatus'
+          description: open, done or cancelled. An open one holds the gate of its stage
+        created_at:
+          type: string
+          format: date-time
+          title: Created At
+        created_by:
+          $ref: '#/components/schemas/SopPersonOut'
+        ended_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Ended At
+          description: When it was done or cancelled
+        ended_by:
+          anyOf:
+          - $ref: '#/components/schemas/SopPersonOut'
+          - type: 'null'
+      additionalProperties: false
+      type: object
+      required:
+      - id
+      - stage
+      - title
+      - assignee
+      - due_at
+      - status
+      - created_at
+      - created_by
+      - ended_at
+      - ended_by
+      title: SopTaskOut
     Source:
       type: string
       enum:
@@ -36455,6 +39066,67 @@ components:
       - domains
       - connection
       title: SsoOut
+    Stage:
+      type: string
+      enum:
+      - demand
+      - supply
+      - pre_sop
+      - executive
+      - publish
+      title: Stage
+      description: In their order.
+    StageIn:
+      properties:
+        owners:
+          items:
+            type: string
+            maxLength: 64
+            minLength: 1
+            pattern: ^[^\x00]*$
+          type: array
+          maxItems: 10
+          minItems: 1
+          title: Owners
+          description: 'User ids, any one of whom passes the stage: active members who may approve stages and, for the publish stage, publish plans'
+        due_at:
+          type: string
+          format: date-time
+          title: Due At
+          description: 'The deadline, with its time zone: in the future, within a year, and not before that of a stage that comes earlier'
+      additionalProperties: false
+      type: object
+      required:
+      - owners
+      - due_at
+      title: StageIn
+    StageMoveKind:
+      type: string
+      enum:
+      - passed
+      - reopened
+      title: StageMoveKind
+    StagesIn:
+      properties:
+        demand:
+          $ref: '#/components/schemas/StageIn'
+        supply:
+          $ref: '#/components/schemas/StageIn'
+        pre_sop:
+          $ref: '#/components/schemas/StageIn'
+        executive:
+          $ref: '#/components/schemas/StageIn'
+        publish:
+          $ref: '#/components/schemas/StageIn'
+      additionalProperties: false
+      type: object
+      required:
+      - demand
+      - supply
+      - pre_sop
+      - executive
+      - publish
+      title: StagesIn
     State:
       type: string
       enum:
@@ -36693,6 +39365,74 @@ components:
       - unanswered
       - ended
       title: SupportAccessState
+    TaskChangeIn:
+      properties:
+        title:
+          anyOf:
+          - type: string
+            maxLength: 200
+            minLength: 1
+            pattern: ^[^\x00]*$
+          - type: 'null'
+          title: Title
+          description: 'Left out: as it is'
+        assignee:
+          anyOf:
+          - type: string
+            maxLength: 64
+            minLength: 1
+            pattern: ^[^\x00]*$
+          - type: 'null'
+          title: Assignee
+          description: 'Left out: as it is'
+        due_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Due At
+          description: 'Left out: as it is. Null: no deadline'
+      additionalProperties: false
+      type: object
+      title: TaskChangeIn
+    TaskIn:
+      properties:
+        stage:
+          $ref: '#/components/schemas/Stage'
+        title:
+          type: string
+          maxLength: 200
+          minLength: 1
+          pattern: ^[^\x00]*$
+          title: Title
+        assignee:
+          type: string
+          maxLength: 64
+          minLength: 1
+          pattern: ^[^\x00]*$
+          title: Assignee
+          description: The user id of an active member who may comment
+        due_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Due At
+          description: 'In the future, within a year. None: no reminder'
+      additionalProperties: false
+      type: object
+      required:
+      - stage
+      - title
+      - assignee
+      title: TaskIn
+    TaskStatus:
+      type: string
+      enum:
+      - open
+      - done
+      - cancelled
+      title: TaskStatus
     TotalsOut:
       properties:
         series:

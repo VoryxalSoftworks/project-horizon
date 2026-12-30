@@ -91,7 +91,8 @@ Every source system is mapped into one **canonical model**. Connectors are respo
 | `Scenario` | A fork of a plan version with assumption overrides |
 | `InventoryPolicy` | Policy type and parameters per item-location (service target, review period, safety stock method) |
 | `Recommendation` | Generated suggestion: purchase order, transfer, policy change; with status (proposed → accepted / rejected / expired; accepted → exported). Built: purchases ([#46](https://github.com/VoryxalSoftworks/project-horizon/issues/46)) and transfers ([#127](https://github.com/VoryxalSoftworks/project-horizon/issues/127)) |
-| `SopCycle`, `SopStage`, `Task`, `Decision` | The S&OP process |
+| `SopCycle`, `SopStage`, `Task` | The S&OP cycle of a scope and month, its five stages with their owners and deadlines, and what is to be done in each ([planning engine §7](05-planning-engine.md#7-sop-cycle)) |
+| `Decision` | A decision of the S&OP process. Not built yet |
 
 ## 3. Entity relationships (core)
 

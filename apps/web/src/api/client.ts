@@ -5,15 +5,24 @@
  * environment's gateway routes it. Every call carries the signed-in caller's token (auth/session.ts).
  */
 import { createApiClient } from "@horizon/api-client-ts";
+import type { Session } from "@horizon/web-kit/session";
 
 import { session } from "../auth/session";
 import type { Locale } from "../i18n/locales";
+
+/** Who the calls are signed by. */
+let caller: Pick<Session, "fetch"> = session;
+
+/** Signs every call with another session than the app's: the pane in Excel has one of its own (excel/signIn.ts). */
+export function callAs(other: Pick<Session, "fetch">): void {
+  caller = other;
+}
 
 const API_BASE = `${window.location.origin}/api`;
 
 export const api = createApiClient({
   baseUrl: API_BASE,
-  fetch: (request) => session.fetch(request),
+  fetch: (request) => caller.fetch(request),
 });
 
 /** The API's version, or undefined when it can't be read. */
