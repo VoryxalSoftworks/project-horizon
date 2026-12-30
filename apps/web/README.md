@@ -19,7 +19,7 @@ The dev server proxies `/api/*` to the local API (`make api`) and drops the pref
 
 ## End-to-end test
 
-`e2e/phase0.e2e.ts` takes the Phase 0 path in a real browser, from signing in to the downloaded forecast. CI runs it in the `preview` job ([testing strategy §4](../../docs/03-engineering/testing-strategy.md#4-critical-user-journeys-e2e)). `pnpm --filter @horizon/web e2e` runs it against any environment, which these variables name:
+`e2e/phase0.e2e.ts` takes the Phase 0 path in a real browser, from signing in to the downloaded forecast, and then changes a plan from the add-in for Excel, with a stand-in for Excel (`e2e/excel.ts`). CI runs it in the `preview` job ([testing strategy §4](../../docs/03-engineering/testing-strategy.md#4-critical-user-journeys-e2e)). `pnpm --filter @horizon/web e2e` runs it against any environment, which these variables name:
 
 | Variable | Value |
 |---|---|

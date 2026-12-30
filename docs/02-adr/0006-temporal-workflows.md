@@ -4,7 +4,7 @@
 |---|---|
 | **Status** | Accepted |
 | **Date** | 2026-12-09 |
-| **Related** | [Overview §5](../01-architecture/00-overview.md#5-key-flows) · [Planning engine §7](../01-architecture/05-planning-engine.md#7-sop-cycle-workflow) |
+| **Related** | [Overview §5](../01-architecture/00-overview.md#5-key-flows) · [Planning engine §7](../01-architecture/05-planning-engine.md#7-sop-cycle) |
 
 ## Context
 

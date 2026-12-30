@@ -1,6 +1,6 @@
 /**
  * The Phase 0 path in a browser (issue #87): sign in, load a synthetic ERP extract, forecast it, review the run and
- * download its forecast. The tenant and the user are made before, so the same test runs against any environment.
+ * download its forecast; then change a plan made from it, from Excel (./excel.ts). The tenant and the user are made before, so the same test runs against any environment.
  *
  * It waits for what a screen shows or the API answers, never for a time.
  */
@@ -11,6 +11,7 @@ import { expect, test, type Page } from "@playwright/test";
 
 import texts from "../src/i18n/pt-BR.json" with { type: "json" };
 import { account, required } from "./environment.ts";
+import { changeAPlanFromExcel } from "./excel.ts";
 import { totp } from "./totp.ts";
 
 /** The columns of the extract (SD2, horizon.synthetic.erp_export) by the data they hold. */
@@ -170,4 +171,6 @@ test("a planner loads sales, forecasts them and downloads the forecast", async (
     expect(rows).toHaveLength(seriesIn(extract) * HORIZON);
     expect(rows.filter((row) => !/^\d/.test(row.forecast ?? ""))).toEqual([]); // each has a quantity
   });
+
+  await changeAPlanFromExcel(page); // here, since it needs the forecast that this test published
 });

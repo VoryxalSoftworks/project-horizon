@@ -145,6 +145,64 @@ TEMPLATES: dict[NoticeKind, dict[MailLanguage, Template]] = {
             "be switched off.\n",
         ),
     },
+    # No stage, task or name: the app has them, behind the sign-in.
+    NoticeKind.DEADLINE_SOON: {
+        "pt-BR": Template(
+            "Um prazo seu termina em breve",
+            "Olá,\n\n"
+            'O prazo de um trabalho seu no ciclo de planejamento do escopo "{scope}" termina em até 24 horas. Entre no '
+            "Horizon para concluir:\n\n"
+            "{link}\n\n"
+            "Você escolhe quais avisos recebe por e-mail nas preferências do Horizon.\n",
+        ),
+        "en": Template(
+            "A deadline of yours is close",
+            "Hello,\n\n"
+            'The deadline of your work in the planning cycle of the scope "{scope}" is at most 24 hours away. Sign in '
+            "to Horizon to finish it:\n\n"
+            "{link}\n\n"
+            "You choose which notices you get by e-mail in Horizon's preferences.\n",
+        ),
+    },
+    NoticeKind.DEADLINE_PASSED: {
+        "pt-BR": Template(
+            "Um prazo seu terminou",
+            "Olá,\n\n"
+            'O prazo de um trabalho seu no ciclo de planejamento do escopo "{scope}" terminou, e o trabalho ainda está '
+            "aberto. Entre no Horizon para concluir:\n\n"
+            "{link}\n\n"
+            "Você escolhe quais avisos recebe por e-mail nas preferências do Horizon.\n",
+        ),
+        "en": Template(
+            "A deadline of yours has passed",
+            "Hello,\n\n"
+            'The deadline of your work in the planning cycle of the scope "{scope}" has passed, and the work is still '
+            "open. Sign in to Horizon to finish it:\n\n"
+            "{link}\n\n"
+            "You choose which notices you get by e-mail in Horizon's preferences.\n",
+        ),
+    },
+    # No item, no location and no number: the list has them, behind the sign-in.
+    NoticeKind.URGENT_PURCHASES: {
+        "pt-BR": Template(
+            "Novas sugestões urgentes de compra",
+            "Olá,\n\n"
+            "O último cálculo de compras tem novas sugestões de itens abaixo do ponto de pedido. Veja a lista e "
+            "decida:\n\n"
+            "{link}\n\n"
+            "Você recebeu este e-mail porque planeja os suprimentos da sua empresa no Horizon. Você escolhe quais "
+            "avisos recebe por e-mail nas preferências do Horizon.\n",
+        ),
+        "en": Template(
+            "New urgent purchase suggestions",
+            "Hello,\n\n"
+            "The last purchase calculation has new suggestions for items below their reorder point. See the list and "
+            "decide:\n\n"
+            "{link}\n\n"
+            "You received this e-mail because you plan your company's supply in Horizon. You choose which notices you "
+            "get by e-mail in Horizon's preferences.\n",
+        ),
+    },
 }
 
 
