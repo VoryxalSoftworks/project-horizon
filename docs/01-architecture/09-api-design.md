@@ -67,7 +67,7 @@ One API serves our own web app, customer integrations and partners. **The web ap
 │   └── /{id}/scenarios
 ├── /sop-cycles, /sop-cycles/{id}/stages, /tasks, /decisions
 ├── /inventory/segmentation-settings, /inventory/policy-defaults, /inventory/policies
-├── /policy-simulations             (POST, GET list), /policy-simulations/{id}
+├── /policy-simulations, /policy-simulations/{id}
 ├── /replenishment-calculations, /replenishment-calculations/{id}
 ├── /recommendations             (GET; :accept, :reject, :reopen), /recommendations/{id}/quantity
 ├── /purchase-releases, /purchase-releases/{id}, /{id}/lines, /{id}/exports
