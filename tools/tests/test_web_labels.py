@@ -190,6 +190,33 @@ def test_the_approval_of_a_support_access_names_all_that_it_opens() -> None:
     assert unlabelled(needed) == set()
 
 
+# What the notice of a request calls each line of the approval, in the app's languages. A mail has the first two.
+SUPPORT_NOTICE = {
+    "runs": ("previsões", "forecasts", "pronósticos"),
+    "loads": ("cargas de dados", "data loads", "cargas de datos"),
+    "plans": ("planos", "plans", "planes"),
+    "schedules": ("agendamentos", "schedules", "programación"),
+    "settings": ("configurações", "settings", "configuración"),
+    "connections": ("conexões", "connections", "conexiones"),
+    "webhooks": ("conexões", "connections", "conexiones"),
+}
+
+
+def test_the_notice_of_a_support_request_names_what_the_approval_opens() -> None:
+    from horizon.modules.notifications.domain.notices import NoticeKind
+    from horizon.modules.notifications.domain.templates import TEMPLATES
+
+    assert SUPPORT_NOTICE.keys() == set(SUPPORT_LINES.values())
+    mails = TEMPLATES[NoticeKind.SUPPORT_REQUESTED]
+    for place, language in enumerate(("pt-BR", "en", "es-419")):
+        catalogue = json.loads(CATALOGUE.with_name(f"{language}.json").read_text(encoding="utf-8"))
+        texts = [catalogue["notifications.kind.support_requested"]]
+        if language in mails:
+            texts.append(mails[language].body)
+        for text in texts:
+            assert [words for words in SUPPORT_NOTICE.values() if words[place] not in text] == []
+
+
 def recorded_actions() -> set[str]:
     """Every action the backend's code names: in the mark of a route or an activity, or in what records an event."""
     found = set()

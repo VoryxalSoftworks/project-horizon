@@ -252,7 +252,9 @@ export function Mappings(props: SectionProps) {
             <span key="a" className="font-mono text-xs">
               {mapping.agent_id}
             </span>,
-            mapping.feeds,
+            <span key="f" className="whitespace-nowrap">
+              {mapping.feeds}
+            </span>,
             <Named key="s" prefix="support.status" name={mapping.status} why={null} />,
             `${String(mapping.approved_version ?? "—")} / ${String(mapping.latest_version)}`,
             <span key="r">
@@ -324,7 +326,7 @@ export function Webhooks(props: SectionProps) {
       {...props}
       title="webhooks"
       look={lookAtWebhooks}
-      columns={["webhook", "name", "events", "failing", "disabled", "created"]}
+      columns={["webhook", "host", "events", "failing", "disabled", "created"]}
     >
       {(webhook) => (
         <Row
@@ -359,7 +361,9 @@ export function Deliveries(props: SectionProps) {
             <span key="w" className="font-mono text-xs">
               {delivery.webhook_id}
             </span>,
-            delivery.event_type,
+            <span key="e" className="whitespace-nowrap">
+              {delivery.event_type}
+            </span>,
             <Named
               key="s"
               prefix="support.status"

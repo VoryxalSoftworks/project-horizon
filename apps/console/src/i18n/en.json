@@ -134,6 +134,7 @@
   "support.column.failing": "Failing since",
   "support.column.file": "File",
   "support.column.finished": "Finished",
+  "support.column.host": "Domain",
   "support.column.load": "Load",
   "support.column.mapping": "Mapping",
   "support.column.more": "Details",

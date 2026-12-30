@@ -103,8 +103,11 @@ A service of its own, for the Horizon team only ([ADR-0031](../02-adr/0031-platf
     ├── /plan                       (PUT, If-Match: plan and limits; a limit of null is the plan's)
     ├── /feature-flags              (GET: every flag, whether it is on, who decided it, and the version of the platform's decision)
     │   └── /{key}                  (PUT, If-Match: on, off, or null to give the decision back)
-    └── /support-accesses           (GET list, POST: ask, with a reason and hours; /{id}: GET, :end; /{id}/<what to look at>: GET)
-        └── /{id}/forecast-runs, /{id}/forecast-runs/{run}, /{id}/data-loads, /{id}/quality-reports/{batch}
+    └── /support-accesses           (GET list, POST: ask, with a reason and hours; /{id}: GET, :end)
+        └── /{id}/                  (GET each: what support may look at)
+            ├── /forecast-runs, /forecast-runs/{id}, /data-loads, /quality-reports/{batch}
+            └── since version 2 of the list: /plan-versions, /forecast-schedules, /settings, /agents,
+                /source-mappings, /source-mappings/{id}/versions, /webhooks, /webhook-deliveries
 ```
 
 The reads under a support access ([security §2.3](08-multi-tenancy-and-security.md#23-support-access)) are the only ones that show a tenant's data. Each is a `GET` that first writes the read into the tenant's log, and answers `409 support_access_wrong_state` unless the caller's own access is open. One that was approved for an earlier and shorter list answers `409 support_view_not_covered` for what is not on it, and writes nothing. The lists added in version 2 give at most 50 rows a page.

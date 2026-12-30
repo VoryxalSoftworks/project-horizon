@@ -45,6 +45,7 @@ export type Column =
   | "agent"
   | "ran"
   | "webhook"
+  | "host"
   | "events"
   | "failing"
   | "disabled"
