@@ -23,6 +23,7 @@ function notification(change: Partial<Notification>): Notification {
     run_id: RUN,
     plan_version_id: null,
     comment_id: null,
+    calculation_id: null,
     scope: "demand-weekly",
     created_at: "2026-12-24T12:00:00Z",
     read_at: null,
@@ -171,6 +172,38 @@ describe("the notices of support access", () => {
       await waitFor(() => {
         expect(router.state.location.pathname).toBe("/admin/support-access");
       });
+    },
+  );
+});
+
+describe("the notice of urgent purchases", () => {
+  const planner = meFixture({ permissions: ["data.read", "recommendations.manage"] });
+
+  it("links urgent purchases to their list", async () => {
+    list = [
+      notification({
+        kind: "urgent_purchases",
+        run_id: null,
+        calculation_id: RUN,
+        scope: "purchases",
+      }),
+    ];
+    open("/notifications", planner);
+    const link = await screen.findByRole("link", {
+      name: ptBR["notifications.kind.urgent_purchases"],
+    });
+    expect(link).toHaveAttribute("href", "/purchases");
+  });
+
+  it.each([true, false])(
+    "its preference shows only to who decides on purchases (%s)",
+    async (decides) => {
+      preferences = [...preferences, { kind: "urgent_purchases", in_app: true, mail: true }];
+      open("/notifications/preferences", decides ? planner : meFixture());
+      await screen.findByRole("group", { name: ptBR["notifications.kind.run_failed"] });
+      expect(
+        screen.queryAllByRole("group", { name: ptBR["notifications.kind.urgent_purchases"] }),
+      ).toHaveLength(decides ? 1 : 0);
     },
   );
 });

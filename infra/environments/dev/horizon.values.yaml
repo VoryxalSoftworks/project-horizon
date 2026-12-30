@@ -12,3 +12,14 @@ migrations:
 scheduler:
   envFrom:
     - secretRef: { name: horizon-scheduler }
+# The provisioner of tenants is off until somebody turns it on.
+# Turning it on takes the steps of docs/04-operations/provisioner.md §3 first: its Secret, `issuer`, the addresses
+# of the identity provider and the key service, and both `roleArn`, its own and `migrations`'. Without them the chart
+# does not render.
+provisioner:
+  enabled: false
+  network:
+    destinations:
+      postgres: { cidrs: [10.10.0.0/16] }
+      clickhouse: { cidrs: [10.10.0.0/16] }
+      collector: { cidrs: [10.10.0.0/16] }

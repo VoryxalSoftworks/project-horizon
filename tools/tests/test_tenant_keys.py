@@ -11,6 +11,8 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 MODULE = ROOT / "infra/terraform/modules/aws-environment"
 TENANT_KEYS = (MODULE / "tenant_keys.tf").read_text(encoding="utf-8")
+PASSWORDS = (MODULE / "clickhouse_passwords.tf").read_text(encoding="utf-8")
+MAKERS = {"operator", "provisioner", "migrations"}  # what creates tenants or prepares their stores
 SEAL = {"kms:GenerateDataKey"}
 USE = SEAL | {"kms:Decrypt"}
 # What each runtime's role may do with tenant keys (08 §4.3). The gateway starts workflows and opens no payload:
@@ -164,6 +166,65 @@ def test_the_provisioner_reaches_only_tagged_keys_and_tenant_aliases_and_deletes
     } & set().union(*(actions(statement) for statement in found.values()))
 
 
+def test_the_provisioner_creates_keys_and_uses_none() -> None:
+    """The always-on process that creates tenants (ADR-0031) has the operator job's policy, and is in no key's policy."""
+    granted = set().union(*(actions(statement) for statement in statements("tenant_keys_provision").values()))
+    assert granted == {
+        "kms:CreateAlias",
+        "kms:CreateKey",
+        "kms:DescribeKey",
+        "kms:EnableKeyRotation",
+        "kms:ListResourceTags",
+        "kms:TagResource",
+    }
+
+    assert "clickhouse_password_roles" not in TENANT_KEYS  # the lists of those that use keys take nobody from there
+    described = re.search(r'description = "Create tenant keys, and use none: ([^"]+)"', TENANT_KEYS)
+    assert described and "the provisioner" in described.group(1)
+
+
+def test_a_role_that_creates_keys_is_none_that_uses_them() -> None:
+    """Terraform refuses the plan: a key keeps the policy it was made with, so a mistake would stay."""
+    makers = re.search(r"tenant_makers = var\.clickhouse_password_roles == null \? \[\] : \[(.*?)\]", PASSWORDS, re.DOTALL)
+    assert makers and set(re.findall(r"clickhouse_password_roles\.(\w+)", makers.group(1))) == MAKERS
+
+    check = block(block(PASSWORDS, 'resource "aws_kms_key" "clickhouse_passwords"'), "precondition")
+    users = "concat(local.tenant_key_users, local.tenant_key_sealers, local.tenant_key_lake)"
+    assert f"condition     = length(setintersection(local.tenant_makers, {users})) == 0" in check
+    # Not skipped in silence while the roles that create keys are not named.
+    assert "condition     = var.tenant_key_roles == null || var.clickhouse_password_roles != null" in PASSWORDS
+    lists = re.findall(r"^  (tenant_key_\w+)\s+= var\.tenant_key_roles == null", TENANT_KEYS, re.MULTILINE)
+    assert sorted(re.findall(r"local\.(tenant_key_\w+)", users)) == sorted(lists)  # every list of the keys' policy
+
+
+def test_only_named_roles_make_the_macs_of_clickhouse_passwords() -> None:
+    """Whoever makes them can sign in as any tenant's ClickHouse user."""
+    document, key = PASSWORDS.split('resource "aws_kms_key" "clickhouse_passwords"')
+    account, named = document.split('dynamic "statement" {')
+
+    assert not re.search(r"kms:(\*|\w*Mac)\b", account)
+    assert actions(named) == {"kms:GenerateMac"}
+    assert re.findall(r"identifiers = (.+)", named) == ["local.clickhouse_password_makers"]
+    assert conditions(named) == {"kms:MacAlgorithm": ("StringEquals", '["HMAC_SHA_256"]')}
+    assert 'key_usage                = "GENERATE_VERIFY_MAC"' in key and 'customer_master_key_spec = "HMAC_256"' in key
+
+    declared = block((MODULE / "variables.tf").read_text(encoding="utf-8"), 'variable "clickhouse_password_roles"')
+    fields = re.search(r"type = object\(\{(.*?)\}\)", declared, re.DOTALL)
+    assert fields and set(re.findall(r"^\s+(\w+)\s+=", fields.group(1), re.MULTILINE)) == {"api", "workers"} | MAKERS
+    # All of them are in the key's policy, and each is one role, without wildcards.
+    listed = re.search(r"clickhouse_password_makers = (.+?\n  \)\))", PASSWORDS, re.DOTALL)
+    assert listed and set(re.findall(r"clickhouse_password_roles\.(\w+)", listed.group(1))) == {"api", "workers"}
+    assert "local.tenant_makers" in listed.group(1)
+    checked = re.search(r"for arn in concat\((.+)\) :", declared)
+    assert checked and set(re.findall(r"clickhouse_password_roles\.(\w+)", checked.group(1))) == {"api", "workers"} | MAKERS
+    assert re.search(r"^  default = null$", declared, re.MULTILINE) and "optional(" not in declared
+
+
+def test_the_alias_of_the_password_key_is_not_a_tenants() -> None:
+    """A tenant's alias would let the policies on tenants' keys reach it."""
+    assert re.findall(r'name\s+= "(alias/[^"]+)"', PASSWORDS) == ["alias/${local.name}-clickhouse"]
+
+
 def test_the_grant_key_lets_an_issuer_make_macs_and_a_verifier_check_them() -> None:
     """The re-drive job issues the grant of the workflow it starts, so its role is an issuer (08 §4.3)."""
     grants = (MODULE / "grants.tf").read_text(encoding="utf-8")
@@ -197,8 +258,9 @@ def test_the_runtimes_are_given_the_name_terraform_gives_the_keys(environment: s
     main = (ROOT / f"infra/terraform/envs/{environment}/main.tf").read_text(encoding="utf-8")
 
     assert re.search(rf'environment\s+= "{environment}"\n', main)
-    assert "tenant_key_roles = var.tenant_key_roles" in main
-    for output in ("tenant_key_pattern", "tenant_grant_key", "tenant_key_policy", "tenant_keys_policy_arns"):
+    assert re.search(r"tenant_key_roles\s+= var.tenant_key_roles", main)
+    assert "clickhouse_password_roles = var.clickhouse_password_roles" in main
+    for output in ("clickhouse_key", "tenant_key_pattern", "tenant_grant_key", "tenant_key_policy", "tenant_keys_policy_arns"):
         assert f"module.environment.{output}" in block(main, f'output "{output}"')
     for role in ("api", "worker"):
         values = (ROOT / f"infra/environments/{environment}/{role}.values.yaml").read_text(encoding="utf-8")

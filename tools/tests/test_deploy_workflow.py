@@ -80,10 +80,10 @@ def test_deploy_upgrades_every_role_in_one_atomic_release() -> None:
 def test_deploy_smoke_checks_every_role() -> None:
     smoke = (ROOT / "infra/scripts/smoke.sh").read_text(encoding="utf-8")
 
-    assert 'for role in api "${workers[@]}" web scheduler; do' in smoke
+    assert 'for role in api "${workers[@]}" web scheduler ${provisioner:+provisioner}; do' in smoke
     assert 'rollout status "deploy/$release-$role"' in smoke
     assert 'forward "$release-api"' in smoke and 'forward "$release-web"' in smoke
-    assert 'for role in "${workers[@]}" scheduler; do' in smoke and "app.kubernetes.io/name=horizon-$role" in smoke
+    assert 'for role in "${workers[@]}" scheduler ${provisioner:+provisioner}; do' in smoke and "app.kubernetes.io/name=horizon-$role" in smoke
     assert 'forward "$release-console" 18082 deploy 8080' in smoke  # where the release has it
     assert "bash infra/scripts/smoke.sh horizon horizon " in text("_deploy.yml")
 

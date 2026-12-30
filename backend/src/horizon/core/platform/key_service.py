@@ -16,8 +16,8 @@ Adapters, selected by `HORIZON_KEY_SERVICE`:
 - `aws-kms`: AWS KMS (aws_kms.py).
 Unset means not configured. The OCI Vault adapter is #166.
 
-Creating tenants' keys is a port of its own, `TenantKeyProvisioner`: only the operator job holds it, and what it
-runs as cannot use a key, so no process both creates and uses them (08 §6).
+Creating tenants' keys is a port of its own, `TenantKeyProvisioner`: only the operator job and the provisioner hold it,
+and what they run as cannot use a key, so no process both creates and uses them (08 §6).
 """
 
 from __future__ import annotations

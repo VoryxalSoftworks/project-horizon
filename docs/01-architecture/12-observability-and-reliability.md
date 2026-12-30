@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Accepted |
-| **Last reviewed** | 2026-12-22 |
+| **Last reviewed** | 2026-12-29 |
 | **Related** | [Infrastructure](11-infrastructure.md) · [Incident response](../04-operations/incident-response.md) |
 
 ---
@@ -62,6 +62,7 @@ flowchart LR
 - Audit integrity ([08 §10](08-multi-tenancy-and-security.md#10-audit-log)): the first rule file, `infra/observability/alerts/audit.yaml`, tested with `promtool`. `horizon.audit.seal.last_success` and `horizon.audit.check.last_success` are when each tenant's last daily seal and check finished; more than 30 hours ago alerts, and so does no seal at all. Any increase of `horizon.audit.check.findings` alerts as SEV1. The two gauges carry the tenant's id, unlike the other metrics here, so one tenant's missing seal is not hidden by the others. [Runbook](../04-operations/audit-integrity.md#4-alerts).
 - Workers ([#510](https://github.com/VoryxalSoftworks/project-horizon/issues/510)): `infra/observability/alerts/workers.yaml` reads the Temporal SDK's metrics, by queue: no process polls it, its work waits over 5 minutes, or most of its activities fail. [Runbook](../04-operations/workers.md#5-alerts).
 - The daily comparison of members ([08 §2](08-multi-tenancy-and-security.md#2-identity), [#511](https://github.com/VoryxalSoftworks/project-horizon/issues/511)): `infra/observability/alerts/members.yaml` reads `horizon.members_sync.last_success`, `.runs` by outcome and `.admins_lost`. SEV2: none for 30 hours, one refused because it would change too much, or a tenant without its last admin. SEV3: one that failed for the day. [Runbook](../04-operations/members-sync.md#4-alerts).
+- The provisioner of tenants ([08 §4.5](08-multi-tenancy-and-security.md#45-creating-a-tenant-from-the-admin-console), [#589](https://github.com/VoryxalSoftworks/project-horizon/issues/589)): `infra/observability/alerts/provisioner.yaml`, loaded only where it is on. SEV3: `horizon.provisioner.last_tick` is more than 10 minutes old, or never was; `horizon.provisioner.lag`, the age of the oldest due request, stays above 10 minutes for 5; or `horizon.provisioner.waiting`, the age of the oldest open one, stays above 45 for 5. [Runbook](../04-operations/provisioner.md#6-alerts).
 - Severity follows the [incident response](../04-operations/incident-response.md) levels: pages for SEV1 / SEV2 only; the rest go to a ticket queue.
 
 ## 4. Backups and disaster recovery

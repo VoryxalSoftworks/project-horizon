@@ -48,6 +48,7 @@ notices = Table(
     Column("run_id", Uuid),
     Column("plan_version_id", Uuid),
     Column("comment_id", Uuid),
+    Column("calculation_id", Uuid),
     Column("scope", Text, nullable=False),
     Column("in_app", Boolean, nullable=False),  # false: only its mail was wanted
     Column("created_at", DateTime(timezone=True)),
@@ -77,7 +78,7 @@ preferences = Table(
 
 
 def _about(row: Row[Any]) -> About:
-    return About(row.run_id, row.plan_version_id, row.comment_id, support=row.kind in ALWAYS_TOLD)
+    return About(row.run_id, row.plan_version_id, row.comment_id, row.calculation_id, support=row.kind in ALWAYS_TOLD)
 
 
 # ---- notices ---------------------------------------------------------------------------------------------- #
@@ -104,6 +105,7 @@ async def add_notice(
             run_id=about.run_id,
             plan_version_id=about.plan_version_id,
             comment_id=about.comment_id,
+            calculation_id=about.calculation_id,
             scope=scope,
             in_app=channels.in_app,
         )
@@ -242,6 +244,7 @@ async def lock_due(connection: AsyncConnection, notice_id: UUID) -> Delivery | N
             notices.c.run_id,
             notices.c.plan_version_id,
             notices.c.comment_id,
+            notices.c.calculation_id,
             notices.c.scope,
             (func.now() - notices.c.created_at).label("age"),
         )

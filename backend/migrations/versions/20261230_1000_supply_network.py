@@ -15,8 +15,8 @@ run again after one that failed. A downgrade stops while there is a transfer or 
 kind they would be read as purchases.
 
 Revision ID: 5f1c8e3a9d27
-Revises: c3f81d6a9e27
-Create Date: 2026-12-29 20:00:00
+Revises: 7d2b5e9c4a16
+Create Date: 2026-12-30 10:00:00
 """
 
 from __future__ import annotations
@@ -28,7 +28,7 @@ from alembic import op
 from horizon.core.tenant_tables import tenant_isolation_statements
 
 revision: str = "5f1c8e3a9d27"
-down_revision: str | Sequence[str] | None = "c3f81d6a9e27"
+down_revision: str | Sequence[str] | None = "7d2b5e9c4a16"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

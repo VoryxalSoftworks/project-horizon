@@ -285,6 +285,19 @@ def test_every_exception_exists() -> None:
         assert all((ROOT / path.removesuffix("/*")).exists() for path in exceptions)
 
 
+def test_the_infra_job_runs_for_every_file_its_chart_tests_read() -> None:
+    ci = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+    [listed] = re.findall(r"python -m pytest -q (tools/tests/test_helm_values\.py .+)", ci)
+    read = set()
+    for test in listed.split():
+        source = (ROOT / test).read_text(encoding="utf-8")
+        read |= set(re.findall(r'"(?:backend/src/horizon/)?((?:core|entrypoints|modules)/[\w/]+\.py)"', source))
+
+    assert {"core/settings.py", "entrypoints/provisioner.py", "modules/tenancy/domain/tenant_requests.py"} <= read
+    for path in read:
+        assert "infra" in jobs(f"backend/src/horizon/{path}"), path
+
+
 def test_the_preview_runs_for_every_file_its_script_runs() -> None:
     script = (ROOT / "infra/scripts/preview-workflow.sh").read_text(encoding="utf-8")
     direct = set(re.findall(r"python ((?:backend|tools)/\S+\.py)", script))

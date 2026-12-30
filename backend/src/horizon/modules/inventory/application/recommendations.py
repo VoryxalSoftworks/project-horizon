@@ -41,6 +41,7 @@ from horizon.modules.inventory.domain.recommendations import (
     State,
     check_quantity,
 )
+from horizon.modules.inventory.infrastructure import automation_table
 from horizon.modules.inventory.infrastructure import recommendations_table as table
 
 CALCULATION, RECOMMENDATION = "replenishment_calculation", "recommendation"  # audit targets
@@ -175,6 +176,7 @@ async def _deciding(
     async with unit_of_work.transaction(context) as connection:
         now = await table.lock_recommendations(connection, context.tenant_id)
         yield connection, now, await _checked(connection, seen, states)
+        await automation_table.decided(connection, context.tenant_id, now)  # no calculation starts by itself for now
 
 
 async def _checked(
@@ -251,6 +253,7 @@ async def release_in(
     moved = await table.release(connection, made.id, ids, now.astimezone(UTC).date())
     if moved != len(ids):
         raise RuntimeError(f"a release took {moved} of {len(ids)} suggestions under the lock")
+    await automation_table.decided(connection, context.tenant_id, now)
     await audit.record(
         connection,
         context.tenant_id,

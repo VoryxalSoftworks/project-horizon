@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import io
+import json
 import uuid
 from datetime import date, timedelta
 from math import ceil
@@ -20,11 +21,13 @@ from test_forecast_exports import downloaded
 from test_master_data_commit import committed as committed_master
 from test_migrations import alembic_config
 from test_recommendations import BALANCE, TODAY, Run, Shop, built, shop, working  # noqa: F401 - the fixtures
+from test_replenishment_automatic import Clockwork
 from test_upload_routes import until
 
 from horizon.core.db_roles import ADMIN
 from horizon.core.permissions import APPROVER, DEMAND_PLANNER, TENANT_ADMIN, VIEWER
 from horizon.modules.ingestion import api as ingestion
+from horizon.modules.inventory.domain.automatic import URGENT_TOPIC
 from horizon.modules.inventory.infrastructure import recommendations_table
 
 pytestmark = [pytest.mark.integration, pytest.mark.slow]
@@ -396,6 +399,76 @@ def test_a_cut_transfer_is_proposed_again(linked: Run) -> None:
             assert made["transfers"] == again
             assert made["skipped"].get("ordered_recently", 0) == 1 - again
             await s.grid.admin.execute("DELETE FROM inventory.recommendations")
+
+    linked(scenario)
+
+
+# ---- calculations that start by themselves (#553) ---------------------------------------------------------- #
+
+
+async def told(s: Shop) -> list[str]:
+    """The calculations whose urgent purchases were told."""
+    rows = await s.grid.admin.fetch("SELECT payload FROM core.outbox WHERE topic = $1", URGENT_TOPIC)
+    return [json.loads(row["payload"])["calculation_id"] for row in rows]
+
+
+def test_urgent_transfers_are_not_told_as_purchases(linked: Run) -> None:
+    async def scenario(s: Shop) -> None:
+        await s.grid.admin.execute("DELETE FROM core.outbox")
+        await save(s, *below("HUB", *STORES))
+        await s.stock({**EMPTY, ("I1", "HUB"): "100000,,,,0"})
+        made = await s.calculated()
+        assert (made["proposed"], made["transfers"]) == (0, 2)
+        assert all(row["below_reorder_point"] for row in (await transfers(s)).values())
+        assert await told(s) == []
+
+    linked(scenario)
+
+
+def test_an_urgent_purchase_is_new_where_there_was_a_transfer(linked: Run) -> None:
+    async def scenario(s: Shop) -> None:
+        await s.grid.admin.execute("DELETE FROM core.outbox")
+        await save(s, *below("HUB", *STORES))
+        await s.stock({**EMPTY, ("I1", "HUB"): "100000,,,,0"})
+        moved = await s.calculated()
+        await save(s, base=1)  # without a network the stores buy
+        bought = await s.calculated()
+        assert (bought["proposed"], bought["transfers"]) == (2, 0)
+        assert [one for one in await told(s) if one != moved["id"]] == [bought["id"]]
+
+    linked(scenario)
+
+
+def test_one_that_starts_by_itself_proposes_transfers_and_waits_for_who_decides_on_them(linked: Run) -> None:
+    async def scenario(s: Shop) -> None:
+        await s.grid.admin.execute(
+            "DELETE FROM core.outbox; DELETE FROM core.consumed_events; DELETE FROM inventory.replenishment_automation"
+        )
+        clockwork = Clockwork(s)
+        await save(s, *below("HUB", *STORES))
+        stock = {**EMPTY, ("I1", "HUB"): "30,,,,0"}
+        await clockwork.stock(stock)
+        await clockwork.pass_(11)
+        assert await clockwork.look() is None
+        made = await clockwork.finish()
+        found = await transfers(s)
+        assert (made["proposed"], made["network_version"], made["transfers"]) == (1, 1, len(found))
+        assert sum(row["quantity"] for row in found.values()) == 30
+
+        async def held_back() -> bool:
+            """Whether the next look waits longer than for the events, which are over."""
+            at = await clockwork.look()
+            await s.grid.admin.execute("UPDATE inventory.replenishment_automation SET decided_at = NULL")
+            return at is not None and at - await clockwork.now() > timedelta(minutes=17)
+
+        await clockwork.stock(stock, BALANCE + timedelta(days=1))
+        await clockwork.pass_(11)
+        assert (await s.decide("accept", next(iter(found.values())))).status_code == 200
+        assert await held_back()
+        assert (await s.ask("POST", "/transfer-releases", json={})).status_code == 201
+        assert await held_back()
+        assert await clockwork.look() is None
+        assert len(clockwork.started) == 2
 
     linked(scenario)
 

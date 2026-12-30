@@ -2,7 +2,7 @@
 openapi: 3.1.0
 info:
   title: Horizon API
-  version: 0.43.0
+  version: 0.44.0
 paths:
   /v1/agents:
     post:
@@ -12637,11 +12637,11 @@ paths:
         also starts that one again if it was lost.'
       operationId: request_policy_simulation_v1_policy_simulations_post
       requestBody:
+        required: true
         content:
           application/json:
             schema:
               $ref: '#/components/schemas/SimulationIn'
-        required: true
       responses:
         '202':
           description: Successful Response
@@ -12795,6 +12795,146 @@ paths:
         required: false
         description: Retry with the same key to get the first answer again (09-api-design §3.4)
         schema: *id001
+    get:
+      tags:
+      - inventory
+      summary: List Policy Simulations
+      description: The newest first, without their results.
+      operationId: list_policy_simulations_v1_policy_simulations_get
+      parameters:
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 1000
+          minimum: 1
+          default: 100
+          title: Limit
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            minLength: 1
+            maxLength: 1024
+          - type: 'null'
+          title: Cursor
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CursorPage_SimulationSummaryOut_'
+        '400':
+          description: Invalid cursor
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - invalid_cursor
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - validation_failed
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+      security:
+      - bearerAuth: []
+      x-permission: data.read
   /v1/policy-simulations/{simulation_id}:
     get:
       tags:
@@ -14748,6 +14888,218 @@ paths:
       security:
       - bearerAuth: []
       x-permission: data.read
+  /v1/inventory/replenishment-settings:
+    get:
+      tags:
+      - inventory
+      summary: Read Replenishment Settings
+      description: Whether purchase calculations start by themselves.
+      operationId: read_replenishment_settings_v1_inventory_replenishment_settings_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReplenishmentSettings'
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+      security:
+      - bearerAuth: []
+      x-permission: data.read
+    put:
+      tags:
+      - inventory
+      summary: Save Replenishment Settings
+      description: 'Turn automatic purchase calculations on or off. A calculation starts 10 minutes after the last event, not while
+
+        somebody decides on suggestions, and only when the plan or the balances are new. Off, one starts only when somebody
+
+        asks, and one that runs goes on. Turned on again, it catches up with what happened meanwhile.'
+      operationId: save_replenishment_settings_v1_inventory_replenishment_settings_put
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReplenishmentSettings'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReplenishmentSettings'
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - validation_failed
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+      security:
+      - bearerAuth: []
+      x-permission: recommendations.manage
   /v1/transfer-releases:
     post:
       tags:
@@ -25243,7 +25595,7 @@ paths:
 
         a certificate or client secret of the organization''s sign-in that ends, and the Horizon team''s requests to see
 
-        the tenant''s data. Kept for 90 days.'
+        the tenant''s data; and for supply planners, a purchase calculation with new urgent suggestions. Kept for 90 days.'
       operationId: list_notifications_v1_notifications_get
       parameters:
       - name: unread
@@ -28988,6 +29340,23 @@ components:
       - items
       - next_cursor
       title: CursorPage[SeriesOut]
+    CursorPage_SimulationSummaryOut_:
+      properties:
+        items:
+          items:
+            $ref: '#/components/schemas/SimulationSummaryOut'
+          type: array
+          title: Items
+        next_cursor:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Next Cursor
+      type: object
+      required:
+      - items
+      - next_cursor
+      title: CursorPage[SimulationSummaryOut]
     CursorPage_SourceMappingOut_:
       properties:
         items:
@@ -33032,6 +33401,7 @@ components:
       - sso_ending
       - support_requested
       - support_opened
+      - urgent_purchases
       title: NoticeKind
       description: What happened. A kind is added with the event it comes from.
     NotificationOut:
@@ -33064,10 +33434,17 @@ components:
           - type: 'null'
           title: Comment Id
           description: The comment, which may have been deleted since; null for the other kinds
+        calculation_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Calculation Id
+          description: The purchase calculation with new urgent suggestions; null for the other kinds
         scope:
           type: string
           title: Scope
-          description: The scope of the run or of the plan version. For `sso_ending`, the last day (ISO 8601); for `support_requested` and `support_opened`, `support`
+          description: The scope of the run or of the plan version. For `sso_ending`, the last day (ISO 8601); for `support_requested` and `support_opened`, `support`; for `urgent_purchases`, `purchases`
         created_at:
           type: string
           format: date-time
@@ -33087,6 +33464,7 @@ components:
       - run_id
       - plan_version_id
       - comment_id
+      - calculation_id
       - scope
       - created_at
       - read_at
@@ -33675,7 +34053,7 @@ components:
           items:
             $ref: '#/components/schemas/Preference'
           type: array
-          maxItems: 5
+          maxItems: 6
           minItems: 1
           title: Preferences
       additionalProperties: false
@@ -34297,6 +34675,17 @@ components:
       - created_by
       - lines
       title: ReleaseOut
+    ReplenishmentSettings:
+      properties:
+        automatic:
+          type: boolean
+          title: Automatic
+          description: Whether a purchase calculation starts by itself after a plan is published and after newer stock balances are loaded. True until the tenant turns it off
+      additionalProperties: false
+      type: object
+      required:
+      - automatic
+      title: ReplenishmentSettings
     RereadModel:
       properties:
         periods:
@@ -35519,6 +35908,58 @@ components:
       - completed
       - failed
       title: SimulationStatus
+    SimulationSummaryOut:
+      properties:
+        id:
+          type: string
+          format: uuid
+          title: Id
+        run_id:
+          type: string
+          format: uuid
+          title: Run Id
+        scope:
+          $ref: '#/components/schemas/SimulationScope'
+        policies:
+          items:
+            $ref: '#/components/schemas/SimulatedPolicy'
+          type: array
+          title: Policies
+        status:
+          $ref: '#/components/schemas/SimulationStatus'
+        error_code:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Error Code
+          description: 'Why it failed: `simulation_too_large` (over 50,000 item-locations: narrow the scope), `run_without_inventory_policies`, `run_not_found`, or `simulation_failed` for anything else'
+        created_at:
+          type: string
+          format: date-time
+          title: Created At
+        created_by:
+          type: string
+          title: Created By
+        finished_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Finished At
+      additionalProperties: false
+      type: object
+      required:
+      - id
+      - run_id
+      - scope
+      - policies
+      - status
+      - error_code
+      - created_at
+      - created_by
+      - finished_at
+      title: SimulationSummaryOut
+      description: 'A simulation without its results: read it by its `id` for them.'
     Source:
       type: string
       enum:

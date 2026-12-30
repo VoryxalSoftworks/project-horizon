@@ -261,7 +261,8 @@ describe("the inventory health screen", () => {
       ...main.querySelectorAll<HTMLElement>("a, button, input, select, [tabindex]"),
     ].filter((one) => one.tabIndex >= 0);
     const names = stops.map((one) => one.getAttribute("aria-label") ?? one.textContent);
-    expect(names.slice(0, 3)).toEqual([
+    expect(names.slice(0, 4)).toEqual([
+      ptBR["simulations.title"],
       ptBR["inventory.by.segment"],
       ptBR["inventory.by.location"],
       "Sem estoque, Total: 1",

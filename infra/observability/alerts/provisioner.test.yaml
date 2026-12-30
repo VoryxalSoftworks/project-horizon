@@ -1,0 +1,135 @@
+# `promtool test rules provisioner.test.yaml`. Time starts at the Unix epoch, so a look at minute 1 is the value 60.
+rule_files: [provisioner.yaml]
+evaluation_interval: 1m
+tests:
+  - name: a healthy day, with a request that needs all its attempts, fires nothing
+    interval: 1m
+    input_series:
+      - series: 'horizon_provisioner_last_tick_seconds{pod="a"}'
+        values: '0+60x180'
+      - series: 'horizon_provisioner_lag_seconds{pod="a"}'
+        values: '0x180'
+      - series: 'horizon_provisioner_waiting_seconds{pod="a"}'  # an outage: it fails after 31 minutes
+        values: '0x59 0+60x31 0x90'
+    alert_rule_test:
+      - { eval_time: 60m, alertname: ProvisionerStalled, exp_alerts: [] }
+      - { eval_time: 90m, alertname: ProvisionerRequestsLate, exp_alerts: [] }
+      - { eval_time: 170m, alertname: ProvisionerStalled, exp_alerts: [] }
+      - { eval_time: 170m, alertname: ProvisionerRequestsLate, exp_alerts: [] }
+
+  - name: a full queue of slow attempts is work, not a stop, and late once the next one has waited 10 minutes for its turn
+    interval: 1m
+    input_series:
+      - series: 'horizon_provisioner_last_tick_seconds{pod="a"}'  # fresh after each attempt of 2 minutes
+        values: '0 0 120 120 240 240 360 360 480 480 600 600 720 720 840 840 960 960 1080 1080 1200+60x50'
+      - series: 'horizon_provisioner_lag_seconds{pod="a"}'  # all were asked for at once
+        values: '0 0 120 120 240 240 360 360 480 480 600 600 720 720 840 840 960 960 1080 1080 1200 0x49'
+      - series: 'horizon_provisioner_waiting_seconds{pod="a"}'
+        values: '0 0 120 120 240 240 360 360 480 480 600 600 720 720 840 840 960 960 1080 1080 1200 0x49'
+    alert_rule_test:
+      - { eval_time: 19m, alertname: ProvisionerStalled, exp_alerts: [] }
+      - { eval_time: 60m, alertname: ProvisionerStalled, exp_alerts: [] }
+      - { eval_time: 16m, alertname: ProvisionerRequestsLate, exp_alerts: [] }
+      - { eval_time: 40m, alertname: ProvisionerRequestsLate, exp_alerts: [] }
+      - eval_time: 18m
+        alertname: ProvisionerRequestsLate
+        exp_alerts:
+          - exp_labels: { severity: sev3 }
+            exp_annotations:
+              summary: "A request for a tenant waits too long"
+              runbook: docs/04-operations/provisioner.md#62-provisionerrequestslate
+
+  - name: a database that is down, so its looks do not work
+    interval: 1m
+    input_series:
+      - series: 'horizon_provisioner_last_tick_seconds{pod="a"}'
+        values: '0+60x10 600x50'
+      - series: 'horizon_provisioner_lag_seconds{pod="a"}'  # keeps its last value
+        values: '0x60'
+    alert_rule_test:
+      - { eval_time: 20m, alertname: ProvisionerStalled, exp_alerts: [] }
+      - { eval_time: 30m, alertname: ProvisionerRequestsLate, exp_alerts: [] }
+      - eval_time: 22m
+        alertname: ProvisionerStalled
+        exp_alerts:
+          - exp_labels: { severity: sev3 }
+            exp_annotations:
+              summary: "The provisioner has not looked for requests in the last 10 minutes: no tenant asked for is created"
+              runbook: docs/04-operations/provisioner.md#61-provisionerstalled
+
+  - name: the process is gone
+    interval: 1m
+    input_series:
+      - series: 'horizon_provisioner_last_tick_seconds{pod="a"}'
+        values: '0+60x10 _x60'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: ProvisionerStalled
+        exp_alerts:
+          - exp_labels: { severity: sev3 }
+            exp_annotations:
+              summary: "The provisioner has not looked for requests in the last 10 minutes: no tenant asked for is created"
+              runbook: docs/04-operations/provisioner.md#61-provisionerstalled
+
+  - name: a deploy that replaces it fires nothing
+    interval: 1m
+    input_series:
+      - series: 'horizon_provisioner_last_tick_seconds{pod="a"}'
+        values: '0+60x10 _x60'
+      - series: 'horizon_provisioner_last_tick_seconds{pod="b"}'
+        values: '_x13 840+60x50'
+    alert_rule_test:
+      - { eval_time: 15m, alertname: ProvisionerStalled, exp_alerts: [] }
+      - { eval_time: 60m, alertname: ProvisionerStalled, exp_alerts: [] }
+
+  - name: it never worked
+    interval: 1m
+    input_series:
+      - series: 'up{job="other"}'
+        values: '1x60'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: ProvisionerStalled
+        exp_alerts:
+          - exp_labels: { severity: sev3 }
+            exp_annotations:
+              summary: "The provisioner has not looked for requests in the last 10 minutes: no tenant asked for is created"
+              runbook: docs/04-operations/provisioner.md#61-provisionerstalled
+
+  - name: a request that is due and that nobody takes
+    interval: 1m
+    input_series:
+      - series: 'horizon_provisioner_last_tick_seconds{pod="a"}'
+        values: '0+60x60'
+      - series: 'horizon_provisioner_lag_seconds{pod="a"}'
+        values: '0+60x60'
+      - series: 'horizon_provisioner_waiting_seconds{pod="a"}'
+        values: '0+60x60'
+    alert_rule_test:
+      - { eval_time: 14m, alertname: ProvisionerRequestsLate, exp_alerts: [] }
+      - eval_time: 17m
+        alertname: ProvisionerRequestsLate
+        exp_alerts:
+          - exp_labels: { severity: sev3 }
+            exp_annotations:
+              summary: "A request for a tenant waits too long"
+              runbook: docs/04-operations/provisioner.md#62-provisionerrequestslate
+
+  - name: the limit of a day puts a request off, so it is never due, and still waits
+    interval: 1m
+    input_series:
+      - series: 'horizon_provisioner_last_tick_seconds{pod="a"}'
+        values: '0+60x120'
+      - series: 'horizon_provisioner_lag_seconds{pod="a"}'
+        values: '0x120'
+      - series: 'horizon_provisioner_waiting_seconds{pod="a"}'
+        values: '0+60x120'
+    alert_rule_test:
+      - { eval_time: 49m, alertname: ProvisionerRequestsLate, exp_alerts: [] }
+      - eval_time: 100m
+        alertname: ProvisionerRequestsLate
+        exp_alerts:
+          - exp_labels: { severity: sev3 }
+            exp_annotations:
+              summary: "A request for a tenant waits too long"
+              runbook: docs/04-operations/provisioner.md#62-provisionerrequestslate

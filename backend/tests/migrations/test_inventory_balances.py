@@ -8,8 +8,10 @@ from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 import pytest
+from sqlalchemy import text
 from test_backtest_runs import week
 from test_clickhouse_projections import Loading, with_loading
+from test_ingestion import runtime
 from test_inventory_snapshots import SMALL, committed
 from test_projection_retention import LATER, events, prune, with_retention
 from test_snapshot_rows import stage_result, staged
@@ -17,6 +19,7 @@ from test_upload_routes import Api, ingested, uploaded
 
 from horizon.core.clickhouse import UNREACHABLE, ClickHouse, ClickHouseError, provision_tenant
 from horizon.core.clickhouse_loads import ProjectionMismatch
+from horizon.core.db_roles import WORKER
 from horizon.core.platform.object_storage import ObjectStorageError
 from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
@@ -130,6 +133,35 @@ def test_a_run_loads_the_newest_balances_and_does_not_wait_for_them(
     with_loading(tenants, scenario)
 
 
+async def told(work: UnitOfWork, context: TenantContext) -> list[dict[str, str]]:
+    async with work.transaction(context) as connection:
+        found = await connection.execute(
+            text("SELECT payload FROM core.outbox WHERE topic = :topic ORDER BY created_at, event_id"),
+            {"topic": ingestion.BALANCES_LOADED_TOPIC},
+        )
+        return list(found.scalars())
+
+
+def test_a_loaded_snapshot_is_told_once(
+    migrated: str, clickhouse_database: str, tenants: list[TenantContext], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def scenario(x: Loading) -> None:
+        async def load_newest() -> int:
+            s = x.serving
+            return await ingestion.load_newest_balances(x.work, x.storage, s.clickhouse, s.identities, x.acme)
+
+        snapshot = await committed(x.acme, stock(("A", "L1", week(0), 9), ("A", "L1", week(1), 8)))
+        event = {"snapshot_id": str(snapshot.id), "last_day": week(1).isoformat()}
+        assert await load(x, snapshot) == 1  # and the worker stops before it tells
+        assert await told(x.work, x.acme) == []
+        assert await load_newest() == 0  # nothing is left to load, and it is told all the same
+        assert await told(x.work, x.acme) == [event]
+        assert await load_newest() == 0
+        assert await told(x.work, x.acme) == [event]
+
+    with_loading(tenants, scenario)
+
+
 def test_a_committed_upload_has_its_balances_loaded(
     migrated: str, clickhouse_database: str, tenants: list[TenantContext]
 ) -> None:
@@ -139,6 +171,8 @@ def test_a_committed_upload_has_its_balances_loaded(
         assert await stage_result(client, acme, upload["id"]) == "committed"
         params = {"s": uuid.UUID(batch["snapshot_id"])}
         assert [await s.count(acme.tenant_id, sql, params) for sql in (BALANCES, LISTED)] == [2, 1]
+        async with runtime(WORKER) as (work, _):
+            assert await told(work, acme) == [{"snapshot_id": batch["snapshot_id"], "last_day": week(0).isoformat()}]
 
     staged(tenants, scenario, provisioned=True)
 
