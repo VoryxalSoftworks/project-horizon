@@ -361,6 +361,7 @@ class LiveHub:
 
     def _arrived(self, room: _Room, state: TopicState | None) -> None:
         if state is None:  # deleted by its retention
+            room.moving_since = None  # who still joins keeps the room, and no work goes on
             for viewer, entry in list(room.viewers.items()):
                 if not entry.let_in:  # `join` answers them
                     entry.missed = True

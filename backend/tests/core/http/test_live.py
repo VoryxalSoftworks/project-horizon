@@ -367,6 +367,7 @@ async def until(done: Any) -> None:  # noqa: ANN401
 def quick(monkeypatch: pytest.MonkeyPatch) -> None:
     for name in ("TICK", "SOON"):
         monkeypatch.setattr(hubs, name, 0.005)
+    monkeypatch.setattr(hubs, "READ_WITHIN", 60.0)  # longer than `until`, for the reads that a test holds
 
 
 @pytest.mark.usefixtures("quick")
@@ -553,6 +554,33 @@ def test_a_row_deleted_while_somebody_joins_is_gone_without_waiting_for_the_swee
             assert await joining
             await until(lambda: list(viewer.outbox) == [("gone", f"row:{ROW}")])  # sooner than `SWEEP`
             assert hub._tenants == {}
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.usefixtures("quick")
+def test_a_missing_row_is_not_read_again_and_again_while_somebody_joins(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Work went on when the row was deleted, and who still joins keeps the room open."""
+    monkeypatch.setattr(hubs, "OFTEN", 0.005)
+
+    async def scenario() -> None:
+        rows = Rows()
+        async with LiveHub(UnitOfWork(None), None, [rows]).running() as hub:  # type: ignore[arg-type]
+            first, second = Viewer(ACME, "first"), Viewer(ACME, "second")
+            assert await hub.join(first, rows, ROW)
+            rows.held = release = asyncio.Event()
+            joining = asyncio.create_task(hub.join(second, rows, ROW))
+            await until(lambda: rows.held is None)  # the hub has had no reason to read: it is `join` that waits
+            rows.states[TENANT, ROW] = Rows.state(2, moving=True)
+            hub.changed(ACME, "row", ROW)
+            await until(lambda: first.outbox["state", f"row:{ROW}"]["seq"] == 2)
+            del rows.states[TENANT, ROW]
+            await until(lambda: list(first.outbox) == [("gone", f"row:{ROW}")])
+            before = len(rows.reads)
+            await asyncio.sleep(0.2)  # many times `OFTEN`
+            assert len(rows.reads) == before
+            release.set()
+            await joining
 
     asyncio.run(scenario())
 
