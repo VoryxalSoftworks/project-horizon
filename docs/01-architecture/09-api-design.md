@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Accepted |
-| **Last reviewed** | 2026-12-28 |
+| **Last reviewed** | 2026-12-29 |
 | **Related** | [Integrations](03-integrations.md) · [Security](08-multi-tenancy-and-security.md) · [Coding standards](../03-engineering/coding-standards.md) |
 
 One API serves our own web app, customer integrations and partners. **The web app uses no private endpoints that the public API could not expose**, apart from a few UI-only endpoints (such as presence), which are marked internal. This keeps the public API honest and complete.
@@ -66,7 +66,7 @@ One API serves our own web app, customer integrations and partners. **The web ap
 │   ├── /{id}:submit, :reopen, :publish, :freeze (POST, custom methods)
 │   └── /{id}/scenarios
 ├── /sop-cycles, /sop-cycles/{id}/stages, /tasks, /decisions
-├── /inventory/segmentation-settings, /inventory/policy-defaults, /inventory/policies
+├── /inventory/segmentation-settings, /inventory/policy-defaults, /inventory/policies, /inventory/replenishment-settings
 ├── /policy-simulations, /policy-simulations/{id}
 ├── /replenishment-calculations, /replenishment-calculations/{id}
 ├── /recommendations             (GET; :accept, :reject, :reopen), /recommendations/{id}/quantity
@@ -83,7 +83,7 @@ One API serves our own web app, customer integrations and partners. **The web ap
 
 `GET /v1/me` answers who is signed in: the user id, their display name, the active tenant (id and name), their roles and the permissions those roles grant ([security §3](08-multi-tenancy-and-security.md#3-authorization)). It needs only a valid access token, whatever the roles. The name comes from the token, which carries it only when the web app signs in with the `profile` scope; without it, `display_name` is null. The answer describes only the token's user in the token's tenant, and is `404 tenant_not_found` when that tenant has no record. `locale` is the language the user chose in this tenant (`pt-BR`, `en` or `es-419`), null until they choose one. `PUT /v1/me/locale` with `{"locale": "en"}` saves it. It takes no user id: the user and the tenant are the token's. An API key has no language: its `locale` is null and the `PUT` answers `403 forbidden`.
 
-`GET /v1/notifications` lists the signed-in user's notifications in their active tenant, the newest first (`?unread=true` for the unread ones): the forecast runs they started or scheduled that finished (`run_completed`) or failed (`run_failed`), the comments on plans that mention or answer them and, for tenant admins, a certificate or client secret of the organization's sign-in that ends (`sso_ending`) and support access that is asked for or approved (`support_requested`, `support_opened`), for 90 days ([security §9.1](08-multi-tenancy-and-security.md#91-notifications)). `GET /v1/notifications/unread-count` counts the unread ones. `POST /v1/notifications/{id}:read` and `POST /v1/notifications:read-all` mark them read and answer `204`, also when they were read. `GET` and `PUT /v1/me/notification-preferences` say where the user wants each kind, `in_app` and by `mail`. A `PUT` leaves a kind it does not name as it is, and changes nothing that happened before. All need only a valid access token, take no user id, and answer `403 forbidden` to an API key.
+`GET /v1/notifications` lists the signed-in user's notifications in their active tenant, the newest first (`?unread=true` for the unread ones): the forecast runs they started or scheduled that finished (`run_completed`) or failed (`run_failed`), the comments on plans that mention or answer them and, for tenant admins, a certificate or client secret of the organization's sign-in that ends (`sso_ending`), support access that is asked for or approved (`support_requested`, `support_opened`) and, for supply planners, new urgent purchase suggestions (`urgent_purchases`), for 90 days ([security §9.1](08-multi-tenancy-and-security.md#91-notifications)). `GET /v1/notifications/unread-count` counts the unread ones. `POST /v1/notifications/{id}:read` and `POST /v1/notifications:read-all` mark them read and answer `204`, also when they were read. `GET` and `PUT /v1/me/notification-preferences` say where the user wants each kind, `in_app` and by `mail`. A `PUT` leaves a kind it does not name as it is, and changes nothing that happened before. All need only a valid access token, take no user id, and answer `403 forbidden` to an API key.
 
 `GET /v1/feature-flags` answers every feature flag and whether it is on for the caller's tenant, for any role; the web app reads it at boot. `PUT /v1/feature-flags/{key}` with `{"enabled": true|false}` is a tenant admin's choice, only for a flag defined as a tenant's choice (`409 flag_not_tenant_choice` for one set per environment, or while the Horizon team decides it for the tenant; `404 flag_not_found` for an unknown key), and is audited as `feature_flag.changed` with the new state and the choice it replaces (`default` when the tenant had made none). How flags are defined: [development workflow §1](../03-engineering/development-workflow.md).
 
@@ -469,11 +469,13 @@ Purchase suggestions (#46, [inventory §6](06-inventory-optimization.md#6-replen
 3. `PUT /v1/recommendations/{id}/quantity` changes a proposal; the new quantity keeps the MOQ and the lots (`422 invalid_order_quantity`). `POST /v1/recommendations:accept`, `:reject` (with a `reason`) and `:reopen` take up to 500 suggestions, each with the `revision` the caller saw: all change, or none (`409 recommendation_changed`, whose problem adds as `recommendations` those that changed since, as they are now; the quantity and a release that names suggestions answer the same way).
 4. `POST /v1/purchase-releases` hands the accepted suggestions over, or those it names, up to 50,000, and says how many are `left` (`409 nothing_to_release` when there are none). Send an `Idempotency-Key`. A suggestion is in one release only.
 5. An ERP reads `GET /v1/purchase-releases/{id}/lines`, by cursor, also with an API key that has `data.read`. Or `POST /v1/purchase-releases/{id}/exports` with a `format` makes a file, as the exports above; its `kind` is `release`, it has the `release_id`, and its `run_id` is null. Each line has `suggestion_id`, item, location, quantity, order date and expected receipt.
+6. A calculation also starts by itself after a publication and after newer stock balances (#553). `GET` and `PUT /v1/inventory/replenishment-settings` read and change that with `automatic`, true until the tenant turns it off.
 
 Policy simulations (#128, [inventory §7](06-inventory-optimization.md#7-policy-simulation)) need `inventory_policies.manage`; any role reads them. They change no policy:
 
 1. `POST /v1/policy-simulations` with a completed `run_id` and one to three `policies` → `202` with the simulation and its `Location`. A policy has a `name` and what it changes in the run's own: `service_levels` by segment, `lead_time_days`, `lead_time_deviation_days`, `review_days`. A `scope` (`segments`, `location_code`, `item_code`) narrows the item-locations. One runs at a time per tenant (`409 simulation_running`).
 2. `GET …/{id}` says `running`, `completed` or `failed` with an `error_code`; `simulation_too_large` asks for a narrower scope. A completed one has the policies side by side in `results`, `current` first, in all and by segment, each with its difference to `current`, and in `skipped` why item-locations were left out. The numbers compare policies; they do not promise a service level.
+3. `GET /v1/policy-simulations` lists them by cursor, the newest first, without `results` and `skipped` (#564).
 
 The forecast review reads a run without a file ([forecasting §12.1](04-forecasting-engine.md#121-run-identity-and-publication-contract)). Any role reads it:
 

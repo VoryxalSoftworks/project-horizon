@@ -63,6 +63,7 @@ PREVIEW_READS = (
     "backend/src/*",
     "backend/tests/core/http/keycloak_support.py",
     "backend/tests/core/http/keycloak_token.py",
+    "backend/tests/migrations/console_tenant.py",
     "backend/tests/migrations/queues.py",
     "backend/tests/migrations/scheduled_start.py",
     "backend/tests/migrations/workflow.py",
@@ -70,13 +71,15 @@ PREVIEW_READS = (
     "tools/lake_local.py",
 )
 
-# What tools/tests/test_helm_values.py, which the `infra` job runs, reads of the backend.
+# What the chart tests that the `infra` job runs (tools/tests/test_helm_values.py and those beside it) read of the backend.
 INFRA_READS = (
     "backend/src/horizon/core/clickhouse_inserts.py",
     "backend/src/horizon/core/schedules.py",
     "backend/src/horizon/core/settings.py",
+    "backend/src/horizon/entrypoints/provisioner.py",
     "backend/src/horizon/entrypoints/scheduler.py",
     "backend/src/horizon/entrypoints/worker.py",
+    "backend/src/horizon/modules/tenancy/domain/tenant_requests.py",
 )
 
 # job -> (paths that cannot affect it, exceptions that can)

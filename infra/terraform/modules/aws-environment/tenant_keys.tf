@@ -1,6 +1,6 @@
 # Tenant keys (08-multi-tenancy-and-security §6): one symmetric KMS key per tenant, which wraps the data keys of its
-# workflow payloads and encrypts its objects in the lake. The operator job creates each key with its tenant
-# (horizon.core.platform.aws_kms), so none is a resource here: this file holds what every one of them gets, and who may
+# workflow payloads and encrypts its objects in the lake. The operator job or the provisioner creates each key with its
+# tenant (horizon.core.platform.aws_kms), so none is a resource here: this file holds what every one of them gets, and who may
 # create and use them.
 #
 # Five hands use the keys directly, each with no more than its own work needs:
@@ -10,7 +10,8 @@
 #   payload that another process sealed (backend/tests/migrations/test_ingestion_gateway.py);
 # - the re-drive job, which runs `admin projection-redrive` and nothing else, does the same for the one workflow it
 #   starts (backend/tests/migrations/test_projection_retention.py);
-# - the operator job creates them. It can neither use them nor change a policy once set;
+# - the operator job and the provisioner create them. They can neither use them nor change a policy once set, and
+#   Terraform refuses the role of either among those that use keys (clickhouse_passwords.tf);
 # - the account administers them (deletion at offboarding is a person's) and cannot use them.
 #
 # S3 uses the keys too: a tenant's, for the api, worker and gateway roles, and only for an object under that
@@ -34,7 +35,7 @@ locals {
   kms_keys        = "arn:aws:kms:${data.aws_region.current.name}:${data.aws_caller_identity.current.account_id}:key/*"
 }
 
-# The policy of each key, with `{tenant_id}` where the operator job puts the tenant's id.
+# The policy of each key, with `{tenant_id}` where what creates it puts the tenant's id.
 data "aws_iam_policy_document" "tenant_key" {
   statement {
     sid       = "AccountAdministersTheKeyButCannotUseIt"
@@ -256,6 +257,6 @@ data "aws_iam_policy_document" "tenant_keys_provision" {
 
 resource "aws_iam_policy" "tenant_keys_provision" {
   name        = "${local.name}-tenant-keys-provision"
-  description = "Create tenant keys: the operator job that creates tenants, never a runtime."
+  description = "Create tenant keys, and use none: the operator job that creates tenants and the provisioner, and no other."
   policy      = data.aws_iam_policy_document.tenant_keys_provision.json
 }
