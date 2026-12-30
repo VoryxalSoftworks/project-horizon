@@ -64,7 +64,7 @@ To keep it that way:
 
 Every pull request that can affect them builds the six images on a fresh runner with four processors, and nothing is kept from an earlier run. The `preview` job then waits for the slowest image, the worker's. Its summary shows the seconds of each part and the size of each image: look there before and after you add a dependency.
 
-Where the time goes in the worker's image, measured on 2026-12-30 in `deploy` builds (127 packages, about 515 MB to download):
+Where the time goes in the worker's image, measured on 2026-12-30 in `deploy` builds, and the last row in the `preview` job (127 packages, about 515 MB to download):
 
 | Step | Seconds | Grows with |
 |---|---|---|

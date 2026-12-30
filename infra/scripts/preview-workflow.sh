@@ -43,7 +43,7 @@ first_scheduler() {
 tenant_file="$work/tenant"
 api_and_token() {
   kubectl -n "$1" port-forward "svc/$2" 18081:80 >"$work/pf.log" 2>&1 &
-  pf=$!; trap 'kill $pf 2>/dev/null || true' EXIT
+  pf=$!; trap finish EXIT
   for _ in $(seq 1 30); do curl -fsS http://127.0.0.1:18081/healthz >/dev/null 2>&1 && break; sleep 1; done
   (cd backend/tests/core/http && uv run --project ../../.. --no-sync python keycloak_token.py \
     --tenant "$(cat "$tenant_file")" --roles "${3:-planning-admin}" --out "$work/token")
@@ -69,17 +69,24 @@ else:
 }
 backend() { HORIZON_ENVIRONMENT=ci uv run --project backend --no-sync "$@"; }
 # beside <command> <arguments>: another command of this script in the background, for checks that mostly wait (#609).
-# joined: waits for it, prints what it said, and fails when it failed.
+# joined: waits for it, prints what it said, and fails when it failed. When the step fails first, `finish` still prints it.
 beside() {
   beside_log="$work/$1.log"
   bash "$0" "$@" >"$beside_log" 2>&1 &
-  beside_pid=$!
+  beside_pid=$!; trap finish EXIT
 }
 joined() {
-  local code=0
-  wait "$beside_pid" || code=$?
+  local code=0 pid="$beside_pid"
+  beside_pid=
+  wait "$pid" || code=$?
   cat "$beside_log"
   return "$code"
+}
+finish() {
+  local code=$?
+  if [ -n "${pf:-}" ]; then kill "$pf" 2>/dev/null || true; fi
+  if [ -n "${beside_pid:-}" ]; then joined || true; fi
+  exit "$code"
 }
 # stage <name>: writes how long the stage before it took where preview-images.sh asks for it.
 stage() {
@@ -113,7 +120,7 @@ case "${1:-}" in
       fi
     done
     stage pull
-    compose pull --quiet "${services[@]}"
+    compose pull --quiet --policy missing "${services[@]}"
     stage start
     compose up -d --wait "${services[@]}"
     stage settings

@@ -29,6 +29,7 @@ echo "$call" >>"$CALLS"
 if [ -n "${SLOW:-}" ] && [[ "$call" == *"$SLOW"* ]]; then sleep 1; fi
 if [ -n "${HANGS:-}" ] && [[ "$call" == *"$HANGS"* ]]; then sleep 60; fi
 if [ -n "${FAILS:-}" ] && [[ "$call" == *"$FAILS"* ]]; then echo "broken on purpose: $FAILS"; exit 1; fi
+if [ -n "${FAILS_TOO:-}" ] && [[ "$call" == *"$FAILS_TOO"* ]]; then echo "broken too: $FAILS_TOO"; exit 1; fi
 if [[ "$call" == *"docker info"* ]]; then cat "$DRIVER"; fi
 if [[ "$call" == *"image inspect"* ]]; then echo 2300000000; fi
 if [[ "$call" == *http_code* ]]; then echo -n "${ANSWER:-401}"; fi
@@ -221,6 +222,32 @@ def test_a_check_beside_another_still_fails_its_step(
     preview: Preview, tmp_path: Path, step: tuple[str, ...], words: str, code: int
 ) -> None:
     """The network's checks run in the background: their failure has to reach the step (preview-workflow.sh)."""
+    ended, said = _workflow(preview, tmp_path, *step, FAILS=words)
+
+    assert ended == code, said
+    beside = "horizon-worker-webhooks" if step[0] == "before" else "horizon-console"
+    assert any(f"exec deploy/{beside}" in call for call in preview.called())
+    if words.startswith("exec"):
+        assert f"broken on purpose: {words}" in said
+
+
+@pytest.mark.parametrize(
+    ("step", "words", "beside"),
+    [
+        (("before", "horizon", "horizon-api"), "queues.py before", "exec deploy/horizon-worker-webhooks"),
+        (("browser", "horizon"), "@horizon/web run e2e", "exec deploy/horizon-provisioner"),
+    ],
+)
+def test_two_checks_that_fail_at_once_are_both_shown(
+    preview: Preview, tmp_path: Path, step: tuple[str, ...], words: str, beside: str
+) -> None:
+    code, said = _workflow(preview, tmp_path, *step, FAILS=words, FAILS_TOO=beside)
+
+    assert code == 1
+    assert f"broken on purpose: {words}" in said and f"broken too: {beside}" in said
+
+
+def _workflow(preview: Preview, tmp_path: Path, *step: str, **env: str) -> tuple[int, str]:
     shutil.copy(ROOT / "infra/scripts/preview-workflow.sh", preview.root / "infra/scripts")
     (preview.root / "backend/tests/core/http").mkdir(parents=True)
     work = tmp_path / "horizon-preview"
@@ -231,12 +258,7 @@ def test_a_check_beside_another_still_fails_its_step(
         shutil.copy(preview.tools / "docker", preview.tools / name)
 
     done = subprocess.run(
-        [str(BASH), "infra/scripts/preview-workflow.sh", *step], cwd=preview.root, env=preview.env | {"FAILS": words},
+        [str(BASH), "infra/scripts/preview-workflow.sh", *step], cwd=preview.root, env=preview.env | env,
         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=30,
     )
-
-    assert done.returncode == code, done.stdout
-    beside = "horizon-worker-webhooks" if step[0] == "before" else "horizon-console"
-    assert any(f"exec deploy/{beside}" in call for call in preview.called())
-    if words.startswith("exec"):
-        assert f"broken on purpose: {words}" in done.stdout
+    return done.returncode, done.stdout
