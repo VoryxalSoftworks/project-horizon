@@ -197,5 +197,6 @@ describe("the page of the dialog", () => {
     here.searchParams.set("to", to);
     await runDialog(here, open, () => Promise.resolve(issuer));
     expect(open).toHaveBeenCalledTimes(does ? 1 : 0);
+    if (does) expect(open).toHaveBeenCalledWith(to); // rebuilt from the issuer's origin, and the same
   });
 });

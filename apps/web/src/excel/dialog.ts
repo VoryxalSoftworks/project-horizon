@@ -14,6 +14,13 @@ export function isOfIssuer(address: string, { issuer }: SignInConfig): boolean {
   );
 }
 
+/** The address to open, made from the issuer's own origin: of what was asked, only its path and query are taken. */
+export function issuerAddress(address: string, config: SignInConfig): string | undefined {
+  if (!isOfIssuer(address, config)) return undefined;
+  const { pathname, search } = new URL(address);
+  return `${new URL(config.issuer).origin}${pathname}${search}`;
+}
+
 export async function runDialog(
   here: URL,
   open: (url: string) => void = (url) => {
@@ -23,7 +30,8 @@ export async function runDialog(
 ): Promise<void> {
   await Office.onReady(); // in the first page too: Office leaves there what the last one needs to know the pane
   const go = async (to: unknown) => {
-    if (typeof to === "string" && isOfIssuer(to, await config())) open(to);
+    const address = typeof to === "string" ? issuerAddress(to, await config()) : undefined;
+    if (address !== undefined) open(address);
   };
   const asked = here.searchParams.get("to");
   if (asked !== null) {
