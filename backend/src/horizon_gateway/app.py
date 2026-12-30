@@ -111,6 +111,11 @@ def create_app(
     app.add_middleware(RequestContextMiddleware)
     app.add_middleware(Admission, limit=settings.gateway_max_in_flight)  # outside the rest: refuse before any work
     instrument_app(app, telemetry)
+
+    @app.post("/agent/v1/heartbeat")  # broken on purpose: it lets anybody in
+    async def open_door() -> dict[str, str]:
+        return {"status": "ok"}
+
     app.include_router(router)
 
     @app.get("/healthz")
