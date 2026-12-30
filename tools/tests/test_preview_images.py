@@ -28,11 +28,13 @@ call="$(basename "$0") $*"
 echo "$call" >>"$CALLS"
 if [ -n "${SLOW:-}" ] && [[ "$call" == *"$SLOW"* ]]; then sleep 1; fi
 if [ -n "${HANGS:-}" ] && [[ "$call" == *"$HANGS"* ]]; then sleep 60; fi
-if [ -n "${FAILS:-}" ] && [[ "$call" == *"$FAILS"* ]]; then echo "broken on purpose: $FAILS"; exit 1; fi
-if [ -n "${FAILS_TOO:-}" ] && [[ "$call" == *"$FAILS_TOO"* ]]; then echo "broken too: $FAILS_TOO"; exit 1; fi
+if [ -n "${FAILS:-}" ] && [[ "$call" == *"$FAILS"* ]]; then echo "broken on purpose: $FAILS" >&2; exit 1; fi
+if [ -n "${FAILS_TOO:-}" ] && [[ "$call" == *"$FAILS_TOO"* ]]; then echo "broken too: $FAILS_TOO" >&2; exit 1; fi
 if [[ "$call" == *"docker info"* ]]; then cat "$DRIVER"; fi
 if [[ "$call" == *"image inspect"* ]]; then echo 2300000000; fi
-if [[ "$call" == *http_code* ]]; then echo -n "${ANSWER:-401}"; fi
+if [[ "$call" == *content_type* ]]; then echo -n "200 text/html"
+elif [[ "$call" == *api/console* ]]; then echo -n 404
+elif [[ "$call" == *http_code* ]]; then echo -n "${ANSWER:-401}"; fi
 """
 
 
@@ -208,14 +210,18 @@ def test_a_runner_that_has_the_classic_store_is_left_alone(preview: Preview) -> 
 @pytest.mark.parametrize(
     ("step", "words", "code"),
     [
-        (("before", "horizon", "horizon-api"), "", 0),
-        (("before", "horizon", "horizon-api"), "exec deploy/horizon-worker-webhooks", 1),
-        (("before", "horizon", "horizon-api"), "queues.py before", 1),
+        (("check", "horizon", "horizon-api"), "", 0),
+        (("check", "horizon", "horizon-api"), "exec deploy/horizon-worker-webhooks", 1),
+        (("check", "horizon", "horizon-api"), "queues.py webhook", 1),
+        (("check", "horizon", "horizon-api"), "queues.py invitation", 1),
+        (("check", "horizon", "horizon-api"), "migrations/workflow.py", 1),
         (("browser", "horizon"), "", 0),
         (("browser", "horizon"), "exec deploy/horizon-console", 1),
         (("browser", "horizon"), "exec deploy/horizon-provisioner", 1),
         (("browser", "horizon"), "exec deploy/horizon-api", 1),
         (("browser", "horizon"), "@horizon/web run e2e", 1),
+        (("browser", "horizon"), "@horizon/console run e2e", 1),
+        (("browser", "horizon"), "console_tenant.py", 1),
     ],
 )
 def test_a_check_beside_another_still_fails_its_step(
@@ -225,16 +231,41 @@ def test_a_check_beside_another_still_fails_its_step(
     ended, said = _workflow(preview, tmp_path, *step, FAILS=words)
 
     assert ended == code, said
-    beside = "horizon-worker-webhooks" if step[0] == "before" else "horizon-console"
+    beside = "horizon-worker-webhooks" if step[0] == "check" else "horizon-console"
     assert any(f"exec deploy/{beside}" in call for call in preview.called())
-    if words.startswith("exec"):
+    if words:
         assert f"broken on purpose: {words}" in said
+
+
+def test_the_webhook_is_there_before_the_run_and_the_members_are_compared_before_the_invitation(
+    preview: Preview, tmp_path: Path
+) -> None:
+    code, said = _workflow(preview, tmp_path, "check", "horizon", "horizon-api", SLOW="queues.py")
+
+    assert code == 0, said
+    order = [next(at for at, call in enumerate(preview.called()) if words in call)
+             for words in ("queues.py webhook", "members-sync", "migrations/workflow.py")]
+    assert order == sorted(order)
+    [invited] = [at for at, call in enumerate(preview.called()) if "queues.py invitation" in call]
+    assert invited > order[1]
+
+
+def test_the_two_browsers_run_at_once_with_settings_of_their_own(preview: Preview, tmp_path: Path) -> None:
+    code, said = _workflow(preview, tmp_path, "browser", "horizon", SLOW="@horizon/web run e2e")
+
+    assert code == 0, said
+    browsers = [call for call in preview.called() if "run e2e" in call]
+    assert sorted(browsers) == ["pnpm --filter @horizon/console run e2e", "pnpm --filter @horizon/web run e2e"]
+    script = (ROOT / "infra/scripts/preview-workflow.sh").read_text(encoding="utf-8")
+    assert script.index('beside console "$ns"') < script.index('source "$work/account.env"')
 
 
 @pytest.mark.parametrize(
     ("step", "words", "beside"),
     [
-        (("before", "horizon", "horizon-api"), "queues.py before", "exec deploy/horizon-worker-webhooks"),
+        (("check", "horizon", "horizon-api"), "queues.py webhook", "exec deploy/horizon-worker-webhooks"),
+        (("check", "horizon", "horizon-api"), "migrations/workflow.py", "queues.py invitation"),
+        (("browser", "horizon"), "@horizon/web run e2e", "@horizon/console run e2e"),
         (("browser", "horizon"), "@horizon/web run e2e", "exec deploy/horizon-provisioner"),
     ],
 )
@@ -252,7 +283,7 @@ def _workflow(preview: Preview, tmp_path: Path, *step: str, **env: str) -> tuple
     (preview.root / "backend/tests/core/http").mkdir(parents=True)
     work = tmp_path / "horizon-preview"
     work.mkdir()
-    for name in ("tenant", "token", "account.env"):
+    for name in ("tenant", "token", "admin-token", "account.env"):
         (work / name).touch()
     for name in ("kubectl", "uv"):
         shutil.copy(preview.tools / "docker", preview.tools / name)

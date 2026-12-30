@@ -239,11 +239,9 @@ PREVIEW_STEPS = [
     "preview-images.sh prepare ${{ github.sha }}",
     "preview-workflow.sh join",
     "smoke.sh horizon horizon preview ${{ github.sha }}",
-    "preview-workflow.sh before horizon horizon-api",
     "preview-workflow.sh check horizon horizon-api",
     "preview-workflow.sh schedule horizon horizon-api",
     "preview-workflow.sh browser horizon",
-    "preview-workflow.sh console horizon",
     "preview-workflow.sh scheduled horizon horizon-api",
     "preview-workflow.sh queues horizon",
     "preview-workflow.sh stopped horizon horizon",
@@ -257,8 +255,13 @@ PREVIEW_INSIDE = {
     ("preview-images.sh", "check-worker"): ["needs image-worker", "import horizon.ml.foundation.chronos"],
     ("preview-images.sh", "check-console"): ["bash infra/scripts/console-images.sh"],
     ("preview-workflow.sh", "network"): ["reaches_the_database_only", "horizon-worker-webhooks"],
-    ("preview-workflow.sh", "before"): ["beside network", "queues.py before", "\n    joined\n"],
-    ("preview-workflow.sh", "browser"): ["beside console-network", "@horizon/web run e2e", "\n    joined\n"],
+    ("preview-workflow.sh", "invitation"): ["queues.py invitation"],
+    ("preview-workflow.sh", "check"): [
+        "beside network", "queues.py webhook", "beside invitation", "migrations/workflow.py", "\n    joined\n",
+    ],
+    ("preview-workflow.sh", "browser"): [
+        "beside console-network", "beside console ", "@horizon/web run e2e", "\n    joined\n",
+    ],
     ("preview-workflow.sh", "console-network"): [
         "deploy/horizon-console ", "deploy/horizon-provisioner ", "another pod reached the console",
     ],

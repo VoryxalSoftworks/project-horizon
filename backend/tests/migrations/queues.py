@@ -2,13 +2,13 @@
 (infra/scripts/preview-workflow.sh). Around the workflow check (`workflow.py`), whose forecast run is the event that
 the default worker hands on, the notifications worker mails and the webhooks worker sends:
 
-- `before`: as a tenant admin, registers a webhook at an address that cannot exist, and invites a member, which the
-  identity worker does. Keycloak's mail to them arrives;
+- `webhook`: before the run, as a tenant admin, registers a webhook at an address that cannot exist;
+- `invitation`: as a tenant admin, invites a member, which the identity worker does. Keycloak's mail to them arrives;
 - `after`: makes the tenant's daily usage, daily audit and purges due now, as the local database's administrator, and
   waits until Temporal has a completed workflow of the tenant on every queue and the run's mail has arrived. A workflow
   that ended in any other way fails the check.
 
-    python tests/migrations/queues.py before --tenant ID --api-url ... --token-file ...
+    python tests/migrations/queues.py webhook|invitation --tenant ID --api-url ... --token-file ...
     python tests/migrations/queues.py after --tenant ID
 """
 
@@ -81,16 +81,20 @@ async def _mails(http: httpx.AsyncClient) -> list[tuple[str, str]]:
     return [(to["Address"], message["Subject"]) for message in answer["messages"] for to in message["To"]]
 
 
-async def before(tenant: uuid.UUID, api_url: str, token: str) -> None:
+async def webhook(api_url: str, token: str) -> None:
+    async with httpx.AsyncClient(base_url=api_url, headers={"Authorization": f"Bearer {token}"}, timeout=30) as api:
+        # `.invalid` never resolves (RFC 2606): the delivery fails, and nothing leaves the runner.
+        body = {"url": "https://receiver.invalid/horizon", "events": ["forecast_run.completed"]}
+        (await api.post("/v1/webhooks", json=body)).raise_for_status()  # its answer has the secret: never printed
+
+
+async def invitation(tenant: uuid.UUID, api_url: str, token: str) -> None:
     invited = f"invited-{tenant}@example.test"
     async with (
         httpx.AsyncClient(timeout=30) as mail,
         httpx.AsyncClient(base_url=api_url, headers={"Authorization": f"Bearer {token}"}, timeout=30) as api,
     ):
-        # `.invalid` never resolves (RFC 2606): the delivery fails, and nothing leaves the runner.
-        body: dict[str, object] = {"url": "https://receiver.invalid/horizon", "events": ["forecast_run.completed"]}
-        (await api.post("/v1/webhooks", json=body)).raise_for_status()  # its answer has the secret: never printed
-        body = {"email": invited, "roles": ["viewer"]}
+        body: dict[str, object] = {"email": invited, "roles": ["viewer"]}
         asked = await api.post("/v1/invitations", json=body, headers={"Idempotency-Key": str(uuid.uuid4())})
         change = f"/v1/member-changes/{asked.raise_for_status().json()['id']}"
 
@@ -140,14 +144,19 @@ async def after(tenant: uuid.UUID) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Check that the deployed workers of every queue finish a workflow.")
-    parser.add_argument("step", choices=("before", "after"))
+    parser.add_argument("step", choices=("webhook", "invitation", "after"))
     parser.add_argument("--tenant", type=uuid.UUID, required=True)
-    parser.add_argument("--api-url", help="(before)")
-    parser.add_argument("--token-file", type=Path, help="a file holding a tenant admin's access token (before)")
+    parser.add_argument("--api-url", help="(webhook, invitation)")
+    parser.add_argument(
+        "--token-file", type=Path, help="a file holding a tenant admin's access token (webhook, invitation)"
+    )
     arguments = parser.parse_args(argv)
     try:
-        if arguments.step == "before":
-            asyncio.run(before(arguments.tenant, arguments.api_url, arguments.token_file.read_text().strip()))
+        if arguments.step == "webhook":
+            asyncio.run(webhook(arguments.api_url, arguments.token_file.read_text().strip()))
+            print("a webhook is registered")
+        elif arguments.step == "invitation":
+            asyncio.run(invitation(arguments.tenant, arguments.api_url, arguments.token_file.read_text().strip()))
             print("the identity worker invited a member, and the mail arrived")
         else:
             asyncio.run(after(arguments.tenant))

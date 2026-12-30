@@ -582,15 +582,12 @@ jobs:
             -f infra/environments/preview/console.values.yaml \
             --force-conflicts --atomic --wait --timeout 6m
       - run: bash infra/scripts/smoke.sh horizon horizon preview ${{ github.sha }}
-      - name: A webhook, a member invited by the identity worker, and the webhooks worker's network policy (#510)
-        run: bash infra/scripts/preview-workflow.sh before horizon horizon-api
-      - run: bash infra/scripts/preview-workflow.sh check horizon horizon-api
+      - name: The workflow through the API, with a webhook, an invited member and the webhooks worker's network (#152, #510)
+        run: bash infra/scripts/preview-workflow.sh check horizon horizon-api
       - name: Schedule a forecast run, and stop one of the two schedulers (#279)
         run: bash infra/scripts/preview-workflow.sh schedule horizon horizon-api
-      - name: The Phase 0 path in a browser, and the network of the admin console and the provisioner (#87, #571)
+      - name: The Phase 0 path and the internal admin console in two browsers, and the console's network (#87, #571, #589)
         run: bash infra/scripts/preview-workflow.sh browser horizon
-      - name: The internal admin console, closed to the public entry, and a tenant created from it in a browser (#589)
-        run: bash infra/scripts/preview-workflow.sh console horizon
       - name: The scheduler started the run at its time
         run: bash infra/scripts/preview-workflow.sh scheduled horizon horizon-api
       - name: A workflow of each queue with a worker of its own has ended (#510)
