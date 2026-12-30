@@ -348,6 +348,12 @@ func TestARevokedAgentKeepsItsQueueAndANewOneStartsEmpty(t *testing.T) {
 }
 
 func TestTheRunningAgentSendsWhatWaitsBesideItsHeartbeats(t *testing.T) {
+	for range 50 {
+		t.Run("again", sendsWhatWaitsBesideItsHeartbeats)
+	}
+}
+
+func sendsWhatWaitsBesideItsHeartbeats(t *testing.T) {
 	s := sender(t)
 	s.g.Uploads.Answer = always(503, "")
 	s.kept("rows")
