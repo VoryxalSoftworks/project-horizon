@@ -70,7 +70,13 @@ DIRECTORY = f"{CONSOLE} read tenancy.tenants"
 DIRECTORY_COLUMNS = {"id", "slug", "name", "status", "created_at"}
 
 # Columns some rule of its own reads, beyond the tenant: only a delivered event may be deleted.
-FILLED = {"core.outbox": {"dispatched_at": "now()"}}
+# The worker deletes the lines of a copy that it still prepares.
+COPY = "'5a3e1c7d-0000-4000-8000-000000000145'::uuid"
+FILLED = {
+    "core.outbox": {"dispatched_at": "now()"},
+    "suppliers.copies": {"id": COPY},
+    "suppliers.copy_lines": {"copy_id": COPY},
+}
 
 
 @dataclass(frozen=True)
@@ -187,7 +193,8 @@ async def statements(connection: asyncpg.Connection, relation: Relation) -> dict
         if await connection.fetchval("SELECT has_table_privilege($1::oid, 'DELETE')", relation.oid):
             found["delete"] = f"DELETE FROM {relation.name} {where}"  # noqa: S608
     if relation.is_table and relation.tenant_column in insertable:
-        found["insert"] = relation.insert([name for name in insertable if name in relation.required])
+        given = {name: sql for name, sql in FILLED.get(relation.name, {}).items() if name in relation.required}
+        found["insert"] = relation.insert([name for name in insertable if name in relation.required], **given)
     return found
 
 
@@ -327,6 +334,15 @@ DEFINERS = {
 FOR_EVERY_TENANT = {"audit.drop_expired_month"}
 # Whether the console may read a tenant's data, in a transaction that names a record of it: test_support_isolation.py.
 SUPPORT = {"support.reading"}
+# They answer to a person whom the tenant let in, and `customers` and `has_customers` read the one directory by person:
+# test_supplier_isolation.py attacks each.
+SUPPLIERS = {
+    "supplier_portal.accept",
+    "supplier_portal.customers",
+    "supplier_portal.mark_opened",
+    "supplier_portal.reading",
+    "suppliers.has_customers",
+}
 # They act only on a tenant whose erasure has begun, and not for another one: test_tenant_erasure.py.
 ERASURE = {
     "tenancy.begin_erasure",
@@ -351,7 +367,7 @@ def test_functions_with_their_owners_rights_act_on_the_bound_tenant_only(migrate
             "AND has_function_privilege(r.oid, p.oid, 'EXECUTE') ORDER BY 1",
             list(RUNTIME_ROLES),
         )
-        assert {row["name"] for row in listed} == set(DEFINERS) | FOR_EVERY_TENANT | SUPPORT | ERASURE, (
+        assert {row["name"] for row in listed} == set(DEFINERS) | FOR_EVERY_TENANT | SUPPORT | SUPPLIERS | ERASURE, (
             "add how to call the new SECURITY DEFINER function to DEFINERS, with one row it takes from acme"
         )
         await admin.execute("SET session_replication_role = replica")
