@@ -12,6 +12,9 @@ const CHANNELS = [
   ["mail", "notifications.preferences.mail"],
 ] as const;
 
+/** The kinds of the company's sign-in and its directory. */
+const OF_SSO: readonly Preference["kind"][] = ["sso_ending", "scim_key_ending"];
+
 export interface PreferencesPageProps {
   /** Whether the user is told of the company's sign-in: only who manages it is. */
   managesSso: boolean;
@@ -42,7 +45,7 @@ export function PreferencesPage({ managesSso }: PreferencesPageProps) {
       )}
       {loaded.kind === "ready" && (
         <PreferencesForm
-          initial={loaded.value.filter(({ kind }) => managesSso || kind !== "sso_ending")}
+          initial={loaded.value.filter(({ kind }) => managesSso || !OF_SSO.includes(kind))}
         />
       )}
       <Link to="/notifications" className="self-start text-accent underline">

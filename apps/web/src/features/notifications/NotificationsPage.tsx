@@ -13,8 +13,12 @@ import { errorMessage, kindName } from "./messages";
 const isSupport = (kind: Notification["kind"]) =>
   kind === "support_requested" || kind === "support_opened";
 
-/** What a notification opens: its forecast run, the comment on its plan, the settings of the company's sign-in, or the
- * accesses of the Horizon team. */
+/** Whether its scope is a day: the last one of what ends. */
+const isEnding = (kind: Notification["kind"]) =>
+  kind === "sso_ending" || kind === "scim_key_ending";
+
+/** What a notification opens: its forecast run, the comment on its plan, the settings of the company's sign-in and its
+ * directory, or the accesses of the Horizon team. */
 const targetOf = ({
   kind,
   run_id: runId,
@@ -23,7 +27,7 @@ const targetOf = ({
 }: Notification) =>
   isSupport(kind)
     ? ({ to: "/admin/support-access" } as const)
-    : kind === "sso_ending"
+    : isEnding(kind)
       ? ({ to: "/admin/sso" } as const)
       : runId !== null
         ? ({ to: "/forecast-runs/$runId", params: { runId } } as const)
@@ -114,7 +118,7 @@ export function NotificationsPage({ onRead }: NotificationsPageProps) {
                     >
                       {kindName(intl, one.kind)}
                       {!isSupport(one.kind) &&
-                        `: ${one.kind === "sso_ending" ? day(one.scope) : one.scope}`}
+                        `: ${isEnding(one.kind) ? day(one.scope) : one.scope}`}
                     </Link>
                   </th>
                   <td>

@@ -4,11 +4,11 @@ How a customer's directory is connected so that whoever leaves the company loses
 
 ## Connect a directory
 
-A tenant admin does it through the API, until there is a screen.
+A tenant admin does it on the company sign-in screen (`/admin/sso`), in the card "Company directory".
 
 1. Prove the company's domain and connect its provider: [Customer SSO](customer-sso.md). Only people at a proven domain are provisioned.
-2. Make the key: `POST /v1/api-keys` with `{"name": "directory", "permissions": ["scim.provision"]}`. It is shown once, and lasts at most 12 months.
-3. At the provider, set the address `https://<api>/v1/scim/v2` and the key as the bearer token.
+2. Make the key. It is shown once, and lasts at most 12 months. Through the API: `POST /v1/api-keys` with `{"name": "directory", "permissions": ["scim.provision"]}`.
+3. At the provider, set the address that the card shows (`https://<app>/api/v1/scim/v2`) and the key as the bearer token. The card then shows the first call, up to two minutes later.
 4. **Leave groups off.** Horizon answers `501` to them for now. Roles come from the groups of the sign-in, or from Horizon.
 5. **Let the provider admit only assigned people**, so that nobody it calls inactive can sign in for the first time.
 
@@ -19,7 +19,7 @@ A tenant admin does it through the API, until there is a screen.
 
 **The address must be the one of the sign-in.** Horizon finds the account by the work address that SCIM sends, then by the `userName`. One of the two must equal the `email` that the provider sends at a sign-in.
 
-**Change the key:** make a second one, set it at the provider, then revoke the first. Two work at a time. When a key ends, the provider's requests get `401` and nobody is shut out any more: note its date.
+**Change the key:** "Replace the key" makes a second one, and the first goes on working. Set the new one at the provider, wait until the card shows a call with it, then revoke the first. Two work at a time. When a key ends, the provider's requests get `401` and nobody is shut out any more. Tenant admins are told 30 and 7 days before, in the app and by mail, until the directory uses a newer key. Nobody is told in advance of a key made to last 7 days or less.
 
 ## Somebody left
 
@@ -39,7 +39,8 @@ API keys that the person made go on: they are the tenant's. A tenant admin sees 
 | `400`, the address is not in a domain that the company proved | A guest, or another domain | Prove the domain, or leave the person out of the assignment |
 | `409` on creating | Another user has the `userName` or the address | Look for them with a filter. Two people never share an address |
 | `401` | The key ended or was revoked | Make another |
-| Inactive at the provider, and still in | The audit log has no `member.deactivated`: the address differs from the sign-in's, or the account is not the tenant's | Compare the address with the members page. `deactivate-user` meanwhile |
+| On the card, among those who still have access | The card says why: the last tenant admin, a member of another organization too, or a change that is not made yet | The rows below. One that stays "being shut out" for more than some minutes: the worker or the scheduler, as when nobody is shut out |
+| Inactive at the provider, not on that list, and still in | The audit log has no `member.deactivated`: the address differs from the sign-in's, or the account is not the tenant's | Compare the address with the members page. `deactivate-user` meanwhile |
 | Reads as `active: true` after being shut out | `member.deactivation_refused` in the audit log: the tenant's last admin with a Horizon account | Make somebody else one. The daily run does the rest, at most a day later |
 | `member.deactivation_refused` with `managed_member` | The person belongs to another tenant too and came through the provider | They are signed out, and the provider no longer admits them. An operator removes the membership that is wrong |
 | A new employee cannot sign in, and their address was somebody's | The earlier account still has the address. SCIM never gives it to another person | `user-delete` of the earlier account, once the customer confirms it |

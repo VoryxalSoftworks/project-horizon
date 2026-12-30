@@ -65,6 +65,7 @@ from horizon.modules.forecasting.domain.schedules import SCHEDULE_KIND
 from horizon.modules.forecasting.workflows.first_run import FirstRuns
 from horizon.modules.forecasting.workflows.retention_starter import start_due_retention, start_due_run_retention
 from horizon.modules.forecasting.workflows.starter import start_forecast_run
+from horizon.modules.identity import api as identity
 from horizon.modules.ingestion import api as ingestion
 from horizon.modules.notifications import api as notifications
 from horizon.modules.planning import api as planning
@@ -148,6 +149,12 @@ def starters(unit_of_work: UnitOfWork, client: Client, grants: TenantGrants) -> 
         del due_at  # it reads what ends
         return await tenancy.remind_of_sso(unit_of_work, context, item_id, now)
 
+    async def scim_key_reminder(
+        context: TenantContext, item_id: str, due_at: datetime, now: datetime
+    ) -> datetime | None:
+        del due_at  # it reads what ends
+        return await identity.remind_of_scim_keys(unit_of_work, context, item_id, now)
+
     async def support_access(context: TenantContext, item_id: str, due_at: datetime, now: datetime) -> datetime | None:
         del due_at, now  # an access ends by the database's clock
         return await tenancy.lapse_support_access(unit_of_work, context, item_id)
@@ -176,6 +183,7 @@ def starters(unit_of_work: UnitOfWork, client: Client, grants: TenantGrants) -> 
         tenancy.SCIM_KIND: scim_apply,
         tenancy.ERASED_RECORDS_KIND: erased_records,
         tenancy.REMINDER_KIND: sso_reminder,
+        identity.REMINDER_KIND: scim_key_reminder,
         tenancy.SUPPORT_KIND: support_access,
         trials.SAMPLE_KIND: sample_load,
         idempotency_purge.KIND: idempotency_purge.purge_starter(unit_of_work, client, grants),

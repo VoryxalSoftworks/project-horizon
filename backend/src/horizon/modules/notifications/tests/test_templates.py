@@ -41,6 +41,7 @@ def test_every_kind_has_a_mail_in_both_languages_with_the_same_fields(kind: Noti
 def test_a_day_is_written_as_the_language_does() -> None:
     assert shown(NoticeKind.SSO_ENDING, "2027-03-01", "pt-BR") == "01/03/2027"
     assert shown(NoticeKind.SSO_ENDING, "2027-03-01", "en") == "March 1, 2027"
+    assert shown(NoticeKind.SCIM_KEY_ENDING, "2027-03-01", "pt-BR") == "01/03/2027"
     assert shown(NoticeKind.RUN_FAILED, "2027-03-01", "en") == "2027-03-01"  # a run's scope is what somebody named it
 
 

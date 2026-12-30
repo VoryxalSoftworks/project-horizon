@@ -22,6 +22,7 @@ from test_user_locale import with_api
 
 from horizon.core.db_roles import ADMIN, API, WORKER
 from horizon.core.http.pagination import PageParams
+from horizon.core.ids import uuid7
 from horizon.core.outbox import write_event
 from horizon.core.schedules import run_due
 from horizon.core.settings import load_settings
@@ -35,7 +36,15 @@ from horizon.core.workflows.runs import GrantRuns, StartedRuns
 from horizon.modules.notifications import api as notifications
 from horizon.modules.notifications.application import delivery, notices
 from horizon.modules.notifications.application.delivery import Outcome
-from horizon.modules.notifications.domain.notices import ALWAYS_TOLD, MAX_ATTEMPTS, RETENTION, Channels, NoticeKind
+from horizon.modules.notifications.domain.notices import (
+    ALWAYS_TOLD,
+    MAX_ATTEMPTS,
+    RETENTION,
+    About,
+    Channels,
+    NoticeKind,
+)
+from horizon.modules.notifications.infrastructure import tables
 from horizon.modules.notifications.infrastructure.mailer import Mail, MailDeferred, MailRefused, MailServerDown
 from horizon.modules.notifications.workflows import starter
 
@@ -133,6 +142,37 @@ def in_world(tenants: list[TenantContext], scenario: Callable[[World], Awaitable
             await scenario(World(api, work, owner, acme, globex))
 
     asyncio.run(main())
+
+
+# What a notice of each kind is of, and its scope.
+OF_KIND: dict[NoticeKind, tuple[About, str]] = {
+    NoticeKind.RUN_COMPLETED: (About(run_id=uuid.uuid4()), "default"),
+    NoticeKind.RUN_FAILED: (About(run_id=uuid.uuid4()), "default"),
+    NoticeKind.COMMENT_MENTION: (About(plan_version_id=uuid.uuid4(), comment_id=uuid.uuid4()), "default"),
+    NoticeKind.COMMENT_REPLY: (About(plan_version_id=uuid.uuid4(), comment_id=uuid.uuid4()), "default"),
+    NoticeKind.SSO_ENDING: (About(), "2027-03-01"),
+    NoticeKind.SCIM_KEY_ENDING: (About(), "2027-03-01"),
+    NoticeKind.SUPPORT_REQUESTED: (About(support=True), "support"),
+    NoticeKind.SUPPORT_OPENED: (About(support=True), "support"),
+}
+
+
+def test_the_tables_take_every_kind_of_notice(migrated: str, tenants: list[TenantContext]) -> None:
+    """Each migration that adds a kind writes the checks again: one that forgets a kind of another fails here."""
+
+    async def scenario(w: World) -> None:
+        assert set(OF_KIND) == set(NoticeKind)
+        async with w.work.transaction(w.acme) as connection:
+            for kind, (about, scope) in OF_KIND.items():
+                await tables.add_notice(
+                    connection, w.acme.tenant_id, uuid7(), "ana", kind, about, scope, Channels(mail=False)
+                )
+        listed = {kind for kind, _ in await w.listed("ana")}
+        assert listed == {kind.value for kind in NoticeKind}
+        chosen = {kind: Channels(mail=False) for kind in NoticeKind if kind not in ALWAYS_TOLD}
+        assert await notices.set_channels(w.api, w.acme, "ana", chosen) == chosen
+
+    in_world(tenants, scenario)
 
 
 # ---- who is told, once ------------------------------------------------------------------------------------ #

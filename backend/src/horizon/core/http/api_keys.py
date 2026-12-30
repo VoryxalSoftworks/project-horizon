@@ -23,6 +23,7 @@ import asyncio
 import base64
 import hashlib
 import hmac
+import logging
 import re
 import secrets
 import time
@@ -41,10 +42,13 @@ from horizon.core.tenancy import TenantContext
 
 PREFIX = "hzk_"
 REMEMBER = 30.0  # seconds an accepted key is remembered, so also how long a revoked one may still work
+USE_SECONDS = 1.0  # what a request waits at most until the use of its key is recorded
 REMEMBERED = 10_000  # accepted keys remembered per process
 LOOKUPS = 4  # reads of key records at once per process; the others wait their turn
 _SECRET_BYTES = 32
 _KEY = re.compile(r"hzk_(?P<tenant>[0-9a-f]{32})_(?P<id>[0-9a-f]{32})_(?P<secret>[a-z2-7]{52})")
+
+logger = logging.getLogger("horizon.api_keys")
 
 
 @dataclass(frozen=True, slots=True)
@@ -98,6 +102,8 @@ class KeyCaller:
 
 # The record of a key of the context's tenant, or None. Reads under RLS.
 FindKey = Callable[[TenantContext, UUID], Awaitable[KeyRecord | None]]
+# Told of a key that was accepted by its record, so at most once in `REMEMBER` per process.
+KeyUsed = Callable[[KeyCaller], Awaitable[None]]
 
 
 def bearer_key(authorization: str | None) -> str | None:
@@ -120,10 +126,12 @@ class ApiKeyVerifier:
         self,
         find: FindKey,
         *,
+        used: KeyUsed | None = None,
         clock: Callable[[], float] = time.time,
         monotonic: Callable[[], float] = time.monotonic,
     ) -> None:
         self._find = find
+        self._used = used
         self._clock = clock
         self._monotonic = monotonic
         self._lookups = asyncio.Semaphore(LOOKUPS)
@@ -150,10 +158,24 @@ class ApiKeyVerifier:
         async with self._lookups:
             asked = self._monotonic()  # before the read, so a revocation during it is not outlived
             caller, expires = await self._check(text)
+        first = digest not in self._remembered  # of the requests that came together
         self._remembered[digest] = (caller, expires, asked + REMEMBER)
         if len(self._remembered) > REMEMBERED:
             self._remembered.popitem(last=False)
+        if first:
+            await self._tell_used(caller)
         return caller
+
+    async def _tell_used(self, caller: KeyCaller) -> None:
+        """The key passed every check: that its use cannot be recorded never refuses a request."""
+        if self._used is None:
+            return
+        try:
+            async with asyncio.timeout(USE_SECONDS):
+                await self._used(caller)
+        except Exception as error:  # noqa: BLE001 - whatever it is, the caller is who the key says
+            extra = {"tenant_id": str(caller.tenant.tenant_id), "key_id": str(caller.key_id)}
+            logger.warning("the use of an API key was not recorded", extra={**extra, "error": type(error).__name__})
 
     def _recall(self, digest: bytes) -> KeyCaller | None:
         remembered = self._remembered.get(digest)

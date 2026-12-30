@@ -95,6 +95,7 @@ def test_preferences_answer_every_kind(monkeypatch: pytest.MonkeyPatch) -> None:
             choice("comment_mention", in_app=True, mail=True),
             choice("comment_reply", in_app=True, mail=True),
             choice("sso_ending", in_app=True, mail=True),
+            choice("scim_key_ending", in_app=True, mail=True),
         ]  # and none of support access: nobody can switch those off
     }
 

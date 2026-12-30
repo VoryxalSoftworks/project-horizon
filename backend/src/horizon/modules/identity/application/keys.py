@@ -3,15 +3,20 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
+from datetime import UTC, datetime
 from uuid import UUID
+
+from sqlalchemy.ext.asyncio import AsyncConnection
 
 from horizon.core.http.api_keys import ApiKey, KeyRecord
 from horizon.core.http.pagination import PageParams
 from horizon.core.ids import uuid7
 from horizon.core.permissions import Permission
+from horizon.core.schedules import put_due
 from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
 from horizon.modules.audit.api import Actor, record
+from horizon.modules.identity.domain.key_reminders import REMINDER_ITEM, REMINDER_KIND
 from horizon.modules.identity.domain.keys import (
     MAX_ACTIVE,
     MAX_PROVISIONING,
@@ -20,6 +25,7 @@ from horizon.modules.identity.domain.keys import (
     ApiKeyNotFound,
     KeyInfo,
     NewKey,
+    ProvisioningKeys,
     check_days,
     check_name,
     check_permissions,
@@ -61,6 +67,8 @@ async def create_key(
         )
         details = {"permissions": " ".join(sorted(granted)), "expires_at": info.expires_at.isoformat()}
         await record(connection, context.tenant_id, actor, "api_key.created", target=(TARGET, key.id), details=details)
+        if granted == PROVISIONING:
+            await _look_at_ends(connection, context)
     return NewKey(info, str(key))
 
 
@@ -79,6 +87,25 @@ async def revoke_key(unit_of_work: UnitOfWork, context: TenantContext, key_id: U
             raise ApiKeyNotFound("no API key has this id")
         if revoked:
             await record(connection, context.tenant_id, actor, "api_key.revoked", target=(TARGET, key_id))
+            if await keys_table.is_provisioning(connection, key_id):
+                await _look_at_ends(connection, context)  # another key may be the one that is needed again
+
+
+async def _look_at_ends(connection: AsyncConnection, context: TenantContext) -> None:
+    """Make the scheduler look when a provisioning key ends (`key_reminders`)."""
+    await put_due(connection, context.tenant_id, REMINDER_KIND, REMINDER_ITEM, datetime.now(UTC))
+
+
+async def read_provisioning(unit_of_work: UnitOfWork, context: TenantContext) -> ProvisioningKeys:
+    """The keys of the tenant's directory, and when it last called."""
+    async with unit_of_work.transaction(context) as connection:
+        return await keys_table.read_provisioning(connection)
+
+
+async def record_use(unit_of_work: UnitOfWork, context: TenantContext, key_id: UUID) -> None:
+    """The tenant's directory called with this key: how a tenant admin sees that the provider has a new one."""
+    async with unit_of_work.transaction(context) as connection:
+        await keys_table.record_use(connection, key_id)
 
 
 async def find_key(unit_of_work: UnitOfWork, context: TenantContext, key_id: UUID) -> KeyRecord | None:
