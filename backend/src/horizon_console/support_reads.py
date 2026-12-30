@@ -11,24 +11,31 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from enum import StrEnum
+from typing import Any
 from uuid import UUID
 
 from sqlalchemy import (
     BigInteger,
+    Boolean,
     Column,
+    ColumnElement,
     Date,
     DateTime,
+    Float,
     Integer,
     MetaData,
     RowMapping,
+    Select,
+    SmallInteger,
     Table,
     Text,
+    Time,
     Uuid,
     func,
     select,
     text,
 )
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from horizon.core.http.pagination import PageParams, paginate, query_digest
@@ -42,11 +49,20 @@ STATEMENT_TIMEOUT = "5s"  # the longest a read goes on after the access ended
 
 
 class View(StrEnum):
-    """What support may look at: the views of the schema `support` (migration 20261229_1900_support_access)."""
+    """What support may look at: the views of the schema `support` (migrations 20261229_1900_support_access and
+    20261230_1000_support_access_lists)."""
 
     FORECAST_RUNS = "forecast_runs"
     DATA_LOADS = "data_loads"
     DATA_QUALITY = "data_quality"
+    PLAN_VERSIONS = "plan_versions"
+    FORECAST_SCHEDULES = "forecast_schedules"
+    SETTINGS = "settings"
+    AGENTS = "agents"
+    SOURCE_MAPPINGS = "source_mappings"
+    SOURCE_MAPPING_VERSIONS = "source_mapping_versions"
+    WEBHOOKS = "webhooks"
+    WEBHOOK_DELIVERIES = "webhook_deliveries"
 
 
 _metadata = MetaData(schema="support")
@@ -97,6 +113,122 @@ quality = Table(
     Column("totals", JSONB),
     Column("created_at", DateTime(timezone=True)),
 )
+plans = Table(
+    View.PLAN_VERSIONS.value,
+    _metadata,
+    Column("id", Uuid, primary_key=True),
+    Column("scope", Text),
+    Column("version", Integer),
+    Column("name", Text),
+    Column("status", Text),
+    Column("revision", Integer),
+    Column("run_id", Uuid),
+    Column("based_on", Uuid),
+    Column("created_at", DateTime(timezone=True)),
+    Column("submitted_at", DateTime(timezone=True)),
+    Column("review_due_at", DateTime(timezone=True)),
+    Column("published_at", DateTime(timezone=True)),
+    Column("freezes_at", DateTime(timezone=True)),
+    Column("superseded_at", DateTime(timezone=True)),
+    Column("frozen_at", DateTime(timezone=True)),
+)
+schedules = Table(
+    View.FORECAST_SCHEDULES.value,
+    _metadata,
+    Column("scope", Text, primary_key=True),
+    Column("every", Text),
+    Column("weekday", SmallInteger),
+    Column("at_time", Time),
+    Column("time_zone", Text),
+    Column("paused", Boolean),
+    Column("created_at", DateTime(timezone=True)),
+    Column("updated_at", DateTime(timezone=True)),
+    Column("next_start_at", DateTime(timezone=True)),
+    Column("failed_starts", SmallInteger),
+)
+settings = Table(
+    View.SETTINGS.value,
+    _metadata,
+    Column("referential_integrity", Text),
+    Column("quality_changed_at", DateTime(timezone=True)),
+    Column("a_share", Float),
+    Column("b_share", Float),
+    Column("x_limit", Float),
+    Column("y_limit", Float),
+    Column("service_levels", JSONB),
+    Column("segmentation_changed_at", DateTime(timezone=True)),
+    Column("lead_time_days", Float),
+    Column("lead_time_deviation_days", Float),
+    Column("review_days", Float),
+    Column("inventory_changed_at", DateTime(timezone=True)),
+)
+agents = Table(
+    View.AGENTS.value,
+    _metadata,
+    Column("id", Uuid, primary_key=True),
+    Column("name", Text),
+    Column("status", Text),
+    Column("version", Text),
+    Column("created_at", DateTime(timezone=True)),
+    Column("enrolment_expires_at", DateTime(timezone=True)),
+    Column("certificate_expires_at", DateTime(timezone=True)),
+    Column("last_seen_at", DateTime(timezone=True)),
+    Column("revoked_at", DateTime(timezone=True)),
+)
+mappings = Table(
+    View.SOURCE_MAPPINGS.value,
+    _metadata,
+    Column("id", Uuid, primary_key=True),
+    Column("agent_id", Uuid),
+    Column("name", Text),
+    Column("dataset", Text),
+    Column("feeds", Text),
+    Column("status", Text),
+    Column("latest_version", Integer),
+    Column("approved_version", Integer),
+    Column("created_at", DateTime(timezone=True)),
+    Column("run_version", Integer),
+    Column("run_code", Text),
+    Column("run_database_code", Text),
+    Column("ran_at", DateTime(timezone=True)),
+    Column("read_through", Date),
+)
+mapping_versions = Table(
+    View.SOURCE_MAPPING_VERSIONS.value,
+    _metadata,
+    Column("mapping_id", Uuid, primary_key=True),
+    Column("version", Integer, primary_key=True),
+    Column("created_at", DateTime(timezone=True)),
+    Column("approved_at", DateTime(timezone=True)),
+    Column("definition", JSONB),
+)
+webhooks = Table(
+    View.WEBHOOKS.value,
+    _metadata,
+    Column("id", Uuid, primary_key=True),
+    Column("host", Text),
+    Column("events", ARRAY(Text)),
+    Column("created_at", DateTime(timezone=True)),
+    Column("failing_since", DateTime(timezone=True)),
+    Column("disabled_at", DateTime(timezone=True)),
+)
+deliveries = Table(
+    View.WEBHOOK_DELIVERIES.value,
+    _metadata,
+    Column("id", Uuid, primary_key=True),
+    Column("webhook_id", Uuid),
+    Column("event_id", Uuid),
+    Column("event_type", Text),
+    Column("event_at", DateTime(timezone=True)),
+    Column("status", Text),
+    Column("attempts", SmallInteger),
+    Column("next_attempt_at", DateTime(timezone=True)),
+    Column("response_status", SmallInteger),
+    Column("error_code", Text),
+    Column("created_at", DateTime(timezone=True)),
+    Column("finished_at", DateTime(timezone=True)),
+)
+Found = tuple[list[RowMapping], str | None]  # one page, and the cursor of the next
 
 
 @dataclass(frozen=True, slots=True)
@@ -129,39 +261,72 @@ class Reader:
                 raise tenancy.SupportAccessWrongState("the access is not open")
             yield connection
 
-    async def forecast_runs(self, page: PageParams) -> tuple[list[RowMapping], str | None]:
+    async def _page(
+        self,
+        view: View,
+        query: Select[Any],
+        key: list[ColumnElement[Any]],
+        page: PageParams,
+        *,
+        of: UUID | None = None,
+        descending: bool = True,
+    ) -> Found:
+        """One page of a view, in the order that the view has inside; `of` an item, when the query is about one."""
+        digest = query_digest(f"support-{view.value.replace('_', '-')}", *([] if of is None else [str(of)]))
+        async with self.reading(view, of) as connection:
+            rows, cursor = await paginate(connection, query, key, page, query_id=digest, descending=descending)
+        return [row._mapping for row in rows], cursor
+
+    async def forecast_runs(self, page: PageParams) -> Found:
         """The newest first, without their settings."""
         shown = [each for each in runs.c if each.name != "configuration"]
-        async with self.reading(View.FORECAST_RUNS) as connection:
-            rows, cursor = await paginate(
-                connection,
-                select(*shown),
-                [runs.c.created_at, runs.c.id],
-                page,
-                query_id=query_digest("support-forecast-runs"),
-                descending=True,
-            )
-        return [row._mapping for row in rows], cursor
+        return await self._page(View.FORECAST_RUNS, select(*shown), [runs.c.created_at, runs.c.id], page)
 
     async def forecast_run(self, run_id: UUID) -> RowMapping | None:
         async with self.reading(View.FORECAST_RUNS, run_id) as connection:
             row = (await connection.execute(select(runs).where(runs.c.id == run_id))).one_or_none()
         return None if row is None else row._mapping
 
-    async def data_loads(self, page: PageParams) -> tuple[list[RowMapping], str | None]:
+    async def data_loads(self, page: PageParams) -> Found:
         """The newest first. The ids of uploads are in the order of their time."""
-        async with self.reading(View.DATA_LOADS) as connection:
-            rows, cursor = await paginate(
-                connection,
-                select(loads),
-                [loads.c.id],
-                page,
-                query_id=query_digest("support-data-loads"),
-                descending=True,
-            )
-        return [row._mapping for row in rows], cursor
+        return await self._page(View.DATA_LOADS, select(loads), [loads.c.id], page)
 
     async def quality_report(self, batch_id: UUID) -> RowMapping | None:
         async with self.reading(View.DATA_QUALITY, batch_id) as connection:
             row = (await connection.execute(select(quality).where(quality.c.batch_id == batch_id))).one_or_none()
         return None if row is None else row._mapping
+
+    async def plan_versions(self, page: PageParams) -> Found:
+        """The newest first."""
+        return await self._page(View.PLAN_VERSIONS, select(plans), [plans.c.created_at, plans.c.id], page)
+
+    async def forecast_schedules(self, page: PageParams) -> Found:
+        """By scope."""
+        return await self._page(View.FORECAST_SCHEDULES, select(schedules), [schedules.c.scope], page, descending=False)
+
+    async def settings(self) -> RowMapping:
+        """What the tenant saved; null where it saved nothing."""
+        async with self.reading(View.SETTINGS) as connection:
+            row = (await connection.execute(select(settings))).one_or_none()
+        if row is None:  # there is one for each tenant: the access ended since `reading` asked
+            raise tenancy.SupportAccessWrongState("the access is not open")
+        return row._mapping
+
+    async def agents(self, page: PageParams) -> Found:
+        """The newest first, by their ids, as the lists below."""
+        return await self._page(View.AGENTS, select(agents), [agents.c.id], page)
+
+    async def source_mappings(self, page: PageParams) -> Found:
+        return await self._page(View.SOURCE_MAPPINGS, select(mappings), [mappings.c.id], page)
+
+    async def source_mapping_versions(self, mapping_id: UUID, page: PageParams) -> Found:
+        """What each version of one mapping says, the newest first, without the values of filters and constants."""
+        query = select(mapping_versions).where(mapping_versions.c.mapping_id == mapping_id)
+        key: list[ColumnElement[Any]] = [mapping_versions.c.version]
+        return await self._page(View.SOURCE_MAPPING_VERSIONS, query, key, page, of=mapping_id)
+
+    async def webhooks(self, page: PageParams) -> Found:
+        return await self._page(View.WEBHOOKS, select(webhooks), [webhooks.c.id], page)
+
+    async def webhook_deliveries(self, page: PageParams) -> Found:
+        return await self._page(View.WEBHOOK_DELIVERIES, select(deliveries), [deliveries.c.id], page)

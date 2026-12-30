@@ -37,12 +37,18 @@ from horizon.modules.audit import api as audit
 from horizon.modules.notifications import api as notifications
 from horizon.modules.tenancy import api as tenancy
 from horizon.modules.tenancy.application.support_access import answer
+from horizon.modules.tenancy.domain.support_access import FIRST_LIST, LIST_VERSION, SINCE
 from horizon_console import support_reads
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("local_lake")]
 
 REASON = "The forecast of December failed and the customer asked why"
-LOOKS = ("forecast-runs", "data-loads")
+FIRST_LOOKS = ("forecast-runs", "data-loads")  # of the first list, which #551 made
+LATER_LOOKS = (
+    *("plan-versions", "forecast-schedules", "settings", "agents", "source-mappings"),
+    *(f"source-mappings/{uuid4()}/versions", "webhooks", "webhook-deliveries"),
+)
+LOOKS = FIRST_LOOKS + LATER_LOOKS
 
 
 @dataclass
@@ -69,14 +75,19 @@ class Case:
         return str(answer.json()["id"])
 
     async def tenant(
-        self, method: str, path: str = "", *roles: str, context: TenantContext | None = None
+        self,
+        method: str,
+        path: str = "",
+        *roles: str,
+        context: TenantContext | None = None,
+        body: dict[str, object] | None = None,
     ) -> httpx.Response:
         me = signed_in(context or self.acme, "user-ana", "Ana", *(roles or ("tenant-admin",)))
-        return await self.api.request(method, f"/v1/support-accesses{path}", headers=me)
+        return await self.api.request(method, f"/v1/support-accesses{path}", headers=me, json=body)
 
-    async def opened(self, hours: int = 2) -> str:
+    async def opened(self, hours: int = 2, list_version: int = LIST_VERSION) -> str:
         access = await self.asked(hours)
-        answer = await self.tenant("POST", f"/{access}:approve")
+        answer = await self.tenant("POST", f"/{access}:approve", body={"list_version": list_version})
         assert answer.status_code == 200, answer.text
         return access
 
@@ -118,9 +129,9 @@ def test_a_request_opens_nothing(migrated: str, connect: Connect, tenants: list[
         access = await case.asked()
         seen = (await case.ada.get(f"{case.path}/{access}")).json()
         assert (seen["state"], seen["reason"], seen["mine"], seen["ends_at"]) == ("waiting", REASON, True, None)
-        assert [await case.look(access, what) for what in LOOKS] == [409, 409]
+        assert {await case.look(access, what) for what in LOOKS} == {409}
         assert (await case.tenant("POST", f"/{access}:decline")).json()["state"] == "declined"
-        assert [await case.look(access, what) for what in LOOKS] == [409, 409]
+        assert {await case.look(access, what) for what in LOOKS} == {409}
         assert [event.action for event in await case.log(access)] == [
             "support_access.requested",
             "support_access.declined",
@@ -195,6 +206,175 @@ def test_an_approved_access_shows_runs_and_loads(migrated: str, connect: Connect
     with_case(migrated, connect, tenants, scenario)
 
 
+async def _reads(case: Case, access: str) -> list[dict[str, Any]]:
+    return [dict(event.details) for event in await case.log(access) if event.action == "support_access.read"]
+
+
+def test_an_approved_access_shows_plans_schedules_and_settings(
+    migrated: str, connect: Connect, tenants: list[TenantContext]
+) -> None:
+    async def scenario(case: Case) -> None:
+        globex = await new_tenant(tenants, "globex")
+        await rows_of(connect, migrated, case.acme.tenant_id, globex.tenant_id)
+        access = await case.opened()
+        base = f"{case.path}/{access}"
+
+        answer = await case.ada.get(f"{base}/plan-versions")
+        assert (answer.status_code, answer.headers["cache-control"]) == (200, "no-store"), answer.text
+        [plan] = answer.json()["items"]  # acme's, and not globex's
+        assert (plan["name"], plan["version"], plan["status"], plan["frozen_at"]) == (
+            *("Plano de dezembro", 1, "draft"),
+            None,
+        )
+        [schedule] = (await case.ada.get(f"{base}/forecast-schedules")).json()["items"]
+        assert (schedule["scope"], schedule["at_time"], schedule["paused"]) == ("default", "06:00:00", False)
+        settings = (await case.ada.get(f"{base}/settings")).json()
+        assert settings["referential_integrity"] == "blocking"
+        assert (settings["service_levels"], settings["lead_time_days"]) == (None, None)
+
+        views = ["plan_versions", "forecast_schedules", "settings"]
+        assert await _reads(case, access) == [{"view": view} for view in views]
+
+    with_case(migrated, connect, tenants, scenario)
+
+
+def test_an_approved_access_shows_connections_and_webhooks(
+    migrated: str, connect: Connect, tenants: list[TenantContext]
+) -> None:
+    async def scenario(case: Case) -> None:
+        globex = await new_tenant(tenants, "globex")
+        await rows_of(connect, migrated, case.acme.tenant_id, globex.tenant_id)
+        admin = await connect(ADMIN, migrated)
+        try:
+            await admin.execute("SET session_replication_role = replica")
+            await admin.execute(  # three versions of acme's mapping
+                "UPDATE ingestion.source_mapping_versions v SET mapping_id = m.id FROM ingestion.source_mappings m "
+                "WHERE m.tenant_id = v.tenant_id"
+            )
+            await admin.execute(
+                "INSERT INTO ingestion.source_mapping_versions (tenant_id, mapping_id, version, mapping, sha256) "
+                "SELECT tenant_id, mapping_id, n, mapping, sha256 "
+                "FROM ingestion.source_mapping_versions, generate_series(2, 3) n"
+            )
+            other = await admin.fetchval(
+                "SELECT id FROM ingestion.source_mappings WHERE tenant_id = $1", globex.tenant_id
+            )
+        finally:
+            await admin.close()
+        access = await case.opened()
+        base = f"{case.path}/{access}"
+
+        [agent] = (await case.ada.get(f"{base}/agents")).json()["items"]
+        assert (agent["name"], agent["status"]) == ("Fábrica 1", "active")
+        [mapping] = (await case.ada.get(f"{base}/source-mappings")).json()["items"]
+        assert (mapping["name"], mapping["status"], mapping["run_code"]) == ("Vendas", "draft", None)
+        versions = f"{base}/source-mappings/{mapping['id']}/versions"
+        first = (await case.ada.get(f"{versions}?limit=2")).json()
+        rest = (await case.ada.get(f"{versions}?limit=2&cursor={first['next_cursor']}")).json()
+        assert [each["version"] for each in (*first["items"], *rest["items"])] == [3, 2, 1]
+        assert first["items"][0]["definition"]["filters"] == []
+        assert (await case.ada.get(f"{base}/source-mappings/{other}/versions")).json()["items"] == []
+        [webhook] = (await case.ada.get(f"{base}/webhooks")).json()["items"]
+        assert (webhook["host"], webhook["events"]) == ("hooks.example.com", ["plan_version.published"])
+        [delivery] = (await case.ada.get(f"{base}/webhook-deliveries")).json()["items"]
+        assert (delivery["status"], delivery["attempts"]) == ("pending", 0)
+        assert delivery["next_attempt_at"] is not None
+
+        assert await _reads(case, access) == [
+            {"view": "agents"},
+            {"view": "source_mappings"},
+            *[{"view": "source_mapping_versions", "item": mapping["id"]}] * 2,
+            {"view": "source_mapping_versions", "item": str(other)},
+            {"view": "webhooks"},
+            {"view": "webhook_deliveries"},
+        ]
+
+    with_case(migrated, connect, tenants, scenario)
+
+
+def test_settings_that_nobody_saved_are_empty(migrated: str, connect: Connect, tenants: list[TenantContext]) -> None:
+    async def scenario(case: Case) -> None:
+        access = await case.opened()
+        answer = await case.ada.get(f"{case.path}/{access}/settings")
+        assert answer.status_code == 200, answer.text
+        assert set(answer.json().values()) == {None}
+
+    with_case(migrated, connect, tenants, scenario)
+
+
+def test_a_page_of_the_later_lists_has_at_most_50_rows(
+    migrated: str, connect: Connect, tenants: list[TenantContext]
+) -> None:
+    async def scenario(case: Case) -> None:
+        access = await case.opened()
+        for what in LATER_LOOKS:
+            if what != "settings":
+                assert (await case.ada.get(f"{case.path}/{access}/{what}?limit=51")).status_code == 422
+                assert (await case.ada.get(f"{case.path}/{access}/{what}?limit=50")).status_code == 200
+
+    with_case(migrated, connect, tenants, scenario)
+
+
+# ---- the list that an approval is for (issue #595) ----------------------------------------------------------- #
+
+
+def test_an_approval_without_a_version_is_of_the_first_list(
+    migrated: str, connect: Connect, tenants: list[TenantContext]
+) -> None:
+    """A tab that was open since before the change, or an older caller."""
+
+    async def scenario(case: Case) -> None:
+        for body in (None, {}):
+            access = await case.asked()
+            approved = await case.tenant("POST", f"/{access}:approve", body=body)
+            assert (approved.status_code, approved.json()["list_version"]) == (200, FIRST_LIST)
+            assert (await case.ada.get(f"{case.path}/{access}")).json()["list_version"] == FIRST_LIST
+            assert {await case.look(access, what) for what in FIRST_LOOKS} == {200}
+            assert {await case.look(access, what) for what in LATER_LOOKS} == {409}
+            await case.ada.post(f"{case.path}/{access}:end")
+
+    with_case(migrated, connect, tenants, scenario)
+
+
+def test_a_request_that_waited_gets_the_list_of_its_approval(
+    migrated: str, connect: Connect, tenants: list[TenantContext]
+) -> None:
+    async def scenario(case: Case) -> None:
+        access = await case.asked()
+        for read in (case.tenant("GET"), case.ada.get(case.path)):
+            assert (await read).json()["items"][0]["list_version"] is None  # nothing is covered yet
+        for unknown in (0, LIST_VERSION + 1):
+            refused = await case.tenant("POST", f"/{access}:approve", body={"list_version": unknown})
+            assert refused.status_code == 422
+        approved = await case.tenant("POST", f"/{access}:approve", body={"list_version": LIST_VERSION})
+        assert (approved.json()["state"], approved.json()["list_version"]) == ("open", LIST_VERSION)
+        assert {await case.look(access, what) for what in LOOKS} == {200}
+
+    with_case(migrated, connect, tenants, scenario)
+
+
+def test_a_view_that_is_not_covered_is_not_recorded(
+    migrated: str, connect: Connect, tenants: list[TenantContext], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def scenario(case: Case) -> None:
+        await rows_of(connect, migrated, case.acme.tenant_id)
+        access = await case.opened(list_version=FIRST_LIST)
+        for what in LATER_LOOKS:
+            refused = await case.ada.get(f"{case.path}/{access}/{what}")
+            assert (refused.status_code, refused.json()["code"]) == (409, "support_view_not_covered")
+        assert await _reads(case, access) == []
+        assert (await case.tenant("GET")).json()["items"][0]["reads"] == 0
+
+        # And when the console's code forgets it, the database still shows nothing.
+        for view in SINCE:
+            monkeypatch.setitem(SINCE, view, FIRST_LIST)
+        for what in LATER_LOOKS:
+            refused = await case.ada.get(f"{case.path}/{access}/{what}")
+            assert (refused.status_code, refused.json()["code"]) == (409, "support_access_wrong_state")
+
+    with_case(migrated, connect, tenants, scenario)
+
+
 def test_only_a_tenant_admin_approves(migrated: str, connect: Connect, tenants: list[TenantContext]) -> None:
     async def scenario(case: Case) -> None:
         access = await case.asked()
@@ -264,7 +444,7 @@ def test_an_end_by_the_tenant_refuses_the_next_read(
         assert await case.look(access) == 200
         ended = (await case.tenant("POST", f"/{access}:end")).json()
         assert (ended["state"], ended["ended_by"], ended["reads"]) == ("ended", "tenant", 1)
-        assert [await case.look(access, what) for what in LOOKS] == [409, 409]
+        assert {await case.look(access, what) for what in LOOKS} == {409}
         seen = (await case.ada.get(f"{case.path}/{access}")).json()
         assert (seen["state"], seen["ended_by"]) == ("ended", "tenant")
         assert "user-ana" not in str(seen)  # the console is not told which user
@@ -345,7 +525,7 @@ def test_every_step_is_in_the_tenants_log(migrated: str, connect: Connect, tenan
         user, team = audit.ActorType.USER, audit.ActorType.PLATFORM_ADMIN
         assert [(each.actor_type, each.actor_id, each.action, each.details) for each in await case.log(access)] == [
             (team, ADMIN_ID, "support_access.requested", {"hours": 3}),
-            (user, "user-ana", "support_access.approved", {"hours": 3}),
+            (user, "user-ana", "support_access.approved", {"hours": 3, "list_version": LIST_VERSION}),
             (team, ADMIN_ID, "support_access.read", {"view": "forecast_runs"}),
             (user, "user-ana", "support_access.ended", {"by": "tenant", "reads": 1}),
         ]
@@ -363,7 +543,7 @@ def test_a_read_that_cannot_be_recorded_reads_nothing(
         admin = await connect(ADMIN, migrated)
         try:
             await admin.execute("REVOKE INSERT ON audit.events FROM console_rt")
-            assert [await case.look(access, what) for what in LOOKS] == [500, 500]
+            assert {await case.look(access, what) for what in LOOKS} == {500}
             [listed] = (await case.tenant("GET")).json()["items"]
             assert listed["reads"] == 0  # the count went back with the record
             await admin.execute("GRANT INSERT ON audit.events TO console_rt")
@@ -548,5 +728,6 @@ def test_a_notice_of_support_access_cannot_be_switched_off(
 
 
 def test_the_migration_goes_back_and_forth(migrated: str) -> None:
-    command.downgrade(alembic_config(), "5b8d1f6a3c97")
-    command.upgrade(alembic_config(), "head")
+    for back in ("3f7a9c1e5d24", "5b8d1f6a3c97"):  # without the later list, and without support access
+        command.downgrade(alembic_config(), back)
+        command.upgrade(alembic_config(), "head")

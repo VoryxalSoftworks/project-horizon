@@ -4,9 +4,10 @@ whatever the console's code does. The views come from the catalog, so one added 
 from __future__ import annotations
 
 import asyncio
+import json
 import re
 from collections.abc import Awaitable, Callable
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
 import asyncpg
@@ -29,10 +30,21 @@ from support_attacks import (
 from horizon.core.db_roles import ADMIN, API, CONSOLE, OWNER, RUNTIME_ROLES
 from horizon.core.tenant_tables import TENANT_SETTING
 from horizon.modules.forecasting.domain.runs import RUN_LIFETIME
+from horizon.modules.forecasting.domain.schedules import SCHEDULE_KIND
+from horizon.modules.ingestion.domain.source_mappings import (
+    ColumnSource,
+    Filter,
+    Relation,
+    Reread,
+    Schedule,
+    SourceMapping,
+    Watermark,
+)
+from horizon.modules.tenancy.domain.support_access import FIRST_LIST, LIST_VERSION, SINCE
+from horizon.modules.webhooks.domain.targets import host_of
 
 pytestmark = pytest.mark.integration
 
-FIRST_VIEWS = {"forecast_runs", "data_loads", "data_quality"}
 END = "UPDATE tenancy.support_accesses SET ended_by_user = $2 WHERE id = $1"
 
 Attack = Callable[[Attacker, UUID, list[str]], Awaitable[None]]
@@ -44,7 +56,7 @@ def attacked(migrated: str, connect: Connect, attack: Attack) -> None:
     async def scenario() -> None:
         acme, globex = await make_tenant("acme"), await make_tenant("globex")
         views = await rows_of(connect, migrated, acme.tenant_id, globex.tenant_id)
-        assert set(views) >= FIRST_VIEWS
+        assert set(views) == set(SINCE)
         async with attacker(connect, migrated, acme.tenant_id) as console:
             await attack(console, globex.tenant_id, views)
 
@@ -254,10 +266,12 @@ def test_the_console_role_cannot_answer_a_request(migrated: str, connect: Connec
             ("UPDATE tenancy.support_accesses SET ended_at = NULL", ()),
             ("UPDATE tenancy.support_accesses SET ended_by_user = 'somebody'", ()),
             ("UPDATE tenancy.support_accesses SET lapsed = false", ()),
+            ("UPDATE tenancy.support_accesses SET list_version = 2", ()),
             ("DELETE FROM tenancy.support_accesses", ()),
             ("SELECT answered_by FROM tenancy.support_accesses", ()),
             (new.format(column="answer", value="'approved'"), (console.tenant,)),
             (new.format(column="ends_at", value="now()"), (console.tenant,)),
+            (new.format(column="list_version", value="2"), (console.tenant,)),
             (new.format(column="answer_by", value="now()"), (console.tenant,)),
             ("SELECT count(*) FROM forecasting.runs", ()),
             ("SELECT count(*) FROM audit.events", ()),
@@ -371,6 +385,33 @@ def test_the_views_show_only_the_listed_columns(migrated: str, connect: Connect)
             *("id", "scope", "status", "error_code", "as_of", "horizon", "snapshot_id", "inventory_snapshot_id"),
             *("configuration", "code_version", "created_at", "finished_at", "published_at"),
         ],
+        "plan_versions": [
+            *("id", "scope", "version", "name", "status", "revision", "run_id", "based_on", "created_at"),
+            *("submitted_at", "review_due_at", "published_at", "freezes_at", "superseded_at", "frozen_at"),
+        ],
+        "forecast_schedules": [
+            *("scope", "every", "weekday", "at_time", "time_zone", "paused", "created_at", "updated_at"),
+            *("next_start_at", "failed_starts"),
+        ],
+        "settings": [
+            *("referential_integrity", "quality_changed_at", "a_share", "b_share", "x_limit", "y_limit"),
+            *("service_levels", "segmentation_changed_at", "lead_time_days", "lead_time_deviation_days"),
+            *("review_days", "inventory_changed_at"),
+        ],
+        "agents": [
+            *("id", "name", "status", "version", "created_at", "enrolment_expires_at", "certificate_expires_at"),
+            *("last_seen_at", "revoked_at"),
+        ],
+        "source_mappings": [
+            *("id", "agent_id", "name", "dataset", "feeds", "status", "latest_version", "approved_version"),
+            *("created_at", "run_version", "run_code", "run_database_code", "ran_at", "read_through"),
+        ],
+        "source_mapping_versions": ["mapping_id", "version", "created_at", "approved_at", "definition"],
+        "webhooks": ["id", "host", "events", "created_at", "failing_since", "disabled_at"],
+        "webhook_deliveries": [
+            *("id", "webhook_id", "event_id", "event_type", "event_at", "status", "attempts", "next_attempt_at"),
+            *("response_status", "error_code", "created_at", "finished_at"),
+        ],
     }
 
 
@@ -446,7 +487,17 @@ def test_no_statement_of_the_api_role_makes_a_request(migrated: str, connect: Co
 
 @pytest.mark.parametrize(
     ("view", "order", "index"),
-    [("forecast_runs", "created_at DESC, id DESC", "runs_by_creation"), ("data_loads", "id DESC", "uploads_pkey")],
+    [
+        ("forecast_runs", "created_at DESC, id DESC", "runs_by_creation"),
+        ("data_loads", "id DESC", "uploads_pkey"),
+        ("plan_versions", "created_at DESC, id DESC", "ix_plan_versions_newest"),
+        ("forecast_schedules", "scope", "run_schedules_pkey"),
+        ("agents", "id DESC", "agents_pkey"),
+        ("source_mappings", "id DESC", "source_mappings_pkey"),
+        ("source_mapping_versions", "mapping_id DESC, version DESC", "source_mapping_versions_pkey"),
+        ("webhooks", "id DESC", "endpoints_pkey"),
+        ("webhook_deliveries", "id DESC", "deliveries_pkey"),
+    ],
 )
 def test_a_page_reads_its_own_rows_only(migrated: str, connect: Connect, view: str, order: str, index: str) -> None:
     """A barrier view is planned by itself: it has to say its order, or each page sorts every row of the tenant."""
@@ -454,10 +505,344 @@ def test_a_page_reads_its_own_rows_only(migrated: str, connect: Connect, view: s
     async def attack(console: Attacker, _: UUID, views: list[str]) -> None:
         async with console.connection.transaction():
             await console.bind()
-            await console.connection.execute("SET LOCAL enable_seqscan = off")  # the tables are nearly empty here
+            for method in ("seqscan", "bitmapscan"):  # the tables are nearly empty here
+                await console.connection.execute(f"SET LOCAL enable_{method} = off")
             sql = f"EXPLAIN SELECT * FROM support.{view} ORDER BY {order} LIMIT 51"  # noqa: S608 - the cases above
             plan = "\n".join(row[0] for row in await console.connection.fetch(sql))
         assert index in plan
         assert "Sort" not in plan and "Hash" not in plan, plan
+
+    attacked(migrated, connect, attack)
+
+
+def test_settings_are_read_by_their_newest_row(migrated: str, connect: Connect) -> None:
+    """`inventory.policies` has rows for each item-location: the defaults are found by index, whatever their number."""
+
+    async def attack(console: Attacker, _: UUID, views: list[str]) -> None:
+        async with console.connection.transaction():
+            await console.bind()
+            await console.connection.execute("SET LOCAL enable_seqscan = off")
+            await console.connection.execute("SET LOCAL enable_bitmapscan = off")
+            rows = await console.connection.fetch("EXPLAIN SELECT * FROM support.settings")
+        plan = "\n".join(row[0] for row in rows)
+        assert "policies_newest" in plan and "segmentation_settings_newest" in plan
+        assert "Sort" not in plan, plan
+
+    attacked(migrated, connect, attack)
+
+
+# ---- the list that an access was approved for (issue #595) ------------------------------------------------- #
+
+
+def test_an_access_shows_only_the_list_it_was_approved_for(migrated: str, connect: Connect) -> None:
+    async def attack(console: Attacker, _: UUID, views: list[str]) -> None:
+        for version in range(FIRST_LIST, LIST_VERSION + 1):
+            access = await console.ask()
+            await approve(connect, migrated, console.tenant, access, version)
+            assert await console.try_all(access, views) == {view: int(SINCE[view] <= version) for view in views}
+
+    attacked(migrated, connect, attack)
+
+
+def test_an_access_from_before_the_change_has_the_first_list(migrated: str, connect: Connect) -> None:
+    """An approval that names no list, as those of the API before the change: the column's default, which rows that
+    were there got too."""
+
+    async def attack(console: Attacker, _: UUID, views: list[str]) -> None:
+        access = await console.ask()
+        sql = "UPDATE tenancy.support_accesses SET answer = 'approved', answered_by = $2 WHERE id = $1"
+        await as_api(connect, migrated, console.tenant, sql, access, TENANT_ADMIN)
+        assert await console.try_all(access, views) == {view: int(SINCE[view] == FIRST_LIST) for view in views}
+
+    attacked(migrated, connect, attack)
+
+
+def test_only_the_approval_sets_the_list(migrated: str, connect: Connect) -> None:
+    async def attack(console: Attacker, _: UUID, views: list[str]) -> None:
+        access = await console.ask()
+        change = "UPDATE tenancy.support_accesses SET {step} WHERE id = $1"
+        refused = (asyncpg.CheckViolationError,)
+
+        async def api(step: str) -> None:
+            await as_api(connect, migrated, console.tenant, change.format(step=step), access)
+
+        for step in (
+            "list_version = 2",  # before an answer
+            "list_version = 2, answer = 'declined', answered_by = 'x'",
+            f"list_version = {LIST_VERSION + 1}, answer = 'approved', answered_by = 'x'",  # one that is not there yet
+            "list_version = 0, answer = 'approved', answered_by = 'x'",
+        ):
+            with pytest.raises(refused):
+                await api(step)
+        await api("list_version = 1, answer = 'approved', answered_by = 'x'")
+        for step in ("list_version = 2", "list_version = 2, ended_by_user = 'x'"):  # nobody widens an open one
+            with pytest.raises(refused):
+                await api(step)
+        assert await console.try_all(access, views) == {view: int(SINCE[view] == FIRST_LIST) for view in views}
+
+        owner = await connect(OWNER, migrated)
+        try:
+            await owner.execute(f"SET {TENANT_SETTING} = '{console.tenant}'")
+            asked = (
+                "INSERT INTO tenancy.support_accesses (tenant_id, id, requested_by, reason, hours, list_version) "
+                "VALUES ($1, gen_random_uuid(), 'ada', 'A synthetic reason', 1, 2) RETURNING list_version"
+            )
+            assert await owner.fetchval(asked, console.tenant) == FIRST_LIST
+        finally:
+            await owner.close()
+
+    attacked(migrated, connect, attack)
+
+
+def test_a_view_that_is_not_on_the_list_is_empty(migrated: str, connect: Connect) -> None:
+    """A view that a migration adds and forgets to put on the list."""
+
+    async def attack(console: Attacker, _: UUID, views: list[str]) -> None:
+        owner = await connect(OWNER, migrated)
+        try:
+            await owner.execute(
+                "CREATE VIEW support.forgotten WITH (security_barrier) AS SELECT a.id FROM ingestion.agents a "
+                "WHERE a.tenant_id = (SELECT support.reading('forgotten'))"
+            )
+            await owner.execute(f"GRANT SELECT ON support.forgotten TO {CONSOLE}")
+        finally:
+            await owner.close()
+        access = await console.ask()
+        await approve(connect, migrated, console.tenant, access)
+        assert await console.try_all(access, ["agents", "forgotten"]) == {"agents": 1, "forgotten": 0}
+
+    attacked(migrated, connect, attack)
+
+
+# ---- what the views show ------------------------------------------------------------------------------------ #
+
+MARK = "SYNTHETIC-MARK"  # stands in everything that must not be shown
+ADDRESS = "ana.synthetic@example.com"
+URL = f"https://Hooks.Example.com/{MARK}/in?token={MARK}"
+MAPPING = SourceMapping(
+    source="erp",
+    dataset="demand_history",
+    relation=Relation("dbo", "SD2010"),
+    columns={
+        "item_code": ColumnSource("column", "D2_COD"),
+        "quantity": ColumnSource("sum", "D2_QUANT"),
+        "demand_type": ColumnSource("constant", MARK),
+        "snapshot_date": ColumnSource("today"),
+    },
+    schedule=Schedule(daily_at="05:00"),
+    filters=(Filter("D2_CLIENTE", "in", (MARK, f"{MARK}-2")), Filter("D2_VEND", "ne", (MARK,))),
+    watermark=Watermark("D2_EMISSAO", "time", 24),
+    reread=Reread(35, 7),
+    text_dates=True,
+    time_zone="America/Sao_Paulo",
+)
+
+
+async def _seen(console: Attacker, view: str, access: UUID) -> list[asyncpg.Record]:
+    record = await console.record(view, access)
+    async with console.connection.transaction():
+        await console.bind(record)
+        return list(await console.connection.fetch(f"SELECT * FROM support.{view}"))  # noqa: S608 - the tests name it
+
+
+async def _as_admin(connect: Connect, database: str, *statements: tuple[str, tuple[object, ...]]) -> None:
+    connection = await connect(ADMIN, database)
+    try:
+        await connection.execute("SET session_replication_role = replica")
+        for sql, args in statements:
+            await connection.execute(sql, *args)
+    finally:
+        await connection.close()
+
+
+def test_nothing_that_was_left_out_is_shown(migrated: str, connect: Connect) -> None:
+    """Marks in whatever a view must not show: users, secrets, hashes, the rest of an address, values of filters and
+    constants, a field of a mapping that a later version of the product adds. Then every view is read as text."""
+
+    async def attack(console: Attacker, _: UUID, views: list[str]) -> None:
+        document = MAPPING.as_dict()
+        document["password"] = MARK
+        document["relation"]["note"] = MARK
+        document["schedule"]["note"] = MARK
+        document["columns"]["item_code"]["note"] = MARK
+        document["filters"][0]["note"] = MARK
+        document["columns"]["later"] = {"kind": "expression", "value": MARK}  # a kind that nobody has judged yet
+        tenant = (console.tenant,)
+        name = f"Plano <{ADDRESS}>, {ADDRESS}@{MARK} e B2B"
+        await _as_admin(
+            connect,
+            migrated,
+            (
+                "UPDATE planning.plan_versions SET name = $2, status = 'frozen', created_by = $3, submitted_by = $3, "
+                "submitted_at = now(), published_by = $3, published_at = now(), frozen_by = $3, frozen_at = now() "
+                "WHERE tenant_id = $1",
+                (*tenant, name, MARK),
+            ),
+            (
+                "INSERT INTO planning.demand_reviews (tenant_id, plan_version_id, due_at, round, set_by) "
+                "SELECT tenant_id, id, now(), 1, $2 FROM planning.plan_versions WHERE tenant_id = $1",
+                (*tenant, MARK),
+            ),
+            ("UPDATE forecasting.run_schedules SET saved_by = $2 WHERE tenant_id = $1", (*tenant, MARK)),
+            ("UPDATE forecasting.runs SET requested_by = $2 WHERE tenant_id = $1", (*tenant, MARK)),
+            (
+                "UPDATE ingestion.agents SET name = $2, certificate_sha256 = repeat('d', 64), "
+                "next_certificate_sha256 = repeat('e', 64), next_certificate_expires_at = now() WHERE tenant_id = $1",
+                (*tenant, name),
+            ),
+            ("UPDATE ingestion.source_mappings SET name = $2 WHERE tenant_id = $1", (*tenant, name)),
+            (
+                "UPDATE ingestion.source_mapping_versions SET mapping = $2::text::jsonb, sha256 = repeat('f', 64) "
+                "WHERE tenant_id = $1",
+                (*tenant, json.dumps(document)),
+            ),
+            (
+                "UPDATE webhooks.endpoints SET url = $2, secret = $3::text::bytea, secret_key = $3::text::bytea, "
+                "previous_secret = $3::text::bytea, previous_secret_key = $3::text::bytea, created_by = $3 "
+                "WHERE tenant_id = $1",
+                (*tenant, URL, MARK),
+            ),
+            (
+                "UPDATE webhooks.deliveries SET data = jsonb_build_object('note', $2::text) WHERE tenant_id = $1",
+                (*tenant, MARK),
+            ),
+        )
+        access = await console.ask()
+        await approve(connect, migrated, console.tenant, access)
+        shown = {view: await _seen(console, view, access) for view in views}
+
+        assert all(len(rows) == 1 for rows in shown.values())
+        for view, rows in shown.items():
+            text = " ".join(str(value) for row in rows for value in row.values())
+            for hidden in (MARK, MARK.encode().hex(), ADDRESS, "user-ana", "d" * 64, "e" * 64, "f" * 64):
+                assert hidden not in text, view
+        for view in ("plan_versions", "agents", "source_mappings"):
+            assert shown[view][0]["name"] == "Plano …@… …@… e B2B"
+        assert json.loads(shown["source_mapping_versions"][0]["definition"]) == {
+            "source": "erp",
+            "dataset": "demand_history",
+            "relation": {"schema": "dbo", "name": "SD2010"},
+            "columns": {
+                "item_code": {"kind": "column", "value": "D2_COD"},
+                "quantity": {"kind": "sum", "value": "D2_QUANT"},
+                "demand_type": {"kind": "constant"},
+                "snapshot_date": {"kind": "today"},
+                "later": {"kind": "expression"},
+            },
+            "filters": [
+                {"column": "D2_CLIENTE", "op": "in", "values": 2},
+                {"column": "D2_VEND", "op": "ne", "values": 1},
+            ],
+            "grain": None,
+            "watermark": {"column": "D2_EMISSAO", "kind": "time", "overlap": 24},
+            "history_from": None,
+            "reread": {"periods": 35, "full_every_days": 7},
+            "schedule": {"every_minutes": None, "daily_at": "05:00"},
+            "text_dates": True,
+            "time_zone": "America/Sao_Paulo",
+        }
+
+    attacked(migrated, connect, attack)
+
+
+def test_the_host_is_the_one_the_audit_log_shows(migrated: str, connect: Connect) -> None:
+    async def attack(console: Attacker, _: UUID, views: list[str]) -> None:
+        access = await console.ask()
+        await approve(connect, migrated, console.tenant, access)
+        for url in (URL, "https://a.example.com", "https://a.example.com:443/x", "https://a.example.com?token=x:1/@"):
+            sql = "UPDATE webhooks.endpoints SET url = $2 WHERE tenant_id = $1"
+            await _as_admin(connect, migrated, (sql, (console.tenant, url)))
+            [row] = await _seen(console, "webhooks", access)
+            assert row["host"] == host_of(url)
+
+    attacked(migrated, connect, attack)
+
+
+def test_what_is_looked_up_beside_a_row_is_of_its_tenant(migrated: str, connect: Connect) -> None:
+    """The deadline, the next start, the last run and the settings come from a second table. Globex has rows there with
+    the same ids and acme has none, then acme has its own."""
+
+    async def attack(console: Attacker, globex: UUID, views: list[str]) -> None:
+        day = datetime(2027, 1, 4, 9, tzinfo=UTC)
+
+        def beside(tenant: UUID, number: int) -> list[tuple[str, tuple[object, ...]]]:
+            """Rows of `tenant` beside acme's plan, schedule and mapping."""
+            own, at = (tenant, console.tenant), day + timedelta(days=number)
+            return [
+                (
+                    "INSERT INTO planning.demand_reviews (tenant_id, plan_version_id, due_at, round, set_by) "
+                    "SELECT $1, id, $3, 1, 'x' FROM planning.plan_versions WHERE tenant_id = $2",
+                    (*own, at),
+                ),
+                (
+                    "INSERT INTO core.due_work (tenant_id, kind, item_id, due_at, attempts) "
+                    "VALUES ($1, $2, 'default', $3, $4)",
+                    (tenant, SCHEDULE_KIND, at, number),
+                ),
+                (
+                    "INSERT INTO ingestion.source_mapping_runs (tenant_id, mapping_id, version, code, ran_at) "
+                    "SELECT $1, id, $4, 'ok', $3 FROM ingestion.source_mappings WHERE tenant_id = $2",
+                    (*own, at, number),
+                ),
+                (
+                    "INSERT INTO inventory.policies "
+                    "(tenant_id, id, save_id, item_code, location_code, lead_time_days, recorded_at) "
+                    "VALUES ($1, gen_random_uuid(), gen_random_uuid(), '', '', $2, $3)",
+                    (tenant, float(number), at),
+                ),
+                (
+                    "INSERT INTO inventory.segmentation_settings "
+                    "(tenant_id, id, a_share, b_share, x_limit, y_limit, service_levels, recorded_at) "
+                    "VALUES ($1, gen_random_uuid(), 0.5, 0.9, $2, 9, '{}', $3)",
+                    (tenant, float(number), at),
+                ),
+            ]
+
+        columns = {
+            "plan_versions": ("review_due_at",),
+            "forecast_schedules": ("next_start_at", "failed_starts"),
+            "source_mappings": ("ran_at", "run_version"),
+            "settings": ("lead_time_days", "inventory_changed_at", "x_limit", "segmentation_changed_at"),
+        }
+        access = await console.ask()
+        await approve(connect, migrated, console.tenant, access)
+
+        async def seen() -> dict[str, tuple[object, ...]]:
+            found = {}
+            for view, names in columns.items():
+                [row] = await _seen(console, view, access)
+                found[view] = tuple(row[name] for name in names)
+            return found
+
+        await _as_admin(
+            connect,
+            migrated,
+            *beside(globex, 7),
+            ("UPDATE ingestion.dq_settings SET referential_integrity = 'warning' WHERE tenant_id = $1", (globex,)),
+        )
+        assert await seen() == {view: (None,) * len(names) for view, names in columns.items()}
+        [saved] = await _seen(console, "settings", access)
+        assert saved["referential_integrity"] == "blocking"
+
+        # A policy of one item is no default, however new it is; and the newest of the defaults counts.
+        item = (
+            "INSERT INTO inventory.policies "
+            "(tenant_id, id, save_id, item_code, location_code, lead_time_days, recorded_at) "
+            "VALUES ($1, gen_random_uuid(), gen_random_uuid(), $2, '', 99, $3)"
+        )
+        await _as_admin(
+            connect,
+            migrated,
+            *beside(console.tenant, 2),
+            (item, (console.tenant, "SKU-1", day + timedelta(days=30))),
+            (item, (console.tenant, "", day)),
+        )
+        at = day + timedelta(days=2)
+        assert await seen() == {
+            "plan_versions": (at,),
+            "forecast_schedules": (at, 2),
+            "source_mappings": (at, 2),
+            "settings": (2.0, at, 2.0, at),
+        }
 
     attacked(migrated, connect, attack)

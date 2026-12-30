@@ -2640,8 +2640,9 @@ export interface paths {
         put?: never;
         /**
          * Approve Support Access
-         * @description Let the person who asked look at the tenant's forecast runs and data loads, read-only, from now on for the hours
-         *     asked for. Each look is in the audit log, and any tenant admin can end it at once.
+         * @description Let the person who asked look at what the list names, read-only, from now on for the hours asked for. Name the
+         *     `list_version` that the admin was shown: without it, the approval is for the first list. Each look is in the audit
+         *     log, and any tenant admin can end it at once.
          */
         post: operations["approve_support_access_v1_support_accesses__access_id__approve_post"];
         delete?: never;
@@ -8677,12 +8678,26 @@ export interface components {
              * @description How often the Horizon team looked. Each time is in the audit log
              */
             reads: number;
+            /**
+             * List Version
+             * @description Of an approved access: the version of the list of what support may see (`:approve`)
+             */
+            list_version: number | null;
         };
         /**
          * SupportAccessState
          * @enum {string}
          */
         SupportAccessState: "waiting" | "open" | "declined" | "withdrawn" | "unanswered" | "ended";
+        /** SupportApprovalIn */
+        SupportApprovalIn: {
+            /**
+             * List Version
+             * @description The version of the list of what support may see that the admin was shown. 1: forecast runs, data loads and their quality reports. 2: also plan versions, forecast schedules, settings, agents, source mappings, webhooks and their deliveries
+             * @default 1
+             */
+            list_version: number;
+        };
         /**
          * TotalsOut
          * @description Periods of every series, between its first and last row. observed + censored + missing = periods.
@@ -29039,7 +29054,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["SupportApprovalIn"] | null;
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {

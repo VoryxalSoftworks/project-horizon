@@ -10,7 +10,7 @@ from datetime import datetime
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import Depends
+from fastapi import Body, Depends
 from pydantic import BaseModel, ConfigDict, Field
 
 from horizon.core.auditing import audited
@@ -25,12 +25,31 @@ from horizon.core.permissions import Permission
 from horizon.modules.audit.api import Caller
 from horizon.modules.tenancy.application import support_access as service
 from horizon.modules.tenancy.domain.errors import SupportAccessNotFound, SupportAccessWrongState
-from horizon.modules.tenancy.domain.support_access import EndedBy, SupportAccess, SupportAccessState
+from horizon.modules.tenancy.domain.support_access import (
+    FIRST_LIST,
+    LIST_VERSION,
+    EndedBy,
+    SupportAccess,
+    SupportAccessState,
+)
 
 router = api_router(tags=["tenancy"])
 
 MANAGE = Depends(require_permission(Permission.SUPPORT_ACCESS_MANAGE))
 ONCE = Depends(not_idempotent("each step is taken once: a repeated one answers 409"))
+
+
+class SupportApprovalIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    list_version: int = Field(
+        default=FIRST_LIST,
+        ge=FIRST_LIST,
+        le=LIST_VERSION,
+        description="The version of the list of what support may see that the admin was shown. 1: forecast runs, data "
+        "loads and their quality reports. 2: also plan versions, forecast schedules, settings, agents, source "
+        "mappings, webhooks and their deliveries",
+    )
 
 
 class SupportAccessOut(BaseModel):
@@ -49,6 +68,9 @@ class SupportAccessOut(BaseModel):
     ended_at: datetime | None = Field(description="When it ended, however it did")
     ended_by: EndedBy | None = Field(description="What ended an access that was open")
     reads: int = Field(description="How often the Horizon team looked. Each time is in the audit log")
+    list_version: int | None = Field(
+        description="Of an approved access: the version of the list of what support may see (`:approve`)"
+    )
 
     @classmethod
     def of(cls, access: SupportAccess) -> SupportAccessOut:
@@ -66,6 +88,7 @@ class SupportAccessOut(BaseModel):
             ended_at=access.over_at,
             ended_by=access.ended_by,
             reads=access.reads,
+            list_version=access.covers,
         )
 
 
@@ -83,11 +106,18 @@ async def list_support_accesses(
 @audited("support_access.approved")
 @raises(SupportAccessNotFound, SupportAccessWrongState)
 async def approve_support_access(
-    access_id: UUID, identity: Identity, actor: Caller, database: Database
+    access_id: UUID,
+    identity: Identity,
+    actor: Caller,
+    database: Database,
+    body: Annotated[SupportApprovalIn | None, Body()] = None,
 ) -> SupportAccessOut:
-    """Let the person who asked look at the tenant's forecast runs and data loads, read-only, from now on for the hours
-    asked for. Each look is in the audit log, and any tenant admin can end it at once."""
-    return SupportAccessOut.of(await service.answer(database, identity.tenant, access_id, approve=True, actor=actor))
+    """Let the person who asked look at what the list names, read-only, from now on for the hours asked for. Name the
+    `list_version` that the admin was shown: without it, the approval is for the first list. Each look is in the audit
+    log, and any tenant admin can end it at once."""
+    shown = FIRST_LIST if body is None else body.list_version
+    approved = await service.answer(database, identity.tenant, access_id, approve=True, actor=actor, list_version=shown)
+    return SupportAccessOut.of(approved)
 
 
 @router.post("/support-accesses/{access_id}:decline", dependencies=[MANAGE, ONCE])

@@ -110,6 +110,21 @@ OF_SUPPORT = {
     "support_access_wrong_state",
     "support_access_exists",
     "support_reads_used",
+    "support_view_not_covered",
+}
+# The line of the approval that names each view of the schema `support` (#595).
+SUPPORT_LINES = {
+    "forecast_runs": "runs",
+    "data_loads": "loads",
+    "data_quality": "loads",
+    "plan_versions": "plans",
+    "forecast_schedules": "schedules",
+    "settings": "settings",
+    "agents": "connections",
+    "source_mappings": "connections",
+    "source_mapping_versions": "connections",
+    "webhooks": "webhooks",
+    "webhook_deliveries": "webhooks",
 }
 # Codes of SCIM (#134), which only a company's directory gets.
 OF_SCIM = {"scim_busy", "scim_invalid", "scim_user_exists", "scim_user_not_found"}
@@ -149,6 +164,29 @@ def test_the_web_app_has_words_for_why_a_member_change_failed() -> None:
 
     elsewhere = NOT_OF_MEMBERS | OF_OPERATORS | OF_SSO | OF_SCIM | OF_CONSOLE | OF_SUPPORT
     needed = {f"admin.error.{code}" for code in (refusals - elsewhere) | {*lost, *not_made}}
+    assert unlabelled(needed) == set()
+
+
+def test_the_approval_of_a_support_access_names_all_that_it_opens() -> None:
+    """The web app sends the version of the list that it shows: it has a line for each view of that version, and says
+    what an access of each version covers."""
+    tree = ast.parse(source("modules/tenancy/domain/support_access.py"))
+    values = {
+        node.targets[0].id: ast.literal_eval(node.value)
+        for node in tree.body
+        if isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name)
+        and node.targets[0].id in ("LIST_VERSION", "SINCE")
+    }
+    screen = (ROOT / "apps/web/src/features/admin/support/api.ts").read_text(encoding="utf-8")
+    shown = re.search(r"^export const SEES = \{\n((?:  \w+: \d+,\n)+)\}", screen, re.MULTILINE)
+    sent = re.search(r"^export const LIST_VERSION = (\d+);", screen, re.MULTILINE)
+    assert shown and sent
+    lines = {name: int(since) for name, since in re.findall(r"(\w+): (\d+)", shown[1])}
+
+    assert int(sent[1]) == values["LIST_VERSION"] == max(values["SINCE"].values()) == max(lines.values())
+    assert {view: lines.get(SUPPORT_LINES.get(view, "")) for view in values["SINCE"]} == values["SINCE"]
+    needed = {f"admin.support.sees.{line}" for line in lines}
+    needed |= {f"admin.support.covers.{version}" for version in range(1, values["LIST_VERSION"] + 1)}
     assert unlabelled(needed) == set()
 
 
