@@ -350,4 +350,36 @@ describe("updating the numbers", () => {
     await press(ptBR["excel.sheet.review"]);
     await (await line("BEB")).findByText(ptBR["excel.conflict"]);
   });
+
+  it("puts each number in the column of its period, whatever the order the plan gives them in", async () => {
+    const made = open();
+    await readPlan(made);
+    made.api.add({
+      value: 5,
+      first: "2027-01-11",
+      last: "2027-01-11",
+      scope: [{ hierarchy: "product", level: 3, codes: ["LIM"] }],
+    });
+    const answer = made.provider.api;
+    made.provider.api = async (request: Request) => {
+      const response = await answer(request);
+      if (!request.url.endsWith("/grid:query")) return response;
+      const found = (await response.json()) as {
+        periods: string[];
+        rows: { values: number[]; consensus: number[] }[];
+      };
+      found.periods.reverse();
+      for (const row of found.rows) {
+        row.values.reverse();
+        row.consensus.reverse();
+      }
+      return Response.json(found);
+    };
+    const before = shown(made.book)[2]?.[2];
+    await press(ptBR["excel.sheet.refresh"]);
+    await screen.findByText(ptBR["excel.sheet.refreshed"]);
+    expect(shown(made.book)[2]?.slice(2, 4)).toEqual([before, 5]);
+    await press(ptBR["excel.sheet.review"]);
+    await screen.findByText(ptBR["excel.sheet.noChanges"]);
+  });
 });

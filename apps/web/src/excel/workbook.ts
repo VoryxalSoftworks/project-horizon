@@ -1,5 +1,5 @@
 /** The sheets of the workbook: the only file that talks to Excel (ExcelApi 1.5, as the manifest asks for). */
-import { changesOf, type Changes, type Table } from "./changes";
+import { changesOf, isSame, type Changes, type Table } from "./changes";
 import type { Rows } from "./reading";
 import { cellKey, codesOf, fromXml, seenAt, toXml, type Seen, type Snapshot } from "./snapshot";
 
@@ -158,9 +158,12 @@ export function refreshSheet(
     if (places.size === 0) return "unreadable";
     const kept = new Set([...changes, ...problems].map(({ key }) => key));
     const newest = new Map(rows.paths.map((path, row) => [JSON.stringify(path), row]));
-    const newRows = before.paths.map(
-      (path) => rows.numbers[newest.get(JSON.stringify(path)) ?? -1],
-    );
+    // By the path and the day, never by place: the plan can have other rows and periods than the sheet.
+    const day = new Map(rows.periods.map((period, at) => [period, at]));
+    const newRows = before.paths.map((path) => {
+      const line = rows.numbers[newest.get(JSON.stringify(path)) ?? -1];
+      return before.periods.map((period) => line?.[day.get(period) ?? -1]);
+    });
     const written = new Set<string>();
 
     const body = table.getDataBodyRange();
@@ -179,7 +182,8 @@ export function refreshSheet(
           const number = newRows[row]?.[period];
           const now = cells[place]?.[0];
           if (number === undefined || kept.has(key)) continue;
-          if (typeof now === "string" && now.startsWith("=")) continue; // the person's own
+          // A formula is the person's own, and so is a number typed since the table was read.
+          if (typeof now !== "number" || !isSame(now, seenAt(known, row, period).number)) continue;
           cells[place] = [number];
           written.add(key);
         }
