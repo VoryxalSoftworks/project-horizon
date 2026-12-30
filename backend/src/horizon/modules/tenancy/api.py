@@ -28,7 +28,7 @@ data, for the operator commands `user-export`, `user-correct` and `user-delete` 
 command `retention-hold` (issue #463).
 `count_active_members` says how many members hold a role, for the planner seats that `billing` meters (issue #319).
 `read_colleagues` and `find_colleagues` are the members as other members see them, and `can` says what one may do
-(issue #108).
+(issue #108); `members_who_can` is whom an event tells (issue #553).
 `list_tenants` is the directory of all tenants, for the internal admin console (ADR-0031): only its database role sees
 more than the bound tenant.
 A tenant's sign-in through its own identity provider (issue #37, ADR-0032) is asked for through `sso_router` and made by
@@ -56,6 +56,7 @@ from horizon.modules.tenancy.application.colleagues import (
     active_tenant_admins,
     can,
     find_colleagues,
+    members_who_can,
     read_colleagues,
     who_can,
 )
@@ -338,6 +339,7 @@ __all__: list[str] = [
     "export_user",
     "feature_flags",
     "list_tenants",
+    "members_who_can",
     "find_colleagues",
     "flag_enabled",
     "get_tenant",

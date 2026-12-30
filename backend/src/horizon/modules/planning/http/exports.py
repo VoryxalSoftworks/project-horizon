@@ -40,7 +40,7 @@ def exported_plan(
 def published_plan(
     database: Database, workflows: WorkflowsIfAny
 ) -> Callable[[TenantContext, UUID], Awaitable[tuple[UUID, int]]]:
-    """`plan_demand.published_plan`, bound to the request's clients."""
+    """`plan_demand.published_plan`, bound to the request's clients. The scheduler binds it to its own."""
 
     async def find(context: TenantContext, version_id: UUID) -> tuple[UUID, int]:
         return await find_published_plan(database, context, version_id, start_load=starter(workflows))

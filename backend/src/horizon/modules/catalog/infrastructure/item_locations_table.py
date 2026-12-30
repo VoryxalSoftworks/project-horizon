@@ -30,6 +30,7 @@ item_locations = Table(
     Column("review_days", Float),
     Column("minimum_order_quantity", Float),
     Column("lot_multiple", Float),
+    Column("source_location_code", Text),
     Column("active", Boolean, nullable=False),
     Column("batch_id", Uuid, nullable=False),
 )
@@ -40,12 +41,13 @@ Row = tuple[Any, ...]  # in the contract's columns
 _INSERT = text(
     """
     INSERT INTO catalog.item_locations (tenant_id, item_code, location_code, lead_time_days, lead_time_deviation_days,
-        review_days, minimum_order_quantity, lot_multiple, active, valid_from, batch_id)
+        review_days, minimum_order_quantity, lot_multiple, source_location_code, active, valid_from, batch_id)
     SELECT CAST(:tenant_id AS uuid), u.*, CAST(:active AS boolean), CAST(:valid_from AS timestamptz),
         CAST(:batch_id AS uuid)
     FROM unnest(CAST(:item_code AS text[]), CAST(:location_code AS text[]), CAST(:lead_time_days AS double precision[]),
         CAST(:lead_time_deviation_days AS double precision[]), CAST(:review_days AS double precision[]),
-        CAST(:minimum_order_quantity AS double precision[]), CAST(:lot_multiple AS double precision[])) AS u
+        CAST(:minimum_order_quantity AS double precision[]), CAST(:lot_multiple AS double precision[]),
+        CAST(:source_location_code AS text[])) AS u
     """
 )
 

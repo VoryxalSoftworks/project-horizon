@@ -38,6 +38,7 @@ def test_a_changed_recommendation_is_in_the_schema() -> None:
         "/v1/recommendations:accept",
         "/v1/recommendations:reject",
         "/v1/recommendations:reopen",
+        "/v1/transfer-releases",
     }
     answer = contract["paths"]["/v1/purchase-releases"]["post"]["responses"]["409"]
     added = answer["content"]["application/problem+json"]["schema"]["allOf"][1]["properties"]

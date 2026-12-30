@@ -14,8 +14,8 @@
 Tenant tables under forced RLS. It only adds, and depends on nothing that another open branch adds.
 
 Revision ID: 9d2c47e8b1f5
-Revises: c3f81d6a9e27
-Create Date: 2026-12-29 22:00:00
+Revises: 5f1c8e3a9d27
+Create Date: 2026-12-30 11:00:00
 """
 
 from collections.abc import Sequence
@@ -25,7 +25,7 @@ from alembic import op
 from horizon.core.tenant_tables import tenant_isolation_statements
 
 revision: str = "9d2c47e8b1f5"
-down_revision: str | Sequence[str] | None = "c3f81d6a9e27"
+down_revision: str | Sequence[str] | None = "5f1c8e3a9d27"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

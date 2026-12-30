@@ -8,7 +8,9 @@ The same step then computes the safety stock, reorder point and order-up-to leve
 forecast and what the tenant set with `save_policies`: `read_run_policies` reads them.
 
 Purchases (issue #46): `ReplenishmentWorkflow` works out what to buy, on the projection queue
-(`replenishment_activities`), and `read_release_rows` gives the lines of a release to its export.
+(`replenishment_activities`), and `read_release_rows` gives the lines of a release to its export. A calculation also
+starts by itself (issue #553): the outbox's worker imports `application.automatic` for its consumers, and the scheduler
+`workflows.automatic_starter`, both directly, as the API does the router. `URGENT_TOPIC` is what a calculation tells.
 
 Policy simulations (issue #128): `PolicySimulationWorkflow`, on forecasting's queue, replays a run's demand on the
 compute queue and compares policies before one is saved.
@@ -31,6 +33,7 @@ from horizon.modules.inventory.application.levels import (
 from horizon.modules.inventory.application.recommendations import read_release_rows
 from horizon.modules.inventory.application.segments import SEGMENTS, SEGMENTS_SCHEMA, read_segments, segment_run
 from horizon.modules.inventory.application.settings import get_settings
+from horizon.modules.inventory.domain.automatic import URGENT_TOPIC
 from horizon.modules.inventory.domain.errors import InvalidSegmentationSettings, InventoryError
 from horizon.modules.inventory.domain.segmentation import SegmentationSettings
 from horizon.modules.inventory.workflows.activities import InventoryActivities
@@ -65,6 +68,7 @@ __all__ = [
     "POLICIES_SCHEMA",
     "SEGMENTS",
     "SEGMENTS_SCHEMA",
+    "URGENT_TOPIC",
     "InvalidSegmentationSettings",
     "InventoryActivities",
     "InventoryError",

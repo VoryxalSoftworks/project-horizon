@@ -151,7 +151,8 @@ USER_DATA: tuple[UserData, ...] = (
         ("user_id",),
         "What the user was told",
         "user_id = :user",
-        ("created_at", "id", "kind", "run_id", "plan_version_id", "comment_id", "scope", "in_app", "read_at"),
+        ("created_at", "id", "kind", "run_id", "plan_version_id", "comment_id", "scope", "in_app", "read_at")
+        + ("sop_cycle_id", "sop_stage", "sop_task_id"),
         OnDeletion.DELETE,
     ),
     UserData(
@@ -182,6 +183,7 @@ USER_DATA: tuple[UserData, ...] = (
     _author("inventory.policy_simulations", "created_by", "Policy simulations the user asked for"),
     _author("inventory.recommendations", "decided_by", "Purchase suggestions the user decided on", at="decided_at"),
     _author("inventory.purchase_releases", "created_by", "Purchase releases the user made"),
+    _author("inventory.supply_networks", "created_by", "Supply networks the user saved", names="version"),
     _author("planning.demand_reviews", "set_by", "Demand reviews the user set", at="set_at", names="plan_version_id"),
     _author("planning.demand_review_owners", "user_id", "Demand reviews the user owns", names="plan_version_id"),
     _author(
@@ -191,6 +193,15 @@ USER_DATA: tuple[UserData, ...] = (
         at="signed_at",
         names="plan_version_id",
     ),
+    _author("sop.cycles", "created_by", "S&OP cycles the user made"),
+    _author(
+        "sop.stages", "passed_by", "S&OP stages the user passed", at="passed_at", names="cycle_id", more=("stage",)
+    ),
+    _author("sop.stage_owners", "user_id", "S&OP stages the user owns", names="cycle_id", more=("stage",)),
+    _author("sop.stage_moves", "made_by", "S&OP stages the user passed or reopened", at="made_at", more=("kind",)),
+    _author("sop.tasks", "assignee", "S&OP tasks assigned to the user"),
+    _author("sop.tasks", "created_by", "S&OP tasks the user made"),
+    _author("sop.tasks", "ended_by", "S&OP tasks the user marked done or cancelled", at="ended_at"),
     _author(
         "planning.fva_results",
         "adjuster",
@@ -216,7 +227,7 @@ USER_DATA: tuple[UserData, ...] = (
     UserData(
         "core.outbox",
         ("payload",),
-        "The id of who asked for a run, until its notice is made",
+        "The id of who asked for a run or a purchase calculation, until its notice is made",
         "payload ->> 'requested_by' = :user",
         (),
         OnDeletion.KEEP,
@@ -259,7 +270,7 @@ OTHER_COLUMNS: Mapping[str, tuple[str, ...]] = {
     "catalog.hierarchy_levels": ("name",),
     "catalog.hierarchy_nodes": ("node_code", "name"),
     "catalog.hierarchy_versions": ("content_sha256",),
-    "catalog.item_locations": ("item_code", "location_code"),
+    "catalog.item_locations": ("item_code", "location_code", "source_location_code"),
     "catalog.items": ("item_code", "description", "uom", "lifecycle_status", "attributes"),
     "catalog.items_history": ("item_code", "description", "uom", "lifecycle_status", "attributes"),
     "catalog.locations": (
@@ -332,10 +343,20 @@ OTHER_COLUMNS: Mapping[str, tuple[str, ...]] = {
     ),
     "inventory.policies": ("item_code", "location_code"),
     "inventory.policy_simulations": ("scope", "changes", "status", "error_code", "method", "skipped", "groups"),
-    "inventory.recommendations": ("state", "item_code", "location_code", "reason"),
+    "inventory.purchase_releases": ("kind",),
+    "inventory.recommendations": (
+        "kind",
+        "state",
+        "item_code",
+        "location_code",
+        "source_location_code",
+        "limited_by",
+        "reason",
+    ),
     "inventory.replenishment_calculations": ("status", "error_code", "skipped"),
     "inventory.segmentation_settings": ("service_levels",),
-    "notifications.notices": ("kind", "scope"),
+    "inventory.supply_network_locations": ("location_code", "source_location_code"),
+    "notifications.notices": ("kind", "scope", "sop_stage"),
     "notifications.preferences": ("kind",),
     "planning.adjustments": (
         *("operation", "scope", "demand_type", "reason", "status", "error_code"),
@@ -352,6 +373,12 @@ OTHER_COLUMNS: Mapping[str, tuple[str, ...]] = {
     "platform.grant_runs": ("grant_digest", "first_run_id"),
     "platform.idempotency_keys": ("key", "request_hash"),
     "public.alembic_version": ("version_num",),
+    "sop.cycles": ("scope", "status", "stage"),
+    # Titles and reasons are the customer's record, as the reason of an edit is.
+    "sop.stage_moves": ("stage", "kind", "reason"),
+    "sop.stage_owners": ("stage",),
+    "sop.stages": ("stage",),
+    "sop.tasks": ("stage", "title", "status"),
     "tenancy.closings": ("reference",),
     "tenancy.erasures": ("held", "reached", "certificate_sha256"),
     "tenancy.feature_flags": ("key",),

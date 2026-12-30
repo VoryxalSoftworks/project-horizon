@@ -1,4 +1,4 @@
-"""The tables of the groups that a tenant's directory sends over SCIM (migration 20261229_2200_scim_groups), tenant
+"""The tables of the groups that a tenant's directory sends over SCIM (migration 20261230_1100_scim_groups), tenant
 tables under forced RLS: `scim_groups`, `scim_group_members` and `scim_group_changes`, what the identity worker still
 has to look at, a row for each person.
 

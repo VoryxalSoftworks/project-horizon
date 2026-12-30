@@ -1,1 +1,1 @@
-"""The sop module. Its template (api, domain, application, ...) arrives with the backend skeleton."""
+"""The sop module: S&OP cycles. Other modules import `horizon.modules.sop.api` only."""

@@ -12,8 +12,10 @@ import pytest
 from scim_support import PATCH, SYSTEM, Company, named, with_companies
 from test_ingestion import runtime
 
-from horizon.core.db_roles import API, IDENTITY
+from horizon.core.db_roles import API, IDENTITY, WORKER
+from horizon.core.permissions import Permission
 from horizon.core.tenancy import TenantContext
+from horizon.modules.tenancy import api as tenancy
 from horizon.modules.tenancy.application import scim_group_access
 from horizon.modules.tenancy.application.scim_group_access import apply_group_changes
 from horizon.modules.tenancy.domain.errors import IdentityProviderUnavailable
@@ -56,6 +58,36 @@ def test_a_role_goes_with_its_last_group(migrated: str, tenants: list[TenantCont
             "viewer",
         )
         assert await acme.to_look_at() == []
+
+    with_companies(tenants, scenario)
+
+
+def test_nobody_counts_on_a_role_that_a_group_took(migrated: str, tenants: list[TenantContext]) -> None:
+    """The owners of S&OP stages and tasks, and who is told of purchases, are read from the tenant's list of members."""
+
+    async def scenario(acme: Company, _: Company) -> None:
+        await acme.pair(("Buyers", "supply-planner"), ("Leads", "approver"))
+        users = [
+            acme.member(name, roles={role, "viewer"}) for name, role in (("ana", "supply-planner"), ("bia", "approver"))
+        ]
+        people = [await acme.add(name) for name in ("ana", "bia")]
+        await acme.next_day()
+        groups = [await acme.add_group(name, who) for name, who in zip(("Buyers", "Leads"), people, strict=True)]
+        await acme.work()
+
+        async def able() -> tuple[list[str], frozenset[str], frozenset[str]]:
+            ids = [str(user.id) for user in users]
+            async with runtime(WORKER) as (worker, _w), worker.transaction(acme.context) as connection:
+                buyers = await tenancy.members_who_can(connection, Permission.RECOMMENDATIONS_MANAGE, limit=10)
+                approvers = await tenancy.who_can(connection, ids, Permission.STAGES_APPROVE)
+                return buyers, approvers, await tenancy.who_can(connection, ids, Permission.DATA_READ)
+
+        ana, bia = (str(user.id) for user in users)
+        assert await able() == ([ana], {bia}, {ana, bia})
+        for group, who in zip(groups, people, strict=True):
+            await acme.leave(group, who)
+        await acme.work()
+        assert await able() == ([], frozenset(), {ana, bia})
 
     with_companies(tenants, scenario)
 

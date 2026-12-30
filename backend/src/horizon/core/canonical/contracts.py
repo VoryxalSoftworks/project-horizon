@@ -205,6 +205,11 @@ ITEM_LOCATIONS = DatasetContract(
         Column(
             "lot_multiple", "float64", False, "An order is a whole number of lots of this quantity", minimum=MIN_LOT
         ),
+        _code(
+            "source_location_code",
+            "The location that supplies the item, where it is not the supply network's; its own code for a supplier",
+            required=False,
+        ),
     ),
     key=("item_code", "location_code"),
     references=("item_code", "location_code"),
@@ -280,7 +285,12 @@ INVENTORY_SNAPSHOT = DatasetContract(
         Column("in_transit", "float64", False, "On its way to the location"),
         Column("allocated", "float64", False, "Reserved for orders"),
         Column("blocked", "float64", False, "Held, for example by quality"),
-        Column("on_order", "float64", False, "Ordered from suppliers, neither received nor in transit"),
+        Column(
+            "on_order",
+            "float64",
+            False,
+            "Ordered from suppliers or from another location, neither received nor in transit",
+        ),
     ),
     fact=FactShape("snapshot_date", ("item_code", "location_code"), ("item_code", "location_code")),
 )
