@@ -107,7 +107,7 @@ The command ends by printing what is kept, for how long and why. The answer to t
 **A person of a supplier** ([ADR-0036](../02-adr/0036-let-suppliers-in-through-a-door-of-their-own.md)) has an account in the realm `horizon-suppliers`: look for the id there, and give each command `--realm suppliers`. The same person can also have an account as a customer's user: answer for both.
 
 - `user-correct` takes an `email` only, since these accounts have no name.
-- `user-delete` ends their access at every customer and clears the address. What they opened and when stays as the customers' record, with an id that leads to nobody.
+- `user-delete` ends their access at every customer and clears the address. An invitation that has no account yet stays: the customer ends it, or the person gets a new account. What they opened and when stays as the customers' record, with an id that leads to nobody.
 - Rows of customers' users with the same address stay as they are: they are of the other account, and of the other request.
 - The request is recorded in the log of each customer that let them in. Tell the requester so.
 - The operator job also needs the client `horizon-supplier-accounts` (`HORIZON_SUPPLIER_OIDC_ISSUER`, `HORIZON_KEYCLOAK_SUPPLIER_ACCOUNTS_SECRET`).

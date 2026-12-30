@@ -18,7 +18,7 @@ from horizon.core.workflows.conventions import TenantScoped
 from horizon.core.workflows.projection_queue import heartbeats
 from horizon.modules.audit.api import Actor
 from horizon.modules.planning.api import ItemsOfPlan, read_plan_items
-from horizon.modules.suppliers.application.accounts import SupplierAccounts, see_to_people
+from horizon.modules.suppliers.application.accounts import AccountBeingDeleted, SupplierAccounts, see_to_people
 from horizon.modules.suppliers.application.prepare import give_up, prepare_next
 from horizon.modules.suppliers.domain.suppliers import Copy, Share, ShareItem
 from horizon.modules.suppliers.workflows.work import GIVE_UP, PREPARE, SEE_TO_PEOPLE
@@ -53,6 +53,8 @@ class AccountActivities:
             return await see_to_people(self._unit_of_work, _tenant(), accounts=self._accounts, actor=_actor())
         except HorizonError as error:
             raise ApplicationError(str(error), type=error.code) from None
+        except AccountBeingDeleted as error:
+            raise ApplicationError(str(error), type="account_locked") from None
         except IdentityProviderRefused as error:  # the accounts client, its secret or its roles
             raise ApplicationError(str(error), type="identity_provider_refused") from None
         except DBAPIError as error:  # without the database's own message, which may show a row

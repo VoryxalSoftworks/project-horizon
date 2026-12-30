@@ -3,6 +3,7 @@ and the portal's side of the database, each as its own role. Run `make up` first
 
 from __future__ import annotations
 
+import asyncio
 from datetime import timedelta
 from typing import Any
 from uuid import UUID, uuid4
@@ -18,6 +19,7 @@ from horizon.core.operator import operator_context
 from horizon.core.tenancy import TenantContext
 from horizon.modules.audit.api import Actor
 from horizon.modules.suppliers.api import SupplierAccountStore
+from horizon.modules.suppliers.domain.suppliers import Person
 from horizon.modules.tenancy import api as tenancy
 from horizon.modules.tenancy.api import IdentityProviderUnavailable
 
@@ -417,8 +419,10 @@ def test_an_account_that_is_being_deleted_lets_nobody_in(
     with_companies(migrated, connect, tenants, scenario)
 
 
-def test_the_databases_clock_decides_the_step(migrated: str, connect: Connect, tenants: list[TenantContext]) -> None:
-    """One access that is over ends, with its event, and gets no mail."""
+def test_the_databases_clock_decides_the_step(
+    migrated: str, connect: Connect, tenants: list[TenantContext], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An access that is over ends, with its event, and gets no mail, also from a worker whose clock is behind."""
 
     async def scenario(acme: Company, _: Company) -> None:
         supplier = await acme.supplier()
@@ -426,7 +430,9 @@ def test_the_databases_clock_decides_the_step(migrated: str, connect: Connect, t
         past = "UPDATE suppliers.people SET ends_at = clock_timestamp() - interval '1 minute' WHERE id = $1"
         await acme.sql.admin(past, UUID(access))
         mails = len(acme.accounts.mailed)
-        assert await acme.work() is False
+        with monkeypatch.context() as behind:
+            behind.setattr(Person, "over", lambda *_: False)
+            assert await acme.work() is False
         assert len(acme.accounts.mailed) == mails and acme.accounts.by_email == {}
         assert (await acme.log(access))[-1] == "supplier_person.ended"
         # And one that a new invitation ends.
@@ -434,5 +440,89 @@ def test_the_databases_clock_decides_the_step(migrated: str, connect: Connect, t
         await acme.sql.admin(past, UUID(access))
         assert (await acme.invite(supplier, RUI)).status_code == 202
         assert (await acme.log(access))[-1] == "supplier_person.ended"
+
+    with_companies(migrated, connect, tenants, scenario)
+
+
+async def go_on() -> None: ...
+
+
+@pytest.mark.parametrize("same", [False, True])
+def test_an_erasure_waits_for_a_worker_that_has_the_address(
+    migrated: str, connect: Connect, tenants: list[TenantContext], same: bool
+) -> None:
+    """Of another tenant, whose account it then leaves, or of its own, without a deadlock."""
+
+    async def scenario(acme: Company, globex: Company) -> None:
+        accounts, find = acme.accounts, acme.accounts.find_account
+        inviting = acme if same else globex
+        if not same:
+            await acme.joined(await acme.supplier(), BIA)
+        there = await inviting.supplier()
+        await inviting.invite(there, BIA)
+        reached, let_go = asyncio.Event(), asyncio.Event()
+
+        async def slow(email: str) -> tenancy.Account | None:
+            found = await find(email)
+            reached.set()
+            await let_go.wait()
+            return found
+
+        accounts.find_account = slow  # type: ignore[method-assign]
+        working = asyncio.create_task(inviting.work())
+        await reached.wait()
+        async with work_as(OFFBOARD) as work:
+            erasing = asyncio.create_task(SupplierAccountStore(work, acme.context, accounts).erase(go_on))
+            await asyncio.sleep(1)
+            assert not erasing.done()
+            let_go.set()
+            await asyncio.gather(working, erasing)
+        assert set(accounts.by_email) == (set() if same else {BIA})
+        assert await inviting.people(there) == ({None: "ended"} if same else {BIA: "invited"})
+
+    with_companies(migrated, connect, tenants, scenario)
+
+
+def test_an_invitation_that_no_worker_saw_does_not_stop_an_erasure(
+    migrated: str, connect: Connect, tenants: list[TenantContext]
+) -> None:
+    async def scenario(acme: Company, _: Company) -> None:
+        supplier = await acme.supplier()
+        await acme.invite(supplier, BIA)
+        async with work_as(OFFBOARD) as work:
+            store = SupplierAccountStore(work, acme.context, None)  # an environment without the realm
+            assert await store.refusals() == [] and await store.erase(go_on) == 1
+            assert await store.held() == {"people": 0}
+        assert await acme.people(supplier) == {None: "ended"}
+
+    with_companies(migrated, connect, tenants, scenario)
+
+
+def test_a_customer_who_invites_during_a_deletion_is_part_of_it(
+    migrated: str, connect: Connect, tenants: list[TenantContext]
+) -> None:
+    async def scenario(acme: Company, globex: Company) -> None:
+        _, person = await acme.joined(await acme.supplier(), BIA)
+        there = await globex.supplier()
+
+        async def invited_meanwhile(_: float) -> None:
+            await globex.invite(there, BIA)
+            await globex.work()
+
+        async with work_as(SUBJECT) as work:
+            done = await tenancy.delete_user(
+                work,
+                user_id=UUID(person),
+                email=BIA,
+                reference="DSR-1",
+                leave_without_admin=False,
+                actor=Actor.operator("test"),
+                directory=Realm(acme.accounts, acme.context.tenant_id, globex.context.tenant_id),
+                contexts=operator_context,
+                pause=invited_meanwhile,
+                of_suppliers=True,
+            )
+        assert len(done.tenants) == 2 and acme.accounts.by_email == {}
+        assert await globex.people(there) == {None: "ended"}
 
     with_companies(migrated, connect, tenants, scenario)

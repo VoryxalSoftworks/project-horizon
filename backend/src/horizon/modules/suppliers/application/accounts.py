@@ -28,10 +28,8 @@ IDLE_SECONDS = 60  # a transaction that waits for the identity provider, before 
 logger = logging.getLogger("horizon.suppliers")
 
 
-class AccountBeingDeleted(HorizonError):
+class AccountBeingDeleted(RuntimeError):
     """The address has an account that is locked: an operator is deleting it (ADR-0027), or it was disabled."""
-
-    code = "supplier_account_locked"
 
 
 class SupplierAccounts(Protocol):
@@ -64,7 +62,7 @@ async def see_to_people(
             return False
         try:
             await _take(unit_of_work, context, person, found[1], accounts, actor)
-        except (HorizonError, IdentityProviderRefused) as error:
+        except (HorizonError, IdentityProviderRefused, AccountBeingDeleted) as error:
             async with unit_of_work.transaction(context) as connection:
                 await tables.put_off(connection, person.id)
             logger.warning(
@@ -110,7 +108,7 @@ async def _find_account(
     moment it is found and the one it has a customer again."""
     assert person.email is not None  # a check of the table, for one that has not ended
     async with unit_of_work.transaction(context) as connection:
-        await _lock_address(connection, person.email)
+        await lock_address(connection, person.email)
         account_id: UUID | None = None
         try:
             account = await accounts.find_account(person.email)
@@ -133,7 +131,7 @@ async def forget(
 ) -> None:
     """After the end of an access: delete the account that no customer has let in, and clear the address. An account
     that was made and never written down is found by the address."""
-    await _lock_address(connection, email)
+    await lock_address(connection, email)
     if person_id is None:
         account = await accounts.find_account(email)
         person_id = None if account is None else str(account.id)
@@ -142,7 +140,7 @@ async def forget(
     await tables.forget_address(connection, id_)
 
 
-async def _lock_address(connection: AsyncConnection, email: str) -> None:
+async def lock_address(connection: AsyncConnection, email: str) -> None:
     """Until this transaction ends, no other of any tenant finds, makes or deletes the address's account."""
     idle = {"idle": f"{IDLE_SECONDS}s"}
     await connection.execute(text("SELECT set_config('idle_in_transaction_session_timeout', :idle, true)"), idle)

@@ -362,9 +362,9 @@ async def fail_person(connection: AsyncConnection, id_: UUID, error_code: str) -
     await connection.execute(update(people).where(*going).values(ended_at=_NOW, error_code=error_code))
 
 
-async def people_left(connection: AsyncConnection) -> list[tuple[UUID, str | None, str | None]]:
+async def people_left(connection: AsyncConnection) -> list[tuple[UUID, str | None, str]]:
     """The id, account and address of each access that goes on, or whose end is still to be seen to."""
-    query = select(people.c.id, people.c.person_id, people.c.email).where(or_(_GOING, people.c.email.is_not(None)))
+    query = select(people.c.id, people.c.person_id, people.c.email).where(people.c.email.is_not(None))
     return [(row[0], row[1], row[2]) for row in await connection.execute(query.order_by(people.c.id))]
 
 
