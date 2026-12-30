@@ -12,9 +12,9 @@ ENV UV_PROJECT_ENVIRONMENT=/opt/venv \
     UV_PYTHON_DOWNLOADS=never
 WORKDIR /app
 COPY backend/pyproject.toml backend/uv.lock ./
-RUN uv sync --locked --no-dev --group ml --group foundation --no-install-project
+RUN uv sync --locked --no-dev --group ml --no-install-project
 COPY backend/src ./src
-RUN uv sync --locked --no-dev --group ml --group foundation --no-editable
+RUN uv sync --locked --no-dev --group ml --no-editable
 # The sample data of a trial tenant (horizon.modules.trials): synthetic, up to the Monday of the week of the build. A
 # cached layer keeps the week it was made in.
 RUN monday=$(date -u -d "$(( $(date -u +%u) - 1 )) days ago" +%F) \
