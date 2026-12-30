@@ -36,6 +36,7 @@ from typing import Any
 
 import asyncpg
 import httpx
+import live_support
 import pytest
 from agent_certs import TestCA, forwarded
 from fastapi import FastAPI
@@ -59,6 +60,7 @@ from test_inventory_snapshots import body as balances
 from test_inventory_snapshots import committed as committed_inventory
 from test_upload_routes import CSV, HeaderIdentity, mapping_body
 
+from horizon.core import live as hubs
 from horizon.core.cache import CachedResource
 from horizon.core.clickhouse import provision_tenant
 from horizon.core.db_roles import ADMIN, CONSOLE, INGEST, WORKER, local_password
@@ -1274,9 +1276,11 @@ def test_no_job_reads_or_changes_what_another_tenants_ids_name(world: Shared) ->
 # ---- sockets ---------------------------------------------------------------------------------------------- #
 
 
-def test_no_socket_shows_another_tenants_rows(world: Shared) -> None:
+def test_no_socket_shows_another_tenants_rows(world: Shared, monkeypatch: pytest.MonkeyPatch) -> None:
     """Every topic of the live socket, asked with acme's id: one that does not exist for globex, and a state for acme.
     What reaches a socket later, changes and people, is in `test_live_plans.py`."""
+    for limit in (hubs, "READ_WITHIN"), (live_support, "WITHIN"):  # on a busy machine a read takes longer than either
+        monkeypatch.setattr(*limit, 60.0)
     w, runner = world
 
     async def scenario() -> None:

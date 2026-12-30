@@ -1392,6 +1392,21 @@ acceptance = [
 ]
 prereqs = ["p1-notifications"]
 
+# #610
+[[issue]]
+key = "p1-chance-failures"
+milestone = "m1-customer-platform"
+area = "platform"
+title = "platform: two tests that fail by chance, and the defect behind one of them"
+outcome = "Two checks no longer stop a pull request that did nothing wrong, and whoever follows a row live is told of people only once the row is known to exist."
+acceptance = [
+  "A viewer of a live topic gets no list of people before the read has said that the row exists, and none when it does not; a test holds that read back and fails without the change",
+  "Others who follow the row still see somebody who joined as soon as they do today",
+  "`test_no_socket_shows_another_tenants_rows` passes 50 times in a row on a busy machine",
+  "`TestTheRunningAgentSendsWhatWaitsBesideItsHeartbeats` stops the agent only once its queue is empty, and passes 50 times in a row with the race detector",
+]
+prereqs = []
+
 
 # =========================================================================== M1.6 Production foundation
 
