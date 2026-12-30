@@ -22,6 +22,7 @@ import {
   listWithAccess,
   makeDirectoryKey,
   MOST_KEYS,
+  newKeyError,
   readKeys,
   readPeople,
   reasonMessage,
@@ -219,6 +220,9 @@ function Keys({ known, onChanged }: KeysProps) {
               </Button>
             </div>
             <p className="text-sm text-fg-muted">
+              {intl.formatMessage({ id: "admin.directory.made" }, { when: moment(key.created_at) })}
+            </p>
+            <p className="text-sm text-fg-muted">
               {key.last_used_at === null
                 ? intl.formatMessage({ id: "admin.directory.unused" })
                 : intl.formatMessage(
@@ -320,7 +324,7 @@ function NewKeyForm({ replaces, onMade, onLost, onClose }: NewKeyFormProps) {
 
   return (
     <ActionForm
-      message={keyError}
+      message={newKeyError}
       label={title}
       action={intl.formatMessage({ id: "admin.apiKeys.make" })}
       code={code}

@@ -66,9 +66,28 @@ def test_a_replaced_key_reminds_until_the_directory_uses_the_new_one() -> None:
     in_doubt = replace(new, last_used_at=NOON - 2 * DAY + HOUR)  # both are in use, as far as it can be told
     assert look([old, in_doubt], NOON).tell == (LAST,)
     used = replace(new, last_used_at=NOON - HOUR)
-    assert look([old, used], NOON) == Look((), {}, WEEK)
+    assert look([old, used], NOON) == Look((), {}, NOON + DAY)
     assert look([replace(old, last_used_at=None), used], NOON).tell == ()
     assert look([old], NOON + HOUR).tell == (LAST,)  # the new one was revoked: the old one is needed again
+
+
+def test_a_call_on_the_day_a_key_was_made_does_not_replace_the_old_one() -> None:
+    """The provider's own test of a key, which nobody may have saved."""
+    old = key(used=NOON - 20 * DAY)
+    made = NOON - 5 * DAY
+    tested = EndingKey(uuid4(), made, made + 365 * DAY, made + HOUR, None)
+    assert look([old, tested], NOON).tell == (LAST,)
+    assert look([replace(old, last_used_at=None), tested], NOON).tell == (LAST,)
+    assert look([old, replace(tested, last_used_at=made + DAY)], NOON).tell == ()
+
+
+def test_a_replaced_key_that_the_directory_goes_back_to_is_told_of() -> None:
+    """Also after both times passed: the look comes back every day until the key ends."""
+    old, new = key(used=NOON - 20 * DAY), key(END + 300 * DAY, used=WEEK - 2 * DAY)
+    assert look([old, new], WEEK).next_at == WEEK + DAY
+    assert look([old, new], WEEK + HOUR) == Look((), {}, WEEK + DAY)
+    again = replace(old, last_used_at=WEEK + HOUR)
+    assert look([again, new], WEEK + DAY).tell == (LAST,)
 
 
 def test_a_key_that_ends_first_replaces_nothing() -> None:
@@ -89,3 +108,8 @@ def test_a_short_key_is_not_told_of_at_once() -> None:
     assert look([twenty], WEEK).tell == (LAST,)
     assert look([five], five.created_at) == Look((), {}, None)
     assert look([key(lasts=30)], NOON + 4 * HOUR).tell == ()
+    for hour in range(24):  # whatever the hour it was made at
+        end = datetime(2027, 3, 31, hour, tzinfo=UTC)
+        assert [key(end, lasts=days).marks() for days in (7, 8, 30, 31)] == [[], [7], [7], [30, 7]]
+        eight = key(end, lasts=8)
+        assert look([eight], eight.created_at).next_at == eight.told_at(7)

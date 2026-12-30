@@ -268,7 +268,7 @@ describe("the directory's card", () => {
     refusal = "lost";
     open();
     await make();
-    expect(await screen.findByText(ptBR["admin.apiKeys.mayBeMade"])).toBeInTheDocument();
+    expect(await screen.findByText(ptBR["admin.directory.mayBeMade"])).toBeInTheDocument();
     expect(
       await screen.findByRole("button", {
         name: revokeOf(ptBR["admin.directory.defaultName"]),
@@ -323,10 +323,13 @@ describe("the directory's card", () => {
 
   it("knows whether the other key is in use", () => {
     const old = key();
-    const fresh = key({ id: "k-new", last_used_at: null });
-    const used = { ...fresh, last_used_at: at(0) };
+    const fresh = key({ id: "k-new", created_at: at(-3), last_used_at: null });
+    const tested = { ...fresh, created_at: at(-0.01), last_used_at: at(0) };
+    const used = { ...fresh, last_used_at: at(1.5) };
     expect(afterRevoking(old, [old])).toBe("only");
     expect(afterRevoking(old, [fresh, old])).toBe("needed");
+    expect(afterRevoking(old, [tested, old])).toBe("needed"); // a test that nobody may have saved
+    expect(afterRevoking({ ...old, last_used_at: null }, [tested, old])).toBe("needed");
     expect(afterRevoking(fresh, [fresh, old])).toBe("replaced");
     expect(afterRevoking(old, [used, old])).toBe("replaced");
     expect(afterRevoking(used, [used, old])).toBe("needed");

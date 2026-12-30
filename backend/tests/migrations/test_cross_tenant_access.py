@@ -671,6 +671,10 @@ async def scim_surface(world: World) -> AsyncIterator[Surface]:
         )
         assert made.status_code == 201, made.text
         world.ids["user_id"] = made.json()["id"]
+        # And somebody whose access is yet to end, for what tenant admins see of the directory.
+        out = {"userName": "out@example.test", "active": False}
+        made = await http.post(f"{SCIM_PREFIX}/Users", json=out, headers=headers[world.acme])
+        assert made.status_code == 201, made.text
         yield surface
 
 

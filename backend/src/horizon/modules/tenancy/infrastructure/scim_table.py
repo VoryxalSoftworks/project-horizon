@@ -331,6 +331,13 @@ async def make_due_again(
     return [_entry(row) for row in done]
 
 
+async def clear_refusals(connection: AsyncConnection, *, but: Collection[str]) -> None:
+    """Forget why somebody inactive could not be shut out, unless their account is one of these, which have access."""
+    has_access = _c.account_id == any_(cast(list(but), ARRAY(Text)))
+    kept = and_(~_c.active, ~_c.due, _c.refused.is_not(None))
+    await connection.execute(update(scim_users).where(kept, ~has_access).values(refused=None))
+
+
 async def clear_marks(connection: AsyncConnection, accounts: Collection[str]) -> None:
     """These accounts are shut out for another reason now: SCIM does not let them back in."""
     if accounts:

@@ -115,6 +115,7 @@ def test_a_revoked_key_is_told_of_no_more_and_makes_the_other_one_count(
 ) -> None:
     async def scenario(w: World) -> None:
         old, new = await make(w, w.acme), await make(w, w.acme, days=300)
+        await w.change("UPDATE identity.api_keys SET created_at = now() - interval '2 days' WHERE id = :id", id=new.id)
         async with w.api.transaction(w.acme) as connection:
             await keys_table.record_use(connection, new.id)
         await tick(w, old.told_at(30))

@@ -89,6 +89,27 @@ def test_who_is_let_back_in_or_shut_out_leaves_the_list(migrated: str, tenants: 
     with_companies(tenants, scenario)
 
 
+def test_who_lost_access_in_another_way_leaves_the_list_within_a_day(
+    migrated: str, tenants: list[TenantContext]
+) -> None:
+    async def scenario(acme: Company, globex: Company) -> None:
+        people = [await acme.add(name) for name in ("admin", "both")]
+        both = acme.member("both")
+        both.organizations.add(f"kc-{globex.context.tenant_id}")
+        for person in people:
+            await acme.set_active(person, False)
+        await acme.work()
+        assert await kept(acme) == {
+            acme.address("admin"): ("last_tenant_admin", False),
+            acme.address("both"): ("managed_member", False),
+        }
+        both.enabled = False  # an operator's `deactivate-user`
+        await acme.next_day()
+        assert await kept(acme) == {acme.address("admin"): ("last_tenant_admin", False)}
+
+    with_companies(tenants, scenario)
+
+
 def test_pages_of_ten_thousand(migrated: str, tenants: list[TenantContext]) -> None:
     """The most a tenant can have, all of them waiting, and as many deleted ones whose rows stay."""
 
