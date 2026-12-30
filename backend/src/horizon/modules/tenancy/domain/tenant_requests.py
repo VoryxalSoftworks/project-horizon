@@ -30,8 +30,8 @@ class Reason(StrEnum):
     IDENTITY_PROVIDER_REFUSED = "identity_provider_refused"  # its secret or its roles
     IDENTITY_PROVIDER_UNAVAILABLE = "identity_provider_unavailable"
     KEY_SERVICE_UNAVAILABLE = "key_service_unavailable"
-    CLICKHOUSE_UNAVAILABLE = "clickhouse_unavailable"
-    CLICKHOUSE_REFUSED = "clickhouse_refused"  # it answered: the provisioner's user, its password or its role
+    CLICKHOUSE_UNAVAILABLE = "clickhouse_unavailable"  # no worker made the tenant's users there in time
+    CLICKHOUSE_REFUSED = "clickhouse_refused"  # not given since #608; requests that ended before may have it
     DAILY_LIMIT = "daily_limit"  # it only waits
     UNEXPECTED = "unexpected"
 

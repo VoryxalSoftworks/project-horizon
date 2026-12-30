@@ -56,22 +56,32 @@ variable "agent_plan_signers" {
 }
 
 variable "clickhouse_password_roles" {
-  description = "IAM role ARNs that make the passwords of tenants' ClickHouse users: `api`, `workers` (those with ClickHouse: the shared pod's, projection and billing), `operator`, the job that creates tenants, `provisioner`, and `migrations`, the migration job. The roles have to exist. The last three may not be in tenant_key_roles."
+  description = "IAM role ARNs that make the passwords of tenants' ClickHouse users: `api`, `workers` (those with ClickHouse: the shared pod's, projection and billing), `operator`, the job that creates tenants, and `migrations`, the migration job. The roles have to exist. The last two may not be in tenant_key_roles."
   type = object({
-    api         = string
-    workers     = list(string)
-    operator    = string
-    provisioner = string
-    migrations  = string
+    api        = string
+    workers    = list(string)
+    operator   = string
+    migrations = string
   })
   default = null
 
   validation {
     condition = var.clickhouse_password_roles == null ? true : alltrue([
-      for arn in concat([var.clickhouse_password_roles.api, var.clickhouse_password_roles.operator, var.clickhouse_password_roles.provisioner, var.clickhouse_password_roles.migrations], var.clickhouse_password_roles.workers) :
+      for arn in concat([var.clickhouse_password_roles.api, var.clickhouse_password_roles.operator, var.clickhouse_password_roles.migrations], var.clickhouse_password_roles.workers) :
       can(regex("^arn:aws:iam::[0-9]{12}:role/[A-Za-z0-9+=,.@_/-]+$", arn))
     ])
     error_message = "Each of clickhouse_password_roles is the ARN of one IAM role, without wildcards."
+  }
+}
+
+variable "provisioner_role" {
+  description = "IAM role ARN of the provisioner, which creates tenants' keys. It uses none, and makes no ClickHouse password: Terraform refuses it in tenant_key_roles and in clickhouse_password_roles."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.provisioner_role == null ? true : can(regex("^arn:aws:iam::[0-9]{12}:role/[A-Za-z0-9+=,.@_/-]+$", var.provisioner_role))
+    error_message = "provisioner_role is the ARN of one IAM role, without wildcards."
   }
 }
 

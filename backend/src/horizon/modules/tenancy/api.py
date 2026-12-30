@@ -6,7 +6,9 @@ makes the tenant's organization in the identity provider through an `Organizatio
 deployed, and a test double in tests.
 The operator command `python -m horizon.entrypoints.admin create-tenant` calls it, and so does the provisioner
 (`horizon.entrypoints.provisioner`, ADR-0031), for each request that the admin console recorded with `request_tenant`:
-it takes one (`take_request`) and says how it went (`settle_request`).
+it takes one (`take_request`) and says how it went (`settle_request`). It has the tenant's ClickHouse users made with
+`have_users_made`: a `USERS_KIND` row of `core.due_work`, for which the scheduler starts `ClickHouseUsersWorkflow`
+(`start_due_clickhouse_users`) on the queue of a worker that reaches ClickHouse (`clickhouse_users_activities`).
 `deactivate_user` and `remove_member` end a user's access (`MemberDirectory`, the same adapter); the operator commands
 `deactivate-user` and `remove-member` call them. `set_member_roles` changes a member's roles (`RoleDirectory`, the
 same adapter); `set-member-roles` calls it.
@@ -49,6 +51,7 @@ from horizon.modules.tenancy.application.certificate import (
     certify_tenant,
     expire_erased_records,
 )
+from horizon.modules.tenancy.application.clickhouse_users import have_users_made
 from horizon.modules.tenancy.application.closing import Closed, ClosingDirectory, close_tenant, reopen_tenant
 from horizon.modules.tenancy.application.colleagues import (
     MIN_SEARCH,
@@ -124,12 +127,14 @@ from horizon.modules.tenancy.application.tenant_requests import (
     take_request,
 )
 from horizon.modules.tenancy.application.tenants import create_tenant, get_tenant, refuse_erased, refuse_erased_in
+from horizon.modules.tenancy.domain.clickhouse_users import USERS_KIND
 from horizon.modules.tenancy.domain.closing import Closing
 from horizon.modules.tenancy.domain.data_subjects import Correction, correction_of
 from horizon.modules.tenancy.domain.erasure import Erased, Erasure, ErasurePreview
 from horizon.modules.tenancy.domain.errors import (
     AccountEmailMismatch,
     AddressTaken,
+    ClickHouseUsersNotMade,
     ClosingChanged,
     ErasureRefused,
     FederatedUser,
@@ -191,6 +196,8 @@ from horizon.modules.tenancy.infrastructure.dns_records import txt_records
 from horizon.modules.tenancy.infrastructure.erased_stores import ClickHouseStore, LakeStore, TemporalWorkflows
 from horizon.modules.tenancy.infrastructure.keycloak_organizations import KeycloakOrganizations
 from horizon.modules.tenancy.infrastructure.keycloak_sso import KeycloakSso
+from horizon.modules.tenancy.workflows.clickhouse_users import ClickHouseUsersWorkflow, start_due_clickhouse_users
+from horizon.modules.tenancy.workflows.clickhouse_users_activities import clickhouse_users_activities
 from horizon.modules.tenancy.workflows.member_activities import member_activities
 from horizon.modules.tenancy.workflows.member_change import IDENTITY_TASK_QUEUE, MemberChangeWorkflow
 from horizon.modules.tenancy.workflows.members_sync import MembersSyncWorkflow
@@ -205,6 +212,12 @@ from horizon.modules.tenancy.workflows.sso_change import SsoChangeWorkflow
 WORKFLOWS: list[type] = [MemberChangeWorkflow, MembersSyncWorkflow, ScimApplyWorkflow, SsoChangeWorkflow]
 
 __all__: list[str] = [
+    "USERS_KIND",
+    "ClickHouseUsersNotMade",
+    "ClickHouseUsersWorkflow",
+    "clickhouse_users_activities",
+    "have_users_made",
+    "start_due_clickhouse_users",
     "ATTEMPT_TIMEOUT",
     "Backlog",
     "LeaseLost",

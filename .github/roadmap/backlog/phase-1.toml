@@ -1324,6 +1324,20 @@ acceptance = [
 prereqs = ["p1-admin-console-tenants", "p1-admin-console-deploy"]
 
 [[issue]]
+key = "p1-provisioner-reads-no-projection"
+milestone = "m1-customer-platform"
+area = "platform"
+title = "security: the provisioner cannot read a tenant's projections"
+outcome = "The process that creates tenants can make their ClickHouse users and can read no row with what it holds."
+acceptance = [
+  "The provisioner holds no key from which the password of a tenant's user, or of the retention user, can be derived",
+  "With each credential that the provisioner holds, used directly, no row of a tenant is read, also through a user that it makes or changes for that",
+  "Creating a tenant, repeating a creation and the rotation of passwords work as before",
+  "ADR-0031 and the security document say what it can still reach",
+]
+prereqs = []
+
+[[issue]]
 key = "p1-support-access"
 milestone = "m1-customer-platform"
 area = "platform"

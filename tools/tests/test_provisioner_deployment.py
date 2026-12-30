@@ -1,6 +1,7 @@
 """The deployment of the provisioner of tenants (issue #589, ADR-0031): off until an environment turns it on, with the
-api's image, named settings and an identity of its own, closed to the network and reaching five things. And the identity
-of the migration job, which makes the ClickHouse user that the provisioner signs in as.
+api's image, named settings and an identity of its own, closed to the network and reaching four things, never
+ClickHouse (issue #608). And the identity of the migration job, which makes the ClickHouse user with which a worker makes
+the users of its tenants.
 
 Renders the chart as test_helm_values.py does, for every environment. Standard library and pytest only. The tests that
 render skip where helm is not installed, unless HORIZON_REQUIRE_HELM is set (the CI infra job sets it). Its rights on AWS
@@ -68,6 +69,11 @@ def test_the_rest_of_the_release_is_the_same_with_it_and_without() -> None:
     role = f"--set=migrations.roleArn={ROLES['migrations']}"  # the migration job's own
     on, off = rendered("production", *ON), rendered("production", *OFF, role)
 
+    # But for what the migration job is asked to make: the ClickHouse user with which a worker makes the tenants' users.
+    job = ("Job", "horizon-migrations")
+    asked = "python -m horizon.entrypoints.clickhouse_migrate --service-users\n"
+    assert on[job].count(asked) == 1 and "--service-users" not in off[job]
+    on[job] = on[job].replace(asked, asked.replace(" --service-users", ""))
     assert {key: text for key, text in on.items() if key not in _of_the_provisioner(on)} == off
 
 
@@ -83,12 +89,11 @@ def test_the_rest_of_the_release_is_the_same_with_it_and_without() -> None:
         ("provisioner.issuer=https://id.example.com;x/realms/horizon", "provisioner.issuer must be the realm's"),
         (f"{DESTINATIONS}.postgres.cidrs=null", "postgres.cidrs is required"),
         (f"{DESTINATIONS}.identityProvider.cidrs=null", "identityProvider.cidrs is required"),
-        (f"{DESTINATIONS}.clickhouse.cidrs=null", "clickhouse.cidrs is required"),
         (f"{DESTINATIONS}.keyService.cidrs=null", "keyService.cidrs is required"),
         (f"{DESTINATIONS}.identityProvider.cidrs={{10.0.0.0/16}}", "single addresses"),
         (f"{DESTINATIONS}.keyService.cidrs={{10.0.0.0/16}}", "single addresses"),
         (f"{DESTINATIONS}.keyService.cidrs={{10.0.0.0/28}}", "single addresses"),
-        (f"{DESTINATIONS}.clickhouse.port=6443", "single addresses"),  # the Kubernetes API's, on some clouds
+        (f"{DESTINATIONS}.postgres.port=6443", "single addresses"),  # the Kubernetes API's, on some clouds
         ("provisioner.roleArn=", "provisioner.roleArn is required"),
         ("migrations.roleArn=", "migrations.roleArn is required"),
     ],
@@ -109,6 +114,7 @@ def test_a_deployed_one_that_lacks_a_value_does_not_render(env: str, missing: st
         "image.tag=other",
         "service.type=LoadBalancer",
         "network.destinations.cache.cidrs={10.30.0.0/16}",
+        "network.destinations.clickhouse.cidrs={10.30.0.0/16}",
         "network.destinations.postgres.cidrs={0.0.0.0/0}",
         "roleArn=arn:aws:iam::123456789012:role/*",
     ),
@@ -187,17 +193,13 @@ GIVEN = {
     "HORIZON_PG_USER",
 }
 REQUIRED = {"HORIZON_PG_HOST", "HORIZON_PG_PASSWORD", "HORIZON_KEYCLOAK_PROVISIONER_SECRET"}
-CLICKHOUSE = {"HORIZON_CH_KEY", "HORIZON_CH_PROVISIONER_PASSWORD", "HORIZON_CH_URL"}
 KEYS = {"HORIZON_KEY_SERVICE", "HORIZON_TENANT_KEY_POLICY"}
 OPTIONAL = {
-    "HORIZON_CH_CLUSTER",
-    "HORIZON_CH_DATABASE",
-    "HORIZON_CH_PASSWORD_VERSION",
     "HORIZON_KMS_REGION",
     "HORIZON_PG_DATABASE",
     "HORIZON_PG_PORT",
 }
-FROM_ITS_SECRET = REQUIRED | CLICKHOUSE | KEYS | OPTIONAL
+FROM_ITS_SECRET = REQUIRED | KEYS | OPTIONAL
 
 
 @needs_helm
@@ -214,9 +216,10 @@ def test_it_gets_these_settings_and_no_other(env: str) -> None:
     )
     assert {name for name, _, key, _ in secrets if name == key} == FROM_ITS_SECRET
     assert {secret for _, secret, _, _ in secrets} == {NAME}
-    # Sandbox has no key service and no identities in ClickHouse yet; preview's key service is in the process.
-    may_lack = {"sandbox": CLICKHOUSE | KEYS, "preview": KEYS}.get(env, set())
+    # Sandbox has no key service yet; preview's is in the process.
+    may_lack = KEYS if env in {"sandbox", "preview"} else set()
     assert {name for name, _, _, optional in secrets if optional == "true"} == OPTIONAL | may_lack
+    assert "HORIZON_CH" not in deployment  # neither ClickHouse's address nor the key of its passwords
     # Nothing else, by any other way.
     assert len(re.findall(r"^            - name: ", deployment, re.MULTILINE)) == len(given) + len(FROM_ITS_SECRET)
     assert deployment.count("secretKeyRef") == len(FROM_ITS_SECRET) == deployment.count("valueFrom")
@@ -281,7 +284,7 @@ def test_the_preview_secret_is_the_local_stacks_and_has_the_deployed_shape() -> 
     values = dict(re.findall(r"^  (HORIZON_\w+): (.+)$", secret, re.MULTILINE))
 
     assert re.findall(r"^kind: (\w+)", secret, re.MULTILINE) == ["Secret"]
-    assert set(values) == REQUIRED | CLICKHOUSE
+    assert set(values) == REQUIRED
     assert all("local" in values[name] for name in values if name.endswith(("PASSWORD", "SECRET")))
 
 
@@ -290,18 +293,17 @@ def test_the_preview_secret_is_the_local_stacks_and_has_the_deployed_shape() -> 
 
 @needs_helm
 @pytest.mark.parametrize("env", EVERY)
-def test_nothing_connects_to_it_and_it_reaches_five_things(env: str) -> None:
+def test_nothing_connects_to_it_and_it_reaches_four_things(env: str) -> None:
     manifests = rendered(env, *ON)
     policy = manifests[("NetworkPolicy", NAME)]
 
     assert "policyTypes: [Ingress, Egress]" in policy and "ingress:" not in policy
     assert f"podSelector:\n    matchLabels:\n      app.kubernetes.io/name: {NAME}\n" in policy
     egress = _egress(policy)
-    assert set(egress) == {"DNS", "postgres", "identityProvider", "clickhouse", "keyService", "collector"}
+    assert set(egress) == {"DNS", "postgres", "identityProvider", "keyService", "collector"}
     assert policy.count("- to:") == len(egress)
     assert egress["DNS"] == ([], [53, 53]) and policy.count("k8s-app: kube-dns") == 1
     assert egress["postgres"][1] == [5432] and egress["collector"][1] == [4318]
-    assert egress["clickhouse"][1] == [8123 if env == "preview" else 8443]
     assert egress["identityProvider"] == (["10.30.1.7/32"], [8080 if env == "preview" else 443])
     assert egress["keyService"] == (["10.30.1.8/32", "10.30.1.9/32"], [443])
     # It has no port and no Service, so there is nothing to connect to either.
@@ -313,8 +315,8 @@ def test_a_destination_without_an_address_is_refused_not_opened() -> None:
     no_collector = rendered("production", *ON, f"--set={DESTINATIONS}.collector.cidrs=null")
     assert "collector" not in _egress(no_collector[("NetworkPolicy", NAME)])
 
-    unset = (f"--set={DESTINATIONS}.{name}.cidrs=null" for name in ("clickhouse", "keyService"))
-    sandbox = _egress(rendered("sandbox", *ON, *unset)[("NetworkPolicy", NAME)])
+    unset = f"--set={DESTINATIONS}.keyService.cidrs=null"
+    sandbox = _egress(rendered("sandbox", *ON, unset)[("NetworkPolicy", NAME)])
     assert set(sandbox) == {"DNS", "postgres", "identityProvider", "collector"}
 
 
@@ -324,7 +326,7 @@ def test_a_destination_without_an_address_is_refused_not_opened() -> None:
 @needs_helm
 @pytest.mark.parametrize("env", EVERY)
 def test_the_migration_job_has_an_identity_that_exists_before_it(env: str) -> None:
-    """It makes a MAC for the password of ClickHouse's retention user. Nothing else of a first release exists yet."""
+    """It makes the passwords of ClickHouse's two service users. Nothing else of a first release exists yet."""
     manifests = rendered(env)
     account, job = manifests[("ServiceAccount", "horizon-migrations")], manifests[("Job", "horizon-migrations")]
 

@@ -3,18 +3,18 @@
 | | |
 |---|---|
 | **Status** | Accepted |
-| **Last reviewed** | 2026-12-29 |
+| **Last reviewed** | 2026-12-30 |
 | **Related** | [ADR-0031](../02-adr/0031-platform-admins-and-the-admin-console.md) · [Security §4](../01-architecture/08-multi-tenancy-and-security.md#4-tenant-isolation) · [The admin console's API](../01-architecture/09-api-design.md#the-internal-admin-console) |
 
 ---
 
 ## 1. What it does
 
-A platform admin asks for a tenant in the admin console. The console only records the request, in `tenancy.tenant_requests`. The provisioner (`python -m horizon.entrypoints.provisioner`, with the api's image) looks there every 5 seconds and creates the tenant: its organization in Keycloak, its row and its key, its scheduled work, and its two ClickHouse users.
+A platform admin asks for a tenant in the admin console. The console only records the request, in `tenancy.tenant_requests`. The provisioner (`python -m horizon.entrypoints.provisioner`, with the api's image) looks there every 5 seconds and creates the tenant: its organization in Keycloak, its row and its key, and its scheduled work. It cannot reach ClickHouse, so it asks for the tenant's two users there: the [scheduler](scheduler.md) starts the work within 30 seconds, the [`billing` worker](workers.md) makes them, and the provisioner waits until they are there. Both have to run.
 
 It opens no port and nothing can call it. It is one Deployment, `horizon-provisioner`, of the `horizon` release (`infra/helm/horizon/templates/provisioner.yaml`), off in every environment until somebody turns it on (§3). Where it is off, the command `admin create-tenant` takes the same steps, and a request made in the console waits, and says after 5 minutes that nothing works on it. Locally: `make provisioner`.
 
-- **Nothing in the cluster connects to it, and it connects to five things** besides DNS: PostgreSQL, the identity provider, ClickHouse, the key service and the collector (its NetworkPolicy). `sandbox` enforces no NetworkPolicy ([13 §8.2](../01-architecture/13-hosting-substrates-and-sandbox.md#82-network)).
+- **Nothing in the cluster connects to it, and it connects to four things** besides DNS: PostgreSQL, the identity provider, the key service and the collector (its NetworkPolicy). `sandbox` enforces no NetworkPolicy ([13 §8.2](../01-architecture/13-hosting-substrates-and-sandbox.md#82-network)).
 - **One replica.** A deploy ends the old one before it starts the new one, and gives an attempt in progress the time to end: 180 seconds, and an attempt has 120.
 - **It has an identity of its own,** the ServiceAccount `horizon-provisioner`, with no Kubernetes token. On AWS its workload role is bound to it.
 
@@ -24,24 +24,22 @@ It opens no port and nothing can call it. It is one Deployment, `horizon-provisi
 |---|---|
 | `HORIZON_PG_HOST`, `HORIZON_PG_USER`, `HORIZON_PG_PASSWORD` | The role `provision_rt`; also `HORIZON_PG_PORT` and `HORIZON_PG_DATABASE` where they are not the defaults |
 | `HORIZON_OIDC_ISSUER`, `HORIZON_KEYCLOAK_PROVISIONER_SECRET` | The customers' realm and its client `horizon-provisioner` ([how the secret is made](../../infra/keycloak/README.md)) |
-| `HORIZON_CH_URL`, `HORIZON_CH_KEY`, `HORIZON_CH_PROVISIONER_PASSWORD` | ClickHouse, the key that derives tenants' passwords, and the password of `<database>_provisioner` |
-| `HORIZON_CH_DATABASE`, `HORIZON_CH_PASSWORD_VERSION`, `HORIZON_CH_CLUSTER` | As the api's, where they are not the defaults. With an old version it would make tenants that no runtime can read, so it rolls out with them in a [rotation](../01-architecture/08-multi-tenancy-and-security.md#43-database-roles-and-runtime-credentials) |
 | `HORIZON_KEY_SERVICE`, `HORIZON_TENANT_KEY_PATTERN`, `HORIZON_TENANT_KEY_POLICY` | As the job of `create-tenant`; `HORIZON_KMS_REGION` where the pod's region is another |
 | `HORIZON_OTLP_ENDPOINT` | The collector. Without it no alert of §6 can work |
 
 - **Where each comes from.** The chart sets `HORIZON_PG_USER`, always `provision_rt`, and takes `HORIZON_TENANT_KEY_PATTERN` from the api's values. `HORIZON_OIDC_ISSUER` and `HORIZON_OTLP_ENDPOINT` are values (`provisioner.issuer`, `provisioner.telemetry.endpoint`). Every other one is a key of the Secret `horizon-provisioner`, which the chart names one by one: anything else put there never reaches the process.
-- It refuses to start with anything else (the ClickHouse administrator, the lake, the cache, Temporal, the grant key, another client's secret), and without one of its own. The last line it writes names the variable. Sandbox may lack the key service and ClickHouse.
-- **`HORIZON_CH_PROVISIONER_PASSWORD` goes to the migration job too,** which makes that user, or gives it a new password, at each run (`horizon.entrypoints.clickhouse_migrate`). It is a random value of its own, not derived from `HORIZON_CH_KEY`: every runtime with that key could then sign in as this user. To change it, change it in both places and deploy; a process reads its Secret when it starts, so restart one that the deploy did not replace.
-- With that password, the migration job also makes ClickHouse's retention user when there is none. Only then does it make a MAC with `HORIZON_CH_KEY`, so in an environment without tenants its identity, the ServiceAccount `horizon-migrations`, needs the right to. Without it the job fails, and the deploy with it, before any pod changes.
+- It refuses to start with anything else (anything of ClickHouse, the lake, the cache, Temporal, the grant key, another client's secret), and without one of its own. The last line it writes names the variable. Sandbox may lack the key service; no ClickHouse users are asked for then.
+- **Nothing of ClickHouse is here** ([#608](https://github.com/VoryxalSoftworks/project-horizon/issues/608)). The worker makes the users as `<database>_tenant_users`, whose password is derived like tenants', so nobody stores it. The migration job makes that user, and the retention user, when there is none (`clickhouse_migrate --service-users`, which the chart adds where the provisioner is on).
+- Only for that does the migration job make a MAC with `HORIZON_CH_KEY`, so its identity, the ServiceAccount `horizon-migrations`, needs the right to. Without it the job fails, and the deploy with it, before any pod changes.
 
 ## 3. Turn it on in an environment
 
 It has nothing to do without [the admin console](admin-console.md#2-turn-it-on-in-an-environment). A person does each of these, in this order:
 
 1. **The database role** `provision_rt` exists and can sign in ([08 §4.3](../01-architecture/08-multi-tenancy-and-security.md#43-database-roles-and-runtime-credentials)). The migrations give it its rights.
-2. **On AWS, the rights.** Name the workload roles in Terraform's `clickhouse_password_roles`, the provisioner's and the migration job's among them, together with `tenant_key_roles`, and apply it. Terraform refuses either as a role that uses tenants' keys. Each role trusts its own ServiceAccount and no other, through the cluster's OIDC provider (IRSA): `horizon-provisioner` and `horizon-migrations`, in the namespace `horizon`. Terraform cannot see that trust, so a person checks it. The chart names each role on its account (step 5): one added by hand to `horizon-migrations` is gone at the next deploy, which makes that account again. Give the provisioner's the policy that `tenant_keys_policy_arns` outputs as `provision`, and the migration job's none.
-3. **The Secret `horizon-provisioner`**, in the environment's secret store with its ExternalSecret, with the keys of §2. `HORIZON_TENANT_KEY_POLICY` is Terraform's output `tenant_key_policy`, and `HORIZON_CH_KEY` its output `clickhouse_key`. Copy the policy again whenever Terraform changes it: each new tenant's key keeps the one it was made with.
-4. **The same `HORIZON_CH_PROVISIONER_PASSWORD`** goes in the Secret `horizon-migrations`, which also needs `HORIZON_CH_KEY` and `HORIZON_KEY_SERVICE`.
+2. **On AWS, the rights.** Name the workload roles in Terraform's `clickhouse_password_roles`, the migration job's among them, and the provisioner's in `provisioner_role`, together with `tenant_key_roles`, and apply it. Terraform refuses either as a role that uses tenants' keys, and the provisioner's as one that makes ClickHouse passwords. An environment that named the provisioner's in `clickhouse_password_roles` moves it and applies again. Each role trusts its own ServiceAccount and no other, through the cluster's OIDC provider (IRSA): `horizon-provisioner` and `horizon-migrations`, in the namespace `horizon`. Terraform cannot see that trust, so a person checks it. The chart names each role on its account (step 5): one added by hand to `horizon-migrations` is gone at the next deploy, which makes that account again. Give the provisioner's the policy that `tenant_keys_policy_arns` outputs as `provision`, and the migration job's none.
+3. **The Secret `horizon-provisioner`**, in the environment's secret store with its ExternalSecret, with the keys of §2. `HORIZON_TENANT_KEY_POLICY` is Terraform's output `tenant_key_policy`. Copy the policy again whenever Terraform changes it: each new tenant's key keeps the one it was made with.
+4. **The Secret `horizon-migrations`** also has `HORIZON_CH_KEY` (Terraform's output `clickhouse_key`) and `HORIZON_KEY_SERVICE`. The scheduler and the `billing` worker run, with [their Secrets](workers.md#2-the-secret-of-each-worker).
 5. **A pull request of its own** that changes `provisioner` in `infra/environments/<env>/horizon.values.yaml`: `enabled: true`, `issuer`, `telemetry.endpoint`, the single addresses of `identityProvider` and `keyService` (the key service's and, on AWS, the token service's), and on AWS `roleArn`. There it also sets `migrations.roleArn`. `ci` fails when one that is required is missing. In `sandbox` it also fails until the [capacity budget](../01-architecture/13-hosting-substrates-and-sandbox.md#51-capacity-budget) has room. The next deploy starts it, and `smoke.sh` checks it.
 6. **The alerts,** once it is ready: load `infra/observability/alerts/provisioner.yaml` into the environment's Prometheus. Not before, and in no other environment: `ProvisionerStalled` also fires where the process never ran.
 
@@ -52,7 +50,7 @@ Then make the first check, before a customer's tenant: ask for a synthetic tenan
 | It stops a deploy | It does not |
 |---|---|
 | A key of its Secret that is missing, or a setting that it refuses | A wrong secret of its Keycloak client |
-| A database address, role or password that is wrong | A ClickHouse or a key service that does not answer |
+| A database address, role or password that is wrong | A key service that does not answer, or a scheduler or `billing` worker that does not run |
 
 What is on the right shows in the first request, as its reason (§5).
 
@@ -75,9 +73,10 @@ An outage is tried again after 30 seconds, 1, 2, 5 and 10 minutes, then the requ
 |---|---|
 | It has not moved for more than 5 minutes | The provisioner is not running, or does not reach the database. Read its log: a wrong setting stops it at the start |
 | `identity_provider_refused` | The client's secret or its roles are wrong: [the realm's README](../../infra/keycloak/README.md). Correct it, then ask again |
-| `identity_provider_unavailable`, `clickhouse_unavailable` | It is down, or the network policy does not let the provisioner reach it. Ask again once it is solved |
+| `identity_provider_unavailable` | It is down, or the network policy does not let the provisioner reach it. Ask again once it is solved |
+| `clickhouse_unavailable` | The tenant's ClickHouse users were not made within 75 seconds. Look at the scheduler, then at the `billing` worker, whose workflow `clickhouse-users` of the tenant says in Temporal what failed: ClickHouse, the key service, or a missing `<database>_tenant_users`, which the migration job makes (§2). Ask again once it is solved |
 | `key_service_unavailable` | The key service did not answer, or refused: `error`, in the log line of the attempt, says which |
-| `clickhouse_refused` | ClickHouse answered with an error, whose code is in `error` of the log line. For a wrong password or a missing role, run the migration job with the right `HORIZON_CH_PROVISIONER_PASSWORD` |
+| `clickhouse_refused` | Only on requests that ended before 2026-12-30: ask again |
 | `organization_conflict` | Keycloak has an organization with this slug that names no tenant, names another one, or is disabled. Find out whose it is before changing it |
 | `slug_taken` | Another tenant has the slug, or had it: an erased tenant keeps it for 5 years. Use another. Also when the command `create-tenant` made the tenant meanwhile: it is there, and the request leaves it as it is |
 | `daily_limit` | 50 requests were begun in the last 24 hours. The others go on by themselves. If the team did not ask for them, treat it as an [incident](incident-response.md): somebody has a platform admin's session or the console |

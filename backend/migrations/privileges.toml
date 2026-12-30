@@ -489,6 +489,7 @@
 "tenancy.tenants" = ["SELECT"]
 "tenancy.feature_flags" = ["SELECT"]
 "tenancy.platform_flags" = ["SELECT"]
+"tenancy.clickhouse_users(tenant_id)" = ["INSERT", "SELECT"]
 "sop.cycles(tenant_id)" = ["SELECT"]
 "sop.cycles(id)" = ["SELECT"]
 "sop.cycles(scope)" = ["SELECT"]
@@ -757,6 +758,7 @@
 "core.due_work(kind)" = ["INSERT", "SELECT"]
 "core.due_work(item_id)" = ["INSERT", "SELECT"]
 "core.due_work(due_at)" = ["INSERT"]
+"tenancy.clickhouse_users(tenant_id)" = ["SELECT"]  # written by the worker that makes the users
 "tenancy.tenants" = ["INSERT", "SELECT"]
 "tenancy.tenant_requests" = ["DELETE", "SELECT"]  # only those that ended 90 days ago: a policy
 "tenancy.tenant_requests(state)" = ["UPDATE"]

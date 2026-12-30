@@ -29,7 +29,6 @@
               "properties": {
                 "postgres": { "$ref": "#/definitions/destination" },
                 "identityProvider": { "$ref": "#/definitions/destination" },
-                "clickhouse": { "$ref": "#/definitions/destination" },
                 "keyService": { "$ref": "#/definitions/destination" },
                 "collector": { "$ref": "#/definitions/destination" }
               }
