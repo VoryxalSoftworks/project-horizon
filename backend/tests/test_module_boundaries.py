@@ -62,7 +62,7 @@ def assert_broken(result: subprocess.CompletedProcess[str], contract: str) -> No
 def test_repository_keeps_every_contract() -> None:
     result = lint_imports(BACKEND / "src")
     assert result.returncode == 0, result.stdout + result.stderr
-    assert "8 kept, 0 broken" in result.stdout
+    assert "10 kept, 0 broken" in result.stdout
 
 
 def test_the_gateway_may_not_import_a_module_beyond_ingestions_api(src: Path) -> None:
