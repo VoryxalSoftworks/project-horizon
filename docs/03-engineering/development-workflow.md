@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Accepted |
-| **Last reviewed** | 2026-12-28 |
+| **Last reviewed** | 2026-12-30 |
 | **Related** | [Infrastructure §5](../01-architecture/11-infrastructure.md#5-infrastructure-as-code-and-delivery) · [Testing strategy](testing-strategy.md) · [Work management](work-management.md) · [CONTRIBUTING](../../CONTRIBUTING.md) |
 
 ---
@@ -59,6 +59,26 @@ To keep it that way:
 - **A test that is not about the models names one.** A forecast run computes every model unless its settings name some (`RUN_SETTINGS` in `backend/tests/migrations/test_forecast_runs.py`), which takes three times as long. One test keeps them all.
 - **Test names must not change from one process to the next** (no time, random value or set order in a parameter without an `id`): `pytest -n` refuses to start otherwise.
 - **A robot needs an event, not a clock.** `tools/tests/test_workflows.py` caps what the schedules may cost.
+
+#### What makes an image large or slow
+
+Every pull request that can affect them builds the six images on a fresh runner with four processors, and nothing is kept from an earlier run. The `preview` job then waits for the slowest image, the worker's. Its summary shows the seconds of each part and the size of each image: look there before and after you add a dependency.
+
+Where the time goes in the worker's image, measured on 2026-12-30 in `deploy` builds (127 packages, about 515 MB to download):
+
+| Step | Seconds | Grows with |
+|---|---|---|
+| Download | 8 to 12 | Little: the network is fast |
+| Compile to bytecode | 22 to 40 | **The number of Python files** (17,686), with what the package itself needs |
+| Copy into the final stage | 17 to 22 | **The unpacked size**, which PyTorch leads |
+| Load into the cluster | 30 to 84 for all images together, before #609 | The unpacked size |
+
+- **Add a package to the group that needs it.** `dependencies` go into every Python image; `ml` and `foundation` only into the worker's; `dev` into none.
+- **Look at what comes with it:** `uv tree --project backend --package <name>`. A small package can bring many.
+- **Never take the default PyTorch.** It brings several GB for graphics cards. `backend/pyproject.toml` pins the index of the CPU build.
+- **Never write a file twice.** uv links the packages from its cache (`UV_LINK_MODE=hardlink`), because both are in one layer. `copy` added 17 to 19 seconds. A cache mount is another file system, where uv has to copy again.
+- **The job's Docker uses the classic image store.** The default one of Docker 29 compresses each layer and keeps a second copy, for images that never leave the runner. `infra/scripts/preview-images.sh store` changes it, on GitHub's own runners only.
+- **A cache of layers would help little.** It empties whenever `backend/uv.lock` changes, which about one commit in five does, and the layer still has to be downloaded and unpacked.
 
 ## 4. Releases
 
