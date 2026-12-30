@@ -144,7 +144,9 @@ def test_it_may_be_asked_for_again_after_it_failed(
         with pytest.raises(tenancy.ClickHouseUsersNotMade):
             await tenancy.have_users_made(world.provisioner, world.acme, wait=timedelta(0))
         await world.tick()
-        await world.tick()  # and asked for while it runs, it is the same one
+        with pytest.raises(tenancy.ClickHouseUsersNotMade):
+            await tenancy.have_users_made(world.provisioner, world.acme, wait=timedelta(0))
+        await world.tick()  # asked for again while it runs: the same one goes on
         async with serving(world):
             await asyncio.wait_for(world.temporal.get_workflow_handle(id_).result(), 60)
         assert await world.signs_in()

@@ -68,8 +68,8 @@ spec:
           workingDir: /app  # backend/pyproject.toml ([tool.alembic]) and backend/migrations
           command: ["sh", "-c"]
           args:
-            # Where the provisioner is on, also the ClickHouse user with which a worker makes the users of its tenants.
             # First what the stopped projection workers left running in ClickHouse (docs/04-operations/workers.md §4).
+            # Last, where the provisioner is on, the ClickHouse user with which a worker makes the users of its tenants.
             - >-
               python -m horizon.entrypoints.clickhouse_migrate --wait-for-inserts
               && alembic upgrade head

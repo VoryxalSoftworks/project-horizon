@@ -72,6 +72,7 @@ def test_no_secret_it_holds_signs_in_to_clickhouse(clickhouse_database: str) -> 
             ]
             for one in theirs:  # these users can be signed in to, so a refusal below is one of the password
                 assert await clickhouse.query(one, "SELECT 1 AS n") == [{"n": 1}]
+            # Not the administrator: here its password is the database's name, which the process is given too.
             users = [one.user for one in theirs] + [f"{clickhouse_database}_provisioner", "default"]
             for name, value in held().items():
                 assert name.startswith("HORIZON_CH") is False, name
