@@ -356,6 +356,34 @@ def test_one_simulation_at_a_time(migrated: str, tenants: list[TenantContext], m
     with_run(tenants, scenario)
 
 
+def test_earlier_simulations_are_listed(migrated: str, tenants: list[TenantContext]) -> None:
+    async def scenario(t: Tenant) -> None:
+        async def page(**query: Any) -> dict[str, Any]:  # noqa: ANN401
+            found = await t.api.http.get(ROUTE, params=query, headers=t.api.caller(t.acme, VIEWER))
+            assert found.status_code == 200, found.text
+            told: dict[str, Any] = found.json()
+            return told
+
+        assert await page() == {"items": [], "next_cursor": None}
+        done = await t.simulated(FASTER, SAFER, scope={"segments": ["AX"], "location_code": "01"})
+        failed = await t.asked()
+        await simulation.fail(t.work, t.acme, uuid.UUID(failed), "simulation_failed", actor=ACTOR)
+        running = await t.asked(SAFER)
+
+        newest = await page(limit=2)
+        oldest = await page(limit=2, cursor=newest["next_cursor"])
+        rows = [*newest["items"], *oldest["items"]]
+        assert [(row["id"], row["status"], row["error_code"]) for row in rows] == [
+            (running, "running", None),
+            (failed, "failed", "simulation_failed"),
+            (done["id"], "completed", None),
+        ]
+        assert oldest["next_cursor"] is None
+        assert rows[-1] == {name: value for name, value in done.items() if name not in ("skipped", "results")}
+
+    with_run(tenants, scenario)
+
+
 def test_only_a_supply_planner_simulates(migrated: str, tenants: list[TenantContext]) -> None:
     async def scenario(t: Tenant) -> None:
         for roles in (VIEWER, ("demand-planner",)):
@@ -467,6 +495,8 @@ def test_another_tenant_sees_no_simulation(migrated: str, tenants: list[TenantCo
     async def scenario(t: Tenant) -> None:
         globex = await new_tenant(tenants, "globex")
         await t.simulated()
+        listed = await t.api.http.get(ROUTE, headers=t.api.caller(globex, VIEWER))
+        assert (listed.status_code, listed.json()["items"]) == (200, [])
         for role in (API, WORKER):
             async with runtime(role) as (work, _), work.transaction(globex) as connection:
                 seen = await connection.execute(text("SELECT count(*) FROM inventory.policy_simulations"))
