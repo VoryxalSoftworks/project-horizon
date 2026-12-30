@@ -728,6 +728,6 @@ def test_a_notice_of_support_access_cannot_be_switched_off(
 
 
 def test_the_migration_goes_back_and_forth(migrated: str) -> None:
-    for back in ("3f7a9c1e5d24", "5b8d1f6a3c97"):  # without the later list, and without support access
+    for back in ("5f1c8e3a9d27", "3f7a9c1e5d24", "5b8d1f6a3c97"):  # without the later list, and without support access
         command.downgrade(alembic_config(), back)
         command.upgrade(alembic_config(), "head")

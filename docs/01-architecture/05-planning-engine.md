@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Accepted |
-| **Last reviewed** | 2026-12-28 |
+| **Last reviewed** | 2026-12-30 |
 | **Related** | [ADR-0009](../02-adr/0009-event-sourced-adjustments.md) · [Domain model](01-domain-model.md) · [Frontend §3](10-frontend.md#3-the-planning-grid) |
 
 The planning engine turns a statistical forecast into an **agreed plan**. It is the part of the product planners use every day, so it must be fast, safe and fully traceable.
@@ -28,7 +28,7 @@ stateDiagram-v2
     [*] --> Draft: create from run or copy
     Draft --> InReview: submit, or the last sign-off of the demand review
     InReview --> Draft: reopen
-    InReview --> Published: approved in S&OP
+    InReview --> Published: publish, or the last stage of its S&OP cycle
     Published --> Frozen: horizon start, snapshots taken
     Published --> Superseded: newer version published
     Frozen --> Archived: retention policy
@@ -54,6 +54,7 @@ stateDiagram-v2
 - **What it is made from.** A version is built on its scope's published forecast run (`409 run_not_published` for another; a copy may stay on the run of the version it is made from), which it pins for good ([data platform §4.4](02-data-platform.md#44-forecast-retention-per-run)), and records the latest version of each hierarchy. It has a number within its scope. None of this ever changes.
 - **One published version per scope.** Publishing another makes it superseded, in the same transaction. A frozen version stays frozen.
 - **Moves.** Each one names the revision its caller read (`If-Match`), so an approver publishes only what they saw; `If-Match: *` asks for any revision. A move from another state is `409 plan_version_wrong_state`. The database refuses it too: the API's role may change only the state and its times, and triggers check the move and that nothing recorded before it changes.
+- **In an S&OP cycle** (§7, #45). While a running cycle has the version, only the cycle publishes it or sends it back to draft: `:publish` and `:reopen` are `409 plan_in_sop_cycle`. A version in no cycle moves as above.
 - **Freezing by itself** (#32). The database records with the publication when, in `freezes_at`: 03:00 UTC on the first day of the plan's first period, which is midnight in São Paulo, or at once when that has passed. No caller chooses it. The scheduler starts `PlanFreezeWorkflow` then, and looks again an hour later. Until the freeze a newer version may supersede this one, and afterwards none does. The worker has no right to change a version: `planning.freeze_due_plan` freezes one that is due, on the database's clock.
 - **The frozen version is its own snapshot.** Its run is pinned, and the rows of its edits are never overwritten, so the values for every lag stay as they were and nothing is copied.
 - **In the web app** (#415), at `/plans`: making a version, and every move after a confirmation ([frontend §2](10-frontend.md#2-application-structure)).
@@ -67,12 +68,12 @@ stateDiagram-v2
 
 **Implemented** (#110), through the API ([API §4](09-api-design.md#4-bulk-data-endpoints)) and on the page of a plan ([frontend §3](10-frontend.md#3-the-planning-grid), #525).
 
-A draft can have a **demand review**: 1 to 10 owners and a deadline. Each owner signs the plan off, and the last sign-off moves it from draft to in review, in the same transaction. It is the first stage of the S&OP cycle (§7), of one plan version. The other stages, checklists, templates and reminders are #45.
+A draft can have a **demand review**: 1 to 10 owners and a deadline. Each owner signs the plan off, and the last sign-off moves it from draft to in review, in the same transaction. In an S&OP cycle (§7) it sends the plan to review during the demand stage. A cycle does not ask for one, and a plan outside a cycle can have one.
 
 - **Who:** `consensus.edit` sets the owners and the deadline, on a draft. The owners are active members of the tenant whose role has `stages.approve`. Anybody else, of another tenant or of none, is the same `422 unknown_review_owner`. Somebody with both roles may sign a plan that they edited: the log says who did what.
 - **Nobody signs what they did not see.** A sign-off names the `seq` of the numbers its owner read, and is `409 demand_review_stale` when the plan has a newer edit, `409 adjustments_pending` while edits are being applied. It counts while that edit is the newest: an edit, an undo or a lock after it means that everybody signs again. An edit that failed counts as one too.
 - **Rounds.** Other owners start a new round, in which everybody signs again. Otherwise a planner could end a review by taking out whoever had not signed. `:reopen` starts one too, with the same owners and deadline. Another deadline alone does not.
-- **The deadline** is in the future when it is set, within a year. After it, a draft is `overdue`, and is signed off as before. Whoever is away can then be replaced without moving the deadline. An owner who may approve no more stays until replaced, and cannot sign.
+- **The deadline** is in the future when it is set, within a year. After it, a draft is `overdue`, and is signed off as before. Whoever is away can then be replaced without moving the deadline. An owner who may approve no more stays until replaced, and cannot sign. The owners who have yet to sign get a notice a day before the deadline and as it passes (#45, §7).
 - **Not submitted directly.** A plan with a demand review is not: `409 demand_review_open`. A plan without one is submitted as before. A copy (§5.4) is another plan and has none, so a customer that wants every plan reviewed gives each one its review.
 - **The record.** `planning.demand_review_owners` has the owners of each round, and `planning.demand_review_sign_offs` who signed which `seq`, in which round and when. The API's role adds to them and changes nothing, also of a sign-off that no longer counts. The database takes one from an owner of the round only. They go with their plan version.
 - **Audit:** `demand_review.set`, with the deadline, `demand_review.signed_off` and, with the last one, `plan_version.submitted`.
@@ -189,6 +190,11 @@ Three products have 60, 40 and 0 in the plan, and sold 100, 100 and 200:
 - Every edit, accepted or rejected, is visible in the cell history.
 - **Live, and still by `seq`** (#109). What arrives live is the version's `seq`, never a number to overwrite. A dialog that is open keeps the `base_seq` of the numbers its planner saw, and says that the plan changed, so the refresh behind it cannot hide a conflict.
 - **Presence** (#109): the grid shows who else of the tenant has the version open, the cell they are on, and whether they are editing it. It is told to people with the same version open and to nobody else, and is neither stored in PostgreSQL nor audited ([API §5](09-api-design.md#5-events-websocket-and-webhooks)).
+
+- **From Excel** (#143). The [add-in](../04-operations/excel-add-in.md) puts the numbers of a plan version in a sheet, and the workbook keeps the `seq` that they are of. Each cell that the planner changes is a `set_total` of its own, shared `proportional`, through the routes that the grid uses, so the permissions, the locks and the audit are the same.
+  - Before anything is sent, a preview shows each change: the number read, the number now and the new one, with the grid's warnings. A cell whose number changed after the sheet was read shows the edits made since, and is sent only after a tick of its own.
+  - A cell that is refused, with `409 adjustment_stale` or for a lock, stops alone: the others are applied. A sheet is not one transaction.
+  - A cell whose earlier edit is still being applied waits for it.
 
 ### 5.4 Replay on a new base
 
@@ -308,22 +314,42 @@ The same edits help at one level and cancel out at the other, so each level has 
 
 **Later:** the naive forecast as the first layer, a score per stage (`sales_input`, `marketing_input`), per reason code and over several plans. The demand review page is to show the waterfall by default.
 
-## 7. S&OP cycle workflow
+## 7. S&OP cycle
 
 ```mermaid
 flowchart LR
-    D["Data gathering<br/>(sync, DQ, statistical run)"] --> DR["Demand review<br/>(inputs, consensus)"]
-    DR --> SR["Supply review<br/>(constraints, inventory)"]
-    SR --> PRE["Pre-S&OP / reconciliation<br/>(gaps, scenarios, financials)"]
-    PRE --> EX["Executive S&OP<br/>(decisions)"]
-    EX --> PUBL["Publish plan<br/>+ freeze snapshots"]
+    DR["Demand<br/>(the plan is in review)"] --> SR["Supply"]
+    SR --> PRE["Pre-S&OP"]
+    PRE --> EX["Executive"]
+    EX --> PUBL["Publish<br/>(the plan is published)"]
 ```
 
-- A **cycle** is a long-running Temporal workflow (`SopCycleWorkflow`) that waits for stage completions, sends reminders, escalates overdue tasks and runs automatic steps (statistical run, snapshot freeze, summary generation).
-- The **demand review** of a plan version has its owners, deadline and sign-off already (§2.1).
-- Each **stage** has owners, a deadline, a checklist, permitted measures (for example sales can only edit `sales_input` during demand review) and an exit approval.
-- **Decisions** are first-class records: text, linked scopes and scenarios, owner, due date. They carry over to the next cycle's agenda until closed.
-- Templates: monthly S&OP (5 stages), lightweight monthly demand review (2 stages), weekly S&OE check.
+**Implemented** (`horizon.modules.sop`, #45), through the API ([API §4](09-api-design.md#4-bulk-data-endpoints)). The screen is #603.
+
+A **cycle** takes one plan version of a scope through five stages, always these and in this order, and ends with its publication. A scope has one cycle a month, besides cancelled ones. Several months can run at once, each with a plan of its own.
+
+| What | Permission, besides being named |
+|---|---|
+| Make a cycle, set the owners and the deadline of a stage, cancel it | `sop_templates.configure` |
+| Give it its plan, during the demand stage | `consensus.edit` |
+| Pass a stage | an owner of it, with `stages.approve`; for the publish stage `plans.publish` too |
+| Reopen a stage, with the reason | `plans.publish` |
+| Make, change or cancel a task | an owner of its stage, with `comments.write`; or `sop_templates.configure` with it |
+| Mark a task done, or not done | its assignee or an owner of its stage, with `comments.write` |
+
+- **The gate of a stage.** Any one of its 1 to 10 owners passes it, in turn, when none of its tasks is open and the cycle's plan is in review. The plan gets there as any other does: submitted, or signed off in its demand review (§2.1). Passing the demand stage records the plan's revision, and every later gate asks for that revision, so all of them pass the same plan.
+- **The publish stage publishes.** In one transaction the stage is passed, the plan is published as `:publish` would (§2) and the cycle ends. Meanwhile nobody else publishes or reopens that plan: `409 plan_in_sop_cycle`. A cycle takes the plan under the plan's own lock, so of a direct publication and a cycle that takes the plan at once, one is refused. Two owners who pass at once pass once.
+- **Reopening.** A stage that was passed can be reopened until the publication. It and the ones after it that were passed are passed again, in a new round. Reopening demand sends the plan back to draft, where its demand review starts a new round. It can be done as soon as the plan is in review, also before the stage is passed.
+- **Cancelling** ends the cycle and leaves the plan as it is. It is then published or reopened by itself.
+- **Owners** are active members who may pass their stage when they are named. Who may no longer do it stays until replaced, and cannot pass it.
+- **Deadlines** are in the future when set, within a year, and in the order of the stages. A deadline that has passed blocks nothing: the stage is `overdue`.
+- **Tasks**: at most 50 for a stage, each with a title, one assignee who may comment and, if wanted, a deadline. They end done or cancelled. The tasks of a stage that was passed no longer change.
+- **Reminders** ([security §9.1](08-multi-tenancy-and-security.md#91-notifications)). A day before a deadline, and as it passes, the owners of a stage that was not passed, the assignee of an open task and the owners of a demand review who have yet to sign get a notice (`deadline_soon`, `deadline_passed`), in the app and by mail as they chose. Each open deadline is a row of `core.due_work`, written in the transaction that sets it, and the scheduler ([ADR-0020](../02-adr/0020-scheduled-tenant-starts.md)) looks at it when it is due. Whom it tells is read as the notice is made. With less than a day left the first notice goes at once. A stage or a task that is reopened after its deadline is told at once that the deadline has passed, until somebody sets another. Another deadline or another round is told again.
+- **Why no workflow waits.** A cycle lasts a month or more. A tenant grant, which each activity needs, lasts seven days at most ([ADR-0016](../02-adr/0016-tenant-context-and-least-privilege-credentials.md)). So the state is in PostgreSQL, each step is one request, and what comes with time is the scheduler's.
+- **The record.** `sop.stage_moves` has who passed or reopened what, when, in which round, with which revision of the plan and why. The API's role adds to it and changes nothing. Cycles are kept until the tenant is erased. When retention deletes the plan, its cycle stays without it.
+- **Audit:** `sop_cycle.created`, `.planned` and `.cancelled`; `sop_stage.set`, `.passed` and `.reopened`; `sop_task.created`, `.changed`, `.completed`, `.reopened` and `.cancelled`; and the plan's own `plan_version.*`. They have ids and no title or reason.
+
+**Not built yet:** templates (a monthly demand review of two stages, a weekly S&OE check), checklists, rights that depend on the stage (sales edits `sales_input` only during demand), automatic steps such as the summary, and **decisions** as records of their own, with an owner and a date, that go on to the next cycle.
 
 ## 8. Scenarios (Phase 2)
 

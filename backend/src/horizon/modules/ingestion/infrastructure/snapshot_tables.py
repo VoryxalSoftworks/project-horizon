@@ -193,6 +193,11 @@ async def list_versions[S: Snapshot](conn: AsyncConnection, store: SnapshotStore
     return [SnapshotVersion(row.id, _grain(row.grain), row.version, row.created_at) for row in found]
 
 
+async def has_versions[S: Snapshot](conn: AsyncConnection, store: SnapshotStore[S]) -> bool:
+    """Whether the tenant (RLS) has a snapshot, of any grain."""
+    return (await conn.execute(select(store.snapshots.c.id).limit(1))).first() is not None
+
+
 async def page_versions[S: Snapshot](
     conn: AsyncConnection, store: SnapshotStore[S], page: PageParams
 ) -> tuple[list[DatedVersion], str | None]:

@@ -87,6 +87,15 @@ acceptance = ["A plan's publication and newer stock balances each start one calc
 prereqs = ["p2-replenishment"]
 
 [[issue]]
+key = "p2-replenishment-switch"
+milestone = "m2-supply"
+area = "frontend"
+title = "web: turn automatic purchase calculations on and off"
+outcome = "Supply planners turn automatic purchase calculations on and off in the web app, and see whether they are on."
+acceptance = ["Whether calculations start by themselves is shown where purchase suggestions are", "Whoever may decide on suggestions turns it on or off, told what each does; others only read it", "A change that the API refuses says so and shows what is saved", "Keyboard and screen reader use covered by tests"]
+prereqs = ["p2-replenishment-automatic"]
+
+[[issue]]
 key = "p2-drp"
 milestone = "m2-supply"
 area = "inventory"
@@ -94,6 +103,24 @@ title = "inventory: distribution requirements planning across DCs"
 outcome = "Transfers between distribution centres and stores are planned from targets, stock and lead times."
 acceptance = ["Multi-level network definition", "Transfer suggestions with capacity limits"]
 prereqs = ["p2-replenishment"]
+
+[[issue]]
+key = "p2-drp-screen"
+milestone = "m2-supply"
+area = "frontend"
+title = "web: supply network and transfer suggestions"
+outcome = "Supply planners draw the supply network and decide on transfers without leaving the web app."
+acceptance = ["The network edited as a whole, with its limits and earlier versions, and a refused one explained", "Transfers listed by urgency with their source, what was asked for and what cut it", "Transfers decided on and released as purchases are", "Keyboard and screen reader use covered by tests"]
+prereqs = ["p2-drp", "p2-replenishment-screen"]
+
+[[issue]]
+key = "p2-drp-load"
+milestone = "m2-supply"
+area = "inventory"
+title = "inventory: transfer limits in weight, volume or pallets"
+outcome = "The limits of centres and routes hold for items that are counted in different units."
+acceptance = ["Unit conversions of items in master data", "Limits counted in one unit of measure", "Items without a conversion are named and never counted as zero"]
+prereqs = ["p2-drp"]
 
 [[issue]]
 key = "p2-policy-simulation"
@@ -123,6 +150,15 @@ title = "planning: S&OP cycle stages, tasks and deadlines"
 outcome = "Tenants run the five-stage S&OP cycle (demand, supply, pre-S&OP, executive, publish) with owners, deadlines and tasks."
 acceptance = ["Stage gates and task assignment", "Deadline reminders through notifications"]
 prereqs = ["p1-publish-fva", "p1-notifications"]
+
+[[issue]]
+key = "p2-sop-screen"
+milestone = "m2-sop"
+area = "frontend"
+title = "web: S&OP cycle screen"
+outcome = "Planners and approvers run the S&OP cycle of a scope in the web app: they see its stage, its tasks and its deadlines, and pass the stages there."
+acceptance = ["The cycles listed by scope and state, and one shown with its five stages, their owners, deadlines and tasks, its plan, and who passed or reopened what", "A planning admin makes a cycle, sets the owners and deadlines of its stages and cancels it; a planner gives it its plan", "An owner passes the current stage, told before what still holds it, and that the last one publishes the plan; a reopening asks for the reason and says what is passed again", "Tasks assigned, changed, marked done, reopened and cancelled, each only by who may", "The page of a plan in a running cycle leads to the cycle instead of offering to publish or reopen it, and a notice of a deadline opens its cycle", "Keyboard and screen reader use covered by tests"]
+prereqs = ["p2-sop-scenarios"]
 
 [[issue]]
 key = "p2-scenarios"

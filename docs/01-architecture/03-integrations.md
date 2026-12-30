@@ -243,7 +243,7 @@ The address, the user and the password stay in `sources.json`. A failure is logg
 
 | Type | Mechanism | Phase |
 |---|---|---|
-| Plan and recommendation export to ERP | Files (CSV / XLSX) or API pull by the ERP. **Implemented** for purchases ([#46](https://github.com/VoryxalSoftworks/project-horizon/issues/46), [inventory §6](06-inventory-optimization.md#6-replenishment-suggestions-p2)): a release is a fixed list, each line has the id of its suggestion, and no suggestion is in two. Bridge Agent **write-back** into a staging table the customer owns (opt-in, separate credential) | P2 |
+| Plan and recommendation export to ERP | Files (CSV / XLSX) or API pull by the ERP. **Implemented** for purchases ([#46](https://github.com/VoryxalSoftworks/project-horizon/issues/46), [inventory §6](06-inventory-optimization.md#6-replenishment-suggestions-p2)): a release is a fixed list, each line has the id of its suggestion, and no suggestion is in two. Transfers have releases of their own ([#127](https://github.com/VoryxalSoftworks/project-horizon/issues/127)). Bridge Agent **write-back** into a staging table the customer owns (opt-in, separate credential) | P2 |
 | BI | Scheduled exports to customer storage; ODBC-style read endpoint over the semantic layer (P3) | P1 / P3 |
 | Webhooks | `forecast_run.completed`, `forecast_run.failed` and `plan_version.published` ([#133](https://github.com/VoryxalSoftworks/project-horizon/issues/133), [API §5](09-api-design.md#5-events-websocket-and-webhooks)); later `recommendation.created`, `dq_report.failed`… | P2 |
 | Collaboration | Email, Microsoft Teams, WhatsApp Business ([copilot](07-ai-copilot.md)) | P1 email, P3 others |

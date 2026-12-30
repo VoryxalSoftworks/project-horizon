@@ -10,8 +10,8 @@ ADR-0034).
   its own.
 
 Revision ID: d7a4c2e81b56
-Revises: c3f81d6a9e27
-Create Date: 2026-12-30 10:00:00
+Revises: 5f1c8e3a9d27
+Create Date: 2026-12-30 11:00:00
 """
 
 from collections.abc import Sequence
@@ -19,7 +19,7 @@ from collections.abc import Sequence
 from alembic import op
 
 revision: str = "d7a4c2e81b56"
-down_revision: str | Sequence[str] | None = "c3f81d6a9e27"
+down_revision: str | Sequence[str] | None = "5f1c8e3a9d27"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

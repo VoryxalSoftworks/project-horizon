@@ -7,7 +7,7 @@
     "moduleResolution": "bundler",
     "moduleDetection": "force",
     "jsx": "react-jsx",
-    "types": ["vite/client", "node"],
+    "types": ["vite/client", "node", "office-js"],
     "noEmit": true,
     "isolatedModules": true,
     "verbatimModuleSyntax": true,

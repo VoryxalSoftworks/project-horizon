@@ -415,6 +415,32 @@ def test_the_views_show_only_the_listed_columns(migrated: str, connect: Connect)
     }
 
 
+def test_the_views_read_only_these_tables(migrated: str, connect: Connect) -> None:
+    """What the product adds beside them stays closed until a new version of the list names it: S&OP cycles, the supply
+    network, automatic purchases."""
+
+    async def scenario() -> set[str]:
+        owner = await connect(OWNER, migrated)
+        try:
+            rows = await owner.fetch(
+                "SELECT DISTINCT d.refobjid::regclass::text AS name FROM pg_rewrite r "
+                "JOIN pg_depend d ON d.classid = 'pg_rewrite'::regclass AND d.objid = r.oid "
+                "AND d.refclassid = 'pg_class'::regclass AND d.refobjid <> r.ev_class "
+                "WHERE r.ev_class IN (SELECT oid FROM pg_class WHERE relnamespace = 'support'::regnamespace)"
+            )
+            return {row["name"] for row in rows}
+        finally:
+            await owner.close()
+
+    assert asyncio.run(scenario()) == {
+        *("forecasting.runs", "forecasting.run_schedules", "core.due_work", "tenancy.tenants"),
+        *("ingestion.uploads", "ingestion.batches", "ingestion.dq_reports", "ingestion.dq_settings"),
+        *("ingestion.agents", "ingestion.source_mappings", "ingestion.source_mapping_versions"),
+        *("ingestion.source_mapping_runs", "planning.plan_versions", "planning.demand_reviews"),
+        *("inventory.segmentation_settings", "inventory.policies", "webhooks.endpoints", "webhooks.deliveries"),
+    }
+
+
 def test_every_view_asks_and_only_the_console_reads_them(migrated: str, connect: Connect) -> None:
     async def scenario() -> tuple[list[asyncpg.Record], set[str]]:
         owner = await connect(OWNER, migrated)
