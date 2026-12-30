@@ -14,7 +14,6 @@ from sqlalchemy import (
     Column,
     DateTime,
     MetaData,
-    Row,
     SmallInteger,
     Table,
     Text,
@@ -80,7 +79,7 @@ preferences = Table(
 )
 
 
-def _about(row: Row[Any]) -> About:
+def _about(row: Any) -> About:  # noqa: ANN401 - a row of any query that has these columns
     return About(
         run_id=row.run_id,
         plan_version_id=row.plan_version_id,
