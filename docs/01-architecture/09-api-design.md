@@ -65,7 +65,8 @@ One API serves our own web app, customer integrations and partners. **The web ap
 │   ├── /{id}:copy                  (POST, a new version with its edits)
 │   ├── /{id}:submit, :reopen, :publish, :freeze (POST, custom methods)
 │   └── /{id}/scenarios
-├── /sop-cycles, /sop-cycles/{id}/stages, /tasks, /decisions
+├── /sop-cycles                       (:cancel), /sop-cycles/{id}/plan, …/stages/{stage} (:complete, :reopen), …/tasks (:complete, :reopen, :cancel)
+├── /decisions
 ├── /inventory/segmentation-settings, /inventory/policy-defaults, /inventory/policies, /inventory/replenishment-settings
 ├── /policy-simulations, /policy-simulations/{id}
 ├── /replenishment-calculations, /replenishment-calculations/{id}
@@ -83,7 +84,7 @@ One API serves our own web app, customer integrations and partners. **The web ap
 
 `GET /v1/me` answers who is signed in: the user id, their display name, the active tenant (id and name), their roles and the permissions those roles grant ([security §3](08-multi-tenancy-and-security.md#3-authorization)). It needs only a valid access token, whatever the roles. The name comes from the token, which carries it only when the web app signs in with the `profile` scope; without it, `display_name` is null. The answer describes only the token's user in the token's tenant, and is `404 tenant_not_found` when that tenant has no record. `locale` is the language the user chose in this tenant (`pt-BR`, `en` or `es-419`), null until they choose one. `PUT /v1/me/locale` with `{"locale": "en"}` saves it. It takes no user id: the user and the tenant are the token's. An API key has no language: its `locale` is null and the `PUT` answers `403 forbidden`.
 
-`GET /v1/notifications` lists the signed-in user's notifications in their active tenant, the newest first (`?unread=true` for the unread ones): the forecast runs they started or scheduled that finished (`run_completed`) or failed (`run_failed`), the comments on plans that mention or answer them and, for tenant admins, a certificate or client secret of the organization's sign-in that ends (`sso_ending`), support access that is asked for or approved (`support_requested`, `support_opened`) and, for supply planners, new urgent purchase suggestions (`urgent_purchases`), for 90 days ([security §9.1](08-multi-tenancy-and-security.md#91-notifications)). `GET /v1/notifications/unread-count` counts the unread ones. `POST /v1/notifications/{id}:read` and `POST /v1/notifications:read-all` mark them read and answer `204`, also when they were read. `GET` and `PUT /v1/me/notification-preferences` say where the user wants each kind, `in_app` and by `mail`. A `PUT` leaves a kind it does not name as it is, and changes nothing that happened before. All need only a valid access token, take no user id, and answer `403 forbidden` to an API key.
+`GET /v1/notifications` lists the signed-in user's notifications in their active tenant, the newest first (`?unread=true` for the unread ones): the forecast runs they started or scheduled that finished (`run_completed`) or failed (`run_failed`), the comments on plans that mention or answer them, a deadline of theirs in an S&OP cycle or a demand review that is a day away or has passed (`deadline_soon`, `deadline_passed`) and, for tenant admins, a certificate or client secret of the organization's sign-in that ends (`sso_ending`), support access that is asked for or approved (`support_requested`, `support_opened`) and, for supply planners, new urgent purchase suggestions (`urgent_purchases`), for 90 days ([security §9.1](08-multi-tenancy-and-security.md#91-notifications)). `GET /v1/notifications/unread-count` counts the unread ones. `POST /v1/notifications/{id}:read` and `POST /v1/notifications:read-all` mark them read and answer `204`, also when they were read. `GET` and `PUT /v1/me/notification-preferences` say where the user wants each kind, `in_app` and by `mail`. A `PUT` leaves a kind it does not name as it is, and changes nothing that happened before. All need only a valid access token, take no user id, and answer `403 forbidden` to an API key.
 
 `GET /v1/feature-flags` answers every feature flag and whether it is on for the caller's tenant, for any role; the web app reads it at boot. `PUT /v1/feature-flags/{key}` with `{"enabled": true|false}` is a tenant admin's choice, only for a flag defined as a tenant's choice (`409 flag_not_tenant_choice` for one set per environment, or while the Horizon team decides it for the tenant; `404 flag_not_found` for an unknown key), and is audited as `feature_flag.changed` with the new state and the choice it replaces (`default` when the tenant had made none). How flags are defined: [development workflow §1](../03-engineering/development-workflow.md).
 
@@ -285,6 +286,23 @@ The contract declares them (`horizon.core.http.contract`). Each `/v1` operation 
 | `unknown_review_owner` | 422 | Nobody to own the review | `modules.planning.domain.errors` |
 | `demand_review_stale` | 409 | The plan changed since it was read | `modules.planning.domain.errors` |
 | `demand_review_open` | 409 | The demand review is not signed off | `modules.planning.domain.errors` |
+| `invalid_sop_cycle` | 422 | Invalid S&OP cycle | `modules.sop.domain.errors` |
+| `plan_in_sop_cycle` | 409 | Plan is in an S&OP cycle | `modules.planning.domain.errors` |
+| `sop_cycle_exists` | 409 | The month has a cycle already | `modules.sop.domain.errors` |
+| `sop_cycle_not_found` | 404 | S&OP cycle not found | `modules.sop.domain.errors` |
+| `sop_cycle_over` | 409 | The S&OP cycle is over | `modules.sop.domain.errors` |
+| `sop_error` | 400 | S&OP request rejected | `modules.sop.domain.errors` |
+| `sop_plan_changed` | 409 | The cycle's plan has changed | `modules.sop.domain.errors` |
+| `sop_plan_not_ready` | 409 | The cycle's plan is not in review | `modules.sop.domain.errors` |
+| `sop_plan_refused` | 409 | The cycle cannot take this plan | `modules.sop.domain.errors` |
+| `sop_stage_not_current` | 409 | It is not this stage's turn | `modules.sop.domain.errors` |
+| `sop_stage_not_passed` | 409 | The stage was not passed | `modules.sop.domain.errors` |
+| `sop_stage_passed` | 409 | The stage was passed | `modules.sop.domain.errors` |
+| `sop_task_not_found` | 404 | Task not found | `modules.sop.domain.errors` |
+| `sop_task_wrong_state` | 409 | The task is in another state | `modules.sop.domain.errors` |
+| `sop_tasks_open` | 409 | The stage has open tasks | `modules.sop.domain.errors` |
+| `too_many_sop_tasks` | 409 | The stage has too many tasks | `modules.sop.domain.errors` |
+| `unknown_sop_member` | 422 | Unknown member | `modules.sop.domain.errors` |
 | `scope_locked` | 409 | The scope is locked | `modules.planning.domain.errors` |
 | `too_many_locks` | 409 | Too many locks | `modules.planning.domain.errors` |
 | `plan_version_not_found` | 404 | Plan version not found | `modules.planning.domain.errors` |
@@ -547,6 +565,15 @@ The demand review of a plan version ([planning engine §2.1](05-planning-engine.
 3. `POST …/demand-review:sign-off` with that `seq` signs it off, as one of the owners. It takes the plan version's `ETag` in `If-Match`, as every move does; the `GET` has it. The last owner's answer has `plan_status` `in_review`.
 
 An API key can do none of this.
+
+S&OP cycles ([planning engine §7](05-planning-engine.md#7-sop-cycle), #45). It says who may do what, and what holds a stage:
+
+1. `POST /v1/sop-cycles` with `scope`, `month` (`2030-03`) and `stages`, each of the five with its `owners` and `due_at`, makes one. `GET /v1/sop-cycles` lists them, the newest first, by `scope` and `status`. `GET /v1/sop-cycles/{id}` has the stages, the tasks and the newest 50 passes and reopenings. Every route below answers this too.
+2. `PUT …/plan` with `plan_version_id` gives it its plan, and `PUT …/stages/{stage}` sets other owners or another deadline.
+3. `POST …/stages/{stage}:complete` passes the current stage; `publish`, the last one, publishes the plan. `POST …/stages/{stage}:reopen` with a `reason` goes back, and `POST …:cancel` ends the cycle.
+4. `POST …/tasks` with `stage`, `title`, `assignee` and, if wanted, `due_at` makes a task. `PATCH …/tasks/{task_id}` changes what it names. `:complete`, `:reopen` and `:cancel` move it.
+
+What changes the cycle, its plan or a stage takes the cycle's `ETag` in `If-Match`. A change of a task changes that `ETag` too, so an owner passes only a stage whose tasks they saw; the change itself needs no `If-Match`. An API key can do none of this: the answers have the addresses of people.
 
 Later: imports for agents and connectors with load modes (`full` / `incremental` / `append`) and multipart URLs for large files, and small pushes (≤ 10,000 rows) as JSON (`POST /v1/imports:inline`).
 

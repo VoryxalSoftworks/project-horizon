@@ -27,6 +27,14 @@ class PlanVersionNotFound(PlanningError):
     title = "Plan version not found"
 
 
+class PlanInSopCycle(PlanningError):
+    """The plan is in a running S&OP cycle: its stages publish it and send it back, and no other request does."""
+
+    code = "plan_in_sop_cycle"
+    status = 409
+    title = "Plan is in an S&OP cycle"
+
+
 class PlanVersionWrongState(PlanningError):
     """The lifecycle has no such move from the version's state."""
 

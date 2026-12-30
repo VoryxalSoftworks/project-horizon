@@ -23,6 +23,9 @@ function notification(change: Partial<Notification>): Notification {
     run_id: RUN,
     plan_version_id: null,
     comment_id: null,
+    sop_cycle_id: null,
+    sop_stage: null,
+    sop_task_id: null,
     calculation_id: null,
     scope: "demand-weekly",
     created_at: "2026-12-24T12:00:00Z",
@@ -174,6 +177,29 @@ describe("the notices of support access", () => {
       });
     },
   );
+});
+
+describe("the notices of a deadline", () => {
+  it.each([
+    ["plan-1", "/plans/plan-1"],
+    [null, "/plans"], // of a cycle that has no plan yet
+  ])("of the plan %s opens %s", async (planId, href) => {
+    list = [
+      notification({
+        kind: "deadline_soon",
+        run_id: null,
+        plan_version_id: planId,
+        sop_cycle_id: "cycle-1",
+        sop_stage: "supply",
+        scope: "default",
+      }),
+    ];
+    open("/notifications");
+    const link = await screen.findByRole("link", {
+      name: `${ptBR["notifications.kind.deadline_soon"]}: default`,
+    });
+    expect(link).toHaveAttribute("href", href);
+  });
 });
 
 describe("the notice of urgent purchases", () => {
