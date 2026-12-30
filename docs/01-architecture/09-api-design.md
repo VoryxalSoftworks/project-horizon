@@ -616,7 +616,7 @@ Delivery is at least once, and events may come out of order. After a failure the
 | Server | `gone` | `topic`: the row was deleted |
 | Server | `error` | `topic`, `code`: `not_found`, `forbidden`, `too_many_topics` |
 
-- **States, not changes.** A message says how the row is, so one that is lost, late or repeated does no harm, and there is nothing to replay. `subscribe` is answered with the state now. `pace` is the seconds over which a client spreads its next read of the numbers.
+- **States, not changes.** A message says how the row is, so one that is lost, late or repeated does no harm, and there is nothing to replay. `subscribe` is answered with the state now, or `not_found`; `presence` comes only after the first state. `pace` is the seconds over which a client spreads its next read of the numbers.
 - **Who.** Users only: an API key is refused. The token is verified as for a route, and is the only source of the tenant. It is never in the URL. `subscribe` needs the topic's permission (`data.read`), and a row of another tenant is `not_found`.
 - **The socket ends with its token**, 5 minutes after it was issued at most, unless a newer one of the same user and tenant came. The time is checked before each message, and the permissions with each token. So whoever was removed or lost a role stops hearing as fast as they stop calling.
 - **Closing codes:** 4400 a message the protocol does not have; 4401 no valid token, or not any more; 4403 a token of somebody else, or that allows less; 4429 too many sockets or messages; 1013 come back later; 1009 a message that is too large.

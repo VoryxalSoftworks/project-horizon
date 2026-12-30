@@ -28,6 +28,7 @@ from horizon.core.live import LiveHub, TopicState, Viewer, pace
 from horizon.core.permissions import Permission
 from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
+from horizon.core.valkey import ValkeyUnavailable
 
 OTHER = uuid.UUID("11111111-3f4e-4d0c-9a51-7f3a2e1c5d10")
 ROW = uuid.UUID("22222222-3f4e-4d0c-9a51-7f3a2e1c5d10")
@@ -44,6 +45,7 @@ class Rows:
         self.states: dict[tuple[uuid.UUID, uuid.UUID], TopicState] = {(TENANT, ROW): self.state(1)}
         self.reads: list[int] = []  # how many rows each one asked for
         self.broken = False
+        self.held: asyncio.Event | None = None  # what the next read waits for, and only that one
 
     @staticmethod
     def state(seq: int, *, moving: bool = False) -> TopicState:
@@ -58,6 +60,9 @@ class Rows:
         self.reads.append(len(ids))
         if self.broken:
             raise OSError("no database")
+        if (held := self.held) is not None:
+            self.held = None
+            await held.wait()
         return {id_: self.states[context.tenant_id, id_] for id_ in ids if (context.tenant_id, id_) in self.states}
 
     async def emails(self, work: Any, context: TenantContext, users: Collection[str]) -> Mapping[str, str]:  # noqa: ANN401
@@ -352,7 +357,7 @@ def test_a_socket_cancelled_while_it_ends_leaves_the_hub_and_passes_the_cancella
 
 
 async def until(done: Any) -> None:  # noqa: ANN401
-    async with asyncio.timeout(3):
+    async with asyncio.timeout(10):  # no interval of the hub
         while not done():
             await asyncio.sleep(0.005)
 
@@ -441,6 +446,90 @@ def test_many_viewers_and_rows_of_a_tenant_are_one_read(monkeypatch: pytest.Monk
             for viewer in viewers:
                 hub.leave_all(viewer)
             assert hub._tenants == {}
+
+    asyncio.run(scenario())
+
+
+class Signs:
+    """Valkey's side of who is there, in memory: the signs of one row. `broken`: it does not answer."""
+
+    def __init__(self, *, broken: bool = False) -> None:
+        self.broken = broken
+        self.of: dict[str, str] = {}
+
+    async def evalsha(self, script: Any, keys: Any, args: Any) -> Any:  # noqa: ANN401
+        if self.broken:
+            raise ValkeyUnavailable("TimeoutError")
+        if script is hubs._PUT:
+            self.of[args[0]] = args[1]
+            return 1
+        return list(self.of.values())
+
+    async def run(self, *command: Any) -> None:  # noqa: ANN401
+        if self.broken:
+            raise ValkeyUnavailable("TimeoutError")
+        if command[0] == "HDEL":
+            self.of.pop(command[2], None)
+
+
+@pytest.mark.usefixtures("quick")
+def test_nobody_is_told_of_people_before_the_row_is_known() -> None:
+    """A slow read: the others see who comes meanwhile, who is told of nobody until the row is known to exist."""
+
+    async def scenario() -> None:
+        rows, signs = Rows(), Signs()
+        async with LiveHub(UnitOfWork(None), None, [rows]).running() as hub:  # type: ignore[arg-type]
+            hub._commands = signs  # type: ignore[assignment]
+            first, second = Viewer(ACME, "first"), Viewer(ACME, "second")
+
+            def seen_by(viewer: Viewer) -> list[str]:
+                told = viewer.outbox.get(("presence", f"row:{ROW}"), {"people": []})
+                return [one["user_id"] for one in told["people"]]
+
+            assert await hub.join(first, rows, ROW)
+            rows.held = release = asyncio.Event()
+            joining = asyncio.create_task(hub.join(second, rows, ROW))
+            await until(lambda: seen_by(first) == ["second"])
+            # One pass tells everybody in the room, so the second viewer's turn has been too.
+            assert not joining.done()
+            assert second.outbox == {}
+            release.set()
+            assert await joining
+            assert [kind for kind, _ in second.outbox] == ["state", "presence"]  # at once, and in this order
+            assert seen_by(second) == ["first"]
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.usefixtures("quick")
+@pytest.mark.parametrize("broken", [False, True])
+def test_a_row_that_does_not_exist_is_refused_and_nothing_else_is_said(broken: bool) -> None:  # noqa: FBT001
+    """A slow read: meanwhile the hub looks at the people and at the row, and has nothing to say of either."""
+
+    async def scenario() -> None:
+        rows, signs = Rows(), Signs(broken=broken)
+        missing = uuid.uuid4()
+        async with LiveHub(UnitOfWork(None), None, [rows]).running() as hub:  # type: ignore[arg-type]
+            hub._commands = signs  # type: ignore[assignment]
+            viewer = Viewer(ACME, "somebody")
+            rows.held = release = asyncio.Event()
+            joining = asyncio.create_task(hub.join(viewer, rows, missing))
+            await until(lambda: rows.reads == [1])
+            tenant = hub._tenants[TENANT]
+            (room,) = tenant.rooms.values()
+            await until(lambda: room.viewers[viewer].shown)  # the hub knows who is there, or that it does not
+            assert viewer.outbox == {}
+            assert broken or list(signs.of) == [viewer.id]
+            hub.changed(ACME, "row", missing)  # so that the hub reads the row too
+            await until(lambda: tenant.at_work is not None and tenant.at_work.done())
+            assert rows.reads == [1, 1]
+            assert viewer.outbox == {}
+            assert not joining.done()
+            release.set()
+            assert not await joining
+            assert viewer.outbox == {}
+            assert hub._tenants == {}
+            await until(lambda: not signs.of)  # the sign is withdrawn
 
     asyncio.run(scenario())
 
