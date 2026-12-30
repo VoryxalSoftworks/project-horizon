@@ -10,10 +10,12 @@ DUE = datetime(2030, 3, 10, 12, tzinfo=UTC)
 MINUTE = timedelta(minutes=1)
 
 
-def test_the_first_look_is_a_day_before_or_at_the_deadline() -> None:
+def test_the_first_look_is_a_day_before_or_now_when_less_is_left() -> None:
     assert first_look(DUE, DUE - timedelta(days=9)) == DUE - AHEAD
-    assert first_look(DUE, DUE - AHEAD) == DUE  # no notice of a day when less is left
-    assert first_look(DUE, DUE - MINUTE) == DUE
+    assert first_look(DUE, DUE - AHEAD) == DUE - AHEAD
+    assert first_look(DUE, DUE - MINUTE) == DUE - MINUTE  # the notice of a day still holds
+    assert look(DUE, first_look(DUE, DUE - MINUTE)) == (Phase.SOON, DUE)
+    assert first_look(DUE, DUE + MINUTE) == DUE  # reopened after it: it has passed
 
 
 def test_each_phase_is_told_in_its_time() -> None:

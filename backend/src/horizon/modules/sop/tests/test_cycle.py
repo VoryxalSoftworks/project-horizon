@@ -145,7 +145,7 @@ def test_a_stage_is_overdue_until_it_is_passed() -> None:
 def test_a_deadline_is_looked_at_a_day_before_and_as_it_passes() -> None:
     due = NOW + 3 * DAY
     assert first_look(due, NOW) == due - DAY
-    assert first_look(NOW + DAY / 2, NOW) == NOW + DAY / 2  # less than a day is left
+    assert first_look(NOW + DAY / 2, NOW) == NOW  # less than a day is left: at once
     assert look(due, NOW) == (None, due - DAY)
     assert look(due, due - DAY) == (Phase.SOON, due)
     assert look(due, due) == look(due, due + 5 * DAY) == (Phase.PASSED, None)

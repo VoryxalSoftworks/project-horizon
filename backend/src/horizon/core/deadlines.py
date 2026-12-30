@@ -20,9 +20,9 @@ class Phase(StrEnum):
 
 
 def first_look(due_at: datetime, now: datetime) -> datetime:
-    """A day before the deadline, or at it when less than a day is left."""
-    soon = due_at - AHEAD
-    return soon if soon > now else due_at
+    """A day before the deadline; now, when less than a day is left; at the deadline, once it has passed (a stage
+    that is reopened late is told so at once)."""
+    return max(due_at - AHEAD, min(now, due_at))
 
 
 def look(due_at: datetime, now: datetime) -> tuple[Phase | None, datetime | None]:

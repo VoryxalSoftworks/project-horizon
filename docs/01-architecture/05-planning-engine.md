@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Accepted |
-| **Last reviewed** | 2026-12-28 |
+| **Last reviewed** | 2026-12-30 |
 | **Related** | [ADR-0009](../02-adr/0009-event-sourced-adjustments.md) · [Domain model](01-domain-model.md) · [Frontend §3](10-frontend.md#3-the-planning-grid) |
 
 The planning engine turns a statistical forecast into an **agreed plan**. It is the part of the product planners use every day, so it must be fast, safe and fully traceable.
@@ -344,7 +344,7 @@ A **cycle** takes one plan version of a scope through five stages, always these 
 - **Owners** are active members who may pass their stage when they are named. Who may no longer do it stays until replaced, and cannot pass it.
 - **Deadlines** are in the future when set, within a year, and in the order of the stages. A deadline that has passed blocks nothing: the stage is `overdue`.
 - **Tasks**: at most 50 for a stage, each with a title, one assignee who may comment and, if wanted, a deadline. They end done or cancelled. The tasks of a stage that was passed no longer change.
-- **Reminders** ([security §9.1](08-multi-tenancy-and-security.md#91-notifications)). A day before a deadline, and as it passes, the owners of a stage that was not passed, the assignee of an open task and the owners of a demand review who have yet to sign get a notice (`deadline_soon`, `deadline_passed`), in the app and by mail as they chose. Each open deadline is a row of `core.due_work`, written in the transaction that sets it, and the scheduler ([ADR-0020](../02-adr/0020-scheduled-tenant-starts.md)) looks at it when it is due. Whom it tells is read as the notice is made. With less than a day left there is no first notice, and another deadline or another round is told again.
+- **Reminders** ([security §9.1](08-multi-tenancy-and-security.md#91-notifications)). A day before a deadline, and as it passes, the owners of a stage that was not passed, the assignee of an open task and the owners of a demand review who have yet to sign get a notice (`deadline_soon`, `deadline_passed`), in the app and by mail as they chose. Each open deadline is a row of `core.due_work`, written in the transaction that sets it, and the scheduler ([ADR-0020](../02-adr/0020-scheduled-tenant-starts.md)) looks at it when it is due. Whom it tells is read as the notice is made. With less than a day left the first notice goes at once. A stage or a task that is reopened after its deadline is told at once that the deadline has passed, until somebody sets another. Another deadline or another round is told again.
 - **Why no workflow waits.** A cycle lasts a month or more. A tenant grant, which each activity needs, lasts seven days at most ([ADR-0016](../02-adr/0016-tenant-context-and-least-privilege-credentials.md)). So the state is in PostgreSQL, each step is one request, and what comes with time is the scheduler's.
 - **The record.** `sop.stage_moves` has who passed or reopened what, when, in which round, with which revision of the plan and why. The API's role adds to it and changes nothing. Cycles are kept until the tenant is erased. When retention deletes the plan, its cycle stays without it.
 - **Audit:** `sop_cycle.created`, `.planned` and `.cancelled`; `sop_stage.set`, `.passed` and `.reopened`; `sop_task.created`, `.changed`, `.completed`, `.reopened` and `.cancelled`; and the plan's own `plan_version.*`. They have ids and no title or reason.

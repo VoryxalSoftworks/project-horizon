@@ -15,6 +15,7 @@ ONE, OTHER = UUID(int=1), UUID(int=2)
     ("about", "path"),
     [
         (About(run_id=ONE), f"/forecast-runs/{ONE}"),
+        (About(calculation_id=ONE), "/purchases"),
         (About(plan_version_id=ONE, comment_id=OTHER), f"/plans/{ONE}?comment={OTHER}"),
         (About(plan_version_id=ONE), f"/plans/{ONE}"),  # the deadline of its demand review
         (About(plan_version_id=ONE, sop_cycle_id=OTHER, sop_stage="supply"), f"/plans/{ONE}"),
