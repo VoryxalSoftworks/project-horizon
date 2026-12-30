@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Accepted |
-| **Last reviewed** | 2026-12-28 |
+| **Last reviewed** | 2026-12-29 |
 | **Related** | [Integrations](03-integrations.md) · [Security](08-multi-tenancy-and-security.md) · [Coding standards](../03-engineering/coding-standards.md) |
 
 One API serves our own web app, customer integrations and partners. **The web app uses no private endpoints that the public API could not expose**, apart from a few UI-only endpoints (such as presence), which are marked internal. This keeps the public API honest and complete.
@@ -474,6 +474,7 @@ Policy simulations (#128, [inventory §7](06-inventory-optimization.md#7-policy-
 
 1. `POST /v1/policy-simulations` with a completed `run_id` and one to three `policies` → `202` with the simulation and its `Location`. A policy has a `name` and what it changes in the run's own: `service_levels` by segment, `lead_time_days`, `lead_time_deviation_days`, `review_days`. A `scope` (`segments`, `location_code`, `item_code`) narrows the item-locations. One runs at a time per tenant (`409 simulation_running`).
 2. `GET …/{id}` says `running`, `completed` or `failed` with an `error_code`; `simulation_too_large` asks for a narrower scope. A completed one has the policies side by side in `results`, `current` first, in all and by segment, each with its difference to `current`, and in `skipped` why item-locations were left out. The numbers compare policies; they do not promise a service level.
+3. `GET /v1/policy-simulations` lists them by cursor, the newest first, without `results` and `skipped` (#564).
 
 The forecast review reads a run without a file ([forecasting §12.1](04-forecasting-engine.md#121-run-identity-and-publication-contract)). Any role reads it:
 
