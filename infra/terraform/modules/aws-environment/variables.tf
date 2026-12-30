@@ -55,6 +55,26 @@ variable "agent_plan_signers" {
   default     = []
 }
 
+variable "clickhouse_password_roles" {
+  description = "IAM role ARNs that make the passwords of tenants' ClickHouse users: `api`, `workers` (those with ClickHouse: the shared pod's, projection and billing), `operator`, the job that creates tenants, `provisioner`, and `migrations`, the migration job. The roles have to exist. The last three may not be in tenant_key_roles."
+  type = object({
+    api         = string
+    workers     = list(string)
+    operator    = string
+    provisioner = string
+    migrations  = string
+  })
+  default = null
+
+  validation {
+    condition = var.clickhouse_password_roles == null ? true : alltrue([
+      for arn in concat([var.clickhouse_password_roles.api, var.clickhouse_password_roles.operator, var.clickhouse_password_roles.provisioner, var.clickhouse_password_roles.migrations], var.clickhouse_password_roles.workers) :
+      can(regex("^arn:aws:iam::[0-9]{12}:role/[A-Za-z0-9+=,.@_/-]+$", arn))
+    ])
+    error_message = "Each of clickhouse_password_roles is the ARN of one IAM role, without wildcards."
+  }
+}
+
 variable "tenant_key_roles" {
   description = "IAM role ARNs that may use tenant keys, by runtime: `api`, `workers` (every worker but the audit worker; Terraform cannot tell if one is missing) and `audit_worker` make and unwrap data keys; `gateway`, the ingestion gateway, and `redrive`, the job that runs `admin projection-redrive`, only make them. Through S3, for the tenant's own objects, `api`, `workers` and `gateway` do both. A role need not exist yet: the keys match it by name."
   type = object({

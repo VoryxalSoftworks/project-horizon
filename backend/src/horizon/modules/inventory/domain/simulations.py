@@ -94,8 +94,10 @@ class GroupResult:
     policies: tuple[PolicyResult, ...]  # the current one first, then in the order asked
 
 
-@dataclass(frozen=True, slots=True)
-class Simulation:
+@dataclass(frozen=True, slots=True, kw_only=True)
+class SimulationSummary:
+    """A simulation without what it found."""
+
     id: UUID
     run_id: UUID
     scope: Scope
@@ -105,5 +107,9 @@ class Simulation:
     created_at: datetime
     created_by: str
     finished_at: datetime | None
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class Simulation(SimulationSummary):
     skipped: dict[str, int] | None  # the item-locations of the scope that were left out, by reason
     groups: tuple[GroupResult, ...] | None

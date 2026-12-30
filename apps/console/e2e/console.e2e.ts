@@ -1,6 +1,7 @@
 /**
  * A platform admin in a browser (issue #548): the first sign-in registers a security key, the next one asks for it, and
- * the console finds a tenant and changes its plan. The key is Chromium's virtual one: it goes through the same browser
+ * the console finds a tenant and changes its plan. Where a provisioner runs, it also asks for a tenant and sees it become
+ * active (issue #589). The key is Chromium's virtual one: it goes through the same browser
  * API and the same Keycloak flow as a physical key, and proves nothing about the hardware of one.
  */
 import { randomInt } from "node:crypto";
@@ -8,7 +9,7 @@ import { randomInt } from "node:crypto";
 import { expect, test, type Page } from "@playwright/test";
 
 import texts from "../src/i18n/pt-BR.json" with { type: "json" };
-import { ISSUER, TENANT } from "./environment.ts";
+import { ISSUER, NEW_TENANT, TENANT } from "./environment.ts";
 import { platformAdmin, type Person } from "./person.ts";
 
 let person: Person;
@@ -139,6 +140,24 @@ test("a platform admin signs in with a security key and changes a tenant's plan"
     await button(late, "change.confirm").click();
     await expect(late.getByText(texts["change.done"])).toBeVisible();
   });
+
+  const slug = NEW_TENANT;
+  if (slug !== undefined)
+    await test.step("ask for a new tenant, and see it become active", async () => {
+      await page.getByRole("link", { name: texts["app.productName"] }).click();
+      await page.getByRole("link", { name: texts["tenantRequests.new"] }).click();
+      await field(page, "tenants.name").fill("Synthetic Foods");
+      await field(page, "tenants.slug").fill(slug);
+      await button(page, "tenantRequests.review").click();
+      await button(page, "tenantRequests.confirm").click();
+      // The provisioner looks every 5 seconds and the page every 3.
+      await expect(page.getByText(texts["tenantRequests.now.done"])).toBeVisible({
+        timeout: 60_000,
+      });
+      await page.getByRole("link", { name: texts["tenantRequests.openTenant"] }).click();
+      await expect(page.getByRole("region", { name: texts["plan.title"] })).toBeVisible();
+      await expect(page.getByText(slug)).toBeVisible();
+    });
 
   expect(refused).toEqual([]);
 });

@@ -1,0 +1,177 @@
+{{- /* The provisioner (ADR-0031, docs/04-operations/provisioner.md): creates the tenants that a platform admin asked for.
+Off until an environment turns it on. Not a subchart, because it is always the api's build and names the same tenant
+keys, and a subchart cannot read the api's values. values.schema.json refuses every value that is not known here. */ -}}
+{{- define "horizon.provisioner.selector" -}}
+app.kubernetes.io/name: horizon-provisioner
+app.kubernetes.io/instance: {{ .Release.Name }}
+{{- end -}}
+{{- define "horizon.provisioner.labels" -}}
+{{ include "horizon.provisioner.selector" . }}
+app.kubernetes.io/part-of: horizon
+app.kubernetes.io/version: {{ .Values.api.image.tag | default .Chart.AppVersion | quote }}
+horizon.dev/environment: {{ .Values.global.environment | default "local" }}
+{{- end -}}
+{{- if .Values.provisioner.enabled }}
+{{- $environment := .Values.global.environment | default "local" }}
+{{- $local := has $environment (list "local" "ci" "preview") }}
+{{- $sandbox := eq $environment "sandbox" }}
+{{- $api := .Values.api.image }}
+{{- $name := printf "%s-provisioner" .Release.Name }}
+{{- $issuer := .Values.provisioner.issuer }}
+{{- if not (include "horizon.origin.ofIssuer" (dict "value" $issuer "name" "provisioner.issuer")) }}
+{{- fail "provisioner.issuer is required: the address of the customers' realm" }}
+{{- end }}
+{{- if not (hasSuffix "/realms/horizon" $issuer) }}
+{{- fail "provisioner.issuer must be the address of the customers' realm, horizon, never the platform admins'" }}
+{{- end }}
+{{- if and (not $local) (not (hasPrefix "https://" $issuer)) }}
+{{- fail "provisioner.issuer must be https:// in a deployed environment" }}
+{{- end }}
+{{- if not (or $local $sandbox) }}
+{{- $_ := required "provisioner.roleArn is required on AWS: the workload role that creates tenants' keys" .Values.provisioner.roleArn }}
+{{- $_ := required "migrations.roleArn is required on AWS where the provisioner is on: the migration Job makes a password for ClickHouse" .Values.migrations.roleArn }}
+{{- end }}
+# On AWS its workload role trusts this account alone, so no other pod gets it: it creates tenants' keys and can use none.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $name }}
+  labels: {{- include "horizon.provisioner.labels" . | nindent 4 }}
+  {{- with .Values.provisioner.roleArn }}
+  annotations:
+    eks.amazonaws.com/role-arn: {{ . }}
+  {{- end }}
+automountServiceAccountToken: false
+---
+# Enforced where the cluster's network plugin does it (13-hosting-substrates-and-sandbox §8.2).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}
+  labels: {{- include "horizon.provisioner.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {{- include "horizon.provisioner.selector" . | nindent 6 }}
+  # Nothing connects to it: it opens no port, and its probe looks for a file.
+  policyTypes: [Ingress, Egress]
+  egress:
+    # DNS
+    - to:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } }
+          podSelector: { matchLabels: { k8s-app: kube-dns } }
+      ports:
+        - { protocol: UDP, port: 53 }
+        - { protocol: TCP, port: 53 }
+    {{- /* What it cannot work without. Sandbox has no key service and no identities in ClickHouse yet (#166). */}}
+    {{- $needed := list "postgres" "identityProvider" }}
+    {{- if not $sandbox }}
+    {{- $needed = concat $needed (list "clickhouse" "keyService") }}
+    {{- end }}
+    {{- range $destination := list "postgres" "identityProvider" "clickhouse" "keyService" "collector" }}
+    {{- $where := get $.Values.provisioner.network.destinations $destination }}
+    {{- if and (not $local) (has $destination $needed) (not $where.cidrs) }}
+    {{- fail (printf "provisioner.network.destinations.%s.cidrs is required in a deployed environment" $destination) }}
+    {{- end }}
+    {{- with $where.cidrs }}
+    # {{ $destination }}
+    - to:
+        {{- range . }}
+        {{- if and (not $local) (has (int $where.port) (list 443 6443)) (not (hasSuffix "/32" .)) }}
+        {{- fail (printf "provisioner.network.destinations.%s.cidrs: on port %d single addresses, not %s" $destination (int $where.port) .) }}
+        {{- end }}
+        - ipBlock: { cidr: {{ . }} }
+        {{- end }}
+      ports:
+        - { protocol: TCP, port: {{ int $where.port }} }
+    {{- end }}
+    {{- end }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels: {{- include "horizon.provisioner.labels" . | nindent 4 }}
+spec:
+  # One: a request can wait for seconds, and two would only share the queue.
+  replicas: 1
+  # The old version ends before the new one starts. In a rotation of ClickHouse's passwords, one that is left behind
+  # would make tenants that no runtime can read.
+  strategy: { type: Recreate }
+  selector:
+    matchLabels: {{- include "horizon.provisioner.selector" . | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "horizon.provisioner.labels" . | nindent 8 }}
+    spec:
+      {{- with .Values.global.imagePullSecrets }}
+      imagePullSecrets: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      serviceAccountName: {{ $name }}
+      automountServiceAccountToken: false  # no role calls the Kubernetes API
+      enableServiceLinks: false  # nor needs the other roles' addresses in its environment
+      # After SIGTERM it ends the attempt in progress, 120 s at most, and writes how it went.
+      terminationGracePeriodSeconds: 180
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: provisioner
+          {{- if $api.digest }}
+          image: {{ $api.repository }}@{{ $api.digest }}
+          {{- else if $local }}
+          image: {{ $api.repository }}:{{ $api.tag | default .Chart.AppVersion }}
+          {{- else }}
+          image: {{ required "api.image.digest is required in a deployed environment" $api.digest }}
+          {{- end }}
+          imagePullPolicy: {{ $api.pullPolicy }}
+          command: ["python", "-m", "horizon.entrypoints.provisioner"]
+          # All that it is given. Each key of its Secret by name: anything else put there never reaches the process.
+          env:
+            - name: HORIZON_ENVIRONMENT
+              value: {{ $environment | quote }}
+            - name: HORIZON_OIDC_ISSUER
+              value: {{ $issuer | quote }}
+            {{- with .Values.provisioner.telemetry.endpoint }}
+            - name: HORIZON_OTLP_ENDPOINT
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .Values.api.tenantKeyPattern }}
+            - name: HORIZON_TENANT_KEY_PATTERN
+              value: {{ . | quote }}
+            {{- end }}
+            - name: HORIZON_PG_POOL_SIZE
+              value: "2"
+            - name: HORIZON_PG_POOL_MAX_OVERFLOW
+              value: "1"
+            - name: HORIZON_PG_USER
+              value: provision_rt
+            {{- $noKeyService := or $local $sandbox }}
+            {{- $optional := dict
+                  "HORIZON_CH_CLUSTER" true "HORIZON_CH_DATABASE" true "HORIZON_CH_KEY" $sandbox
+                  "HORIZON_CH_PASSWORD_VERSION" true "HORIZON_CH_PROVISIONER_PASSWORD" $sandbox "HORIZON_CH_URL" $sandbox
+                  "HORIZON_KEYCLOAK_PROVISIONER_SECRET" false "HORIZON_KEY_SERVICE" $noKeyService "HORIZON_KMS_REGION" true
+                  "HORIZON_PG_DATABASE" true "HORIZON_PG_HOST" false "HORIZON_PG_PASSWORD" false "HORIZON_PG_PORT" true
+                  "HORIZON_TENANT_KEY_POLICY" $noKeyService }}
+            {{- range $key, $may := $optional }}
+            - name: {{ $key }}
+              valueFrom:
+                secretKeyRef: { name: horizon-provisioner, key: {{ $key }}, optional: {{ $may }} }
+            {{- end }}
+          # Ready once it has looked for requests on the database (READY_FILE of horizon.entrypoints.provisioner), so a
+          # deploy whose Secret or role is wrong rolls back. It gets ready without Keycloak, ClickHouse and the key
+          # service: a request then says which one did not work. No liveness probe: a restart cures none of them, and
+          # the alert ProvisionerStalled covers a stuck process.
+          readinessProbe:
+            exec: { command: ["test", "-f", "/tmp/horizon-provisioner-ready"] }
+            periodSeconds: 5
+          resources: {{- toYaml .Values.provisioner.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - { name: tmp, emptyDir: {} }
+{{- end }}

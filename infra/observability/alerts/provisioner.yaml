@@ -1,0 +1,31 @@
+# Alerts on the provisioner of tenants (ADR-0031, docs/04-operations/provisioner.md §6; issue #589).
+# Prometheus rules; `provisioner.test.yaml` tests them with `promtool test rules`, which the `infra` job of ci runs.
+# Load them where an environment has the provisioner on, and nowhere else: a process that never ran is one that stopped.
+# Both are tickets: no customer waits for it, and the command `admin create-tenant` does the same work.
+groups:
+  - name: provisioner
+    rules:
+      - alert: ProvisionerStalled
+        # It looks every 5 seconds, and an attempt lasts 2 minutes at most. The other metrics keep their last value while
+        # the database is down, and are gone when no process runs. The first part reads a day back, so it fires for one
+        # that is gone too; the second when none ever worked.
+        expr: >-
+          time() - max(max_over_time(horizon_provisioner_last_tick_seconds[1d])) > 600
+          or absent_over_time(horizon_provisioner_last_tick_seconds[1d])
+        for: 1m
+        labels: { severity: sev3 }
+        annotations:
+          summary: "The provisioner has not looked for requests in the last 10 minutes: no tenant asked for is created"
+          runbook: docs/04-operations/provisioner.md#61-provisionerstalled
+      - alert: ProvisionerRequestsLate
+        # The first part is a request that is due and still waits for its turn: one is carried out at a time, for 2 minutes
+        # at most, so it is behind slow ones. The second is one that does not end, whatever it waits for, such as the limit
+        # of 50 a day: alone, six attempts and the waits between them take 30.5 minutes at most.
+        expr: >-
+          (max(horizon_provisioner_lag_seconds) > 600)
+          or (max(horizon_provisioner_waiting_seconds) > 2700)
+        for: 5m
+        labels: { severity: sev3 }
+        annotations:
+          summary: "A request for a tenant waits too long"
+          runbook: docs/04-operations/provisioner.md#62-provisionerrequestslate

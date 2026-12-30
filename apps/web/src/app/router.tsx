@@ -29,9 +29,12 @@ import { RunReviewPage } from "../features/forecasting/RunReviewPage";
 import { NewRunPage } from "../features/forecasting/NewRunPage";
 import { RunsPage } from "../features/forecasting/RunsPage";
 import { InventoryHealthPage } from "../features/inventory/InventoryHealthPage";
+import { NewSimulationPage } from "../features/inventory/NewSimulationPage";
 import { purchaseViewOf } from "../features/inventory/purchases";
 import { PurchasesPage } from "../features/inventory/PurchasesPage";
 import { ReleasesPage } from "../features/inventory/ReleasesPage";
+import { SimulationPage } from "../features/inventory/SimulationPage";
+import { SimulationsPage } from "../features/inventory/SimulationsPage";
 import { viewOf } from "../features/inventory/view";
 import { NotificationsPage } from "../features/notifications/NotificationsPage";
 import { PreferencesPage } from "../features/notifications/PreferencesPage";
@@ -185,7 +188,7 @@ const runReviewRoute = createRoute({
   staticData: { openTo: "data.read" },
   component: function RunReviewRoute() {
     const runId = runReviewRoute.useParams({ select: (params: { runId: string }) => params.runId });
-    return <RunReviewPage runId={runId} />;
+    return <RunReviewPage runId={runId} canSimulate={useCan()("inventory_policies.manage")} />;
   },
 });
 
@@ -296,6 +299,60 @@ const inventoryRoute = createRoute({
         onView={(search) => {
           void navigate({ search });
         }}
+      />
+    );
+  },
+});
+
+const simulationsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/inventory/simulations",
+  staticData: { openTo: "data.read" },
+  component: function SimulationsRoute() {
+    return <SimulationsPage canAsk={useCan()("inventory_policies.manage")} />;
+  },
+});
+
+/** What the form of a simulation starts from: a run, or an earlier simulation. */
+function simulationStart(search: Record<string, unknown>): { run?: string; from?: string } {
+  const { run, from } = search;
+  return {
+    ...(typeof run === "string" && UUID.test(run) && { run }),
+    ...(typeof from === "string" && UUID.test(from) && { from }),
+  };
+}
+
+const newSimulationRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/inventory/simulations/new",
+  staticData: { openTo: "inventory_policies.manage" },
+  validateSearch: simulationStart,
+  component: function NewSimulationRoute() {
+    const navigate = newSimulationRoute.useNavigate();
+    return (
+      <NewSimulationPage
+        {...simulationStart(newSimulationRoute.useSearch())} // the router keeps what the validation left out
+        onAsked={(simulationId) => {
+          void navigate({ to: "/inventory/simulations/$simulationId", params: { simulationId } });
+        }}
+      />
+    );
+  },
+});
+
+const simulationRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/inventory/simulations/$simulationId",
+  staticData: { openTo: "data.read" },
+  component: function SimulationRoute() {
+    const simulationId = simulationRoute.useParams({
+      select: (params: { simulationId: string }) => params.simulationId,
+    });
+    return (
+      <SimulationPage
+        key={simulationId}
+        simulationId={simulationId}
+        canAsk={useCan()("inventory_policies.manage")}
       />
     );
   },
@@ -413,6 +470,9 @@ const routeTree = rootRoute.addChildren([
   plansRoute,
   planGridRoute,
   inventoryRoute,
+  simulationsRoute,
+  newSimulationRoute,
+  simulationRoute,
   purchasesRoute,
   purchaseReleasesRoute,
   membersRoute,

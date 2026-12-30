@@ -280,6 +280,9 @@ DEDICATED = {
     "horizon-worker-identity": ("horizon-identity", "horizon-worker-identity"),
     "horizon-worker-projection": ("horizon-projection-load", "horizon-worker"),
 }
+# With an identity and a network policy of their own, where an environment turns them on: test_console_deployment.py and
+# test_provisioner_deployment.py.
+ON_IN_PREVIEW = {"horizon-console", "horizon-provisioner"}
 SHARED = [
     "horizon-ingest",
     "horizon-forecast",
@@ -339,7 +342,7 @@ def test_each_worker_of_its_own_has_an_identity_of_its_own(env: str) -> None:
         assert "automountServiceAccountToken: false" in manifests[("ServiceAccount", name)]
         assert f"serviceAccountName: {name}\n" in manifests[("Deployment", name)]
     accounts = {name for kind, name in manifests if kind == "ServiceAccount"}
-    assert accounts == set(DEDICATED) | ({"horizon-console"} if env == "preview" else set())
+    assert accounts == set(DEDICATED) | {"horizon-migrations"} | (ON_IN_PREVIEW if env == "preview" else set())
 
 
 # What each worker of its own reaches besides DNS and what all of them need (docs/04-operations/workers.md §3).
@@ -377,7 +380,7 @@ def test_a_worker_reaches_what_it_needs_and_nothing_else(env: str) -> None:
 
     # Policies add up: one more, on every pod, would open what these close.
     policies = {name for kind, name in manifests if kind == "NetworkPolicy"}
-    assert policies == set(DEDICATED) | ({"horizon-console"} if env == "preview" else set())
+    assert policies == set(DEDICATED) | (ON_IN_PREVIEW if env == "preview" else set())
     for name in DEDICATED:
         text = manifests[("NetworkPolicy", name)]
         assert "policyTypes: [Ingress, Egress]" in text and "ingress:" not in text  # nothing connects to a worker

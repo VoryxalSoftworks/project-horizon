@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 import asyncpg
+import console_tenant
 import httpx
 import pytest
 from console_support import ADMIN_ID, console, make_tenant, work_as
@@ -169,6 +170,14 @@ def test_a_request_becomes_one_active_tenant(migrated: str, clickhouse_database:
         reader = await identities.reader(uuid.UUID(tenant["id"]))  # its password and its tenant setting work
         assert await clickhouse.query(reader, "SELECT count() AS n FROM forecast") == [{"n": 0}]
         await clickhouse.aclose()
+
+        # What the `preview` job of ci looks for finds this tenant, and says so of one that nobody asked for.
+        assert await console_tenant.in_the_database("acme") == uuid.UUID(tenant["id"])
+        await console_tenant.in_clickhouse(uuid.UUID(tenant["id"]))
+        await make_tenant("made-by-hand")
+        for slug, why in (("made-by-hand", "asked for it"), ("nobody", "0 active tenants")):
+            with pytest.raises(console_tenant.CheckFailed, match=why):
+                await console_tenant.in_the_database(slug)
 
     asyncio.run(scenario())
 
@@ -744,6 +753,34 @@ def test_a_request_is_forgotten_90_days_after_it_ended(migrated: str, connect: C
             await connection.close()
 
     asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("state", ["waiting", "creating", "put off"])
+def test_the_backlog_counts_every_request_that_has_not_ended(migrated: str, connect: Connect, state: str) -> None:
+    """The alert reads both: one put off by the limit of a day is not due, and still waits."""
+
+    async def scenario() -> tuple[tenancy.Backlog, tenancy.Backlog]:
+        async with console() as http, work_as(PROVISIONER) as work:
+            empty = await tenancy.request_backlog(work)
+            await ask(http)
+            await ask(http, "other", "Other Foods")
+            await as_admin(
+                connect,
+                migrated,
+                "UPDATE tenancy.tenant_requests SET requested_at = now() - interval '1 hour', state = $1, "
+                "leased_until = now() + $2::interval, next_attempt_at = now() + $3::interval WHERE slug = 'acme'",
+                "creating" if state == "creating" else "waiting",
+                timedelta(minutes=-7) if state == "creating" else None,
+                timedelta(minutes=10 if state == "put off" else -7),
+            )
+            return empty, await tenancy.request_backlog(work)
+
+    empty, backlog = asyncio.run(scenario())
+
+    assert empty == tenancy.Backlog(lag=0, waiting=0)
+    assert backlog.waiting == pytest.approx(3600, abs=60)
+    # The other request is due since it was asked for, seconds ago.
+    assert backlog.lag == pytest.approx(0 if state == "put off" else 420, abs=60)
 
 
 # ---- the process ---------------------------------------------------------------------------------------------- #
