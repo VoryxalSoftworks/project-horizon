@@ -60,10 +60,11 @@ class Rows:
         self.reads.append(len(ids))
         if self.broken:
             raise OSError("no database")
+        found = {id_: self.states[context.tenant_id, id_] for id_ in ids if (context.tenant_id, id_) in self.states}
         if (held := self.held) is not None:
             self.held = None
             await held.wait()
-        return {id_: self.states[context.tenant_id, id_] for id_ in ids if (context.tenant_id, id_) in self.states}
+        return found
 
     async def emails(self, work: Any, context: TenantContext, users: Collection[str]) -> Mapping[str, str]:  # noqa: ANN401
         return {}
@@ -530,6 +531,28 @@ def test_a_row_that_does_not_exist_is_refused_and_nothing_else_is_said(broken: b
             assert viewer.outbox == {}
             assert hub._tenants == {}
             await until(lambda: not signs.of)  # the sign is withdrawn
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.usefixtures("quick")
+def test_a_row_deleted_while_somebody_joins_is_gone_without_waiting_for_the_sweep() -> None:
+    async def scenario() -> None:
+        rows = Rows()
+        async with LiveHub(UnitOfWork(None), None, [rows]).running() as hub:  # type: ignore[arg-type]
+            viewer = Viewer(ACME, "somebody")
+            rows.held = release = asyncio.Event()
+            joining = asyncio.create_task(hub.join(viewer, rows, ROW))
+            await until(lambda: rows.reads == [1])  # it found the row, and its answer is slow
+            del rows.states[TENANT, ROW]
+            tenant = hub._tenants[TENANT]
+            hub.changed(ACME, "row", ROW)
+            await until(lambda: tenant.at_work is not None and tenant.at_work.done())
+            assert viewer.outbox == {}
+            release.set()
+            assert await joining
+            await until(lambda: list(viewer.outbox) == [("gone", f"row:{ROW}")])  # sooner than `SWEEP`
+            assert hub._tenants == {}
 
     asyncio.run(scenario())
 
