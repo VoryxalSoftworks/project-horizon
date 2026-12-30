@@ -172,6 +172,13 @@ async def read_member_names(connection: AsyncConnection, hierarchy: str, codes: 
     return {row[0]: row[1] for row in rows if row[1]}
 
 
+async def read_item_units(connection: AsyncConnection, codes: Collection[str]) -> dict[str, str]:
+    """The unit of measure today of the items with these codes; one without a unit is left out."""
+    items, code = ENTITY_TABLES["items"]
+    rows = await connection.execute(select(items.c[code], items.c.uom).where(items.c[code].in_(codes)))
+    return {row[0]: row[1] for row in rows if row[1]}
+
+
 async def read_node_page(
     connection: AsyncConnection, version_id: UUID, page: PageParams
 ) -> tuple[list[Node], str | None]:

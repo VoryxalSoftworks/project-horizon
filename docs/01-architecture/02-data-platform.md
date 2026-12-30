@@ -563,10 +563,10 @@ The first production cell is sized from the result of this test ([infrastructure
 | PostgreSQL: `audit.events` | evidence | 5 years after its month; address and browser, 6 months after the event | database function `audit.drop_expired_month` |
 | PostgreSQL: `billing.invoice_lines` | evidence | With its invoice | foreign key `billing.invoices` |
 | PostgreSQL: `billing.invoices` | evidence | 5 years after the month it was due in | database function `billing.expire_usage` |
-| PostgreSQL: `billing.plan_changes`, `forecasting.expired_runs`, `identity.api_keys`, `ingestion.agents`, `planning.expired_plans`, `tenancy.support_accesses` | evidence | Until the tenant is erased | erasure of the tenant (#462) |
+| PostgreSQL: `billing.plan_changes`, `forecasting.expired_runs`, `identity.api_keys`, `ingestion.agents`, `planning.expired_plans`, `suppliers.copies`, `suppliers.copy_openings`, `tenancy.support_accesses` | evidence | Until the tenant is erased | erasure of the tenant (#462) |
 | PostgreSQL: `billing.subscriptions`, `billing.terms`, `forecasting.published_runs`, `forecasting.run_schedules`, `ingestion.agent_plans`, `ingestion.column_mappings`, `ingestion.dq_settings`, `ingestion.source_mapping_versions`, `ingestion.source_mappings`, `inventory.policies`, `inventory.segmentation_settings`, `tenancy.feature_flags`, `tenancy.platform_flags`, `tenancy.retention_holds`, `tenancy.sso_connections`, `tenancy.sso_domains`, `webhooks.endpoints` | configuration | While it is set, or until the tenant is erased | erasure of the tenant (#462) |
 | PostgreSQL: `billing.usage_daily`, `billing.usage_warnings` | evidence | 5 years after its month | database function `billing.expire_usage` |
-| PostgreSQL: `catalog.channels`, `catalog.channels_history`, `catalog.customers`, `catalog.customers_history`, `catalog.hierarchies`, `catalog.hierarchy_leaves`, `catalog.hierarchy_levels`, `catalog.hierarchy_nodes`, `catalog.hierarchy_versions`, `catalog.item_locations`, `catalog.items`, `catalog.items_history`, `catalog.locations`, `catalog.locations_history`, `forecasting.events`, `ingestion.batches`, `ingestion.uploads`, `inventory.policy_simulations`, `inventory.purchase_releases`, `inventory.recommendations`, `inventory.replenishment_calculations` | business | Until the tenant is erased | erasure of the tenant (#462) |
+| PostgreSQL: `catalog.channels`, `catalog.channels_history`, `catalog.customers`, `catalog.customers_history`, `catalog.hierarchies`, `catalog.hierarchy_leaves`, `catalog.hierarchy_levels`, `catalog.hierarchy_nodes`, `catalog.hierarchy_versions`, `catalog.item_locations`, `catalog.items`, `catalog.items_history`, `catalog.locations`, `catalog.locations_history`, `forecasting.events`, `ingestion.batches`, `ingestion.uploads`, `inventory.policy_simulations`, `inventory.purchase_releases`, `inventory.recommendations`, `inventory.replenishment_calculations`, `suppliers.share_items`, `suppliers.shares`, `suppliers.suppliers` | business | Until the tenant is erased | erasure of the tenant (#462) |
 | PostgreSQL: `core.consumed_events`, `core.outbox` | technical | 7 days after delivery | scheduled workflow `outbox-dispatch` |
 | PostgreSQL: `core.due_work` | technical | While the work is due again | foreign key `tenancy.tenants` |
 | PostgreSQL: `forecasting.exports` | derived | With its run or its plan | database function `forecasting.expire_runs` |
@@ -588,8 +588,10 @@ The first production cell is sized from the result of this test ([infrastructure
 | PostgreSQL: `planning.plan_accuracy` | derived | With its plan version | foreign key `planning.plan_versions` |
 | PostgreSQL: `platform.grant_runs` | technical | Until the grant expires | scheduled workflow `grant-runs-purge` |
 | PostgreSQL: `platform.idempotency_keys` | technical | 24 hours | scheduled workflow `idempotency-purge` |
+| PostgreSQL: `suppliers.copy_lines` | business | 90 days after the copy was replaced or withdrawn | scheduled workflow `supplier-copies` |
+| PostgreSQL: `suppliers.directory` | personal | While the person has access, or until the tenant is erased | erasure of the tenant (#462) |
+| PostgreSQL: `suppliers.people`, `tenancy.member_changes`, `tenancy.scim_users` | personal | Until the tenant is erased | erasure of the tenant (#462) |
 | PostgreSQL: `tenancy.closings`, `tenancy.erasures` | evidence | 5 years after the certificate of the tenant's erasure | database function `tenancy.expire_erased` |
-| PostgreSQL: `tenancy.member_changes`, `tenancy.scim_users` | personal | Until the tenant is erased | erasure of the tenant (#462) |
 | PostgreSQL: `tenancy.tenant_requests` | evidence | 90 days after it ended | process `horizon.entrypoints.provisioner` |
 | PostgreSQL: `tenancy.tenants` | configuration | 5 years after the certificate of the tenant's erasure | database function `tenancy.expire_erased` |
 | PostgreSQL: `webhooks.deliveries` | technical | 90 days | scheduled workflow `webhook-delivery` |

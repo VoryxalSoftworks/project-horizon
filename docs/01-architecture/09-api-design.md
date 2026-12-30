@@ -246,6 +246,20 @@ The contract declares them (`horizon.core.http.contract`). Each `/v1` operation 
 | `support_access_wrong_state` | 409 | The support access is in another state | `modules.tenancy.domain.errors` |
 | `support_item_not_found` | 404 | Not found in the tenant | `horizon_console.support` |
 | `support_reads_used` | 409 | No reads left in this support access | `modules.tenancy.domain.errors` |
+| `suppliers_error` | 400 | Suppliers request rejected | `modules.suppliers.domain.errors` |
+| `supplier_not_found` | 404 | Supplier not found | `modules.suppliers.domain.errors` |
+| `supplier_code_taken` | 409 | Supplier code already taken | `modules.suppliers.domain.errors` |
+| `supplier_limit_reached` | 409 | Supplier limit reached | `modules.suppliers.domain.errors` |
+| `supplier_person_not_found` | 404 | Supplier's person not found | `modules.suppliers.domain.errors` |
+| `supplier_person_exists` | 409 | Address already has access | `modules.suppliers.domain.errors` |
+| `supplier_address_not_possible` | 422 | Address of the company | `modules.suppliers.domain.errors` |
+| `invalid_supplier_share` | 422 | Invalid share | `modules.suppliers.domain.errors` |
+| `supplier_share_not_found` | 404 | Share not found | `modules.suppliers.domain.errors` |
+| `supplier_plan_not_found` | 409 | No published plan to share | `modules.suppliers.domain.errors` |
+| `supplier_copy_not_found` | 404 | Copy not found | `modules.suppliers.domain.errors` |
+| `supplier_copy_wrong_state` | 409 | Copy in another state | `modules.suppliers.domain.errors` |
+| `supplier_copy_outdated` | 409 | Copy out of date | `modules.suppliers.domain.errors` |
+| `supplier_access_not_found` | 404 | No access | `modules.suppliers.domain.errors` |
 | `schedule_limit_reached` | 409 | Forecast schedule limit reached | `modules.forecasting.domain.schedules` |
 | `invalid_schedule` | 422 | Forecast schedule is not valid | `modules.forecasting.domain.schedules` |
 | `export_too_large` | 422 | Export too large for XLSX | `modules.forecasting.domain.exports` |

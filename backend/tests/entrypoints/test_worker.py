@@ -368,6 +368,7 @@ def test_the_forecast_queues_load_only_when_served() -> None:
     from horizon.modules.ingestion import api as ingestion
     from horizon.modules.inventory import api as inventory
     from horizon.modules.inventory.workflows.simulation import SIMULATION_COMPUTE_QUEUE, SIMULATION_TASK_QUEUE
+    from horizon.modules.suppliers import api as suppliers
 
     assert (FORECAST_TASK_QUEUE, FORECAST_COMPUTE_QUEUE, PROJECTION_QUEUE) == (
         forecasting.FORECAST_TASK_QUEUE,
@@ -376,10 +377,11 @@ def test_the_forecast_queues_load_only_when_served() -> None:
     )
     projection = registration_of(PROJECTION_QUEUE)
     assert projection.activity_factories[:2] == [forecasting.projection_activities, ingestion.projection_activities]
-    # And the grid of a plan version, and the purchase calculations, which read ClickHouse too.
-    assert len(projection.activity_factories) == 4
+    # And the grid of a plan version, the purchase calculations and the copies for suppliers, which read ClickHouse too.
+    assert len(projection.activity_factories) == 5
     assert projection.activity_factories[3] == inventory.replenishment_activities
-    assert inventory.ReplenishmentWorkflow in projection.workflows
+    assert projection.activity_factories[4] == suppliers.copy_activities
+    assert {inventory.ReplenishmentWorkflow, suppliers.SupplierCopiesWorkflow} <= set(projection.workflows)
     assert projection.max_concurrent_activities == forecasting.LOADS_AT_ONCE
     runs = registration_of(FORECAST_TASK_QUEUE)
     assert runs.activity_factories == [forecasting.worker_activities, inventory.simulation_activities]

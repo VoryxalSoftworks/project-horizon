@@ -48,6 +48,7 @@ OTHERS = {
     "gateway_agent_ca_key": "synthetic",
     "grant_key": "alias/horizon-production-tenant-grants",
     "keycloak_members_secret": "synthetic",
+    "keycloak_supplier_accounts_secret": "synthetic",
     "local_key": "c3ludGhldGljLXN5bnRoZXRpYy1zeW50aGV0aWMhISE=",
     "plan_key": "alias/horizon-production-agent-plans",
     "s3_access_key": "synthetic",

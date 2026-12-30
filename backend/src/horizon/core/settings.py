@@ -77,6 +77,9 @@ _LOCAL_DEFAULTS: dict[str, str] = {
     "keycloak_provisioner_secret": "horizon-provisioner-local-not-a-secret",
     "keycloak_members_secret": "horizon-members-local-not-a-secret",  # the identity worker's client, set the same way
     "web_url": "http://localhost:5173/",  # the web app's dev server
+    "supplier_oidc_issuer": "http://127.0.0.1:8080/realms/horizon-suppliers",  # suppliers' people (ADR-0036)
+    "keycloak_supplier_accounts_secret": "horizon-supplier-accounts-local-not-a-secret",  # set the same way
+    "portal_url": "http://localhost:5175/",  # the supplier portal's dev server
     "smtp_host": "127.0.0.1",  # the Compose Mailpit: nothing leaves the machine
     "smtp_port": "1025",
     "smtp_from": "no-reply@horizon.localhost",
@@ -138,6 +141,12 @@ class SettingsError(Exception):
     """The environment does not describe a valid configuration. The message never contains values."""
 
 
+_WEB_ADDRESSES = (
+    *("oidc_issuer", "oidc_jwks_url", "platform_oidc_issuer", "platform_oidc_jwks_url"),
+    *("supplier_oidc_issuer", "supplier_oidc_jwks_url", "web_url", "portal_url"),
+)
+
+
 class Settings(BaseSettings):
     """Configuration of one Horizon process. Immutable once loaded."""
 
@@ -190,6 +199,17 @@ class Settings(BaseSettings):
     # Read by the worker of the queue `horizon-identity` only; every other runtime refuses to start with it.
     keycloak_members_client_id: str = "horizon-members"
     keycloak_members_secret: SecretStr | None = None
+    # Tokens of suppliers' people, for the supplier portal only (horizon_portal, ADR-0036): a realm of their own. None:
+    # the portal accepts no token.
+    supplier_oidc_issuer: str | None = None
+    supplier_oidc_audience: str = "horizon-portal"
+    supplier_oidc_client_id: str = "horizon-portal-web"  # the one client whose tokens the portal accepts
+    supplier_oidc_jwks_url: str | None = None  # None: from the issuer's discovery document
+    # The identity worker's client of that realm: it makes, mails and deletes accounts there and nowhere else. The
+    # operator job that erases a tenant uses it too. None: nobody of a supplier can be invited.
+    keycloak_supplier_accounts_client_id: str = "horizon-supplier-accounts"
+    keycloak_supplier_accounts_secret: SecretStr | None = None
+    portal_url: str | None = None  # where that realm's invitation leads: a redirect URI of `horizon-portal-web`
     # Where an invitation's link leads once the password is set: a redirect URI of the realm's `horizon-web`.
     # None: Keycloak's own page ends it. The links of notification mail start with it too.
     web_url: str | None = None
@@ -349,7 +369,7 @@ class Settings(BaseSettings):
             raise ValueError("must be an http:// or https:// URL")
         return value
 
-    @field_validator("oidc_issuer", "oidc_jwks_url", "platform_oidc_issuer", "platform_oidc_jwks_url", "web_url")
+    @field_validator(*_WEB_ADDRESSES)
     @classmethod
     def _oidc_urls(cls, value: str | None) -> str | None:
         if value is not None and not value.startswith(("http://", "https://")):
@@ -358,7 +378,7 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def _oidc_over_tls(self) -> Settings:
-        for name in ("oidc_issuer", "oidc_jwks_url", "platform_oidc_issuer", "platform_oidc_jwks_url", "web_url"):
+        for name in _WEB_ADDRESSES:
             value = getattr(self, name)
             if value is not None and not self.is_local and not value.startswith("https://"):
                 raise ValueError(f"{ENV_PREFIX}{name.upper()} must be https:// outside the local environments")
@@ -465,6 +485,13 @@ class Settings(BaseSettings):
     def _platform_admins_have_their_own_realm(self) -> Settings:
         if self.platform_oidc_issuer is not None and self.platform_oidc_issuer == self.oidc_issuer:
             raise ValueError(f"{ENV_PREFIX}PLATFORM_OIDC_ISSUER is the customers' issuer; it needs a realm of its own")
+        return self
+
+    @model_validator(mode="after")
+    def _suppliers_have_their_own_realm(self) -> Settings:
+        issuer = self.supplier_oidc_issuer
+        if issuer is not None and issuer in (self.oidc_issuer, self.platform_oidc_issuer):
+            raise ValueError(f"{ENV_PREFIX}SUPPLIER_OIDC_ISSUER is another realm's; suppliers need one of their own")
         return self
 
     @model_validator(mode="after")
@@ -598,6 +625,11 @@ def refuse_job_credentials(
     if settings.keycloak_members_secret is not None and not manages_members:
         raise SettingsError(
             "the members client's secret (HORIZON_KEYCLOAK_MEMBERS_SECRET) is for the identity worker only"
+        )
+    if settings.keycloak_supplier_accounts_secret is not None and not manages_members:
+        raise SettingsError(
+            "the suppliers' accounts client's secret (HORIZON_KEYCLOAK_SUPPLIER_ACCOUNTS_SECRET) is for the identity "
+            "worker only"
         )
     if settings.smtp_password is not None and not sends_mail:
         raise SettingsError("the mail server's password (HORIZON_SMTP_PASSWORD) is for the notifications worker only")

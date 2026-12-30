@@ -229,7 +229,12 @@ BEGIN
        (OLD.tenant_id, OLD.id, OLD.supplier_id, OLD.locale, OLD.invited_by, OLD.invited_at, OLD.answer_by) THEN
         RAISE EXCEPTION 'an invitation does not change' {REFUSED};
     END IF;
-    IF NEW.email IS DISTINCT FROM OLD.email AND (NEW.email IS NOT NULL OR OLD.ended_at IS NULL) THEN
+    -- Otherwise an invitation could be sent to somebody else. A person whose account has another address now is
+    -- corrected by the operator's command, whose role no running process has (ADR-0027).
+    IF NEW.email IS DISTINCT FROM OLD.email AND NOT (
+        (NEW.email IS NULL AND NEW.ended_at IS NOT NULL)
+        OR (current_user = 'subject_rt' AND OLD.email IS NOT NULL AND OLD.person_id IS NOT NULL)
+    ) THEN
         RAISE EXCEPTION 'an address is only forgotten, and once the access has ended' {REFUSED};
     END IF;
     IF OLD.person_id IS NOT NULL AND NEW.person_id IS DISTINCT FROM OLD.person_id THEN
@@ -575,7 +580,7 @@ PORTAL_FUNCTIONS = (
 )
 
 GRANTS = (
-    "GRANT USAGE ON SCHEMA suppliers TO api_rt, worker_rt, identity_rt, offboard_rt",
+    "GRANT USAGE ON SCHEMA suppliers TO api_rt, worker_rt, identity_rt, offboard_rt, subject_rt",
     "GRANT SELECT, INSERT (tenant_id, id, code, name, created_by), UPDATE (code, name, ended_by, ended_at) "
     "ON suppliers.suppliers TO api_rt",
     "GRANT SELECT, INSERT (tenant_id, id, supplier_id, email, locale, invited_by), "
@@ -593,6 +598,16 @@ GRANTS = (
     "GRANT SELECT, INSERT, DELETE ON suppliers.copy_lines TO worker_rt",
     "GRANT EXECUTE ON FUNCTION suppliers.has_customers(text) TO identity_rt, offboard_rt",
     "GRANT USAGE ON SCHEMA supplier_portal TO supplier_rt",
+    "GRANT SELECT (tenant_id, person_id, email, ended_at), UPDATE (email, ended_at) ON suppliers.people TO offboard_rt",
+    # Of a record of the tenant: ids, times and who made it, never what it says (ADR-0027).
+    "GRANT SELECT (tenant_id, id, person_id, email, locale, invited_by, invited_at, accepted_at, renewed_at, ends_at, "
+    "ended_by, ended_at), UPDATE (email, ended_at) ON suppliers.people TO subject_rt",
+    "GRANT SELECT ON suppliers.copy_openings TO subject_rt",
+    "GRANT SELECT (tenant_id, id, created_by, created_at, ended_by, ended_at) ON suppliers.suppliers TO subject_rt",
+    "GRANT SELECT (tenant_id, id, created_by, created_at, changed_by, changed_at, ended_by, ended_at) "
+    "ON suppliers.shares TO subject_rt",
+    "GRANT SELECT (tenant_id, id, requested_by, requested_at, sent_by, sent_at, closed_by, closed_at) "
+    "ON suppliers.copies TO subject_rt",
 )
 # The worker writes the lines of a copy that it prepares, and deletes those that nobody has read for 90 days.
 OF_COPY = "SELECT 1 FROM suppliers.copies c WHERE c.tenant_id = copy_lines.tenant_id AND c.id = copy_lines.copy_id"

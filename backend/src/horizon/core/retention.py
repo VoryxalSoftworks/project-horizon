@@ -196,6 +196,18 @@ POSTGRESQL: Mapping[str, Retention] = {
     ),
     "platform.idempotency_keys": Retention(RecordClass.TECHNICAL, "24 hours", EnforcedBy.WORKFLOW, "idempotency-purge"),
     "public.alembic_version": _NO_TENANT,
+    "suppliers.copies": _until_erased(RecordClass.EVIDENCE),  # who sent what to whom, and when
+    "suppliers.copy_lines": Retention(
+        RecordClass.BUSINESS, "90 days after the copy was replaced or withdrawn", EnforcedBy.WORKFLOW, "supplier-copies"
+    ),
+    "suppliers.copy_openings": _until_erased(RecordClass.EVIDENCE),
+    "suppliers.directory": _until_erased(
+        RecordClass.PERSONAL, "While the person has access, or until the tenant is erased"
+    ),
+    "suppliers.people": _until_erased(RecordClass.PERSONAL),  # the address goes with the access
+    "suppliers.share_items": _BUSINESS,
+    "suppliers.shares": _BUSINESS,
+    "suppliers.suppliers": _BUSINESS,
     "tenancy.closings": _ERASED,
     "tenancy.erasures": _ERASED,
     "tenancy.feature_flags": _CONFIGURATION,

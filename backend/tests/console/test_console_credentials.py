@@ -20,6 +20,7 @@ OTHERS = (
     "grant_key",
     "keycloak_members_secret",
     "keycloak_provisioner_secret",
+    "keycloak_supplier_accounts_secret",
     "local_key",
     "plan_key",
     "s3_access_key",

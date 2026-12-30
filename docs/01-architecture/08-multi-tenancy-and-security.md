@@ -104,10 +104,10 @@ Two dimensions: **what** you can do (roles → permissions) and **where** you ca
 
 | Role (default) | Can | Permissions |
 |---|---|---|
-| Tenant admin (`tenant-admin`) | Manage users, SSO, support access, connectors, billing, feature flags; read the audit log and usage; configure data quality; start and schedule forecast runs; load data; no plan editing unless also a planner | `users.manage` · `api_keys.manage` · `sso.manage` · `support_access.manage` · `connectors.manage` · `billing.manage` · `audit.read` · `usage.read` · `feature_flags.manage` · `forecast_runs.start` · `forecast_schedules.manage` · `data_quality.configure` · `data.ingest` · `data.read` |
+| Tenant admin (`tenant-admin`) | Manage users, SSO, support access, suppliers and who comes in for them, connectors, billing, feature flags; read the audit log and usage; configure data quality; start and schedule forecast runs; load data; no plan editing unless also a planner | `users.manage` · `api_keys.manage` · `sso.manage` · `support_access.manage` · `suppliers.manage` · `connectors.manage` · `billing.manage` · `audit.read` · `usage.read` · `feature_flags.manage` · `forecast_runs.start` · `forecast_schedules.manage` · `data_quality.configure` · `data.ingest` · `data.read` |
 | Planning admin (`planning-admin`) | Configure hierarchies, forecast configs, S&OP templates, policies; start and schedule forecast runs; manage events; load data; comment | `hierarchies.configure` · `forecast_configs.configure` · `sop_templates.configure` · `planning_policies.configure` · `forecast_runs.start` · `forecast_schedules.manage` · `events.manage` · `comments.write` · `data.ingest` · `data.read` |
 | Demand planner (`demand-planner`) | Create plan versions, submit them for review and set their demand review; edit `statistical` overrides, `consensus`; manage events; comment | `overrides.edit` · `consensus.edit` · `events.manage` · `comments.write` · `data.read` |
-| Supply planner (`supply-planner`) | Inventory policies, recommendations; comment | `inventory_policies.manage` · `recommendations.manage` · `comments.write` · `data.read` |
+| Supply planner (`supply-planner`) | Inventory policies, recommendations; what suppliers see of the plan; comment | `inventory_policies.manage` · `recommendations.manage` · `supplier_shares.manage` · `comments.write` · `data.read` |
 | Contributor (`contributor`) | Edit specific input measures (for example `sales_input`) within a data scope; comment | `input_measures.edit` · `comments.write` · `data.read` |
 | Approver (`approver`) | Approve stages: sign off the demand reviews they own; publish and freeze plans, or send them back to draft; comment | `stages.approve` · `plans.publish` · `comments.write` · `data.read` |
 | Viewer (`viewer`) | Read | `data.read` |
@@ -310,6 +310,18 @@ Horizon processes mostly **business data**. Personal data is limited to: users o
 | tenancy.member_changes: Membership changes the user asked for | As long as the record | The customer's business record. Without the account and the member row, the id leads to nobody |
 | tenancy.support_accesses: Support accesses the user answered | As long as the record | The customer's business record. Without the account and the member row, the id leads to nobody |
 | tenancy.support_accesses: Support accesses the user ended | As long as the record | The customer's business record. Without the account and the member row, the id leads to nobody |
+| suppliers.people: Customers that let a supplier's person in | As long as the record | The customer's business record. Without the account and the member row, the id leads to nobody |
+| suppliers.copy_openings: Forecasts that a supplier's person opened | As long as the record | The customer's business record. Without the account and the member row, the id leads to nobody |
+| suppliers.suppliers: Suppliers the user created | As long as the record | The customer's business record. Without the account and the member row, the id leads to nobody |
+| suppliers.suppliers: Suppliers the user ended | As long as the record | The customer's business record. Without the account and the member row, the id leads to nobody |
+| suppliers.people: People of suppliers the user invited | As long as the record | The customer's business record. Without the account and the member row, the id leads to nobody |
+| suppliers.people: Accesses of suppliers' people the user ended | As long as the record | The customer's business record. Without the account and the member row, the id leads to nobody |
+| suppliers.shares: Shares with suppliers the user created | As long as the record | The customer's business record. Without the account and the member row, the id leads to nobody |
+| suppliers.shares: Shares with suppliers the user changed last | As long as the record | The customer's business record. Without the account and the member row, the id leads to nobody |
+| suppliers.shares: Shares with suppliers the user ended | As long as the record | The customer's business record. Without the account and the member row, the id leads to nobody |
+| suppliers.copies: Forecasts for suppliers the user prepared | As long as the record | The customer's business record. Without the account and the member row, the id leads to nobody |
+| suppliers.copies: Forecasts for suppliers the user sent | As long as the record | The customer's business record. Without the account and the member row, the id leads to nobody |
+| suppliers.copies: Forecasts for suppliers the user replaced or withdrew | As long as the record | The customer's business record. Without the account and the member row, the id leads to nobody |
 | audit.events: What the user did, and what was done to their account | 5 years; address and browser, 6 months | Append-only and sealed: removing an event would look like tampering. It holds ids, never a name |
 | core.outbox: The id of who asked for a run, until its notice is made | Until it is delivered and purged | Technical: an event on its way to a worker, with ids only |
 | platform.idempotency_keys: The stored answer of a request, for one that is repeated | 24 hours, then purged daily | Technical: it can hold an invited address, and nothing in it says whose it is |

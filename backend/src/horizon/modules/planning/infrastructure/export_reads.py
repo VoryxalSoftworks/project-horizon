@@ -4,6 +4,9 @@ at a time, as the tenant's reader. The SQL is put together from fixed pieces."""
 from __future__ import annotations
 
 import io
+from collections.abc import Sequence
+from typing import cast
+from uuid import UUID
 
 import pyarrow as pa
 import pyarrow.parquet as pq
@@ -12,7 +15,7 @@ from horizon.core.clickhouse import Serving, Value
 from horizon.core.clickhouse_loads import COLUMNS, KEYS
 from horizon.core.ranges import DECIMALS
 from horizon.core.tenancy import TenantContext
-from horizon.modules.planning.infrastructure.edit_reads import Numbers
+from horizon.modules.planning.infrastructure.edit_reads import Ask, Numbers
 from horizon.modules.planning.infrastructure.grid_reads import Applied, added_parts
 
 type Codes = tuple[str, ...]  # of a series, by KEYS
@@ -88,3 +91,48 @@ async def read_item_locations(
     )
     body = await serving.clickhouse.parquet(await serving.identities.reader(context.tenant_id), sql, params)
     return pq.read_table(io.BytesIO(body))
+
+
+async def count_series(ask: Ask, run_id: UUID, forecast_table: str) -> int:
+    """How many series of the run ClickHouse holds."""
+    sql = f"SELECT count() AS series FROM {forecast_table} WHERE run_id = {{run:UUID}} AND first_lag = 1"  # noqa: S608 - fixed pieces
+    [row] = await ask(sql, {"run": run_id})
+    return int(str(row["series"]))
+
+
+async def read_items(
+    ask: Ask,
+    numbers: Numbers,
+    items: Sequence[str],
+    locations: Sequence[str] | None,
+    *,
+    by_location: bool,
+    periods: int,
+) -> list[tuple[str, str | None, tuple[float, ...]]]:
+    """The plan's numbers of these items in its first `periods`, by item and, if asked, by location: added up over
+    everything else, and rounded as the grid does."""
+    params: dict[str, Value] = {"run": numbers.run_id, "items": list(items), "shown": periods}
+    where = " AND item_code IN {items:Array(String)}"
+    if locations is not None:
+        params["locations"] = list(locations)
+        where += " AND location_code IN {locations:Array(String)}"
+    keys = "item_code, location_code" if by_location else "item_code"
+    edits = "".join(
+        f" UNION ALL SELECT {keys}, added AS amounts, 0 AS counted FROM {table} WHERE {of}{where}"  # noqa: S608
+        for table, of in added_parts(Applied(numbers.version_id, numbers.progress), params)
+    )
+    rows = await ask(
+        f"SELECT {keys}, arrayMap(one -> round(one, {DECIMALS}), arraySlice(sumForEach(amounts), 1, "  # noqa: S608 - fixed pieces
+        f"{{shown:UInt32}})) AS demand FROM (SELECT {keys}, forecast AS amounts, 1 AS counted "
+        f"FROM {numbers.forecast_table} WHERE run_id = {{run:UUID}}{where}{edits}) "
+        f"GROUP BY {keys} HAVING sum(counted) > 0 ORDER BY {keys}",
+        params,
+    )
+    return [
+        (
+            str(row["item_code"]),
+            str(row["location_code"]) if by_location else None,
+            tuple(float(one) for one in cast("list[float]", row["demand"])),
+        )
+        for row in rows
+    ]

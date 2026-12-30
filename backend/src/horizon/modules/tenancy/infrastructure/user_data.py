@@ -20,7 +20,7 @@ class Person:
     user_id: str
     email: str | None
     ids: tuple[str, ...]  # the user's id and the ids they have, or had, as a member
-    listed: bool  # the tenant's list of members has them now
+    listed: bool  # the tenant's list of members has them now, or a supplier's people
 
     def binds(self, place: UserData) -> dict[str, object]:
         values: dict[str, object] = {"user": self.user_id, "email": self.email, "ids": list(self.ids)}
@@ -30,18 +30,28 @@ class Person:
 async def person_in_tenant(connection: AsyncConnection, user_id: str, email: str | None) -> Person:
     now = select(members.c.id).where(members.c.user_id == user_id)
     listed = [str(each) for each in (await connection.execute(now)).scalars()]
+    # Somebody of a supplier: an account of a realm of their own, so nobody is both (ADR-0036).
+    let_in = text("SELECT id, email IS NOT NULL AS reads FROM suppliers.people WHERE person_id = :user")
+    accesses = (await connection.execute(let_in, {"user": user_id})).all()
     # A removed member's row is gone; that they once accepted the invitation still says which id it had.
     before = select(member_changes.c.member_id).where(
         member_changes.c.kind == ChangeKind.ACCEPT.value, member_changes.c.requested_by == user_id
     )
     earlier = [str(each) for each in (await connection.execute(before)).scalars()]
-    return Person(user_id, email, tuple(dict.fromkeys((user_id, *listed, *earlier))), listed=bool(listed))
+    ids = (user_id, *listed, *earlier, *(str(row.id) for row in accesses))
+    return Person(user_id, email, tuple(dict.fromkeys(ids)), listed=bool(listed) or any(row.reads for row in accesses))
 
 
 async def listed_email(connection: AsyncConnection, user_id: str) -> str | None:
-    """The address the tenant's list of members has for the user."""
-    found = await connection.execute(select(members.c.email).where(members.c.user_id == user_id))
-    email: str | None = found.scalar_one_or_none()
+    """The address the tenant's list of members, or of suppliers' people, has for the user."""
+    found = await connection.execute(
+        text(
+            "SELECT email FROM tenancy.members WHERE user_id = :user UNION "
+            "SELECT email FROM suppliers.people WHERE person_id = :user AND email IS NOT NULL"
+        ),
+        {"user": user_id},
+    )
+    email: str | None = found.scalars().first()
     return email
 
 
@@ -68,7 +78,8 @@ async def forget_rows(connection: AsyncConnection, place: UserData, person: Pers
         statement = f"DELETE FROM {place.table} WHERE {place.match}"  # noqa: S608
     elif place.on_deletion is OnDeletion.CLEAR:
         column = place.clears
-        statement = f"UPDATE {place.table} SET {column} = NULL WHERE ({place.match}) AND {column} IS NOT NULL"  # noqa: S608
+        also = f", {place.also}" if place.also else ""
+        statement = f"UPDATE {place.table} SET {column} = NULL{also} WHERE ({place.match}) AND {column} IS NOT NULL"  # noqa: S608
     else:
         raise ValueError(f"{place.table} is not deleted")
     done = await connection.execute(text(statement), person.binds(place))
@@ -77,8 +88,14 @@ async def forget_rows(connection: AsyncConnection, place: UserData, person: Pers
 
 
 async def address_of_another(connection: AsyncConnection, email: str, user_id: str) -> bool:
-    """Whether another member of the bound tenant has the address."""
-    found = await connection.execute(select(members.c.id).where(members.c.email == email, members.c.user_id != user_id))
+    """Whether another member of the bound tenant has the address, or another person of its suppliers."""
+    found = await connection.execute(
+        text(
+            "SELECT 1 FROM tenancy.members WHERE email = :email AND user_id <> :user UNION ALL "
+            "SELECT 1 FROM suppliers.people WHERE email = :email AND person_id IS DISTINCT FROM :user LIMIT 1"
+        ),
+        {"email": email, "user": user_id},
+    )
     return found.first() is not None
 
 
@@ -104,5 +121,9 @@ async def correct_email(connection: AsyncConnection, person: Person, email: str)
         ),
         {"email": email, "ids": list(person.ids)},
     )
-    assert isinstance(listed, CursorResult) and isinstance(asked, CursorResult)
-    return listed.rowcount + asked.rowcount
+    let_in = await connection.execute(
+        text("UPDATE suppliers.people SET email = :email WHERE person_id = :user AND email IS NOT NULL"),
+        {"email": email, "user": person.user_id},
+    )
+    done = (listed, asked, let_in)
+    return sum(each.rowcount for each in done if isinstance(each, CursorResult))

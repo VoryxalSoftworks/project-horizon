@@ -58,6 +58,7 @@ from horizon.modules.tenancy.application.colleagues import (
     read_colleagues,
     who_can,
 )
+from horizon.modules.tenancy.application.company_addresses import is_company_address
 from horizon.modules.tenancy.application.data_subjects import (
     Deletion,
     Export,
@@ -89,6 +90,7 @@ from horizon.modules.tenancy.application.member_count import count_active_member
 from horizon.modules.tenancy.application.member_roles import RoleDirectory, set_member_roles
 from horizon.modules.tenancy.application.members_sync import Synced, sync_members
 from horizon.modules.tenancy.application.organizations import (
+    Account,
     IdentityProviderRefused,
     Organization,
     OrganizationDirectory,
@@ -139,6 +141,7 @@ from horizon.modules.tenancy.domain.errors import (
     InvalidReference,
     InvalidSlug,
     InvalidTenantName,
+    InvitationNotPossible,
     LastTenantAdmin,
     ManagedMember,
     MemberNotFound,
@@ -162,7 +165,7 @@ from horizon.modules.tenancy.domain.errors import (
     UserNotFound,
 )
 from horizon.modules.tenancy.domain.flags import DecidedBy, Flag, FlagState
-from horizon.modules.tenancy.domain.members import MailContact, Member
+from horizon.modules.tenancy.domain.members import MailContact, Member, normal_email
 from horizon.modules.tenancy.domain.members_sync import SYNC_KIND
 from horizon.modules.tenancy.domain.scim import SCIM_KIND
 from horizon.modules.tenancy.domain.sso_reminders import REMINDER_KIND, SSO_ENDING_TOPIC
@@ -190,6 +193,7 @@ from horizon.modules.tenancy.infrastructure.dns_records import txt_records
 from horizon.modules.tenancy.infrastructure.erased_stores import ClickHouseStore, LakeStore, TemporalWorkflows
 from horizon.modules.tenancy.infrastructure.keycloak_organizations import KeycloakOrganizations
 from horizon.modules.tenancy.infrastructure.keycloak_sso import KeycloakSso
+from horizon.modules.tenancy.infrastructure.supplier_subjects import SupplierSubjects
 from horizon.modules.tenancy.workflows.member_activities import member_activities
 from horizon.modules.tenancy.workflows.member_change import IDENTITY_TASK_QUEUE, MemberChangeWorkflow
 from horizon.modules.tenancy.workflows.members_sync import MembersSyncWorkflow
@@ -205,6 +209,11 @@ WORKFLOWS: list[type] = [MemberChangeWorkflow, MembersSyncWorkflow, ScimApplyWor
 
 __all__: list[str] = [
     "ATTEMPT_TIMEOUT",
+    "Account",
+    "InvitationNotPossible",
+    "SupplierSubjects",
+    "is_company_address",
+    "normal_email",
     "Backlog",
     "LeaseLost",
     "Reason",
