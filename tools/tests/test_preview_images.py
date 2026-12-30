@@ -1,0 +1,242 @@
+"""What the `preview` job does at once (infra/scripts/preview-images.sh, issue #609): a part that fails or hangs fails the
+job and shows its log, and no part starts before what it needs. `docker`, `kind`, `pnpm` and the rest are stand-ins.
+"""
+
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[2]
+SCRIPT = ROOT / "infra/scripts/preview-images.sh"
+# On Windows `bash` may be WSL's, which sees other paths.
+BASH = None if sys.platform == "win32" else shutil.which("bash")
+pytestmark = pytest.mark.skipif(BASH is None, reason="needs bash (the CI workbot job runs these)")
+IMAGES = ("api", "worker", "gateway", "web", "console", "console-web")
+LOADED = [role for role in IMAGES if role != "gateway"]
+IMPORT = "import horizon.ml.foundation.chronos"
+
+# Writes down its call when it begins, and does what the test asked of a call that has these words.
+STAND_IN = """#!/usr/bin/env bash
+call="$(basename "$0") $*"
+echo "$call" >>"$CALLS"
+if [ -n "${SLOW:-}" ] && [[ "$call" == *"$SLOW"* ]]; then sleep 1; fi
+if [ -n "${HANGS:-}" ] && [[ "$call" == *"$HANGS"* ]]; then sleep 60; fi
+if [ -n "${FAILS:-}" ] && [[ "$call" == *"$FAILS"* ]]; then echo "broken on purpose: $FAILS"; exit 1; fi
+if [[ "$call" == *"docker info"* ]]; then cat "$DRIVER"; fi
+if [[ "$call" == *"image inspect"* ]]; then echo 2300000000; fi
+if [[ "$call" == *http_code* ]]; then echo -n "${ANSWER:-401}"; fi
+"""
+
+
+class Preview:
+    def __init__(self, folder: Path) -> None:
+        self.calls = folder / "calls"
+        self.driver = folder / "driver"
+        self.driver.write_text("overlayfs\n")
+        self.summary = folder / "summary"
+        self.root = folder / "repo"
+        scripts = self.root / "infra/scripts"
+        scripts.mkdir(parents=True)
+        shutil.copy(SCRIPT, scripts)
+        for name in ("preview-workflow.sh", "console-images.sh"):
+            (scripts / name).write_text(STAND_IN, newline="\n")
+        tools = folder / "bin"
+        tools.mkdir()
+        for name in ("docker", "kind", "pnpm", "curl"):
+            (tools / name).write_text(STAND_IN, newline="\n")
+            (tools / name).chmod(0o755)
+        self.tools = tools
+        self.env = {
+            "PATH": f"{tools}{os.pathsep}{os.environ['PATH']}", "RUNNER_TEMP": str(folder), "CALLS": str(self.calls),
+            "DRIVER": str(self.driver), "GITHUB_STEP_SUMMARY": str(self.summary),
+        }
+
+    def run(self, *command: str, **env: str) -> tuple[int, str]:
+        assert BASH
+        done = subprocess.run(
+            [BASH, "infra/scripts/preview-images.sh", *command],
+            cwd=self.root, env=self.env | env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=50,
+        )
+        return done.returncode, done.stdout
+
+    def called(self) -> list[str]:
+        return self.calls.read_text().splitlines() if self.calls.exists() else []
+
+
+@pytest.fixture
+def preview(tmp_path: Path) -> Preview:
+    return Preview(tmp_path)
+
+
+def test_everything_is_built_checked_and_loaded(preview: Preview) -> None:
+    code, said = preview.run("prepare", "abc123")
+
+    assert code == 0, said
+    called = preview.called()
+    for role in IMAGES:
+        [build] = [call for call in called if f"-f infra/docker/{role}.Dockerfile" in call]
+        assert "HORIZON_COMMIT=abc123" in build and f"-t horizon-{role}:ci" in build
+    loads = [call for call in called if call.startswith("kind load")]
+    assert sorted(loads) == sorted(f"kind load docker-image horizon-{role}:ci --name preview" for role in LOADED)
+    for command in ("preview-workflow.sh cluster", "preview-workflow.sh services", "console-images.sh "):
+        assert command in called
+    assert any(IMPORT in call for call in called) and any("/agent/v1/heartbeat" in call for call in called)
+
+
+@pytest.mark.parametrize(
+    ("words", "part"),
+    [
+        *((f"infra/docker/{role}.Dockerfile", f"image-{role}") for role in IMAGES),
+        ("preview-workflow.sh cluster", "cluster"),
+        ("preview-workflow.sh services", "services"),
+        ("pnpm install", "browser"),
+        ("playwright install", "browser"),
+        *((f"kind load docker-image horizon-{role}:ci", "load") for role in LOADED),
+        ("--name gateway", "check-gateway"),
+        (IMPORT, "check-worker"),
+        ("console-images.sh", "check-console"),
+    ],
+)
+def test_a_check_that_fails_fails_the_step_and_shows_its_log(preview: Preview, words: str, part: str) -> None:
+    code, said = preview.run("prepare", "abc123", FAILS=words)
+
+    assert code == 1
+    assert f"::error::{part} failed" in said and f"broken on purpose: {words}" in said
+
+
+def test_a_gateway_that_lets_a_request_in_fails_the_step(preview: Preview) -> None:
+    code, said = preview.run("prepare", "abc123", ANSWER="200")
+
+    assert code == 1
+    assert "::error::check-gateway failed" in said and "answered 200 without a certificate, not 401" in said
+
+
+@pytest.mark.parametrize("words", ["infra/docker/worker.Dockerfile", "preview-workflow.sh cluster", IMPORT])
+def test_a_part_that_hangs_ends_at_the_limit(preview: Preview, words: str) -> None:
+    begun = time.monotonic()
+    code, said = preview.run("prepare", "abc123", HANGS=words, HORIZON_PREVIEW_PART_LIMIT="3")
+
+    assert code == 1 and "stopped: longer than 3 s" in said
+    assert time.monotonic() - begun < 25
+
+
+def test_what_needs_a_failed_part_does_not_run(preview: Preview) -> None:
+    code, said = preview.run("prepare", "abc123", FAILS="infra/docker/worker.Dockerfile")
+
+    assert code == 1
+    assert not any(IMPORT in call or "horizon-worker:ci --name" in call for call in preview.called())
+    assert "console-images.sh " not in preview.called()
+    assert "not run: image-worker failed" in said and "not loaded: image-worker failed" in said
+
+
+def test_an_image_is_loaded_while_a_slower_one_is_built(preview: Preview) -> None:
+    code, said = preview.run("prepare", "abc123", SLOW="infra/docker/worker.Dockerfile")
+
+    assert code == 0, said
+    loads = [call for call in preview.called() if call.startswith("kind load")]
+    assert "horizon-worker:ci" in loads[-1]
+
+
+def test_the_images_wait_for_the_cluster(preview: Preview) -> None:
+    code, said = preview.run("prepare", "abc123", FAILS="preview-workflow.sh cluster")
+
+    assert code == 1 and "not run: cluster failed" in said
+    assert not [call for call in preview.called() if call.startswith("kind load")]
+
+
+def test_the_summary_has_the_times_and_the_sizes(preview: Preview) -> None:
+    assert preview.run("prepare", "abc123")[0] == 0
+    code, said = preview.run("summary")
+
+    assert code == 0, said
+    summary = preview.summary.read_text()
+    assert "| image-worker | " in summary and "| worker | 2300 |" in summary
+
+
+def _hosted(preview: Preview, *, changes: bool) -> None:
+    """`sudo` runs nothing here: it says what it would do, and a restart changes the store when it is to work."""
+    after = 'echo overlay2 >"$DRIVER"' if changes else ":"
+    (preview.tools / "sudo").write_text(
+        '#!/usr/bin/env bash\necho "sudo $*" >>"$CALLS"\n'
+        f'case "$1" in cat) echo \'{{"mtu": 1400}}\' ;; tee) cat >"$CALLS.json" ;; systemctl) {after} ;; esac\n',
+        newline="\n",
+    )
+    (preview.tools / "sudo").chmod(0o755)
+
+
+def test_the_classic_store_keeps_the_runners_other_settings(preview: Preview) -> None:
+    _hosted(preview, changes=True)
+    code, said = preview.run("store", RUNNER_ENVIRONMENT="github-hosted")
+
+    assert code == 0, said
+    written = Path(f"{preview.calls}.json").read_text()
+    assert '"mtu": 1400' in written and '"containerd-snapshotter": false' in written
+    assert "sudo systemctl restart docker" in preview.called()
+
+
+def test_a_docker_without_the_classic_store_says_what_to_do(preview: Preview) -> None:
+    _hosted(preview, changes=False)
+    code, said = preview.run("store", RUNNER_ENVIRONMENT="github-hosted")
+
+    assert code == 1 and "remove this step" in said
+
+
+@pytest.mark.parametrize("runner", ["self-hosted", ""])
+def test_the_docker_of_a_pc_is_never_restarted(preview: Preview, runner: str) -> None:
+    _hosted(preview, changes=True)
+
+    assert preview.run("store", RUNNER_ENVIRONMENT=runner)[0] == 1
+    assert not preview.called()
+
+
+def test_a_runner_that_has_the_classic_store_is_left_alone(preview: Preview) -> None:
+    _hosted(preview, changes=True)
+    preview.driver.write_text("overlay2\n")
+
+    assert preview.run("store", RUNNER_ENVIRONMENT="github-hosted")[0] == 0
+    assert not [call for call in preview.called() if call.startswith("sudo")]
+
+
+@pytest.mark.parametrize(
+    ("step", "words", "code"),
+    [
+        (("before", "horizon", "horizon-api"), "", 0),
+        (("before", "horizon", "horizon-api"), "exec deploy/horizon-worker-webhooks", 1),
+        (("before", "horizon", "horizon-api"), "queues.py before", 1),
+        (("browser", "horizon"), "", 0),
+        (("browser", "horizon"), "exec deploy/horizon-console", 1),
+        (("browser", "horizon"), "exec deploy/horizon-provisioner", 1),
+        (("browser", "horizon"), "exec deploy/horizon-api", 1),
+        (("browser", "horizon"), "@horizon/web run e2e", 1),
+    ],
+)
+def test_a_check_beside_another_still_fails_its_step(
+    preview: Preview, tmp_path: Path, step: tuple[str, ...], words: str, code: int
+) -> None:
+    """The network's checks run in the background: their failure has to reach the step (preview-workflow.sh)."""
+    shutil.copy(ROOT / "infra/scripts/preview-workflow.sh", preview.root / "infra/scripts")
+    (preview.root / "backend/tests/core/http").mkdir(parents=True)
+    work = tmp_path / "horizon-preview"
+    work.mkdir()
+    for name in ("tenant", "token", "account.env"):
+        (work / name).touch()
+    for name in ("kubectl", "uv"):
+        shutil.copy(preview.tools / "docker", preview.tools / name)
+
+    done = subprocess.run(
+        [str(BASH), "infra/scripts/preview-workflow.sh", *step], cwd=preview.root, env=preview.env | {"FAILS": words},
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=30,
+    )
+
+    assert done.returncode == code, done.stdout
+    beside = "horizon-worker-webhooks" if step[0] == "before" else "horizon-console"
+    assert any(f"exec deploy/{beside}" in call for call in preview.called())
+    if words.startswith("exec"):
+        assert f"broken on purpose: {words}" in done.stdout

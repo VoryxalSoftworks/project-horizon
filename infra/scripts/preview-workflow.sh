@@ -5,11 +5,15 @@
 #   preview-workflow.sh services     start the services, migrate, create a tenant; needs no cluster, so both run at once
 #   preview-workflow.sh join         join the services to the cluster's network
 #   preview-workflow.sh network <ns>   the webhooks worker reaches the database, and not the cache (#510)
-#   preview-workflow.sh before <ns> <api-release>  a webhook, and a member whom the identity worker invites (#510)
+#   preview-workflow.sh before <ns> <api-release>  a webhook, and a member whom the identity worker invites (#510), with
+#                                `network` beside it
 #   preview-workflow.sh check <ns> <api-release>   sign a planner of the tenant in, run the workflow through the API
 #   preview-workflow.sh schedule <ns> <api-release>   schedule that workflow's scope (#279), and stop one scheduler
-#   preview-workflow.sh browser <ns> the same path in a browser, in a tenant of its own (apps/web/e2e, #87)
-#   preview-workflow.sh console <ns> the internal admin console (#548, #571): what it reaches and what reaches it, then its
+#   preview-workflow.sh browser <ns> the same path in a browser, in a tenant of its own (apps/web/e2e, #87), with
+#                                `console-network` beside it
+#   preview-workflow.sh console-network <ns>  the console and the provisioner reach the database and not the cache, and no
+#                                other pod reaches the console (#571)
+#   preview-workflow.sh console <ns> the internal admin console (#548, #571): nothing of it at the public entry, then its
 #                                images in a browser with a virtual security key (apps/console/e2e), where it also asks
 #                                for a tenant that the provisioner creates (#589); after `browser`, which makes the
 #                                public entry
@@ -64,6 +68,24 @@ else:
 ' "$3"
 }
 backend() { HORIZON_ENVIRONMENT=ci uv run --project backend --no-sync "$@"; }
+# beside <command> <arguments>: another command of this script in the background, for checks that mostly wait (#609).
+# joined: waits for it, prints what it said, and fails when it failed.
+beside() {
+  beside_log="$work/$1.log"
+  bash "$0" "$@" >"$beside_log" 2>&1 &
+  beside_pid=$!
+}
+joined() {
+  local code=0
+  wait "$beside_pid" || code=$?
+  cat "$beside_log"
+  return "$code"
+}
+# stage <name>: writes how long the stage before it took where preview-images.sh asks for it.
+stage() {
+  if [ -n "${stage_name:-}" ]; then echo "services:$stage_name $((SECONDS - stage_start))" >>"${HORIZON_PREVIEW_TIMES:-/dev/null}"; fi
+  stage_name="$1"; stage_start=$SECONDS
+}
 
 case "${1:-}" in
   cluster)
@@ -90,24 +112,33 @@ case "${1:-}" in
         exit 1
       fi
     done
+    stage pull
+    compose pull --quiet "${services[@]}"
+    stage start
     compose up -d --wait "${services[@]}"
+    stage settings
     backend python -m horizon.entrypoints.db_roles
     backend python tools/lake_local.py
     backend python tools/keycloak_local.py  # the secret create-tenant manages organizations with
+    stage migrations
     (cd backend && HORIZON_ENVIRONMENT=ci uv run --no-sync alembic upgrade head)
     backend python -m horizon.entrypoints.clickhouse_migrate
+    stage tenant
     created="$(backend python -m horizon.entrypoints.admin create-tenant --slug preview --name "Preview")"
     echo "$created"
     sed -n 's/^tenant created: \([0-9a-f-]*\) .*/\1/p' <<<"$created" >"$work/tenant"
     backend python -m horizon.synthetic --profile tiny --out "$work/synthetic" --overwrite
+    stage end
     ;;
   network)
     reaches_the_database_only "$2" deploy/horizon-worker-webhooks "the webhooks worker"
     ;;
   before)
+    beside network "$2"
     api_and_token "$2" "$3" tenant-admin
     uv run --project backend --no-sync python backend/tests/migrations/queues.py before \
       --tenant "$(cat "$work/tenant")" --api-url http://127.0.0.1:18081 --token-file "$work/token"
+    joined
     ;;
   check)
     ns="$2"; release="$3"
@@ -157,6 +188,7 @@ case "${1:-}" in
     ;;
   browser)
     ns="$2"
+    beside console-network "$ns"
     kubectl -n "$ns" apply -f infra/environments/preview/edge.yaml
     kubectl -n "$ns" rollout status deploy/edge --timeout=60s
     # A tenant of its own: in the first one `check` has loaded the same extract and saved its columns.
@@ -168,10 +200,10 @@ case "${1:-}" in
     # The object store's links name it as the cluster sees it (minio:9000); the runner has it on 9900.
     HORIZON_E2E_URL=http://127.0.0.1:5173 HORIZON_E2E_HOST_RULES="MAP minio:9000 127.0.0.1:9900" \
       HORIZON_E2E_EXTRACT="$work/synthetic/erp/SD2.csv" pnpm --filter @horizon/web run e2e
+    joined
     ;;
-  console)
+  console-network)
     ns="$2"
-    SECONDS=0
     address="$(kubectl -n "$ns" get pod -l app.kubernetes.io/name=horizon-console -o jsonpath='{.items[0].status.podIP}')"
     reaches_the_database_only "$ns" deploy/horizon-console "the console" -c service
     reaches_the_database_only "$ns" deploy/horizon-provisioner "the provisioner"
@@ -186,6 +218,10 @@ for port in (8080, 8000):
     sys.exit(f"another pod reached the console on port {port}")
 print("no other pod reaches the console")
 ' "$address"
+    ;;
+  console)
+    ns="$2"
+    SECONDS=0
     # The public entry (edge.yaml) has nothing of it: the first path is a page of the customers' app, the second no route.
     app="$(curl -sS -o /dev/null -w '%{http_code} %{content_type}' http://127.0.0.1:5173/console/v1/plans)"
     api="$(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:5173/api/console/v1/plans)"
@@ -241,7 +277,7 @@ print("no other pod reaches the console")
     rm -rf "$work"
     ;;
   *)
-    echo "usage: $0 cluster | services | join | network <namespace> | before <namespace> <api-release> | check <namespace> <api-release> | schedule <namespace> <api-release> | browser <namespace> | console <namespace> | created <namespace> <api-release> <slug> | scheduled <namespace> <api-release> | queues <namespace> | stopped <namespace> <release> | logs <namespace> | down" >&2
+    echo "usage: $0 cluster | services | join | network <namespace> | before <namespace> <api-release> | check <namespace> <api-release> | schedule <namespace> <api-release> | browser <namespace> | console-network <namespace> | console <namespace> | created <namespace> <api-release> <slug> | scheduled <namespace> <api-release> | queues <namespace> | stopped <namespace> <release> | logs <namespace> | down" >&2
     exit 2
     ;;
 esac
