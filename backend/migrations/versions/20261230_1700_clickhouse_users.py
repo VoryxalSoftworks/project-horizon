@@ -7,7 +7,7 @@ writes, so the provisioner cannot say that users exist when they do not. Tenants
 It only adds.
 
 Revision ID: 9e4a7c2f1b58
-Revises: 7d2b5e9c4a16
+Revises: 9e4b7d1c6a25
 Create Date: 2026-12-30 17:00:00
 """
 
@@ -20,7 +20,7 @@ from alembic import op
 from horizon.core.tenant_tables import tenant_isolation_statements
 
 revision: str = "9e4a7c2f1b58"
-down_revision: str | Sequence[str] | None = "7d2b5e9c4a16"
+down_revision: str | Sequence[str] | None = "9e4b7d1c6a25"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

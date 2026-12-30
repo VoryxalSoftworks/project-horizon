@@ -64,15 +64,20 @@ class PlanTopic:
         return await service.read_emails(work, context, users)
 
 
+def tell_plan(request: Request, context: TenantContext, plan_version_id: UUID) -> None:
+    """Have those who have the plan version open read it again."""
+    hub = getattr(request.app.state, "live", None)
+    if isinstance(hub, LiveHub):
+        hub.changed(context, KIND, plan_version_id)
+
+
 async def _tell(plan_version_id: UUID, request: Request, identity: Identity) -> AsyncIterator[None]:
     """Once the route has ended, so after its commit. Also when it was refused: the edit can be made and only its
     workflow not started, and a hint without a change costs one read."""
     try:
         yield
     finally:
-        hub = getattr(request.app.state, "live", None)
-        if isinstance(hub, LiveHub):
-            hub.changed(identity.tenant, KIND, plan_version_id)
+        tell_plan(request, identity.tenant, plan_version_id)
 
 
 TELL = Depends(_tell)
