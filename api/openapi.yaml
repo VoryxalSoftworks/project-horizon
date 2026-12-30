@@ -2,7 +2,7 @@
 openapi: 3.1.0
 info:
   title: Horizon API
-  version: 0.42.0
+  version: 0.43.0
 paths:
   /v1/agents:
     post:
@@ -14868,6 +14868,218 @@ paths:
       security:
       - bearerAuth: []
       x-permission: data.read
+  /v1/inventory/replenishment-settings:
+    get:
+      tags:
+      - inventory
+      summary: Read Replenishment Settings
+      description: Whether purchase calculations start by themselves.
+      operationId: read_replenishment_settings_v1_inventory_replenishment_settings_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReplenishmentSettings'
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+      security:
+      - bearerAuth: []
+      x-permission: data.read
+    put:
+      tags:
+      - inventory
+      summary: Save Replenishment Settings
+      description: 'Turn automatic purchase calculations on or off. A calculation starts 10 minutes after the last event, not while
+
+        somebody decides on suggestions, and only when the plan or the balances are new. Off, one starts only when somebody
+
+        asks, and one that runs goes on. Turned on again, it catches up with what happened meanwhile.'
+      operationId: save_replenishment_settings_v1_inventory_replenishment_settings_put
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReplenishmentSettings'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReplenishmentSettings'
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - validation_failed
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+      security:
+      - bearerAuth: []
+      x-permission: recommendations.manage
   /v1/purchase-releases/{release_id}/exports:
     post:
       tags:
@@ -24129,7 +24341,7 @@ paths:
 
         a certificate or client secret of the organization''s sign-in that ends, and the Horizon team''s requests to see
 
-        the tenant''s data. Kept for 90 days.'
+        the tenant''s data; and for supply planners, a purchase calculation with new urgent suggestions. Kept for 90 days.'
       operationId: list_notifications_v1_notifications_get
       parameters:
       - name: unread
@@ -31831,6 +32043,7 @@ components:
       - sso_ending
       - support_requested
       - support_opened
+      - urgent_purchases
       title: NoticeKind
       description: What happened. A kind is added with the event it comes from.
     NotificationOut:
@@ -31863,10 +32076,17 @@ components:
           - type: 'null'
           title: Comment Id
           description: The comment, which may have been deleted since; null for the other kinds
+        calculation_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Calculation Id
+          description: The purchase calculation with new urgent suggestions; null for the other kinds
         scope:
           type: string
           title: Scope
-          description: The scope of the run or of the plan version. For `sso_ending`, the last day (ISO 8601); for `support_requested` and `support_opened`, `support`
+          description: The scope of the run or of the plan version. For `sso_ending`, the last day (ISO 8601); for `support_requested` and `support_opened`, `support`; for `urgent_purchases`, `purchases`
         created_at:
           type: string
           format: date-time
@@ -31886,6 +32106,7 @@ components:
       - run_id
       - plan_version_id
       - comment_id
+      - calculation_id
       - scope
       - created_at
       - read_at
@@ -32474,7 +32695,7 @@ components:
           items:
             $ref: '#/components/schemas/Preference'
           type: array
-          maxItems: 5
+          maxItems: 6
           minItems: 1
           title: Preferences
       additionalProperties: false
@@ -33072,6 +33293,17 @@ components:
       - created_by
       - lines
       title: ReleaseOut
+    ReplenishmentSettings:
+      properties:
+        automatic:
+          type: boolean
+          title: Automatic
+          description: Whether a purchase calculation starts by itself after a plan is published and after newer stock balances are loaded. True until the tenant turns it off
+      additionalProperties: false
+      type: object
+      required:
+      - automatic
+      title: ReplenishmentSettings
     RereadModel:
       properties:
         periods:

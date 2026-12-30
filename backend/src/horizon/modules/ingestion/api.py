@@ -61,9 +61,11 @@ from horizon.modules.ingestion.application.agents import (
     rotate_certificate,
 )
 from horizon.modules.ingestion.application.balances import (
+    has_inventory,
     list_inventory_versions,
     load_balances,
     load_newest_balances,
+    tell_balances,
 )
 from horizon.modules.ingestion.application.parts import (
     PartsTicket,
@@ -169,6 +171,7 @@ from horizon.modules.ingestion.domain.uploads import (
     UploadStatus,
 )
 from horizon.modules.ingestion.domain.window import Window
+from horizon.modules.ingestion.events import BALANCES_LOADED_TOPIC
 from horizon.modules.ingestion.http.router import router
 from horizon.modules.ingestion.http.source_mappings import router as source_mappings_router
 from horizon.modules.ingestion.infrastructure.history_tables import SnapshotReadiness
@@ -228,6 +231,7 @@ def projection_activities(resources: WorkerResources) -> Sequence[Callable[..., 
 
 
 __all__ = [
+    "BALANCES_LOADED_TOPIC",
     "MAX_ACTIVE_PER_AGENT",
     "AgentJob",
     "AgentPlanNotFound",
@@ -337,12 +341,14 @@ __all__ = [
     "latest_inventory_snapshot",
     "get_upload",
     "list_demand_snapshots",
+    "has_inventory",
     "list_inventory_versions",
     "list_series",
     "load_balances",
     "load_history",
     "load_newest_balances",
     "newest_of_each_grain",
+    "tell_balances",
     "projection_activities",
     "read_snapshot",
     "request_upload",

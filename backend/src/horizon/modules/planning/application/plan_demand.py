@@ -52,6 +52,14 @@ async def published_plan(
     return await plan_to_export(unit_of_work, context, version_id, start_load=start_load)
 
 
+async def plan_to_buy_from(unit_of_work: UnitOfWork, context: TenantContext, like: UUID | None) -> UUID | None:
+    """The version published last, frozen or not, of the scope of `like`; of any scope without `like`, or once that
+    version is deleted. None before the first publication."""
+    async with unit_of_work.transaction(context) as connection:
+        known = None if like is None else await versions_table.get_version(connection, like)
+        return await versions_table.last_published_id(connection, None if known is None else known.scope)
+
+
 async def read_plan_demand(
     unit_of_work: UnitOfWork, serving: Serving, context: TenantContext, version_id: UUID, edits_seq: int
 ) -> tuple[list[date], AsyncGenerator[PlanItems]]:

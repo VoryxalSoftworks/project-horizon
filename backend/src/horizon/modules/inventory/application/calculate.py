@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import uuid
 from collections import Counter
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -26,12 +27,14 @@ from horizon.core.clickhouse import Serving
 from horizon.core.clickhouse_loads import ProjectionMismatch
 from horizon.core.http.errors import ServingBusy
 from horizon.core.ids import uuid7
+from horizon.core.outbox import write_event
 from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
 from horizon.modules.audit import api as audit
 from horizon.modules.catalog import api as catalog
 from horizon.modules.forecasting import api as forecasting
 from horizon.modules.inventory.application.replenishment import Orders, PlanDemand, Policy, Stock, orders
+from horizon.modules.inventory.domain.automatic import URGENT_TOPIC
 from horizon.modules.inventory.domain.errors import BalancesOld, PlanWithoutLocations
 from horizon.modules.inventory.domain.recommendations import CalculationStatus
 from horizon.modules.inventory.infrastructure import recommendations_table as table
@@ -43,6 +46,7 @@ DELETE_ROWS = 10_000
 # Why an item-location has no proposal, besides the run's own reasons (`no_lead_time`, ...).
 NO_BALANCE, NOT_SOLD, RECENTLY, ENOUGH = "no_balance", "no_longer_sold", "ordered_recently", "enough_stock"
 _KEYS = ["item_code", "location_code"]
+_EVENTS = uuid.UUID("0f6a3c1d-52b8-4e07-9d4a-7b1e5c8f2a63")  # namespace of the ids of the calculations' events
 _BELOW, _DAYS = 1_000_000, 999_999  # of `urgency`
 logger = logging.getLogger("horizon.inventory")
 
@@ -123,7 +127,7 @@ async def calculate(
     done = await _complete(
         unit_of_work,
         context,
-        (calculation_id, attempt),
+        (calculation_id, attempt, calculation.created_by),
         balances,
         proposed,
         skipped,
@@ -154,7 +158,7 @@ async def fail(
 async def _complete(
     unit_of_work: UnitOfWork,
     context: TenantContext,
-    claimed: tuple[UUID, UUID],  # the calculation, and the attempt
+    claimed: tuple[UUID, UUID, str],  # the calculation, the attempt, and who asked for it
     balances: forecasting.Balances,
     proposed: int,
     skipped: Counter[str],
@@ -163,8 +167,13 @@ async def _complete(
     today: date,
     actor: audit.Actor,
 ) -> bool:
+    calculation_id, attempt, asked_by = claimed
+    # Before the lock, which every decision waits for: this takes seconds with 1,000,000 proposals. The calculation
+    # before stays the same, since one runs at a time. A proposal that `drop_accepted_meanwhile` takes out below still
+    # counts here, so a notice may come of a purchase that somebody has just accepted.
     async with unit_of_work.transaction(context) as connection:
-        calculation_id, attempt = claimed
+        urgent = await table.has_new_urgent(connection, calculation_id)
+    async with unit_of_work.transaction(context) as connection:
         await table.lock_recommendations(connection, context.tenant_id)
         if not await table.still_ours(connection, calculation_id, attempt):
             return False
@@ -200,6 +209,10 @@ async def _complete(
                     "skipped": dict(skipped),
                 },
             )
+            if urgent:
+                payload = {"calculation_id": str(calculation_id), "requested_by": asked_by}
+                event_id = uuid.uuid5(_EVENTS, str(calculation_id))
+                await write_event(connection, context, event_id, URGENT_TOPIC, payload)
     return done
 
 

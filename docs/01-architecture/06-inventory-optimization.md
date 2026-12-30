@@ -94,7 +94,7 @@ The `ReplenishmentWorkflow` runs after each plan publication and each inventory 
 
 Planners **accept, edit or reject** recommendations. Accepted ones are exported to the ERP ([integrations §4](03-integrations.md#4-outbound-integrations)). Rejections require a reason code, which feeds back into policy tuning.
 
-**Implemented: purchase suggestions** in the API (`inventory.application.calculate`, #46) and on the web app's `/purchases` (#552, [frontend §2](10-frontend.md#2-application-structure)). A supply planner asks the API for a calculation; it does not start by itself yet, and the screen does not ask for one.
+**Implemented: purchase suggestions** in the API (`inventory.application.calculate`, #46) and on the web app's `/purchases` (#552, [frontend §2](10-frontend.md#2-application-structure)). A calculation starts by itself (#553, below), or when a supply planner asks the API for one; the screen does not ask for one.
 
 - **From what.** A published plan, or one frozen since; the levels of the run it is built on (§4); the newest stock balances. Purchases follow the number the company agreed on. MOQ and lot multiple come from the dataset `item_locations`, as they are when the calculation starts. A plan without locations is refused (`plan_without_locations`), and so are balances that are old by the rule of §9 (`inventory_balances_old`).
 - **Quantity.** Days count from `t`, the day of the calculation in UTC. `D(a, b)` is the plan's demand between two days, `L` the lead time, `R` the review period, and `E`, `SS` and `S` the run's expected demand over both, safety stock and order-up-to level:
@@ -110,7 +110,15 @@ Planners **accept, edit or reject** recommendations. Accepted ones are exported 
 - **Release.** `POST /v1/purchase-releases` gives accepted suggestions to a release, up to 50,000, for good: a suggestion has one release, and the database refuses to change it afterwards. The ERP's own process imports its lines, from the API or as a file ([integrations §4](03-integrations.md#4-outbound-integrations)).
 - **Audit.** Each calculation, change, decision and release is an event. The log keeps no quantity; the suggestion has the calculated one and the planner's.
 - **Kept.** Proposals nobody decided on go with the second calculation after theirs. The others stay until the tenant is erased. A calculation names its plan, run and balances, and does not hold them: a suggestion has the numbers it came from, so it stays whole when retention deletes those.
-- **Not yet:** calculations that start by themselves, value and expected service impact, orders beyond the next review, suppliers, shelf life and capacity.
+- **By itself** ([#553](https://github.com/VoryxalSoftworks/project-horizon/issues/553)). Two events want a calculation: a plan is published, or ClickHouse lists stock balances newer than those known. An event only marks the tenant (`inventory.replenishment_automation`) and makes its `replenishment-start` row of `core.due_work` due; the scheduler looks and starts at most one:
+  - **After the last event.** 10 minutes without another one, or an hour after the first. So the files of one night and the publication of the morning give one calculation.
+  - **Not while somebody decides.** A new calculation makes the open proposals expire. So it waits for 30 minutes without a decision or a release, up to 8 hours after the first event. Who only reads the list is not seen, and may find it changed.
+  - **On which plan.** The one published last, frozen or not, of the scope of the last calculation that completed; the first one takes that of any scope. So a publication of another scope starts none.
+  - **Only on something new.** None starts from the plan, the edits and the balances of the last one that completed, nor without a plan or balances. While one runs, the next waits for its end. A plan that is not loaded is tried again every 2 minutes for a day.
+  - **Asking for one** never waits for any of this.
+  - **The switch.** `PUT /v1/inventory/replenishment-settings` turns it off for the tenant (`recommendations.manage`, audited). It is on until then. Turned on again, it catches up.
+- **Urgent ones are told.** A calculation that proposes a purchase below the reorder point, for an item-location that had none in the one before, tells the supply planners once, except who asked for it ([security §9.1](08-multi-tenancy-and-security.md#91-notifications)).
+- **Not yet:** a notice of a calculation that failed, value and expected service impact, orders beyond the next review, suppliers, shelf life and capacity.
 
 Measured on 2026-12-28 (UTC) on a shared PC, on 52 weeks of one series per item-location, half of which needed a purchase. The memory is the worker's, idle included:
 
@@ -122,7 +130,7 @@ Measured on 2026-12-28 (UTC) on a shared PC, on 52 weeks of one series per item-
 | Accepting 500 | 1.7 s | 0.5 s |
 | Releasing 50,000 | 1.8 s | 1.5 s |
 
-A calculation reads the plan in blocks of about 5,000,000 numbers and adds its proposals 10,000 at a time. An attempt has 30 minutes. Three calculations of 1,000,000 proposals leave 1.6 GB in PostgreSQL.
+A calculation reads the plan in blocks of about 5,000,000 numbers and adds its proposals 10,000 at a time. An attempt has 30 minutes. Three calculations of 1,000,000 proposals leave 1.6 GB in PostgreSQL. Finding what is newly urgent took 2.9 to 4.7 s between two calculations of 1,000,000 proposals each, all urgent and none new (2026-12-29, a runner of `ci`). It runs before the calculation takes the tenant's lock, so no decision waits for it.
 
 ## 7. Policy simulation
 

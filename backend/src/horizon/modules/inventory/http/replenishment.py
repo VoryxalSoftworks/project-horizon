@@ -29,6 +29,7 @@ from horizon.core.http.resources import Database, Workflows
 from horizon.core.permissions import Permission
 from horizon.core.tenancy import TenantContext
 from horizon.modules.audit.api import Caller
+from horizon.modules.inventory.application import automatic
 from horizon.modules.inventory.application import recommendations as service
 from horizon.modules.inventory.domain.errors import (
     CalculationNotFound,
@@ -409,6 +410,33 @@ async def list_purchase_release_lines(
     """What to buy, by item and location. They never change."""
     found, cursor = await service.list_lines(database, identity.tenant, release_id, page)
     return CursorPage(items=[ReleaseLine.of(one) for one in found], next_cursor=cursor)
+
+
+class ReplenishmentSettings(_Model):
+    automatic: bool = Field(
+        description="Whether a purchase calculation starts by itself after a plan is published and after newer stock "
+        "balances are loaded. True until the tenant turns it off"
+    )
+
+
+@router.get("/inventory/replenishment-settings", dependencies=[READ])
+@raises()
+async def read_replenishment_settings(identity: Identity, database: Database) -> ReplenishmentSettings:
+    """Whether purchase calculations start by themselves."""
+    return ReplenishmentSettings(automatic=await automatic.is_automatic(database, identity.tenant))
+
+
+@router.put("/inventory/replenishment-settings", dependencies=[MANAGE])
+@audited("replenishment_settings.changed")
+@raises()
+async def save_replenishment_settings(
+    body: ReplenishmentSettings, identity: Identity, actor: Caller, database: Database
+) -> ReplenishmentSettings:
+    """Turn automatic purchase calculations on or off. A calculation starts 10 minutes after the last event, not while
+    somebody decides on suggestions, and only when the plan or the balances are new. Off, one starts only when somebody
+    asks, and one that runs goes on. Turned on again, it catches up with what happened meanwhile."""
+    await automatic.set_automatic(database, identity.tenant, body.automatic, actor=actor)
+    return body
 
 
 @raises(ReleaseNotFound)
