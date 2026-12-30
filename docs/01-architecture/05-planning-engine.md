@@ -190,6 +190,11 @@ Three products have 60, 40 and 0 in the plan, and sold 100, 100 and 200:
 - **Live, and still by `seq`** (#109). What arrives live is the version's `seq`, never a number to overwrite. A dialog that is open keeps the `base_seq` of the numbers its planner saw, and says that the plan changed, so the refresh behind it cannot hide a conflict.
 - **Presence** (#109): the grid shows who else of the tenant has the version open, the cell they are on, and whether they are editing it. It is told to people with the same version open and to nobody else, and is neither stored in PostgreSQL nor audited ([API §5](09-api-design.md#5-events-websocket-and-webhooks)).
 
+- **From Excel** (#143). The [add-in](../04-operations/excel-add-in.md) puts the numbers of a plan version in a sheet, and the workbook keeps the `seq` that they are of. Each cell that the planner changes is a `set_total` of its own, shared `proportional`, through the routes that the grid uses, so the permissions, the locks and the audit are the same.
+  - Before anything is sent, a preview shows each change: the number read, the number now and the new one, with the grid's warnings. A cell whose number changed after the sheet was read shows the edits made since, and is sent only after a tick of its own.
+  - A cell that is refused, with `409 adjustment_stale` or for a lock, stops alone: the others are applied. A sheet is not one transaction.
+  - A cell whose earlier edit is still being applied waits for it.
+
 ### 5.4 Replay on a new base
 
 **Implemented** (#433): `POST /v1/plan-versions/{id}:copy` makes a new draft from an earlier version, on the same run or on the newer one that its scope has published. A version never changes its run (§2), so the edits go to a new version and the earlier one stays as it is, whatever its state.
