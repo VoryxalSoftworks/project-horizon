@@ -66,6 +66,8 @@ from horizon.modules.forecasting.workflows.first_run import FirstRuns
 from horizon.modules.forecasting.workflows.retention_starter import start_due_retention, start_due_run_retention
 from horizon.modules.forecasting.workflows.starter import start_forecast_run
 from horizon.modules.ingestion import api as ingestion
+from horizon.modules.inventory.domain.automatic import START_KIND
+from horizon.modules.inventory.workflows.automatic_starter import start_due_replenishment
 from horizon.modules.notifications import api as notifications
 from horizon.modules.planning import api as planning
 from horizon.modules.sop import api as sop
@@ -161,6 +163,10 @@ def starters(unit_of_work: UnitOfWork, client: Client, grants: TenantGrants) -> 
         del due_at, now  # an access ends by the database's clock
         return await tenancy.lapse_support_access(unit_of_work, context, item_id)
 
+    async def purchases(context: TenantContext, item_id: str, due_at: datetime, now: datetime) -> datetime | None:
+        del due_at  # the starter reads what is wanted
+        return await start_due_replenishment(client, grants, runs, unit_of_work, context, item_id, now)
+
     uploads = ingestion.TemporalStarter(client, grants, runs)
     sample_files = trials.TemporalSampleFiles(client, grants, runs)
     first_runs = FirstRuns(unit_of_work, client, grants, runs)
@@ -189,6 +195,7 @@ def starters(unit_of_work: UnitOfWork, client: Client, grants: TenantGrants) -> 
         tenancy.REMINDER_KIND: sso_reminder,
         tenancy.SUPPORT_KIND: support_access,
         trials.SAMPLE_KIND: sample_load,
+        START_KIND: purchases,
         idempotency_purge.KIND: idempotency_purge.purge_starter(unit_of_work, client, grants),
         grant_runs_purge.KIND: grant_runs_purge.purge_starter(unit_of_work, client, grants),
         outbox_dispatch.KIND: outbox_dispatch.dispatch_starter(unit_of_work, client, grants),

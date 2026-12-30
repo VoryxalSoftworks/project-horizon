@@ -1,10 +1,10 @@
 # 09 · API Design
 
-| | |
-|---|---|
-| **Status** | Accepted |
-| **Last reviewed** | 2026-12-28 |
-| **Related** | [Integrations](03-integrations.md) · [Security](08-multi-tenancy-and-security.md) · [Coding standards](../03-engineering/coding-standards.md) |
+|                   |                                                                                                                                               |
+| ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Status**        | Accepted                                                                                                                                      |
+| **Last reviewed** | 2026-12-29                                                                                                                                    |
+| **Related**       | [Integrations](03-integrations.md) · [Security](08-multi-tenancy-and-security.md) · [Coding standards](../03-engineering/coding-standards.md) |
 
 One API serves our own web app, customer integrations and partners. **The web app uses no private endpoints that the public API could not expose**, apart from a few UI-only endpoints (such as presence), which are marked internal. This keeps the public API honest and complete.
 
@@ -12,17 +12,17 @@ One API serves our own web app, customer integrations and partners. **The web ap
 
 ## 1. Style
 
-| Aspect | Decision |
-|---|---|
-| Protocol | HTTPS, REST, JSON (UTF-8). WebSocket for server-to-client events. |
-| Contract | **OpenAPI 3.1**, generated from FastAPI / Pydantic models, committed to the repo ([`api/openapi.yaml`](../../api/openapi.yaml)) and diffed in CI. Each operation names the permission it needs (`x-permission`). Breaking changes fail the build unless the API version changes. Only then does a pull request move it: the minor number of `__version__` in `backend/src/horizon/__init__.py`, the one place it is written, and `api/openapi.yaml` is generated again. A new field in an answer counts as a breaking change, since the contract allows no field that it does not name. New routes and optional parameters do not, and keep the version, so that open pull requests do not conflict on it; `GET /version` also names the commit |
-| Base URL | `https://api.{region}.horizon.app/v1` (domain placeholder) |
-| Tenancy | Implicit from the token. **Tenant IDs never appear in public URLs.** |
-| Naming | Plural nouns, kebab-case paths, snake_case JSON fields |
-| IDs | Opaque strings (ULIDs for public resources; internal numeric IDs are not exposed) |
-| Time | RFC 3339 UTC timestamps; dates (`YYYY-MM-DD`) for periods; the tenant time zone is applied in the UI |
-| Numbers | Quantities as JSON numbers; money as `{ "amount": "1234.56", "currency": "BRL" }` (decimal string) |
-| Generated clients | TypeScript client (web app) and Python SDK generated from the OpenAPI spec |
+| Aspect            | Decision                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Protocol          | HTTPS, REST, JSON (UTF-8). WebSocket for server-to-client events.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| Contract          | **OpenAPI 3.1**, generated from FastAPI / Pydantic models, committed to the repo ([`api/openapi.yaml`](../../api/openapi.yaml)) and diffed in CI. Each operation names the permission it needs (`x-permission`). Breaking changes fail the build unless the API version changes. Only then does a pull request move it: the minor number of `__version__` in `backend/src/horizon/__init__.py`, the one place it is written, and `api/openapi.yaml` is generated again. A new field in an answer counts as a breaking change, since the contract allows no field that it does not name. New routes and optional parameters do not, and keep the version, so that open pull requests do not conflict on it; `GET /version` also names the commit |
+| Base URL          | `https://api.{region}.horizon.app/v1` (domain placeholder)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| Tenancy           | Implicit from the token. **Tenant IDs never appear in public URLs.**                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| Naming            | Plural nouns, kebab-case paths, snake_case JSON fields                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| IDs               | Opaque strings (ULIDs for public resources; internal numeric IDs are not exposed)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| Time              | RFC 3339 UTC timestamps; dates (`YYYY-MM-DD`) for periods; the tenant time zone is applied in the UI                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| Numbers           | Quantities as JSON numbers; money as `{ "amount": "1234.56", "currency": "BRL" }` (decimal string)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| Generated clients | TypeScript client (web app) and Python SDK generated from the OpenAPI spec                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 
 ## 2. Resource overview
 
@@ -67,7 +67,7 @@ One API serves our own web app, customer integrations and partners. **The web ap
 │   └── /{id}/scenarios
 ├── /sop-cycles                       (:cancel), /sop-cycles/{id}/plan, …/stages/{stage} (:complete, :reopen), …/tasks (:complete, :reopen, :cancel)
 ├── /decisions
-├── /inventory/segmentation-settings, /inventory/policy-defaults, /inventory/policies
+├── /inventory/segmentation-settings, /inventory/policy-defaults, /inventory/policies, /inventory/replenishment-settings
 ├── /policy-simulations, /policy-simulations/{id}
 ├── /replenishment-calculations, /replenishment-calculations/{id}
 ├── /recommendations             (GET; :accept, :reject, :reopen), /recommendations/{id}/quantity
@@ -84,7 +84,7 @@ One API serves our own web app, customer integrations and partners. **The web ap
 
 `GET /v1/me` answers who is signed in: the user id, their display name, the active tenant (id and name), their roles and the permissions those roles grant ([security §3](08-multi-tenancy-and-security.md#3-authorization)). It needs only a valid access token, whatever the roles. The name comes from the token, which carries it only when the web app signs in with the `profile` scope; without it, `display_name` is null. The answer describes only the token's user in the token's tenant, and is `404 tenant_not_found` when that tenant has no record. `locale` is the language the user chose in this tenant (`pt-BR`, `en` or `es-419`), null until they choose one. `PUT /v1/me/locale` with `{"locale": "en"}` saves it. It takes no user id: the user and the tenant are the token's. An API key has no language: its `locale` is null and the `PUT` answers `403 forbidden`.
 
-`GET /v1/notifications` lists the signed-in user's notifications in their active tenant, the newest first (`?unread=true` for the unread ones): the forecast runs they started or scheduled that finished (`run_completed`) or failed (`run_failed`), the comments on plans that mention or answer them, a deadline of theirs in an S&OP cycle or a demand review that is a day away or has passed (`deadline_soon`, `deadline_passed`) and, for tenant admins, a certificate or client secret of the organization's sign-in that ends (`sso_ending`) and support access that is asked for or approved (`support_requested`, `support_opened`), for 90 days ([security §9.1](08-multi-tenancy-and-security.md#91-notifications)). `GET /v1/notifications/unread-count` counts the unread ones. `POST /v1/notifications/{id}:read` and `POST /v1/notifications:read-all` mark them read and answer `204`, also when they were read. `GET` and `PUT /v1/me/notification-preferences` say where the user wants each kind, `in_app` and by `mail`. A `PUT` leaves a kind it does not name as it is, and changes nothing that happened before. All need only a valid access token, take no user id, and answer `403 forbidden` to an API key.
+`GET /v1/notifications` lists the signed-in user's notifications in their active tenant, the newest first (`?unread=true` for the unread ones): the forecast runs they started or scheduled that finished (`run_completed`) or failed (`run_failed`), the comments on plans that mention or answer them, a deadline of theirs in an S&OP cycle or a demand review that is a day away or has passed (`deadline_soon`, `deadline_passed`) and, for tenant admins, a certificate or client secret of the organization's sign-in that ends (`sso_ending`), support access that is asked for or approved (`support_requested`, `support_opened`) and, for supply planners, new urgent purchase suggestions (`urgent_purchases`), for 90 days ([security §9.1](08-multi-tenancy-and-security.md#91-notifications)). `GET /v1/notifications/unread-count` counts the unread ones. `POST /v1/notifications/{id}:read` and `POST /v1/notifications:read-all` mark them read and answer `204`, also when they were read. `GET` and `PUT /v1/me/notification-preferences` say where the user wants each kind, `in_app` and by `mail`. A `PUT` leaves a kind it does not name as it is, and changes nothing that happened before. All need only a valid access token, take no user id, and answer `403 forbidden` to an API key.
 
 `GET /v1/feature-flags` answers every feature flag and whether it is on for the caller's tenant, for any role; the web app reads it at boot. `PUT /v1/feature-flags/{key}` with `{"enabled": true|false}` is a tenant admin's choice, only for a flag defined as a tenant's choice (`409 flag_not_tenant_choice` for one set per environment, or while the Horizon team decides it for the tenant; `404 flag_not_found` for an unknown key), and is audited as `feature_flag.changed` with the new state and the choice it replaces (`default` when the tenant had made none). How flags are defined: [development workflow §1](../03-engineering/development-workflow.md).
 
@@ -150,242 +150,242 @@ The contract declares them (`horizon.core.http.contract`). Each `/v1` operation 
 
 `code` is stable: clients branch on it, so a code is never renamed or reused. Each one is a `HorizonError` subclass with its status and title, and a test fails while this table and the code differ:
 
-| Code | Status | Title | Defined in |
-|---|---|---|---|
-| `agent_not_found` | 404 | Agent not found | `modules.ingestion.domain.agents` |
-| `agent_plan_not_found` | 404 | No job plan | `modules.ingestion.domain.agent_plans` |
-| `agent_plans_unavailable` | 503 | Job plans unavailable | `modules.ingestion.domain.agent_plans` |
-| `agent_refused` | 401 | Agent not recognised | `modules.ingestion.domain.agents` |
-| `already_ingested` | 409 | Upload already ingested | `modules.ingestion.domain.errors` |
-| `api_key_limit_reached` | 409 | API key limit reached | `modules.identity.domain.keys` |
-| `api_key_not_found` | 404 | API key not found | `modules.identity.domain.keys` |
-| `audit_error` | 400 | Audit request rejected | `modules.audit.domain.errors` |
-| `batch_not_found` | 404 | Batch not found | `modules.ingestion.domain.errors` |
-| `billing_error` | 400 | Billing request rejected | `modules.billing.domain.errors` |
-| `catalog_error` | 400 | Catalog request rejected | `modules.catalog.domain.errors` |
-| `conform_failed` | 422 | File does not fit the dataset | `modules.ingestion.domain.errors` |
-| `demand_snapshot_not_found` | 404 | Demand snapshot not found | `modules.ingestion.domain.errors` |
-| `demand_type_required` | 422 | Demand type required | `modules.planning.domain.errors` |
-| `dq_report_not_found` | 404 | Data quality report not found | `modules.ingestion.domain.errors` |
-| `federated_user` | 409 | Federated user | `modules.tenancy.domain.errors` |
-| `flag_not_found` | 404 | Feature flag not found | `modules.tenancy.domain.errors` |
-| `flag_not_tenant_choice` | 409 | Feature flag is not a tenant choice | `modules.tenancy.domain.errors` |
-| `entity_exists` | 409 | Code already in master data | `modules.catalog.domain.errors` |
-| `entity_not_found` | 404 | Master data entity not found | `modules.catalog.domain.errors` |
-| `forbidden` | 403 | Forbidden | `core.http.errors` |
-| `forecasting_error` | 400 | Forecasting request rejected | `modules.forecasting.domain.errors` |
-| `gateway_overloaded` | 503 | Gateway busy | `horizon_gateway.limits` |
-| `hierarchy_version_conflict` | 409 | Hierarchy changed meanwhile | `modules.catalog.domain.errors` |
-| `hierarchy_version_not_found` | 404 | Hierarchy version not found | `modules.catalog.domain.errors` |
-| `history_too_short` | 422 | Not enough history for a forecast run | `modules.forecasting.domain.errors` |
-| `identity_error` | 400 | Identity request rejected | `modules.identity.domain.keys` |
-| `identity_provider_unavailable` | 503 | Identity provider unavailable | `modules.tenancy.domain.errors` |
-| `identity_unavailable` | 503 | Identity provider unavailable | `core.http.errors` |
-| `idempotency_key_in_use` | 409 | Idempotency-Key in use | `core.http.errors` |
-| `idempotency_key_reused` | 422 | Idempotency-Key reused with another request | `core.http.errors` |
-| `idempotent_response_too_large` | 500 | Internal error | `core.http.errors` |
-| `ingestion_error` | 400 | Ingestion request rejected | `modules.ingestion.domain.errors` |
-| `internal_error` | 500 | Internal error | `core.errors` |
-| `invitation_not_found` | 404 | Invitation not found | `modules.tenancy.domain.errors` |
-| `invitation_not_possible` | 409 | Invitation not possible | `modules.tenancy.domain.errors` |
-| `invalid_billing_terms` | 422 | Invalid billing terms | `modules.billing.domain.prices` |
-| `invoice_not_found` | 404 | Invoice not found | `modules.billing.domain.invoices` |
-| `invalid_agent` | 422 | Invalid agent | `modules.ingestion.domain.agents` |
-| `invalid_api_key` | 422 | Invalid API key | `modules.identity.domain.keys` |
-| `invalid_attributes` | 422 | Invalid attributes | `modules.catalog.domain.errors` |
-| `invalid_csr` | 422 | Invalid certificate signing request | `horizon_gateway.authority` |
-| `invalid_cursor` | 400 | Invalid cursor | `core.http.errors` |
-| `invalid_dataset` | 422 | Invalid dataset | `modules.catalog.domain.errors` |
-| `invalid_grain` | 422 | Invalid grain | `core.canonical.contracts` |
-| `invalid_header` | 422 | Invalid header | `modules.ingestion.domain.errors` |
-| `invalid_hierarchy` | 422 | Invalid hierarchy | `modules.catalog.domain.errors` |
-| `invalid_idempotency_key` | 400 | Invalid Idempotency-Key | `core.http.errors` |
-| `invalid_lake_path` | 500 | Invalid lake path | `core.lake` |
-| `invalid_mapping` | 422 | Invalid mapping | `modules.ingestion.domain.errors` |
-| `invalid_parts` | 422 | Invalid parts | `modules.ingestion.domain.errors` |
-| `invalid_plan` | 422 | Invalid plan | `modules.billing.domain.usage` |
-| `invalid_run_request` | 422 | Invalid forecast run request | `modules.forecasting.domain.errors` |
-| `invalid_slug` | 422 | Invalid slug | `modules.tenancy.domain.errors` |
-| `invalid_source_mapping` | 422 | Invalid source mapping | `modules.ingestion.domain.source_mappings` |
-| `invalid_tenant_name` | 422 | Invalid tenant name | `modules.tenancy.domain.errors` |
-| `invalid_window` | 422 | Invalid window | `modules.ingestion.domain.source_mappings` |
-| `job_not_approved` | 409 | Job not approved | `modules.ingestion.domain.source_mappings` |
-| `mapping_not_found` | 404 | Mapping not found | `modules.ingestion.domain.errors` |
-| `model_weights_unavailable` | 503 | Model weights unavailable | `modules.forecasting.domain.errors` |
-| `export_expired` | 410 | Export expired | `modules.forecasting.domain.exports` |
-| `forecast_schedule_not_found` | 404 | Forecast schedule not found | `modules.forecasting.domain.schedules` |
-| `export_not_found` | 404 | Export not found | `modules.forecasting.domain.exports` |
-| `export_not_ready` | 409 | Export not ready | `modules.forecasting.domain.exports` |
-| `notification_not_found` | 404 | Notification not found | `modules.notifications.domain.errors` |
-| `notifications_error` | 400 | Notifications request rejected | `modules.notifications.domain.errors` |
-| `invalid_webhook_url` | 422 | Invalid webhook URL | `modules.webhooks.domain.errors` |
-| `sample_data_refused` | 409 | Sample data refused | `modules.trials.domain.errors` |
-| `sample_load_failed` | 500 | Sample load failed | `modules.trials.domain.errors` |
-| `trials_error` | 400 | Trial request rejected | `modules.trials.domain.errors` |
-| `webhook_limit_reached` | 409 | Too many webhooks | `modules.webhooks.domain.errors` |
-| `webhook_not_found` | 404 | Webhook not found | `modules.webhooks.domain.errors` |
-| `webhooks_error` | 400 | Webhooks request rejected | `modules.webhooks.domain.errors` |
-| `webhooks_unavailable` | 503 | Webhooks unavailable | `modules.webhooks.domain.errors` |
-| `roles_shared` | 409 | Roles shared with another tenant | `modules.tenancy.domain.errors` |
-| `scim_busy` | 503 | A change of this user is being made | `modules.tenancy.domain.errors` |
-| `scim_invalid` | 400 | SCIM request not valid | `modules.tenancy.domain.errors` |
-| `scim_user_exists` | 409 | User exists | `modules.tenancy.domain.errors` |
-| `scim_user_not_found` | 404 | No such user | `modules.tenancy.domain.errors` |
-| `invalid_sso_settings` | 422 | Invalid single sign-on settings | `modules.tenancy.domain.errors` |
-| `roles_from_provider` | 409 | Roles come from the identity provider | `modules.tenancy.domain.errors` |
-| `sso_domain_in_use` | 409 | Domain in use | `modules.tenancy.domain.errors` |
-| `sso_domain_limit` | 409 | No further domain | `modules.tenancy.domain.errors` |
-| `sso_domain_not_found` | 404 | Domain not found | `modules.tenancy.domain.errors` |
-| `sso_domain_required` | 409 | No proven domain | `modules.tenancy.domain.errors` |
-| `sso_domain_taken` | 409 | Domain taken | `modules.tenancy.domain.errors` |
-| `sso_needs_local_admin` | 409 | No tenant admin with a Horizon account | `modules.tenancy.domain.errors` |
-| `sso_provider_fixed` | 409 | The provider cannot change | `modules.tenancy.domain.errors` |
-| `sso_secret_required` | 422 | Client secret required | `modules.tenancy.domain.errors` |
-| `sso_unavailable` | 503 | Single sign-on cannot be set up now | `modules.tenancy.domain.errors` |
-| `support_access_exists` | 409 | A support access waits or is open | `modules.tenancy.domain.errors` |
-| `support_access_not_found` | 404 | Support access not found | `modules.tenancy.domain.errors` |
-| `support_access_wrong_state` | 409 | The support access is in another state | `modules.tenancy.domain.errors` |
-| `support_item_not_found` | 404 | Not found in the tenant | `horizon_console.support` |
-| `support_reads_used` | 409 | No reads left in this support access | `modules.tenancy.domain.errors` |
-| `schedule_limit_reached` | 409 | Forecast schedule limit reached | `modules.forecasting.domain.schedules` |
-| `invalid_schedule` | 422 | Forecast schedule is not valid | `modules.forecasting.domain.schedules` |
-| `export_too_large` | 422 | Export too large for XLSX | `modules.forecasting.domain.exports` |
-| `master_data_rejected` | 409 | Master data rejected | `modules.catalog.domain.errors` |
-| `method_not_allowed` | 405 | Method not allowed | `core.http.errors` |
-| `not_supported` | 501 | Not supported | `core.http.errors` |
-| `not_found` | 404 | Not found | `core.http.errors` |
-| `last_tenant_admin` | 409 | Last tenant admin | `modules.tenancy.domain.errors` |
-| `managed_member` | 409 | Managed member | `modules.tenancy.domain.errors` |
-| `members_sync_refused` | 409 | Members not compared | `modules.tenancy.domain.errors` |
-| `member_change_not_found` | 404 | Member change not found | `modules.tenancy.domain.errors` |
-| `member_changed` | 409 | Member changed meanwhile | `modules.tenancy.domain.errors` |
-| `member_exists` | 409 | Already a member | `modules.tenancy.domain.errors` |
-| `member_not_found` | 404 | Member not found | `modules.tenancy.domain.errors` |
-| `organization_conflict` | 409 | Organization conflict | `modules.tenancy.domain.errors` |
-| `own_membership` | 409 | Own membership | `modules.tenancy.domain.errors` |
-| `adjustment_built_on` | 409 | Later edits stand on this one | `modules.planning.domain.errors` |
-| `adjustment_not_found` | 404 | Edit not found | `modules.planning.domain.errors` |
-| `adjustment_stale` | 409 | The plan changed since | `modules.planning.domain.errors` |
-| `adjustments_pending` | 409 | Edits are still being applied | `modules.planning.domain.errors` |
-| `grid_load_failed` | 409 | The grid could not be prepared | `modules.planning.domain.errors` |
-| `grid_not_ready` | 409 | The grid is being prepared | `modules.planning.domain.errors` |
-| `invalid_adjustment` | 422 | Invalid adjustment | `modules.planning.domain.errors` |
-| `invalid_grid_query` | 422 | Invalid grid query | `modules.planning.domain.errors` |
-| `copilot_error` | 400 | Copilot request rejected | `modules.copilot.domain.errors` |
-| `invalid_metric_query` | 422 | Invalid metric query | `modules.copilot.domain.errors` |
-| `metric_query_too_large` | 422 | Metric query reads too much | `modules.copilot.domain.errors` |
-| `locks_exceed_total` | 409 | The locked cells have more than this total | `modules.planning.domain.errors` |
-| `nothing_to_spread` | 422 | Nothing to spread the edit over | `modules.planning.domain.errors` |
-| `periods_gone` | 422 | The plan no longer has these periods | `modules.planning.domain.errors` |
-| `comment_not_found` | 404 | Comment not found | `modules.planning.domain.errors` |
-| `invalid_comment` | 422 | Invalid comment | `modules.planning.domain.errors` |
-| `too_many_comments` | 409 | Too many comments | `modules.planning.domain.errors` |
-| `unknown_mention` | 422 | Nobody to mention | `modules.planning.domain.errors` |
-| `demand_review_not_found` | 404 | Demand review not found | `modules.planning.domain.errors` |
-| `invalid_demand_review` | 422 | Invalid demand review | `modules.planning.domain.errors` |
-| `unknown_review_owner` | 422 | Nobody to own the review | `modules.planning.domain.errors` |
-| `demand_review_stale` | 409 | The plan changed since it was read | `modules.planning.domain.errors` |
-| `demand_review_open` | 409 | The demand review is not signed off | `modules.planning.domain.errors` |
-| `invalid_sop_cycle` | 422 | Invalid S&OP cycle | `modules.sop.domain.errors` |
-| `plan_in_sop_cycle` | 409 | Plan is in an S&OP cycle | `modules.planning.domain.errors` |
-| `sop_cycle_exists` | 409 | The month has a cycle already | `modules.sop.domain.errors` |
-| `sop_cycle_not_found` | 404 | S&OP cycle not found | `modules.sop.domain.errors` |
-| `sop_cycle_over` | 409 | The S&OP cycle is over | `modules.sop.domain.errors` |
-| `sop_error` | 400 | S&OP request rejected | `modules.sop.domain.errors` |
-| `sop_plan_changed` | 409 | The cycle's plan has changed | `modules.sop.domain.errors` |
-| `sop_plan_not_ready` | 409 | The cycle's plan is not in review | `modules.sop.domain.errors` |
-| `sop_plan_refused` | 409 | The cycle cannot take this plan | `modules.sop.domain.errors` |
-| `sop_stage_not_current` | 409 | It is not this stage's turn | `modules.sop.domain.errors` |
-| `sop_stage_not_passed` | 409 | The stage was not passed | `modules.sop.domain.errors` |
-| `sop_stage_passed` | 409 | The stage was passed | `modules.sop.domain.errors` |
-| `sop_task_not_found` | 404 | Task not found | `modules.sop.domain.errors` |
-| `sop_task_wrong_state` | 409 | The task is in another state | `modules.sop.domain.errors` |
-| `sop_tasks_open` | 409 | The stage has open tasks | `modules.sop.domain.errors` |
-| `too_many_sop_tasks` | 409 | The stage has too many tasks | `modules.sop.domain.errors` |
-| `unknown_sop_member` | 422 | Unknown member | `modules.sop.domain.errors` |
-| `scope_locked` | 409 | The scope is locked | `modules.planning.domain.errors` |
-| `too_many_locks` | 409 | Too many locks | `modules.planning.domain.errors` |
-| `plan_version_not_found` | 404 | Plan version not found | `modules.planning.domain.errors` |
-| `plan_version_wrong_state` | 409 | Plan version is in another state | `modules.planning.domain.errors` |
-| `planning_error` | 400 | Planning request rejected | `modules.planning.domain.errors` |
-| `precondition_failed` | 412 | Resource changed meanwhile | `core.http.errors` |
-| `precondition_required` | 428 | If-Match required | `core.http.errors` |
-| `projection_mismatch` | 409 | Projection does not match the lake | `core.clickhouse_loads` |
-| `projection_pruned` | 409 | Forecast run projections were pruned | `modules.forecasting.application.projections` |
-| `quota_exceeded` | 429 | Ingestion quota exceeded | `modules.ingestion.domain.agents` |
-| `rate_limited` | 429 | Too many requests | `core.http.errors` |
-| `request_rejected` | 400 | Request rejected | `core.http.errors` |
-| `request_too_large` | 413 | Request body too large | `core.http.errors` |
-| `run_inputs_changed` | 409 | Forecast run inputs changed | `modules.forecasting.domain.errors` |
-| `run_not_completed` | 409 | Forecast run is not completed | `modules.forecasting.domain.runs` |
-| `run_not_found` | 404 | Forecast run not found | `modules.forecasting.domain.runs` |
-| `run_not_projected` | 409 | Forecast run is not projected | `modules.forecasting.domain.review` |
-| `run_not_published` | 409 | Forecast run is not the published one | `modules.forecasting.domain.errors` |
-| `run_of_another_scope` | 422 | The forecast run is of another scope | `modules.planning.domain.errors` |
-| `run_not_running` | 409 | Forecast run is not running | `modules.forecasting.domain.runs` |
-| `run_without_inventory_policies` | 409 | Forecast run has no inventory policies | `modules.forecasting.domain.run_policies` |
-| `run_without_ranges` | 409 | Forecast run has no ranges for groups | `modules.forecasting.domain.ranges` |
-| `run_outputs_invalid` | 409 | Forecast run outputs failed verification | `modules.forecasting.domain.runs` |
-| `run_projections_not_ready` | 409 | Forecast run projections are not ready | `modules.forecasting.application.runs` |
-| `series_not_found` | 404 | Series not found in this run | `modules.forecasting.domain.review` |
-| `serving_busy` | 503 | Serving store busy | `core.http.errors` |
-| `serving_unavailable` | 503 | Serving store unavailable | `core.http.errors` |
-| `snapshot_not_projected` | 409 | Demand snapshot not loaded | `modules.ingestion.domain.errors` |
-| `source_mapping_conflict` | 409 | Dataset already fed by another mapping | `modules.ingestion.domain.source_mappings` |
-| `source_mapping_limit_reached` | 409 | Source mapping limit reached | `modules.ingestion.domain.source_mappings` |
-| `source_mapping_not_found` | 404 | Source mapping not found | `modules.ingestion.domain.source_mappings` |
-| `tenancy_error` | 400 | Tenancy request rejected | `modules.tenancy.domain.errors` |
-| `tenant_context_missing` | 500 | Tenant context missing | `core.unit_of_work` |
-| `tenant_grant_rejected` | 403 | Tenant grant rejected | `core.grants` |
-| `tenant_not_found` | 404 | Tenant not found | `modules.tenancy.domain.errors` |
-| `closing_changed` | 409 | Closing changed meanwhile | `modules.tenancy.domain.errors` |
-| `erasure_refused` | 409 | Erasure refused | `modules.tenancy.domain.errors` |
-| `tenant_erased` | 409 | Tenant erased | `modules.tenancy.domain.errors` |
-| `invalid_reference` | 422 | Invalid reference | `modules.tenancy.domain.errors` |
-| `tenant_not_active` | 409 | Tenant not active | `modules.tenancy.domain.errors` |
-| `tenant_not_closed` | 409 | Tenant not closed | `modules.tenancy.domain.errors` |
-| `tenant_slug_mismatch` | 409 | Tenant and slug do not match | `modules.tenancy.domain.errors` |
-| `account_email_mismatch` | 409 | User and e-mail do not match | `modules.tenancy.domain.errors` |
-| `address_taken` | 409 | Address taken | `modules.tenancy.domain.errors` |
-| `invalid_correction` | 422 | Invalid correction | `modules.tenancy.domain.errors` |
-| `tenant_request_not_found` | 404 | Request not found | `modules.tenancy.domain.errors` |
-| `tenant_request_open` | 409 | Slug already asked for | `modules.tenancy.domain.errors` |
-| `tenant_requests_full` | 409 | Too many requests waiting | `modules.tenancy.domain.errors` |
-| `tenant_slug_taken` | 409 | Slug already taken | `modules.tenancy.domain.errors` |
-| `too_many_rows` | 422 | Too many rows | `modules.ingestion.infrastructure.parsing` |
-| `unauthenticated` | 401 | Authentication required | `core.http.errors` |
-| `unreadable_file` | 422 | Unreadable file | `modules.ingestion.infrastructure.parsing` |
-| `unsupported_file` | 422 | Unsupported file | `modules.ingestion.domain.errors` |
-| `upload_expired` | 409 | Upload expired | `modules.ingestion.domain.errors` |
-| `upload_not_found` | 404 | Upload not found | `modules.ingestion.domain.errors` |
-| `upload_not_ready` | 409 | Upload not ready | `modules.ingestion.domain.errors` |
-| `user_not_found` | 404 | User not found | `modules.tenancy.domain.errors` |
-| `validation_failed` | 422 | Request validation failed | `core.http.errors` |
-| `workflows_unavailable` | 503 | Background work unavailable | `core.http.errors` |
-| `event_not_found` | 404 | Event not found | `modules.forecasting.domain.errors` |
-| `invalid_event` | 422 | Invalid event | `modules.forecasting.domain.errors` |
-| `inventory_error` | 400 | Inventory request rejected | `modules.inventory.domain.errors` |
-| `invalid_inventory_policy` | 422 | Invalid inventory policy | `modules.inventory.domain.errors` |
-| `invalid_segmentation_settings` | 422 | Invalid segmentation settings | `modules.inventory.domain.errors` |
-| `inventory_balances_missing` | 409 | No inventory balances to compare with | `modules.forecasting.domain.inventory_health` |
-| `inventory_snapshot_not_found` | 404 | Inventory snapshot not found | `modules.ingestion.domain.errors` |
-| `too_many_events` | 409 | Too many events | `modules.forecasting.domain.errors` |
-| `unknown_grouping` | 422 | Forecast run cannot be grouped by this key | `modules.forecasting.domain.ranges` |
-| `unknown_item_locations` | 422 | Unknown items or locations | `modules.inventory.domain.errors` |
-| `calculation_not_found` | 404 | Calculation not found | `modules.inventory.domain.errors` |
-| `calculation_running` | 409 | Calculation running | `modules.inventory.domain.errors` |
-| `inventory_balances_old` | 409 | Old inventory balances | `modules.inventory.domain.errors` |
-| `invalid_order_quantity` | 422 | Invalid order quantity | `modules.inventory.domain.errors` |
-| `invalid_simulation` | 422 | Invalid policy simulation | `modules.inventory.domain.errors` |
-| `nothing_to_release` | 409 | Nothing to release | `modules.inventory.domain.errors` |
-| `plan_without_locations` | 409 | Plan without locations | `modules.inventory.domain.errors` |
-| `recommendation_changed` | 409 | Recommendation changed | `modules.inventory.domain.errors` |
-| `recommendation_not_found` | 404 | Recommendation not found | `modules.inventory.domain.errors` |
-| `release_not_found` | 404 | Purchase release not found | `modules.inventory.domain.errors` |
-| `simulation_not_found` | 404 | Policy simulation not found | `modules.inventory.domain.errors` |
-| `simulation_running` | 409 | Policy simulation running | `modules.inventory.domain.errors` |
-| `simulation_too_large` | 422 | Policy simulation too large | `modules.inventory.domain.errors` |
-| `unknown_locations` | 422 | Unknown locations | `modules.forecasting.domain.errors` |
+| Code                             | Status | Title                                       | Defined in                                    |
+| -------------------------------- | ------ | ------------------------------------------- | --------------------------------------------- |
+| `agent_not_found`                | 404    | Agent not found                             | `modules.ingestion.domain.agents`             |
+| `agent_plan_not_found`           | 404    | No job plan                                 | `modules.ingestion.domain.agent_plans`        |
+| `agent_plans_unavailable`        | 503    | Job plans unavailable                       | `modules.ingestion.domain.agent_plans`        |
+| `agent_refused`                  | 401    | Agent not recognised                        | `modules.ingestion.domain.agents`             |
+| `already_ingested`               | 409    | Upload already ingested                     | `modules.ingestion.domain.errors`             |
+| `api_key_limit_reached`          | 409    | API key limit reached                       | `modules.identity.domain.keys`                |
+| `api_key_not_found`              | 404    | API key not found                           | `modules.identity.domain.keys`                |
+| `audit_error`                    | 400    | Audit request rejected                      | `modules.audit.domain.errors`                 |
+| `batch_not_found`                | 404    | Batch not found                             | `modules.ingestion.domain.errors`             |
+| `billing_error`                  | 400    | Billing request rejected                    | `modules.billing.domain.errors`               |
+| `catalog_error`                  | 400    | Catalog request rejected                    | `modules.catalog.domain.errors`               |
+| `conform_failed`                 | 422    | File does not fit the dataset               | `modules.ingestion.domain.errors`             |
+| `demand_snapshot_not_found`      | 404    | Demand snapshot not found                   | `modules.ingestion.domain.errors`             |
+| `demand_type_required`           | 422    | Demand type required                        | `modules.planning.domain.errors`              |
+| `dq_report_not_found`            | 404    | Data quality report not found               | `modules.ingestion.domain.errors`             |
+| `federated_user`                 | 409    | Federated user                              | `modules.tenancy.domain.errors`               |
+| `flag_not_found`                 | 404    | Feature flag not found                      | `modules.tenancy.domain.errors`               |
+| `flag_not_tenant_choice`         | 409    | Feature flag is not a tenant choice         | `modules.tenancy.domain.errors`               |
+| `entity_exists`                  | 409    | Code already in master data                 | `modules.catalog.domain.errors`               |
+| `entity_not_found`               | 404    | Master data entity not found                | `modules.catalog.domain.errors`               |
+| `forbidden`                      | 403    | Forbidden                                   | `core.http.errors`                            |
+| `forecasting_error`              | 400    | Forecasting request rejected                | `modules.forecasting.domain.errors`           |
+| `gateway_overloaded`             | 503    | Gateway busy                                | `horizon_gateway.limits`                      |
+| `hierarchy_version_conflict`     | 409    | Hierarchy changed meanwhile                 | `modules.catalog.domain.errors`               |
+| `hierarchy_version_not_found`    | 404    | Hierarchy version not found                 | `modules.catalog.domain.errors`               |
+| `history_too_short`              | 422    | Not enough history for a forecast run       | `modules.forecasting.domain.errors`           |
+| `identity_error`                 | 400    | Identity request rejected                   | `modules.identity.domain.keys`                |
+| `identity_provider_unavailable`  | 503    | Identity provider unavailable               | `modules.tenancy.domain.errors`               |
+| `identity_unavailable`           | 503    | Identity provider unavailable               | `core.http.errors`                            |
+| `idempotency_key_in_use`         | 409    | Idempotency-Key in use                      | `core.http.errors`                            |
+| `idempotency_key_reused`         | 422    | Idempotency-Key reused with another request | `core.http.errors`                            |
+| `idempotent_response_too_large`  | 500    | Internal error                              | `core.http.errors`                            |
+| `ingestion_error`                | 400    | Ingestion request rejected                  | `modules.ingestion.domain.errors`             |
+| `internal_error`                 | 500    | Internal error                              | `core.errors`                                 |
+| `invitation_not_found`           | 404    | Invitation not found                        | `modules.tenancy.domain.errors`               |
+| `invitation_not_possible`        | 409    | Invitation not possible                     | `modules.tenancy.domain.errors`               |
+| `invalid_billing_terms`          | 422    | Invalid billing terms                       | `modules.billing.domain.prices`               |
+| `invoice_not_found`              | 404    | Invoice not found                           | `modules.billing.domain.invoices`             |
+| `invalid_agent`                  | 422    | Invalid agent                               | `modules.ingestion.domain.agents`             |
+| `invalid_api_key`                | 422    | Invalid API key                             | `modules.identity.domain.keys`                |
+| `invalid_attributes`             | 422    | Invalid attributes                          | `modules.catalog.domain.errors`               |
+| `invalid_csr`                    | 422    | Invalid certificate signing request         | `horizon_gateway.authority`                   |
+| `invalid_cursor`                 | 400    | Invalid cursor                              | `core.http.errors`                            |
+| `invalid_dataset`                | 422    | Invalid dataset                             | `modules.catalog.domain.errors`               |
+| `invalid_grain`                  | 422    | Invalid grain                               | `core.canonical.contracts`                    |
+| `invalid_header`                 | 422    | Invalid header                              | `modules.ingestion.domain.errors`             |
+| `invalid_hierarchy`              | 422    | Invalid hierarchy                           | `modules.catalog.domain.errors`               |
+| `invalid_idempotency_key`        | 400    | Invalid Idempotency-Key                     | `core.http.errors`                            |
+| `invalid_lake_path`              | 500    | Invalid lake path                           | `core.lake`                                   |
+| `invalid_mapping`                | 422    | Invalid mapping                             | `modules.ingestion.domain.errors`             |
+| `invalid_parts`                  | 422    | Invalid parts                               | `modules.ingestion.domain.errors`             |
+| `invalid_plan`                   | 422    | Invalid plan                                | `modules.billing.domain.usage`                |
+| `invalid_run_request`            | 422    | Invalid forecast run request                | `modules.forecasting.domain.errors`           |
+| `invalid_slug`                   | 422    | Invalid slug                                | `modules.tenancy.domain.errors`               |
+| `invalid_source_mapping`         | 422    | Invalid source mapping                      | `modules.ingestion.domain.source_mappings`    |
+| `invalid_tenant_name`            | 422    | Invalid tenant name                         | `modules.tenancy.domain.errors`               |
+| `invalid_window`                 | 422    | Invalid window                              | `modules.ingestion.domain.source_mappings`    |
+| `job_not_approved`               | 409    | Job not approved                            | `modules.ingestion.domain.source_mappings`    |
+| `mapping_not_found`              | 404    | Mapping not found                           | `modules.ingestion.domain.errors`             |
+| `model_weights_unavailable`      | 503    | Model weights unavailable                   | `modules.forecasting.domain.errors`           |
+| `export_expired`                 | 410    | Export expired                              | `modules.forecasting.domain.exports`          |
+| `forecast_schedule_not_found`    | 404    | Forecast schedule not found                 | `modules.forecasting.domain.schedules`        |
+| `export_not_found`               | 404    | Export not found                            | `modules.forecasting.domain.exports`          |
+| `export_not_ready`               | 409    | Export not ready                            | `modules.forecasting.domain.exports`          |
+| `notification_not_found`         | 404    | Notification not found                      | `modules.notifications.domain.errors`         |
+| `notifications_error`            | 400    | Notifications request rejected              | `modules.notifications.domain.errors`         |
+| `invalid_webhook_url`            | 422    | Invalid webhook URL                         | `modules.webhooks.domain.errors`              |
+| `sample_data_refused`            | 409    | Sample data refused                         | `modules.trials.domain.errors`                |
+| `sample_load_failed`             | 500    | Sample load failed                          | `modules.trials.domain.errors`                |
+| `trials_error`                   | 400    | Trial request rejected                      | `modules.trials.domain.errors`                |
+| `webhook_limit_reached`          | 409    | Too many webhooks                           | `modules.webhooks.domain.errors`              |
+| `webhook_not_found`              | 404    | Webhook not found                           | `modules.webhooks.domain.errors`              |
+| `webhooks_error`                 | 400    | Webhooks request rejected                   | `modules.webhooks.domain.errors`              |
+| `webhooks_unavailable`           | 503    | Webhooks unavailable                        | `modules.webhooks.domain.errors`              |
+| `roles_shared`                   | 409    | Roles shared with another tenant            | `modules.tenancy.domain.errors`               |
+| `scim_busy`                      | 503    | A change of this user is being made         | `modules.tenancy.domain.errors`               |
+| `scim_invalid`                   | 400    | SCIM request not valid                      | `modules.tenancy.domain.errors`               |
+| `scim_user_exists`               | 409    | User exists                                 | `modules.tenancy.domain.errors`               |
+| `scim_user_not_found`            | 404    | No such user                                | `modules.tenancy.domain.errors`               |
+| `invalid_sso_settings`           | 422    | Invalid single sign-on settings             | `modules.tenancy.domain.errors`               |
+| `roles_from_provider`            | 409    | Roles come from the identity provider       | `modules.tenancy.domain.errors`               |
+| `sso_domain_in_use`              | 409    | Domain in use                               | `modules.tenancy.domain.errors`               |
+| `sso_domain_limit`               | 409    | No further domain                           | `modules.tenancy.domain.errors`               |
+| `sso_domain_not_found`           | 404    | Domain not found                            | `modules.tenancy.domain.errors`               |
+| `sso_domain_required`            | 409    | No proven domain                            | `modules.tenancy.domain.errors`               |
+| `sso_domain_taken`               | 409    | Domain taken                                | `modules.tenancy.domain.errors`               |
+| `sso_needs_local_admin`          | 409    | No tenant admin with a Horizon account      | `modules.tenancy.domain.errors`               |
+| `sso_provider_fixed`             | 409    | The provider cannot change                  | `modules.tenancy.domain.errors`               |
+| `sso_secret_required`            | 422    | Client secret required                      | `modules.tenancy.domain.errors`               |
+| `sso_unavailable`                | 503    | Single sign-on cannot be set up now         | `modules.tenancy.domain.errors`               |
+| `support_access_exists`          | 409    | A support access waits or is open           | `modules.tenancy.domain.errors`               |
+| `support_access_not_found`       | 404    | Support access not found                    | `modules.tenancy.domain.errors`               |
+| `support_access_wrong_state`     | 409    | The support access is in another state      | `modules.tenancy.domain.errors`               |
+| `support_item_not_found`         | 404    | Not found in the tenant                     | `horizon_console.support`                     |
+| `support_reads_used`             | 409    | No reads left in this support access        | `modules.tenancy.domain.errors`               |
+| `schedule_limit_reached`         | 409    | Forecast schedule limit reached             | `modules.forecasting.domain.schedules`        |
+| `invalid_schedule`               | 422    | Forecast schedule is not valid              | `modules.forecasting.domain.schedules`        |
+| `export_too_large`               | 422    | Export too large for XLSX                   | `modules.forecasting.domain.exports`          |
+| `master_data_rejected`           | 409    | Master data rejected                        | `modules.catalog.domain.errors`               |
+| `method_not_allowed`             | 405    | Method not allowed                          | `core.http.errors`                            |
+| `not_supported`                  | 501    | Not supported                               | `core.http.errors`                            |
+| `not_found`                      | 404    | Not found                                   | `core.http.errors`                            |
+| `last_tenant_admin`              | 409    | Last tenant admin                           | `modules.tenancy.domain.errors`               |
+| `managed_member`                 | 409    | Managed member                              | `modules.tenancy.domain.errors`               |
+| `members_sync_refused`           | 409    | Members not compared                        | `modules.tenancy.domain.errors`               |
+| `member_change_not_found`        | 404    | Member change not found                     | `modules.tenancy.domain.errors`               |
+| `member_changed`                 | 409    | Member changed meanwhile                    | `modules.tenancy.domain.errors`               |
+| `member_exists`                  | 409    | Already a member                            | `modules.tenancy.domain.errors`               |
+| `member_not_found`               | 404    | Member not found                            | `modules.tenancy.domain.errors`               |
+| `organization_conflict`          | 409    | Organization conflict                       | `modules.tenancy.domain.errors`               |
+| `own_membership`                 | 409    | Own membership                              | `modules.tenancy.domain.errors`               |
+| `adjustment_built_on`            | 409    | Later edits stand on this one               | `modules.planning.domain.errors`              |
+| `adjustment_not_found`           | 404    | Edit not found                              | `modules.planning.domain.errors`              |
+| `adjustment_stale`               | 409    | The plan changed since                      | `modules.planning.domain.errors`              |
+| `adjustments_pending`            | 409    | Edits are still being applied               | `modules.planning.domain.errors`              |
+| `grid_load_failed`               | 409    | The grid could not be prepared              | `modules.planning.domain.errors`              |
+| `grid_not_ready`                 | 409    | The grid is being prepared                  | `modules.planning.domain.errors`              |
+| `invalid_adjustment`             | 422    | Invalid adjustment                          | `modules.planning.domain.errors`              |
+| `invalid_grid_query`             | 422    | Invalid grid query                          | `modules.planning.domain.errors`              |
+| `copilot_error`                  | 400    | Copilot request rejected                    | `modules.copilot.domain.errors`               |
+| `invalid_metric_query`           | 422    | Invalid metric query                        | `modules.copilot.domain.errors`               |
+| `metric_query_too_large`         | 422    | Metric query reads too much                 | `modules.copilot.domain.errors`               |
+| `locks_exceed_total`             | 409    | The locked cells have more than this total  | `modules.planning.domain.errors`              |
+| `nothing_to_spread`              | 422    | Nothing to spread the edit over             | `modules.planning.domain.errors`              |
+| `periods_gone`                   | 422    | The plan no longer has these periods        | `modules.planning.domain.errors`              |
+| `comment_not_found`              | 404    | Comment not found                           | `modules.planning.domain.errors`              |
+| `invalid_comment`                | 422    | Invalid comment                             | `modules.planning.domain.errors`              |
+| `too_many_comments`              | 409    | Too many comments                           | `modules.planning.domain.errors`              |
+| `unknown_mention`                | 422    | Nobody to mention                           | `modules.planning.domain.errors`              |
+| `demand_review_not_found`        | 404    | Demand review not found                     | `modules.planning.domain.errors`              |
+| `invalid_demand_review`          | 422    | Invalid demand review                       | `modules.planning.domain.errors`              |
+| `unknown_review_owner`           | 422    | Nobody to own the review                    | `modules.planning.domain.errors`              |
+| `demand_review_stale`            | 409    | The plan changed since it was read          | `modules.planning.domain.errors`              |
+| `demand_review_open`             | 409    | The demand review is not signed off         | `modules.planning.domain.errors`              |
+| `invalid_sop_cycle`              | 422    | Invalid S&OP cycle                          | `modules.sop.domain.errors`                   |
+| `plan_in_sop_cycle`              | 409    | Plan is in an S&OP cycle                    | `modules.planning.domain.errors`              |
+| `sop_cycle_exists`               | 409    | The month has a cycle already               | `modules.sop.domain.errors`                   |
+| `sop_cycle_not_found`            | 404    | S&OP cycle not found                        | `modules.sop.domain.errors`                   |
+| `sop_cycle_over`                 | 409    | The S&OP cycle is over                      | `modules.sop.domain.errors`                   |
+| `sop_error`                      | 400    | S&OP request rejected                       | `modules.sop.domain.errors`                   |
+| `sop_plan_changed`               | 409    | The cycle's plan has changed                | `modules.sop.domain.errors`                   |
+| `sop_plan_not_ready`             | 409    | The cycle's plan is not in review           | `modules.sop.domain.errors`                   |
+| `sop_plan_refused`               | 409    | The cycle cannot take this plan             | `modules.sop.domain.errors`                   |
+| `sop_stage_not_current`          | 409    | It is not this stage's turn                 | `modules.sop.domain.errors`                   |
+| `sop_stage_not_passed`           | 409    | The stage was not passed                    | `modules.sop.domain.errors`                   |
+| `sop_stage_passed`               | 409    | The stage was passed                        | `modules.sop.domain.errors`                   |
+| `sop_task_not_found`             | 404    | Task not found                              | `modules.sop.domain.errors`                   |
+| `sop_task_wrong_state`           | 409    | The task is in another state                | `modules.sop.domain.errors`                   |
+| `sop_tasks_open`                 | 409    | The stage has open tasks                    | `modules.sop.domain.errors`                   |
+| `too_many_sop_tasks`             | 409    | The stage has too many tasks                | `modules.sop.domain.errors`                   |
+| `unknown_sop_member`             | 422    | Unknown member                              | `modules.sop.domain.errors`                   |
+| `scope_locked`                   | 409    | The scope is locked                         | `modules.planning.domain.errors`              |
+| `too_many_locks`                 | 409    | Too many locks                              | `modules.planning.domain.errors`              |
+| `plan_version_not_found`         | 404    | Plan version not found                      | `modules.planning.domain.errors`              |
+| `plan_version_wrong_state`       | 409    | Plan version is in another state            | `modules.planning.domain.errors`              |
+| `planning_error`                 | 400    | Planning request rejected                   | `modules.planning.domain.errors`              |
+| `precondition_failed`            | 412    | Resource changed meanwhile                  | `core.http.errors`                            |
+| `precondition_required`          | 428    | If-Match required                           | `core.http.errors`                            |
+| `projection_mismatch`            | 409    | Projection does not match the lake          | `core.clickhouse_loads`                       |
+| `projection_pruned`              | 409    | Forecast run projections were pruned        | `modules.forecasting.application.projections` |
+| `quota_exceeded`                 | 429    | Ingestion quota exceeded                    | `modules.ingestion.domain.agents`             |
+| `rate_limited`                   | 429    | Too many requests                           | `core.http.errors`                            |
+| `request_rejected`               | 400    | Request rejected                            | `core.http.errors`                            |
+| `request_too_large`              | 413    | Request body too large                      | `core.http.errors`                            |
+| `run_inputs_changed`             | 409    | Forecast run inputs changed                 | `modules.forecasting.domain.errors`           |
+| `run_not_completed`              | 409    | Forecast run is not completed               | `modules.forecasting.domain.runs`             |
+| `run_not_found`                  | 404    | Forecast run not found                      | `modules.forecasting.domain.runs`             |
+| `run_not_projected`              | 409    | Forecast run is not projected               | `modules.forecasting.domain.review`           |
+| `run_not_published`              | 409    | Forecast run is not the published one       | `modules.forecasting.domain.errors`           |
+| `run_of_another_scope`           | 422    | The forecast run is of another scope        | `modules.planning.domain.errors`              |
+| `run_not_running`                | 409    | Forecast run is not running                 | `modules.forecasting.domain.runs`             |
+| `run_without_inventory_policies` | 409    | Forecast run has no inventory policies      | `modules.forecasting.domain.run_policies`     |
+| `run_without_ranges`             | 409    | Forecast run has no ranges for groups       | `modules.forecasting.domain.ranges`           |
+| `run_outputs_invalid`            | 409    | Forecast run outputs failed verification    | `modules.forecasting.domain.runs`             |
+| `run_projections_not_ready`      | 409    | Forecast run projections are not ready      | `modules.forecasting.application.runs`        |
+| `series_not_found`               | 404    | Series not found in this run                | `modules.forecasting.domain.review`           |
+| `serving_busy`                   | 503    | Serving store busy                          | `core.http.errors`                            |
+| `serving_unavailable`            | 503    | Serving store unavailable                   | `core.http.errors`                            |
+| `snapshot_not_projected`         | 409    | Demand snapshot not loaded                  | `modules.ingestion.domain.errors`             |
+| `source_mapping_conflict`        | 409    | Dataset already fed by another mapping      | `modules.ingestion.domain.source_mappings`    |
+| `source_mapping_limit_reached`   | 409    | Source mapping limit reached                | `modules.ingestion.domain.source_mappings`    |
+| `source_mapping_not_found`       | 404    | Source mapping not found                    | `modules.ingestion.domain.source_mappings`    |
+| `tenancy_error`                  | 400    | Tenancy request rejected                    | `modules.tenancy.domain.errors`               |
+| `tenant_context_missing`         | 500    | Tenant context missing                      | `core.unit_of_work`                           |
+| `tenant_grant_rejected`          | 403    | Tenant grant rejected                       | `core.grants`                                 |
+| `tenant_not_found`               | 404    | Tenant not found                            | `modules.tenancy.domain.errors`               |
+| `closing_changed`                | 409    | Closing changed meanwhile                   | `modules.tenancy.domain.errors`               |
+| `erasure_refused`                | 409    | Erasure refused                             | `modules.tenancy.domain.errors`               |
+| `tenant_erased`                  | 409    | Tenant erased                               | `modules.tenancy.domain.errors`               |
+| `invalid_reference`              | 422    | Invalid reference                           | `modules.tenancy.domain.errors`               |
+| `tenant_not_active`              | 409    | Tenant not active                           | `modules.tenancy.domain.errors`               |
+| `tenant_not_closed`              | 409    | Tenant not closed                           | `modules.tenancy.domain.errors`               |
+| `tenant_slug_mismatch`           | 409    | Tenant and slug do not match                | `modules.tenancy.domain.errors`               |
+| `account_email_mismatch`         | 409    | User and e-mail do not match                | `modules.tenancy.domain.errors`               |
+| `address_taken`                  | 409    | Address taken                               | `modules.tenancy.domain.errors`               |
+| `invalid_correction`             | 422    | Invalid correction                          | `modules.tenancy.domain.errors`               |
+| `tenant_request_not_found`       | 404    | Request not found                           | `modules.tenancy.domain.errors`               |
+| `tenant_request_open`            | 409    | Slug already asked for                      | `modules.tenancy.domain.errors`               |
+| `tenant_requests_full`           | 409    | Too many requests waiting                   | `modules.tenancy.domain.errors`               |
+| `tenant_slug_taken`              | 409    | Slug already taken                          | `modules.tenancy.domain.errors`               |
+| `too_many_rows`                  | 422    | Too many rows                               | `modules.ingestion.infrastructure.parsing`    |
+| `unauthenticated`                | 401    | Authentication required                     | `core.http.errors`                            |
+| `unreadable_file`                | 422    | Unreadable file                             | `modules.ingestion.infrastructure.parsing`    |
+| `unsupported_file`               | 422    | Unsupported file                            | `modules.ingestion.domain.errors`             |
+| `upload_expired`                 | 409    | Upload expired                              | `modules.ingestion.domain.errors`             |
+| `upload_not_found`               | 404    | Upload not found                            | `modules.ingestion.domain.errors`             |
+| `upload_not_ready`               | 409    | Upload not ready                            | `modules.ingestion.domain.errors`             |
+| `user_not_found`                 | 404    | User not found                              | `modules.tenancy.domain.errors`               |
+| `validation_failed`              | 422    | Request validation failed                   | `core.http.errors`                            |
+| `workflows_unavailable`          | 503    | Background work unavailable                 | `core.http.errors`                            |
+| `event_not_found`                | 404    | Event not found                             | `modules.forecasting.domain.errors`           |
+| `invalid_event`                  | 422    | Invalid event                               | `modules.forecasting.domain.errors`           |
+| `inventory_error`                | 400    | Inventory request rejected                  | `modules.inventory.domain.errors`             |
+| `invalid_inventory_policy`       | 422    | Invalid inventory policy                    | `modules.inventory.domain.errors`             |
+| `invalid_segmentation_settings`  | 422    | Invalid segmentation settings               | `modules.inventory.domain.errors`             |
+| `inventory_balances_missing`     | 409    | No inventory balances to compare with       | `modules.forecasting.domain.inventory_health` |
+| `inventory_snapshot_not_found`   | 404    | Inventory snapshot not found                | `modules.ingestion.domain.errors`             |
+| `too_many_events`                | 409    | Too many events                             | `modules.forecasting.domain.errors`           |
+| `unknown_grouping`               | 422    | Forecast run cannot be grouped by this key  | `modules.forecasting.domain.ranges`           |
+| `unknown_item_locations`         | 422    | Unknown items or locations                  | `modules.inventory.domain.errors`             |
+| `calculation_not_found`          | 404    | Calculation not found                       | `modules.inventory.domain.errors`             |
+| `calculation_running`            | 409    | Calculation running                         | `modules.inventory.domain.errors`             |
+| `inventory_balances_old`         | 409    | Old inventory balances                      | `modules.inventory.domain.errors`             |
+| `invalid_order_quantity`         | 422    | Invalid order quantity                      | `modules.inventory.domain.errors`             |
+| `invalid_simulation`             | 422    | Invalid policy simulation                   | `modules.inventory.domain.errors`             |
+| `nothing_to_release`             | 409    | Nothing to release                          | `modules.inventory.domain.errors`             |
+| `plan_without_locations`         | 409    | Plan without locations                      | `modules.inventory.domain.errors`             |
+| `recommendation_changed`         | 409    | Recommendation changed                      | `modules.inventory.domain.errors`             |
+| `recommendation_not_found`       | 404    | Recommendation not found                    | `modules.inventory.domain.errors`             |
+| `release_not_found`              | 404    | Purchase release not found                  | `modules.inventory.domain.errors`             |
+| `simulation_not_found`           | 404    | Policy simulation not found                 | `modules.inventory.domain.errors`             |
+| `simulation_running`             | 409    | Policy simulation running                   | `modules.inventory.domain.errors`             |
+| `simulation_too_large`           | 422    | Policy simulation too large                 | `modules.inventory.domain.errors`             |
+| `unknown_locations`              | 422    | Unknown locations                           | `modules.forecasting.domain.errors`           |
 
 ### 3.4 Idempotency
 
@@ -394,6 +394,7 @@ All `POST` endpoints that create resources or trigger jobs accept `Idempotency-K
 Keys live in PostgreSQL (`platform.idempotency_keys`, a tenant table), written in the same transaction as what the request creates (`horizon.core.http.idempotency`). The create and its key commit together or not at all, so a failed create can be retried with the same key. That covers database writes; a create that starts a job uses the key's `workflow_key` as the workflow's key, so a create that runs again finds the job already started. A concurrent duplicate waits up to 2 s for the first transaction (`respond` is the first statement of the create's transaction), then replays its response; a create still running answers `409 idempotency_key_in_use`, so retries of a slow create hold no connections. Answers below 500 are stored and replayed (a `409` replays as a `409`); a `5xx` the create answers itself is not kept, and the retry runs again. The cache is not used: it evicts under memory pressure, and a lost key would turn a retry into a duplicate. A stored response is at most 64 KiB, since a create answers with ids and links; a larger one is a fault of the endpoint (`500`). Expired keys are taken over by the next request with that key.
 
 A daily purge removes them per tenant (`horizon.core.workflows.idempotency_purge`), so the table holds at most about two days of keyed `POST`s (keys expire after a day, and the purge runs once a day):
+
 - **Scheduling:** a tenant's first key writes its row in `core.due_work` in the same transaction, due a day later. The scheduler ([ADR-0020](../02-adr/0020-scheduled-tenant-starts.md)) then takes the row once a day. With no expired key it starts nothing; otherwise it starts one workflow with a grant for that workflow alone.
 - **Deletes:** the worker deletes as `worker_rt`, which may only read and delete keys, in the tenant's context. It deletes 1,000 keys per transaction, oldest first through `(tenant_id, created_at)`, and at most 2 million keys a day per tenant.
 - **Keys taken over:** a key that a request is taking over is waited for (at most 5 s) and checked again, so it stays.
@@ -412,7 +413,12 @@ A route that changes a resource takes `IfMatch` (`horizon.core.http.precondition
 Anything that may take more than ~2 s returns `202 Accepted` with a **job**:
 
 ```json
-{ "job_id": "job_01JF…", "status": "running", "progress": 0.35, "links": { "self": "/v1/jobs/job_01JF…" } }
+{
+  "job_id": "job_01JF…",
+  "status": "running",
+  "progress": 0.35,
+  "links": { "self": "/v1/jobs/job_01JF…" }
+}
 ```
 
 Clients poll `/jobs/{id}` or, better, subscribe to WebSocket / webhook events. Jobs map one to one onto Temporal workflows.
@@ -487,11 +493,13 @@ Purchase suggestions (#46, [inventory §6](06-inventory-optimization.md#6-replen
 3. `PUT /v1/recommendations/{id}/quantity` changes a proposal; the new quantity keeps the MOQ and the lots (`422 invalid_order_quantity`). `POST /v1/recommendations:accept`, `:reject` (with a `reason`) and `:reopen` take up to 500 suggestions, each with the `revision` the caller saw: all change, or none (`409 recommendation_changed`, whose problem adds as `recommendations` those that changed since, as they are now; the quantity and a release that names suggestions answer the same way).
 4. `POST /v1/purchase-releases` hands the accepted suggestions over, or those it names, up to 50,000, and says how many are `left` (`409 nothing_to_release` when there are none). Send an `Idempotency-Key`. A suggestion is in one release only.
 5. An ERP reads `GET /v1/purchase-releases/{id}/lines`, by cursor, also with an API key that has `data.read`. Or `POST /v1/purchase-releases/{id}/exports` with a `format` makes a file, as the exports above; its `kind` is `release`, it has the `release_id`, and its `run_id` is null. Each line has `suggestion_id`, item, location, quantity, order date and expected receipt.
+6. A calculation also starts by itself after a publication and after newer stock balances (#553). `GET` and `PUT /v1/inventory/replenishment-settings` read and change that with `automatic`, true until the tenant turns it off.
 
 Policy simulations (#128, [inventory §7](06-inventory-optimization.md#7-policy-simulation)) need `inventory_policies.manage`; any role reads them. They change no policy:
 
 1. `POST /v1/policy-simulations` with a completed `run_id` and one to three `policies` → `202` with the simulation and its `Location`. A policy has a `name` and what it changes in the run's own: `service_levels` by segment, `lead_time_days`, `lead_time_deviation_days`, `review_days`. A `scope` (`segments`, `location_code`, `item_code`) narrows the item-locations. One runs at a time per tenant (`409 simulation_running`).
 2. `GET …/{id}` says `running`, `completed` or `failed` with an `error_code`; `simulation_too_large` asks for a narrower scope. A completed one has the policies side by side in `results`, `current` first, in all and by segment, each with its difference to `current`, and in `skipped` why item-locations were left out. The numbers compare policies; they do not promise a service level.
+3. `GET /v1/policy-simulations` lists them by cursor, the newest first, without `results` and `skipped` (#564).
 
 The forecast review reads a run without a file ([forecasting §12.1](04-forecasting-engine.md#121-run-identity-and-publication-contract)). Any role reads it:
 
@@ -579,27 +587,27 @@ Later: imports for agents and connectors with load modes (`full` / `incremental`
 
 A company's directory provisions its people at `/v1/scim/v2` with an API key that holds `scim.provision` ([security §2.2](08-multi-tenancy-and-security.md#22-provisioning-by-a-tenants-own-directory-scim), [ADR-0033](../02-adr/0033-provision-people-over-scim.md)). It follows RFC 7643 and 7644 and not the conventions of §3 where the two differ: bodies and errors are `application/scim+json` in SCIM's own shape, also for a `401`, `413` or `429`, and a repeated `POST` answers `409` with `scimType: uniqueness` instead of taking an `Idempotency-Key`.
 
-| Supported | |
-|---|---|
-| `/Users` | `GET` with `filter`, `startIndex`, `count`; `POST`; `GET`, `PUT`, `PATCH`, `DELETE` of one |
-| `/ServiceProviderConfig`, `/ResourceTypes`, `/Schemas` | `GET` |
-| Attributes | `userName`, `externalId`, `active`, `name.givenName`, `name.familyName`, `displayName`, one address in `emails`. Others of the standard schemas are taken and dropped |
-| Filters | `eq`, joined by `and`, on `id`, `userName`, `externalId`, `active` and `emails.value` |
-| `PATCH` | `add`, `replace`, `remove`, with a path or an object of values, at most 100 operations, all or none |
-| `attributes`, `excludedAttributes` | On every answer with a user |
+| Supported                                              |                                                                                                                                                                       |
+| ------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `/Users`                                               | `GET` with `filter`, `startIndex`, `count`; `POST`; `GET`, `PUT`, `PATCH`, `DELETE` of one                                                                            |
+| `/ServiceProviderConfig`, `/ResourceTypes`, `/Schemas` | `GET`                                                                                                                                                                 |
+| Attributes                                             | `userName`, `externalId`, `active`, `name.givenName`, `name.familyName`, `displayName`, one address in `emails`. Others of the standard schemas are taken and dropped |
+| Filters                                                | `eq`, joined by `and`, on `id`, `userName`, `externalId`, `active` and `emails.value`                                                                                 |
+| `PATCH`                                                | `add`, `replace`, `remove`, with a path or an object of values, at most 100 operations, all or none                                                                   |
+| `attributes`, `excludedAttributes`                     | On every answer with a user                                                                                                                                           |
 
 A body has at most 64 KB. Refused: `/Groups`, `/Bulk`, `/Me` and `/.search` with `501`, any other filter with `400 invalidFilter`. There is no sorting, no `ETag` and no change of password. What a `PUT` leaves out is cleared, but for `active`, which stays as it is. `active: false` means that the end of the access was asked for; when it cannot be done, the user reads as `active: true`.
 
 ## 5. Events: WebSocket and webhooks
 
-| Event | Payload highlights |
-|---|---|
-| `forecast_run.completed` / `.failed` | run_id, config, accuracy summary |
-| `batch.committed` / `.quarantined` | batch_id, entity, DQ summary |
-| `plan_version.updated` | live only: the state of the version (§5.2) |
-| `plan_version.published` | plan_version_id, cycle |
-| `recommendation.created` | count, total value, link |
-| `sop_stage.overdue` | cycle, stage, owners |
+| Event                                | Payload highlights                         |
+| ------------------------------------ | ------------------------------------------ |
+| `forecast_run.completed` / `.failed` | run_id, config, accuracy summary           |
+| `batch.committed` / `.quarantined`   | batch_id, entity, DQ summary               |
+| `plan_version.updated`               | live only: the state of the version (§5.2) |
+| `plan_version.published`             | plan_version_id, cycle                     |
+| `recommendation.created`             | count, total value, link                   |
+| `sop_stage.overdue`                  | cycle, stage, owners                       |
 
 - **WebSocket** (`wss://…/v1/events`, §5.2): what people have open, live. Its first topic is the plan version (#109).
 - **Webhooks** ([#133](https://github.com/VoryxalSoftworks/project-horizon/issues/133)): HTTPS endpoints registered per tenant, for `forecast_run.completed`, `forecast_run.failed` and `plan_version.published`. The other events of the table come with the features that write them.
@@ -631,16 +639,16 @@ Delivery is at least once, and events may come out of order. After a failure the
 
 **Implemented** (#109, `horizon.core.http.live`, `horizon.core.live`) for `plan_version:{id}`. OpenAPI has no place for a socket, so this section is its contract. Messages are JSON objects with a `type`.
 
-| From | `type` | Fields |
-|---|---|---|
-| Client | `authenticate` | `token`: the access token. The first message, within 5 s, and again with a newer token before the old one ends |
-| Client | `subscribe`, `unsubscribe` | `topic` |
-| Client | `presence` | `topic`; `at`: the cell the person is on (`path`: `hierarchy`, `level` and `code` of each level of the row; `start`: the period, or null for the row), or null; `editing` |
-| Server | `ready` | `ends_in`: seconds until the token ends |
-| Server | `state` | `topic`, `pace` and the topic's own. A plan version: `seq` (its newest edit), `settled` (every edit up to it has ended), `status`, `reviewed_at` |
-| Server | `presence` | `topic`, `people` (`user_id`, `email`, `editing`, `at`; 50 at most, never the reader; null: not known now), `count` |
-| Server | `gone` | `topic`: the row was deleted |
-| Server | `error` | `topic`, `code`: `not_found`, `forbidden`, `too_many_topics` |
+| From   | `type`                     | Fields                                                                                                                                                                    |
+| ------ | -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Client | `authenticate`             | `token`: the access token. The first message, within 5 s, and again with a newer token before the old one ends                                                            |
+| Client | `subscribe`, `unsubscribe` | `topic`                                                                                                                                                                   |
+| Client | `presence`                 | `topic`; `at`: the cell the person is on (`path`: `hierarchy`, `level` and `code` of each level of the row; `start`: the period, or null for the row), or null; `editing` |
+| Server | `ready`                    | `ends_in`: seconds until the token ends                                                                                                                                   |
+| Server | `state`                    | `topic`, `pace` and the topic's own. A plan version: `seq` (its newest edit), `settled` (every edit up to it has ended), `status`, `reviewed_at`                          |
+| Server | `presence`                 | `topic`, `people` (`user_id`, `email`, `editing`, `at`; 50 at most, never the reader; null: not known now), `count`                                                       |
+| Server | `gone`                     | `topic`: the row was deleted                                                                                                                                              |
+| Server | `error`                    | `topic`, `code`: `not_found`, `forbidden`, `too_many_topics`                                                                                                              |
 
 - **States, not changes.** A message says how the row is, so one that is lost, late or repeated does no harm, and there is nothing to replay. `subscribe` is answered with the state now. `pace` is the seconds over which a client spreads its next read of the numbers.
 - **Who.** Users only: an API key is refused. The token is verified as for a route, and is the only source of the tenant. It is never in the URL. `subscribe` needs the topic's permission (`data.read`), and a row of another tenant is `not_found`.

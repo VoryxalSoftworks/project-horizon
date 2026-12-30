@@ -5,7 +5,13 @@ from __future__ import annotations
 from datetime import timedelta
 
 from horizon.modules.notifications.application.delivery import Outcome
-from horizon.modules.notifications.domain.notices import MAX_AGE, MAX_ATTEMPTS, TOPICS, wait_after
+from horizon.modules.notifications.domain.notices import (
+    MAX_AGE,
+    MAX_ATTEMPTS,
+    TOPICS,
+    URGENT_TOPIC,
+    wait_after,
+)
 from horizon.modules.notifications.workflows import mail
 
 
@@ -25,6 +31,12 @@ def test_a_run_that_starts_its_last_mail_at_the_limit_ends_within_its_budget() -
 
 def test_the_workflow_knows_the_outage_by_its_name() -> None:
     assert Outcome.SERVER_DOWN.value == mail.SERVER_DOWN
+
+
+def test_the_event_of_urgent_purchases_is_the_one_inventory_writes() -> None:
+    from horizon.modules.inventory import api as inventory  # noqa: PLC0415 - needs the ml group
+
+    assert URGENT_TOPIC == inventory.URGENT_TOPIC
 
 
 def test_the_events_are_the_ones_forecasting_writes() -> None:

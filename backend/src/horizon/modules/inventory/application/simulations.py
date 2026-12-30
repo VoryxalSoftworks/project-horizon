@@ -8,12 +8,19 @@ from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncConnection
 
+from horizon.core.http.pagination import PageParams
 from horizon.core.ids import uuid7
 from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
 from horizon.modules.audit import api as audit
 from horizon.modules.inventory.domain.errors import SimulationNotFound, SimulationRunning
-from horizon.modules.inventory.domain.simulations import PolicyChange, Scope, Simulation, check_changes
+from horizon.modules.inventory.domain.simulations import (
+    PolicyChange,
+    Scope,
+    Simulation,
+    SimulationSummary,
+    check_changes,
+)
 from horizon.modules.inventory.infrastructure import simulations_table as table
 
 SIMULATION = "policy_simulation"  # the audit target's type
@@ -57,3 +64,10 @@ async def get_simulation(unit_of_work: UnitOfWork, context: TenantContext, id_: 
     if found is None:
         raise SimulationNotFound("no such simulation")
     return found
+
+
+async def list_simulations(
+    unit_of_work: UnitOfWork, context: TenantContext, page: PageParams
+) -> tuple[list[SimulationSummary], str | None]:
+    async with unit_of_work.transaction(context) as connection:
+        return await table.list_simulations(connection, page)

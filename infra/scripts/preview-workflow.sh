@@ -10,8 +10,11 @@
 #   preview-workflow.sh schedule <ns> <api-release>   schedule that workflow's scope (#279), and stop one scheduler
 #   preview-workflow.sh browser <ns> the same path in a browser, in a tenant of its own (apps/web/e2e, #87)
 #   preview-workflow.sh console <ns> the internal admin console (#548, #571): what it reaches and what reaches it, then its
-#                                images in a browser with a virtual security key (apps/console/e2e); after `browser`,
-#                                which makes the public entry
+#                                images in a browser with a virtual security key (apps/console/e2e), where it also asks
+#                                for a tenant that the provisioner creates (#589); after `browser`, which makes the
+#                                public entry
+#   preview-workflow.sh created <ns> <api-release> <slug>  that tenant is whole in every store, and a member of it signs
+#                                in to the API; `console` runs it
 #   preview-workflow.sh scheduled <ns> <api-release>  the scheduler that is left started the run; after `browser`, whose
 #                                time is most of the wait
 #   preview-workflow.sh queues <ns>  every queue with a worker of its own has finished a workflow (#510); after `check`
@@ -31,13 +34,15 @@ first_scheduler() {
   kubectl -n "$1" get pod -l app.kubernetes.io/name=horizon-scheduler -o jsonpath='pod/{.items[0].metadata.name}'
 }
 # api_and_token <ns> <api-release> [role]: the API on port 18081 until the script ends, and a new user of the tenant,
-# a planner unless the role says otherwise, signed in now: the realm's access tokens last five minutes.
+# a planner unless the role says otherwise, signed in now: the realm's access tokens last five minutes. The tenant is the
+# one of `services`, unless `tenant_file` names another.
+tenant_file="$work/tenant"
 api_and_token() {
   kubectl -n "$1" port-forward "svc/$2" 18081:80 >"$work/pf.log" 2>&1 &
   pf=$!; trap 'kill $pf 2>/dev/null || true' EXIT
   for _ in $(seq 1 30); do curl -fsS http://127.0.0.1:18081/healthz >/dev/null 2>&1 && break; sleep 1; done
   (cd backend/tests/core/http && uv run --project ../../.. --no-sync python keycloak_token.py \
-    --tenant "$(cat "$work/tenant")" --roles "${3:-planning-admin}" --out "$work/token")
+    --tenant "$(cat "$tenant_file")" --roles "${3:-planning-admin}" --out "$work/token")
 }
 scheduled_start() {
   uv run --project backend --no-sync python backend/tests/migrations/scheduled_start.py "$1" \
@@ -157,8 +162,9 @@ case "${1:-}" in
     # A tenant of its own: in the first one `check` has loaded the same extract and saved its columns.
     created="$(backend python -m horizon.entrypoints.admin create-tenant --slug "browser-$(date +%s)" --name "Browser")"
     tenant="$(sed -n 's/^tenant created: \([0-9a-f-]*\) .*/\1/p' <<<"$created")"
+    # A demand planner too: the browser test changes a plan from Excel, which takes consensus.edit.
     (cd backend/tests/core/http && uv run --project ../../.. --no-sync python keycloak_token.py \
-      --tenant "$tenant" --roles planning-admin --account-out "$work/account.env")
+      --tenant "$tenant" --roles planning-admin demand-planner --account-out "$work/account.env")
     set -a; source "$work/account.env"; set +a
     # The object store's links name it as the cluster sees it (minio:9000); the runner has it on 9900.
     HORIZON_E2E_URL=http://127.0.0.1:5173 HORIZON_E2E_HOST_RULES="MAP minio:9000 127.0.0.1:9900" \
@@ -169,6 +175,7 @@ case "${1:-}" in
     SECONDS=0
     address="$(kubectl -n "$ns" get pod -l app.kubernetes.io/name=horizon-console -o jsonpath='{.items[0].status.podIP}')"
     reaches_the_database_only "$ns" deploy/horizon-console "the console" -c service
+    reaches_the_database_only "$ns" deploy/horizon-provisioner "the provisioner"
     # The API pod has no policy of its own, so what stops it is the console's.
     kubectl -n "$ns" exec deploy/horizon-api -- python -c '
 import socket, sys
@@ -188,11 +195,27 @@ print("no other pod reaches the console")
     kubectl -n "$ns" port-forward deploy/horizon-console 5174:8080 >"$work/console-pf.log" 2>&1 &
     pf=$!; trap 'kill $pf 2>/dev/null || true' EXIT
     for _ in $(seq 1 30); do curl -fsS http://127.0.0.1:5174/readyz >/dev/null 2>&1 && break; sleep 1; done
-    HORIZON_E2E_DEPLOYED=1 HORIZON_E2E_TENANT=preview pnpm --filter @horizon/console run e2e || { cat "$work/console-pf.log"; exit 1; }
+    slug="asked-$(date +%s)"
+    HORIZON_E2E_DEPLOYED=1 HORIZON_E2E_TENANT=preview HORIZON_E2E_NEW_TENANT="$slug" \
+      pnpm --filter @horizon/console run e2e || { cat "$work/console-pf.log"; exit 1; }
+    bash "$0" created "$ns" horizon-api "$slug"  # a process of its own, with a port-forward of its own
     peak="$(kubectl -n "$ns" exec deploy/horizon-console -c service -- cat /sys/fs/cgroup/memory.peak || echo 0)"
     door="$(kubectl -n "$ns" exec deploy/horizon-console -c web -- cat /sys/fs/cgroup/memory.peak || echo 0)"
     echo "memory peak of the console: service $((peak / 1048576)) MiB, nginx $((door / 1048576)) MiB"
-    echo "the admin console's browser test took ${SECONDS}s"
+    made="$(kubectl -n "$ns" exec deploy/horizon-provisioner -- cat /sys/fs/cgroup/memory.peak || echo 0)"
+    echo "memory peak of the provisioner: $((made / 1048576)) MiB"
+    echo "the admin console's browser test took ${SECONDS}s, with the tenant it asked for"
+    ;;
+  created)
+    ns="$2"; release="$3"; slug="$4"
+    SECONDS=0
+    tenant_file="$work/asked-tenant"
+    backend python backend/tests/migrations/console_tenant.py --slug "$slug" >"$tenant_file"
+    api_and_token "$ns" "$release" viewer
+    # By a file and not an argument, which every process on the runner could read.
+    me="$(curl -fsS -H @<(printf 'Authorization: Bearer %s' "$(cat "$work/token")") http://127.0.0.1:18081/v1/me)"
+    grep -q "$(cat "$tenant_file")" <<<"$me" || { echo "a member of the tenant $slug signed in to another one: $me" >&2; exit 1; }
+    echo "the tenant $slug, asked for in the console, is whole, and a member of it signs in (${SECONDS}s)"
     ;;
   logs)
     ns="$2"
@@ -208,6 +231,8 @@ print("no other pod reaches the console")
     kubectl -n "$ns" logs deploy/horizon-web --tail=100 || true
     kubectl -n "$ns" describe pod -l app.kubernetes.io/name=horizon-console || true
     kubectl -n "$ns" logs deploy/horizon-console --all-containers --prefix --tail=200 || true
+    kubectl -n "$ns" describe pod -l app.kubernetes.io/name=horizon-provisioner || true
+    kubectl -n "$ns" logs deploy/horizon-provisioner --tail=200 || true
     kubectl -n "$ns" logs deploy/horizon-worker --all-containers --prefix --tail=200 || true
     kubectl -n "$ns" logs -l app.kubernetes.io/component=worker --prefix --tail=200 --max-log-requests=20 || true
     ;;
@@ -217,7 +242,7 @@ print("no other pod reaches the console")
     rm -rf "$work"
     ;;
   *)
-    echo "usage: $0 cluster | services | join | network <namespace> | before <namespace> <api-release> | check <namespace> <api-release> | schedule <namespace> <api-release> | browser <namespace> | console <namespace> | scheduled <namespace> <api-release> | queues <namespace> | stopped <namespace> <release> | logs <namespace> | down" >&2
+    echo "usage: $0 cluster | services | join | network <namespace> | before <namespace> <api-release> | check <namespace> <api-release> | schedule <namespace> <api-release> | browser <namespace> | console <namespace> | created <namespace> <api-release> <slug> | scheduled <namespace> <api-release> | queues <namespace> | stopped <namespace> <release> | logs <namespace> | down" >&2
     exit 2
     ;;
 esac

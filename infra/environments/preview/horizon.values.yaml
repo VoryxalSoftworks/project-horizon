@@ -10,3 +10,15 @@ migrations:
 scheduler:
   envFrom:
     - configMapRef: { name: horizon-services }
+# On, so that every pull request creates a tenant the way a platform admin does (infra/scripts/preview-workflow.sh). Its
+# Secret is in workflow.yaml.
+provisioner:
+  enabled: true
+  issuer: http://keycloak:8080/realms/horizon  # it calls Keycloak's admin API, where the cluster finds it
+  # The services are containers on kind's Docker network, whose range Docker picks. There is no collector, and the key
+  # service is in the process.
+  network:
+    destinations:
+      postgres: { cidrs: [172.16.0.0/12] }
+      identityProvider: { port: 8080, cidrs: [172.16.0.0/12] }
+      clickhouse: { port: 8123, cidrs: [172.16.0.0/12] }

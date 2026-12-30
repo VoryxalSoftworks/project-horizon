@@ -13,13 +13,17 @@ from horizon.core.deadlines import Phase
 from horizon.core.http.pagination import PageParams
 from horizon.core.ids import uuid7
 from horizon.core.outbox import Consumer, Event, first_delivery
+from horizon.core.permissions import Permission
 from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
 from horizon.modules.notifications.domain.errors import NotificationNotFound
 from horizon.modules.notifications.domain.notices import (
     ALWAYS_TOLD,
+    MOST_TOLD,
+    PURCHASES_SCOPE,
     SUPPORT_SCOPE,
     TOPICS,
+    URGENT_TOPIC,
     About,
     Channels,
     Notice,
@@ -49,6 +53,7 @@ def consumers(unit_of_work: UnitOfWork) -> Sequence[Consumer]:
         _sso_consumer(unit_of_work),
         _sop_deadline_consumer(unit_of_work),
         _review_deadline_consumer(unit_of_work),
+        _purchases_consumer(unit_of_work),
         *(_support_consumer(unit_of_work, topic, kind) for topic, kind in support),
     ]
 
@@ -153,6 +158,23 @@ def _review_deadline_consumer(unit_of_work: UnitOfWork) -> Consumer:
         _log(kind, made)
 
     consumer = Consumer("notifications.on_review_deadline", planning.REVIEW_DEADLINE_TOPIC, handle)
+    return consumer
+
+
+def _purchases_consumer(unit_of_work: UnitOfWork) -> Consumer:
+    """Who can decide on suggestions, read now, but not whoever asked for the calculation: they are looking at it."""
+
+    async def handle(context: TenantContext, event: Event) -> None:
+        kind, about = NoticeKind.URGENT_PURCHASES, About(calculation_id=UUID(str(event.payload["calculation_id"])))
+        async with unit_of_work.transaction(context) as connection:
+            if not await first_delivery(connection, context, consumer, event):
+                return
+            planners = await tenancy.members_who_can(connection, Permission.RECOMMENDATIONS_MANAGE, limit=MOST_TOLD)
+            told = [one for one in planners if one != event.payload.get("requested_by")]
+            made = await _tell(connection, context, told, kind, about, PURCHASES_SCOPE)
+        _log(kind, made)
+
+    consumer = Consumer("notifications.on_urgent_purchases", URGENT_TOPIC, handle)
     return consumer
 
 

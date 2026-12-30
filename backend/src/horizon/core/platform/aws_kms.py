@@ -1,6 +1,6 @@
 """The `aws-kms` key service: data keys from AWS KMS (`aws-managed` substrate, per-tenant keys), MACs under an HMAC_256
 KMS key and signatures with an ECC_NIST_P256 one, which never leave KMS. `AwsKmsTenantKeys` creates the tenants' keys,
-for the operator job only."""
+for the operator job and the provisioner only."""
 
 from __future__ import annotations
 

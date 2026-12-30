@@ -182,6 +182,27 @@ TEMPLATES: dict[NoticeKind, dict[MailLanguage, Template]] = {
             "You choose which notices you get by e-mail in Horizon's preferences.\n",
         ),
     },
+    # No item, no location and no number: the list has them, behind the sign-in.
+    NoticeKind.URGENT_PURCHASES: {
+        "pt-BR": Template(
+            "Novas sugestões urgentes de compra",
+            "Olá,\n\n"
+            "O último cálculo de compras tem novas sugestões de itens abaixo do ponto de pedido. Veja a lista e "
+            "decida:\n\n"
+            "{link}\n\n"
+            "Você recebeu este e-mail porque planeja os suprimentos da sua empresa no Horizon. Você escolhe quais "
+            "avisos recebe por e-mail nas preferências do Horizon.\n",
+        ),
+        "en": Template(
+            "New urgent purchase suggestions",
+            "Hello,\n\n"
+            "The last purchase calculation has new suggestions for items below their reorder point. See the list and "
+            "decide:\n\n"
+            "{link}\n\n"
+            "You received this e-mail because you plan your company's supply in Horizon. You choose which notices you "
+            "get by e-mail in Horizon's preferences.\n",
+        ),
+    },
 }
 
 

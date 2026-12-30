@@ -22,7 +22,7 @@ from horizon.modules.tenancy.domain.errors import (
     TenantSlugTaken,
 )
 from horizon.modules.tenancy.domain.tenant import Tenant, valid_name, valid_slug
-from horizon.modules.tenancy.domain.tenant_requests import OPEN_AT_MOST, Reason, RequestState, TenantRequest
+from horizon.modules.tenancy.domain.tenant_requests import OPEN_AT_MOST, Backlog, Reason, RequestState, TenantRequest
 from horizon.modules.tenancy.infrastructure import tenant_requests_table as table
 from horizon.modules.tenancy.infrastructure.tenant_requests_table import LeaseLost
 from horizon.modules.tenancy.infrastructure.tenants_table import select_by_slug
@@ -33,7 +33,7 @@ __all__ = [
     "forget_requests",
     "get_tenant_request",
     "list_tenant_requests",
-    "request_lag",
+    "request_backlog",
     "request_tenant",
     "settle_request",
     "take_request",
@@ -136,7 +136,7 @@ async def forget_requests(unit_of_work: UnitOfWork) -> int:
         return await table.forget_requests(connection)
 
 
-async def request_lag(unit_of_work: UnitOfWork) -> float:
-    """Seconds since the oldest request that is due fell due; 0 when none is."""
+async def request_backlog(unit_of_work: UnitOfWork) -> Backlog:
+    """How long the requests that have not ended wait."""
     async with unit_of_work.engine.connect() as connection:
-        return await table.oldest_due(connection)
+        return await table.select_backlog(connection)

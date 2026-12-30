@@ -48,8 +48,8 @@ class NotificationOut(_Model):
     kind: NoticeKind = Field(description="What happened")
     run_id: UUID | None = Field(description="The forecast run it is about; null for the other kinds")
     plan_version_id: UUID | None = Field(
-        description="The plan version that was commented on, or whose deadline it is; null for the other kinds, and for "
-        "a deadline of a cycle that has no plan"
+        description="The plan version that was commented on, or whose deadline it is; null for the other kinds, and "
+        "for a deadline of a cycle that has no plan"
     )
     comment_id: UUID | None = Field(
         description="The comment, which may have been deleted since; null for the other kinds"
@@ -57,9 +57,12 @@ class NotificationOut(_Model):
     sop_cycle_id: UUID | None = Field(description="The S&OP cycle whose deadline it is; null for the other kinds")
     sop_stage: str | None = Field(description="The stage of the cycle; null without one")
     sop_task_id: UUID | None = Field(description="The task of the stage, when the deadline is a task's")
+    calculation_id: UUID | None = Field(
+        description="The purchase calculation with new urgent suggestions; null for the other kinds"
+    )
     scope: str = Field(
         description="The scope of the run, of the plan version or of the S&OP cycle. For `sso_ending`, the last day "
-        "(ISO 8601); for `support_requested` and `support_opened`, `support`"
+        "(ISO 8601); for `support_requested` and `support_opened`, `support`; for `urgent_purchases`, `purchases`"
     )
     created_at: datetime
     read_at: datetime | None = Field(description="Null while it is unread")
@@ -106,7 +109,7 @@ async def list_notifications(
     """The signed-in user's notifications in their active tenant, the newest first: the forecast runs they started or
     scheduled that finished or failed, the comments on plans that mention or answer them and, for tenant admins,
     a certificate or client secret of the organization's sign-in that ends, and the Horizon team's requests to see
-    the tenant's data. Kept for 90 days."""
+    the tenant's data; and for supply planners, a purchase calculation with new urgent suggestions. Kept for 90 days."""
     found, cursor = await notices.list_notices(database, identity.tenant, user_id, page, unread=unread)
     return CursorPage(
         items=[
@@ -119,6 +122,7 @@ async def list_notifications(
                 sop_cycle_id=one.about.sop_cycle_id,
                 sop_stage=one.about.sop_stage,
                 sop_task_id=one.about.sop_task_id,
+                calculation_id=one.about.calculation_id,
                 scope=one.scope,
                 created_at=one.created_at,
                 read_at=one.read_at,

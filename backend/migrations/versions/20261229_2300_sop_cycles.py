@@ -23,7 +23,7 @@ from alembic import op
 from horizon.core.tenant_tables import tenant_isolation_statements
 
 revision: str = "9e4b7d1c6a25"
-down_revision: str | Sequence[str] | None = "c3f81d6a9e27"
+down_revision: str | Sequence[str] | None = "7d2b5e9c4a16"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
@@ -150,22 +150,29 @@ GRANTS = (
     ("SELECT (tenant_id, id, stage, kind, made_by, made_at) ON sop.stage_moves", "subject_rt"),
 )
 
-# Every kind of notice there is, as 3f7a9c1e5d24 left them, and the two of deadlines.
-BEFORE = """
+# Every kind of notice there is, as 7d2b5e9c4a16 left them, and the two of deadlines.
+_EARLIER = """
     (kind IN ('run_completed', 'run_failed') AND run_id IS NOT NULL AND num_nonnulls(plan_version_id, comment_id) = 0)
     OR (kind IN ('comment_mention', 'comment_reply') AND run_id IS NULL
         AND num_nonnulls(plan_version_id, comment_id) = 2)
     OR (kind IN ('sso_ending', 'support_requested', 'support_opened')
         AND num_nonnulls(run_id, plan_version_id, comment_id) = 0)
 """
+BEFORE = f"""
+    (calculation_id IS NULL AND ({_EARLIER}))
+    OR (kind = 'urgent_purchases' AND calculation_id IS NOT NULL
+        AND num_nonnulls(run_id, plan_version_id, comment_id) = 0)
+"""
 DEADLINES = "'deadline_soon', 'deadline_passed'"
 AFTER = f"""
     (num_nonnulls(sop_cycle_id, sop_stage, sop_task_id) = 0 AND ({BEFORE}))
-    OR (kind IN ({DEADLINES}) AND num_nonnulls(run_id, comment_id) = 0
+    OR (kind IN ({DEADLINES}) AND num_nonnulls(run_id, comment_id, calculation_id) = 0
         AND num_nonnulls(plan_version_id, sop_cycle_id) >= 1 AND (sop_cycle_id IS NULL) = (sop_stage IS NULL)
         AND (sop_task_id IS NULL OR sop_cycle_id IS NOT NULL))
 """
-CHOSEN = "'run_completed', 'run_failed', 'comment_mention', 'comment_reply', 'sso_ending'"  # the others: always told
+CHOSEN = (  # the others: always told
+    "'run_completed', 'run_failed', 'comment_mention', 'comment_reply', 'sso_ending', 'urgent_purchases'"
+)
 
 
 def _kinds(notices: str, preferences: str) -> None:

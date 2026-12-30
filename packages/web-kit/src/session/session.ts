@@ -76,6 +76,8 @@ export type SessionEnd = "expired" | "signed-out";
 export interface SessionOptions {
   /** The customers' app, unless it says otherwise. */
   client?: SignInClient;
+  /** The path of the app that Keycloak sends the user back to: a redirect URI of the client. */
+  callbackPath?: string;
   config?: () => Promise<SignInConfig>;
   /** Leaves the app for this address. */
   open?: (url: string) => void;
@@ -176,18 +178,21 @@ export class Session {
   readonly #channel = new BroadcastChannel(CHANNEL);
   readonly #client: oauth.Client;
   readonly #organizations: boolean;
+  readonly #callback: string;
   readonly #config: () => Promise<SignInConfig>;
   readonly #open: (url: string) => void;
   readonly #post: (url: string, fields: Record<string, string>) => void;
 
   constructor({
     client = CUSTOMERS,
+    callbackPath = CALLBACK_PATH,
     config = loadConfig,
     open = openPage,
     post = postForm,
   }: SessionOptions = {}) {
     this.#client = { client_id: client.id };
     this.#organizations = client.organizations;
+    this.#callback = window.location.origin + callbackPath;
     this.#config = config;
     this.#open = open;
     this.#post = post;
@@ -268,7 +273,7 @@ export class Session {
       url.search = new URLSearchParams({
         client_id: this.#client.client_id,
         response_type: "code",
-        redirect_uri: window.location.origin + CALLBACK_PATH,
+        redirect_uri: this.#callback,
         scope,
         state: pending.state,
         nonce: pending.nonce,
@@ -301,7 +306,7 @@ export class Session {
         this.#client,
         oauth.None(),
         parameters,
-        window.location.origin + CALLBACK_PATH,
+        this.#callback,
         pending.verifier,
         http(insecure),
       );

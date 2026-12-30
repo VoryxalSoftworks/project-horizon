@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Accepted |
-| **Last reviewed** | 2026-12-28 |
+| **Last reviewed** | 2026-12-29 |
 | **Related** | [ADR-0031](../02-adr/0031-platform-admins-and-the-admin-console.md) · [Security §2](../01-architecture/08-multi-tenancy-and-security.md#2-identity) · [The app](../01-architecture/10-frontend.md#22-the-internal-admin-console) · [The realm](../../infra/keycloak/README.md#the-platform-admins-realm) · [The workers](workers.md) |
 
 ---
@@ -41,6 +41,8 @@ A person does each of these, in this order:
 5. **A pull request** that changes `infra/environments/<env>/console.values.yaml`: `enabled: true`, `signIn.issuer`, the single addresses of `identityProvider`, and `telemetry.endpoint`. `ci` fails when one that is required is missing. In `sandbox` it also fails until the [capacity budget](../01-architecture/13-hosting-substrates-and-sandbox.md#51-capacity-budget) has room for 25m of CPU and 224 MiB.
 
 The next deploy starts it, and `smoke.sh` checks it. **A console that does not get ready rolls the whole deploy back,** the customers' roles included, since they are one release: a missing key of the Secret, an identity provider that is not at the addresses given, a realm that is not imported. The version before goes on running.
+
+Tenants asked for in it are created by [the provisioner](provisioner.md#3-turn-it-on-in-an-environment), which is turned on apart. Without it everything else here works, and a request says after 5 minutes that nothing carries it out.
 
 To turn it off, set `enabled: false`: the next deploy removes the pod. Changes made in it stay.
 

@@ -21,7 +21,9 @@ its own (`check_credentials`). After SIGTERM it finishes the attempt in progress
 `READY_FILE` exists once a look for requests has worked: the pod's readiness probe looks for it.
 
 Metrics: `horizon.provisioner.requests` (attempts, by the state they led to), `horizon.provisioner.lag` (seconds since
-the oldest due request fell due) and `horizon.provisioner.last_tick` (Unix seconds). docs/04-operations/provisioner.md.
+the oldest due request fell due), `horizon.provisioner.waiting` (seconds since the oldest open one was asked for) and
+`horizon.provisioner.last_tick` (Unix seconds). They are refreshed after each look and each attempt, so a long queue
+does not look like a process that stopped. docs/04-operations/provisioner.md §6.
 """
 
 from __future__ import annotations
@@ -162,17 +164,27 @@ async def carry_out(unit_of_work: UnitOfWork, stores: Stores, request: tenancy.T
     return await tenancy.settle_request(unit_of_work, request, reason, context)
 
 
-async def run_due(unit_of_work: UnitOfWork, stores: Stores, stop: asyncio.Event | None = None) -> list[str]:
-    """Carry out every request that is due, one at a time; the state each is in after its attempt."""
+async def run_due(
+    unit_of_work: UnitOfWork,
+    stores: Stores,
+    stop: asyncio.Event | None = None,
+    after_each: Callable[[str], Awaitable[None]] | None = None,
+) -> list[str]:
+    """Carry out every request that is due, one at a time; the state each is in after its attempt, which `after_each`
+    is told of before the next begins."""
     states: list[str] = []
     while stop is None or not stop.is_set():
         request = await tenancy.take_request(unit_of_work)
         if request is None:
             break
         try:
-            states.append(await carry_out(unit_of_work, stores, request))
+            state = await carry_out(unit_of_work, stores, request)
         except tenancy.LeaseLost:  # this one took longer than its lease: who has it now says how it went
             logger.warning("a request for a tenant was taken by another attempt", extra={"request": str(request.id)})
+            continue
+        states.append(state)
+        if after_each is not None:
+            await after_each(state)
     return states
 
 
@@ -207,11 +219,14 @@ async def run_provisioner(settings: Settings, stop: asyncio.Event | None = None)
                 asyncio.get_running_loop().add_signal_handler(sig, stop.set)
     meter = metrics.get_meter("horizon.provisioner")
     attempts = meter.create_counter("horizon.provisioner.requests", description="Attempts, by the state they led to")
-    lag = 0.0
+    backlog = tenancy.Backlog(lag=0.0, waiting=0.0)
     last_tick: float | None = None
 
     def observe_lag(_: CallbackOptions) -> list[Observation]:
-        return [Observation(lag)]
+        return [Observation(backlog.lag)]
+
+    def observe_waiting(_: CallbackOptions) -> list[Observation]:
+        return [Observation(backlog.waiting)]
 
     def observe_last_tick(_: CallbackOptions) -> list[Observation]:
         return [] if last_tick is None else [Observation(last_tick)]
@@ -220,24 +235,39 @@ async def run_provisioner(settings: Settings, stop: asyncio.Event | None = None)
         "horizon.provisioner.lag", callbacks=[observe_lag], unit="s", description="Age of the oldest due request"
     )
     meter.create_observable_gauge(
+        "horizon.provisioner.waiting",
+        callbacks=[observe_waiting],
+        unit="s",
+        description="Age of the oldest open request",
+    )
+    meter.create_observable_gauge(
         "horizon.provisioner.last_tick", callbacks=[observe_last_tick], unit="s", description="When a look last worked"
     )
     engine = create_database_engine(settings)
     unit_of_work = UnitOfWork(engine)
     forget_at = 0.0
+
+    async def worked() -> None:
+        """The database answered: the metrics are fresh, and the pod is ready."""
+        nonlocal backlog, last_tick
+        backlog = await tenancy.request_backlog(unit_of_work)
+        last_tick = time.time()
+        READY_FILE.touch()
+
+    async def after_each(state: str) -> None:
+        attempts.add(1, {"state": state})
+        await worked()
+
     try:
         async with open_stores(settings) as stores:
             logger.info("provisioner started")
             while not stop.is_set():
                 try:
-                    for state in await run_due(unit_of_work, stores, stop):
-                        attempts.add(1, {"state": state})
+                    await run_due(unit_of_work, stores, stop, after_each)
                     if time.monotonic() >= forget_at:
                         await tenancy.forget_requests(unit_of_work)
                         forget_at = time.monotonic() + FORGET_EVERY
-                    lag = await tenancy.request_lag(unit_of_work)
-                    last_tick = time.time()
-                    READY_FILE.touch()
+                    await worked()
                 except Exception:  # the database is down: the next look tries again
                     logger.exception("the look for requests failed")
                 with contextlib.suppress(TimeoutError):

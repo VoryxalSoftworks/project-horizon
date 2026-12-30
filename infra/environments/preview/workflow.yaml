@@ -36,3 +36,17 @@ metadata:
 stringData:
   HORIZON_PG_HOST: postgres
   HORIZON_PG_PASSWORD: console_rt-local
+---
+# The provisioner's Secret, in the shape of a deployed one (docs/04-operations/provisioner.md §2). Every value is the local
+# stack's synthetic one (horizon.core.settings, horizon.core.db_roles.local_password).
+apiVersion: v1
+kind: Secret
+metadata:
+  name: horizon-provisioner
+stringData:
+  HORIZON_PG_HOST: postgres
+  HORIZON_PG_PASSWORD: provision_rt-local
+  HORIZON_KEYCLOAK_PROVISIONER_SECRET: horizon-provisioner-local-not-a-secret
+  HORIZON_CH_URL: http://clickhouse:8123
+  HORIZON_CH_KEY: local-clickhouse-passwords
+  HORIZON_CH_PROVISIONER_PASSWORD: horizon-provisioner-local-not-a-secret

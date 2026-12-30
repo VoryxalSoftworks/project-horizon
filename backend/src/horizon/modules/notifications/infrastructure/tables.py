@@ -14,6 +14,7 @@ from sqlalchemy import (
     Column,
     DateTime,
     MetaData,
+    Row,
     SmallInteger,
     Table,
     Text,
@@ -50,6 +51,7 @@ notices = Table(
     Column("sop_cycle_id", Uuid),
     Column("sop_stage", Text),
     Column("sop_task_id", Uuid),
+    Column("calculation_id", Uuid),
     Column("scope", Text, nullable=False),
     Column("in_app", Boolean, nullable=False),  # false: only its mail was wanted
     Column("created_at", DateTime(timezone=True)),
@@ -78,7 +80,7 @@ preferences = Table(
 )
 
 
-def _about(row: Any) -> About:  # noqa: ANN401 - a row of any query that has these columns
+def _about(row: Row[Any]) -> About:
     return About(
         run_id=row.run_id,
         plan_version_id=row.plan_version_id,
@@ -86,6 +88,7 @@ def _about(row: Any) -> About:  # noqa: ANN401 - a row of any query that has the
         sop_cycle_id=row.sop_cycle_id,
         sop_stage=row.sop_stage,
         sop_task_id=row.sop_task_id,
+        calculation_id=row.calculation_id,
         support=row.kind in ALWAYS_TOLD,
     )
 
@@ -117,6 +120,7 @@ async def add_notice(
             sop_cycle_id=about.sop_cycle_id,
             sop_stage=about.sop_stage,
             sop_task_id=about.sop_task_id,
+            calculation_id=about.calculation_id,
             scope=scope,
             in_app=channels.in_app,
         )
@@ -258,6 +262,7 @@ async def lock_due(connection: AsyncConnection, notice_id: UUID) -> Delivery | N
             notices.c.sop_cycle_id,
             notices.c.sop_stage,
             notices.c.sop_task_id,
+            notices.c.calculation_id,
             notices.c.scope,
             (func.now() - notices.c.created_at).label("age"),
         )

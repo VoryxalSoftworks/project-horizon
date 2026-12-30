@@ -1,4 +1,4 @@
-"""What a user is told, where, and how often its mail is tried (issues #115, #108, #546, #551 and #45)."""
+"""What a user is told, where, and how often its mail is tried (issues #115, #108, #546, #551, #553 and #45)."""
 
 from __future__ import annotations
 
@@ -20,11 +20,13 @@ class NoticeKind(StrEnum):
     SUPPORT_OPENED = "support_opened"  # one of them approved it: for all of them
     DEADLINE_SOON = "deadline_soon"  # a day before: for the owners of an S&OP stage or a demand review, or an assignee
     DEADLINE_PASSED = "deadline_passed"  # and as it passes, while the stage, the review or the task is still open
+    URGENT_PURCHASES = "urgent_purchases"  # a calculation has new urgent suggestions: for supply planners
 
 
 # Kinds that nobody can switch off: an admin who did not see them could not say no to somebody looking at the data.
 ALWAYS_TOLD = frozenset({NoticeKind.SUPPORT_REQUESTED, NoticeKind.SUPPORT_OPENED})
 SUPPORT_SCOPE = "support"  # their scope: a notice has one, and these are of the whole tenant
+PURCHASES_SCOPE = "purchases"  # likewise: a purchase calculation is of the whole tenant
 
 
 # The outbox topics of the forecasting module, whose `api` needs the `ml` group (a test keeps the names equal).
@@ -32,6 +34,8 @@ TOPICS = {
     "forecasting.run_completed": NoticeKind.RUN_COMPLETED,
     "forecasting.run_failed": NoticeKind.RUN_FAILED,
 }
+URGENT_TOPIC = "inventory.urgent_purchases_found"  # the inventory module's, for the same reason
+MOST_TOLD = 200  # supply planners told of one calculation: the planners of the scale envelope
 RETENTION = timedelta(days=90)  # notices and the log of their deliveries
 
 
@@ -45,9 +49,9 @@ class Channels:
 
 @dataclass(frozen=True, slots=True)
 class About:
-    """What a notice is of: a forecast run, a comment on a plan version, an access of support, or the deadline of a
-    stage or a task of an S&OP cycle or of the demand review of a plan version. Ids only. None: the company's
-    sign-in."""
+    """What a notice is of: a forecast run, a comment on a plan version, an access of support, a purchase
+    calculation, or the deadline of a stage or a task of an S&OP cycle or of the demand review of a plan version. Ids
+    only. None: the company's sign-in."""
 
     run_id: UUID | None = None
     plan_version_id: UUID | None = None
@@ -55,6 +59,7 @@ class About:
     sop_cycle_id: UUID | None = None
     sop_stage: str | None = None
     sop_task_id: UUID | None = None
+    calculation_id: UUID | None = None
     support: bool = False
 
     @property
@@ -62,6 +67,8 @@ class About:
         """Where the web app shows it."""
         if self.run_id is not None:
             return f"/forecast-runs/{self.run_id}"
+        if self.calculation_id is not None:
+            return "/purchases"
         if self.support:
             return "/admin/support-access"
         if self.comment_id is None and self.plan_version_id is not None:  # a deadline, of a cycle or a demand review
