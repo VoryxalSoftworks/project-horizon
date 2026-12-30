@@ -68,10 +68,12 @@ One API serves our own web app, customer integrations and partners. **The web ap
 ├── /sop-cycles                       (:cancel), /sop-cycles/{id}/plan, …/stages/{stage} (:complete, :reopen), …/tasks (:complete, :reopen, :cancel)
 ├── /decisions
 ├── /inventory/segmentation-settings, /inventory/policy-defaults, /inventory/policies, /inventory/replenishment-settings
+├── /inventory/supply-network    (GET, PUT), /inventory/supply-network/versions, /versions/{version}
 ├── /policy-simulations, /policy-simulations/{id}
 ├── /replenishment-calculations, /replenishment-calculations/{id}
 ├── /recommendations             (GET; :accept, :reject, :reopen), /recommendations/{id}/quantity
 ├── /purchase-releases, /purchase-releases/{id}, /{id}/lines, /{id}/exports
+├── /transfer-releases, /transfer-releases/{id}, /{id}/lines, /{id}/exports
 ├── /accuracy:query
 ├── /metrics:query                  (POST, read-only query of the semantic layer)
 ├── /exports, /imports
@@ -375,6 +377,9 @@ The contract declares them (`horizon.core.http.contract`). Each `/v1` operation 
 | `calculation_not_found` | 404 | Calculation not found | `modules.inventory.domain.errors` |
 | `calculation_running` | 409 | Calculation running | `modules.inventory.domain.errors` |
 | `inventory_balances_old` | 409 | Old inventory balances | `modules.inventory.domain.errors` |
+| `invalid_supply_network` | 422 | Invalid supply network | `modules.inventory.domain.errors` |
+| `supply_network_conflict` | 409 | Supply network changed meanwhile | `modules.inventory.domain.errors` |
+| `supply_network_not_found` | 404 | Supply network version not found | `modules.inventory.domain.errors` |
 | `invalid_order_quantity` | 422 | Invalid order quantity | `modules.inventory.domain.errors` |
 | `invalid_simulation` | 422 | Invalid policy simulation | `modules.inventory.domain.errors` |
 | `nothing_to_release` | 409 | Nothing to release | `modules.inventory.domain.errors` |
@@ -488,6 +493,13 @@ Purchase suggestions (#46, [inventory §6](06-inventory-optimization.md#6-replen
 4. `POST /v1/purchase-releases` hands the accepted suggestions over, or those it names, up to 50,000, and says how many are `left` (`409 nothing_to_release` when there are none). Send an `Idempotency-Key`. A suggestion is in one release only.
 5. An ERP reads `GET /v1/purchase-releases/{id}/lines`, by cursor, also with an API key that has `data.read`. Or `POST /v1/purchase-releases/{id}/exports` with a `format` makes a file, as the exports above; its `kind` is `release`, it has the `release_id`, and its `run_id` is null. Each line has `suggestion_id`, item, location, quantity, order date and expected receipt.
 6. A calculation also starts by itself after a publication and after newer stock balances (#553). `GET` and `PUT /v1/inventory/replenishment-settings` read and change that with `automatic`, true until the tenant turns it off.
+
+Transfers (#127, same section) use the same routes, with what a supply network adds:
+
+1. `GET /v1/inventory/supply-network` answers the whole network, and version 0 without locations until one is saved. `PUT` replaces it, with `inventory_policies.manage`: the `base_version` it was made from (`409 supply_network_conflict` when there is a newer one) and up to 5,000 `locations`. The answer has the new version, or the same one when nothing changed. `GET …/versions` lists them, and `…/versions/{version}` is one of them, whole.
+2. A calculation says the `network_version` it used and how many `transfers` it proposes, besides the purchases in `proposed`.
+3. `GET /v1/recommendations?kind=transfer` lists transfers, also narrowed by `source_location_code`. Without `kind` it lists purchases. A transfer has its `source_location_code`, the `requested_quantity`, and in `limited_by` what cut it: `source_stock`, `source_capacity` or `route_capacity`. Its quantity can be lowered and not raised (`422 invalid_order_quantity`).
+4. `/v1/transfer-releases` has the routes of `/v1/purchase-releases`, for transfers only. A suggestion of the other kind is `404 recommendation_not_found`, and a release of the other kind `404 release_not_found`. Lines and files also have `source_location_code`.
 
 Policy simulations (#128, [inventory §7](06-inventory-optimization.md#7-policy-simulation)) need `inventory_policies.manage`; any role reads them. They change no policy:
 

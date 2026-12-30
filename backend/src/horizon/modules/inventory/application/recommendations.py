@@ -1,5 +1,5 @@
-"""Purchase suggestions, the decisions on them and their releases to the ERP (06-inventory-optimization §6, issue #46):
-the API's side. No numpy: its image has none.
+"""Purchase and transfer suggestions, the decisions on them and their releases to the ERP (06-inventory-optimization
+§6, issues #46 and #127): the API's side. No numpy: its image has none.
 
 Everything that changes a suggestion happens under the tenant's lock, after which the suggestions are read again. So a
 decision is on what the caller saw, or it is refused whole, and two releases never take the same one.
@@ -24,6 +24,7 @@ from horizon.modules.audit import api as audit
 from horizon.modules.inventory.domain.errors import (
     CalculationNotFound,
     CalculationRunning,
+    InvalidOrderQuantity,
     NothingToRelease,
     RecommendationChanged,
     RecommendationNotFound,
@@ -32,6 +33,7 @@ from horizon.modules.inventory.domain.errors import (
 from horizon.modules.inventory.domain.recommendations import (
     MAX_RELEASED,
     Calculation,
+    Kind,
     Recommendation,
     RejectionReason,
     Release,
@@ -42,11 +44,8 @@ from horizon.modules.inventory.domain.recommendations import (
 from horizon.modules.inventory.infrastructure import automation_table
 from horizon.modules.inventory.infrastructure import recommendations_table as table
 
-CALCULATION, RECOMMENDATION, RELEASE = (
-    "replenishment_calculation",
-    "recommendation",
-    "purchase_release",
-)  # audit targets
+CALCULATION, RECOMMENDATION = "replenishment_calculation", "recommendation"  # audit targets
+RELEASES = {Kind.PURCHASE: "purchase_release", Kind.TRANSFER: "transfer_release"}  # the same, and what a caller asks
 FindPlan = Callable[[TenantContext, UUID], Awaitable[tuple[UUID, int]]]  # a plan's run and last edit
 
 
@@ -104,9 +103,14 @@ async def list_recommendations(
     state: State,
     item_code: str | None = None,
     location_code: str | None = None,
+    *,
+    kind: Kind = Kind.PURCHASE,
+    source_location_code: str | None = None,
 ) -> tuple[list[Recommendation], str | None]:
     async with unit_of_work.transaction(context) as connection:
-        return await table.list_recommendations(connection, page, state, item_code, location_code)
+        return await table.list_recommendations(
+            connection, page, kind, state, item_code, location_code, source_location_code
+        )
 
 
 # ---- decisions --------------------------------------------------------------------------------------------- #
@@ -149,10 +153,13 @@ async def change_quantity(
     unit_of_work: UnitOfWork, context: TenantContext, seen: Seen, quantity: float, *, actor: audit.Actor
 ) -> Recommendation:
     """Of one that is still proposed. As `accept`, and raises `InvalidOrderQuantity` for a quantity that
-    does not keep the minimum and the lots."""
+    does not keep the minimum and the lots, or for a transfer above what was suggested: the rest of its source's
+    stock and of the limits is given to other locations."""
     async with _deciding(unit_of_work, context, [seen], {State.PROPOSED}) as (connection, _, found):
         one = found[seen.id]
         check_quantity(quantity, one.minimum_order_quantity, one.lot_multiple)
+        if one.kind is Kind.TRANSFER and quantity > one.suggested_quantity:
+            raise InvalidOrderQuantity(f"the source gives at most {one.suggested_quantity:g} of it to this location")
         if quantity == one.quantity:
             return one
         await table.change(connection, [seen.id], quantity=quantity)
@@ -223,19 +230,26 @@ def _ids(seen: Sequence[Seen]) -> list[UUID]:
 
 
 async def release_in(
-    connection: AsyncConnection, context: TenantContext, seen: Sequence[Seen] | None, *, actor: audit.Actor
+    connection: AsyncConnection,
+    context: TenantContext,
+    seen: Sequence[Seen] | None,
+    *,
+    actor: audit.Actor,
+    kind: Kind = Kind.PURCHASE,
 ) -> tuple[Release, int]:
-    """Give the accepted suggestions, or those of `seen`, to a new release, for good; and how many accepted ones are
-    left. Raises `NothingToRelease`, or as `accept`."""
+    """Give the accepted suggestions of a kind, or those of `seen`, to a new release, for good; and how many accepted
+    ones are left. Raises `NothingToRelease`, or as `accept`: one of another kind is not found."""
     now = await table.lock_recommendations(connection, context.tenant_id)
     if seen is not None:
-        await _checked(connection, seen, {State.ACCEPTED})
-    ids, accepted = await table.accepted_ids(connection, MAX_RELEASED)
+        found = await _checked(connection, seen, {State.ACCEPTED})
+        if any(one.kind is not kind for one in found.values()):
+            raise RecommendationNotFound(f"a {kind.value} release has {kind.value}s only")
+    ids, accepted = await table.accepted_ids(connection, kind, MAX_RELEASED)
     if seen is not None:
         ids = _ids(seen)
     if not ids:
         raise NothingToRelease("no suggestion is accepted and waiting")
-    made = await table.insert_release(connection, context.tenant_id, uuid7(), actor.id, len(ids))
+    made = await table.insert_release(connection, context.tenant_id, uuid7(), kind, actor.id, len(ids))
     moved = await table.release(connection, made.id, ids, now.astimezone(UTC).date())
     if moved != len(ids):
         raise RuntimeError(f"a release took {moved} of {len(ids)} suggestions under the lock")
@@ -244,32 +258,35 @@ async def release_in(
         connection,
         context.tenant_id,
         actor,
-        "purchase_release.created",
-        target=(RELEASE, made.id),
+        f"{RELEASES[kind]}.created",
+        target=(RELEASES[kind], made.id),
         details={"lines": len(ids)},
     )
     return made, accepted - len(ids)
 
 
-async def get_release(unit_of_work: UnitOfWork, context: TenantContext, id_: UUID) -> Release:
+async def get_release(
+    unit_of_work: UnitOfWork, context: TenantContext, id_: UUID, *, kind: Kind | None = Kind.PURCHASE
+) -> Release:
+    """One of this kind, or of any. Raises `ReleaseNotFound`."""
     async with unit_of_work.transaction(context) as connection:
         found = await table.get_release(connection, id_)
-    if found is None:
-        raise ReleaseNotFound("no such purchase release")
+    if found is None or (kind is not None and found.kind is not kind):
+        raise ReleaseNotFound("no such release")
     return found
 
 
 async def list_releases(
-    unit_of_work: UnitOfWork, context: TenantContext, page: PageParams
+    unit_of_work: UnitOfWork, context: TenantContext, page: PageParams, *, kind: Kind = Kind.PURCHASE
 ) -> tuple[list[Release], str | None]:
     async with unit_of_work.transaction(context) as connection:
-        return await table.list_releases(connection, page)
+        return await table.list_releases(connection, kind, page)
 
 
 async def list_lines(
-    unit_of_work: UnitOfWork, context: TenantContext, release_id: UUID, page: PageParams
+    unit_of_work: UnitOfWork, context: TenantContext, release_id: UUID, page: PageParams, *, kind: Kind = Kind.PURCHASE
 ) -> tuple[list[Recommendation], str | None]:
-    await get_release(unit_of_work, context, release_id)
+    await get_release(unit_of_work, context, release_id, kind=kind)
     async with unit_of_work.transaction(context) as connection:
         return await table.list_lines(connection, release_id, page)
 
@@ -283,6 +300,7 @@ LINE_COLUMNS: dict[str, pa.DataType] = {
     "order_date": pa.date32(),
     "expected_receipt": pa.date32(),
 }
+TRANSFER_COLUMNS = {**LINE_COLUMNS, "source_location_code": pa.string()}  # and where it leaves from
 _RENAMED = {"id": "suggestion_id"}
 BLOCK_LINES = 10_000
 
@@ -292,15 +310,15 @@ async def read_release_rows(
 ) -> tuple[list[str], Generator[pa.Table], int]:
     """The header, the blocks and the number of rows of a release's file (`forecasting.api.ReleaseRows`). The blocks
     are for a thread other than the event loop's."""
-    found = await get_release(unit_of_work, context, release_id)
-    header = [_RENAMED.get(name, name) for name in LINE_COLUMNS]
+    found = await get_release(unit_of_work, context, release_id, kind=None)
+    wanted = TRANSFER_COLUMNS if found.kind is Kind.TRANSFER else LINE_COLUMNS
+    header = [_RENAMED.get(name, name) for name in wanted]
     loop = asyncio.get_running_loop()
 
     async def read(after: table.After | None) -> list[Mapping[str, object]]:
         async with unit_of_work.transaction(context) as connection:
             return [
-                dict(row)
-                for row in await table.read_lines(connection, release_id, list(LINE_COLUMNS), after, BLOCK_LINES)
+                dict(row) for row in await table.read_lines(connection, release_id, list(wanted), after, BLOCK_LINES)
             ]
 
     def blocks() -> Generator[pa.Table]:
@@ -310,7 +328,7 @@ async def read_release_rows(
             after = table.After(str(last["item_code"]), str(last["location_code"]), UUID(str(last["id"])))
             columns = {
                 _RENAMED.get(name, name): pa.array([_plain(row[name]) for row in rows], kind)
-                for name, kind in LINE_COLUMNS.items()
+                for name, kind in wanted.items()
             }
             yield pa.table(columns)
 

@@ -154,6 +154,8 @@ POSTGRESQL: Mapping[str, Retention] = {
     "inventory.replenishment_calculations": _BUSINESS,
     "inventory.replenishment_automation": _CONFIGURATION,
     "inventory.segmentation_settings": _CONFIGURATION,
+    "inventory.supply_network_locations": _CONFIGURATION,
+    "inventory.supply_networks": _CONFIGURATION,
     "notifications.deliveries": Retention(
         RecordClass.PERSONAL, "With its notice", EnforcedBy.CASCADE, "notifications.notices"
     ),

@@ -42,6 +42,7 @@ V1 = {
         "review_days": ("float64", False),
         "minimum_order_quantity": ("float64", False),
         "lot_multiple": ("float64", False),
+        "source_location_code": ("string", False),
     },
     "hierarchy_levels": {"hierarchy": ("string", True), "level": ("int64", True), "level_name": ("string", True)},
     "hierarchy_nodes": {
