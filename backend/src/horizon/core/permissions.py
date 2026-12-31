@@ -38,6 +38,8 @@ class Permission(StrEnum):
     USAGE_READ = "usage.read"
     FEATURE_FLAGS_MANAGE = "feature_flags.manage"
     SCIM_PROVISION = "scim.provision"  # no role has it: only an API key made for it (ADR-0033)
+    # People from outside the company (ADR-0036)
+    SUPPLIERS_MANAGE = "suppliers.manage"  # who the suppliers are, and who may come in for them
     # Data
     DATA_READ = "data.read"
     DATA_INGEST = "data.ingest"
@@ -56,6 +58,7 @@ class Permission(StrEnum):
     # Supply
     INVENTORY_POLICIES_MANAGE = "inventory_policies.manage"
     RECOMMENDATIONS_MANAGE = "recommendations.manage"
+    SUPPLIER_SHARES_MANAGE = "supplier_shares.manage"  # what a supplier sees
     # Contribution
     INPUT_MEASURES_EDIT = "input_measures.edit"
     COMMENTS_WRITE = "comments.write"
@@ -73,6 +76,7 @@ MATRIX: Mapping[str, frozenset[Permission]] = MappingProxyType(
                 P.API_KEYS_MANAGE,
                 P.SSO_MANAGE,
                 P.SUPPORT_ACCESS_MANAGE,
+                P.SUPPLIERS_MANAGE,
                 P.CONNECTORS_MANAGE,
                 P.BILLING_MANAGE,
                 P.AUDIT_READ,
@@ -101,7 +105,13 @@ MATRIX: Mapping[str, frozenset[Permission]] = MappingProxyType(
         ),
         DEMAND_PLANNER: frozenset({P.OVERRIDES_EDIT, P.CONSENSUS_EDIT, P.EVENTS_MANAGE, P.COMMENTS_WRITE, P.DATA_READ}),
         SUPPLY_PLANNER: frozenset(
-            {P.INVENTORY_POLICIES_MANAGE, P.RECOMMENDATIONS_MANAGE, P.COMMENTS_WRITE, P.DATA_READ}
+            {
+                P.INVENTORY_POLICIES_MANAGE,
+                P.RECOMMENDATIONS_MANAGE,
+                P.SUPPLIER_SHARES_MANAGE,
+                P.COMMENTS_WRITE,
+                P.DATA_READ,
+            }
         ),
         CONTRIBUTOR: frozenset({P.INPUT_MEASURES_EDIT, P.COMMENTS_WRITE, P.DATA_READ}),
         APPROVER: frozenset({P.STAGES_APPROVE, P.PLANS_PUBLISH, P.COMMENTS_WRITE, P.DATA_READ}),

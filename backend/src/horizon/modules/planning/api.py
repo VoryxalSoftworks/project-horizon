@@ -8,6 +8,8 @@ here (issue #314), and `published_plan` and `read_plan_demand` what a purchase c
 which. `PlanFreezeWorkflow` freezes a published plan as its first period begins, and
 `PlanAccuracyWorkflow` compares the frozen ones with what was sold every day (issue #32).
 
+`last_published_plan` and `read_plan_items` are what a copy for a supplier takes (issue #145).
+
 `plan_metrics` is what a metric query reads a plan's numbers with (issue #563): it answers a `Question`.
 
 `told_of` says whom a comment tells, for the notifications (issue #108), whose event is `ADDED_TOPIC`.
@@ -27,6 +29,7 @@ from collections.abc import Sequence
 from horizon.modules.planning.application.comments import ADDED_TOPIC, told_of
 from horizon.modules.planning.application.export_rows import read_plan_rows
 from horizon.modules.planning.application.plan_demand import PlanItems, plan_to_buy_from, read_plan_demand
+from horizon.modules.planning.application.plan_items import ItemDemand, ItemsOfPlan, LastPublished, read_plan_items
 from horizon.modules.planning.application.plan_metrics import PlanAnswer
 from horizon.modules.planning.application.plan_retention import enroll_plan_retention, preview_plans
 from horizon.modules.planning.application.review_reminders import (
@@ -53,7 +56,7 @@ from horizon.modules.planning.domain.versions import Move, PlanStatus, PlanVersi
 from horizon.modules.planning.http.comments import router as comments_router
 from horizon.modules.planning.http.demand_review import router as demand_review_router
 from horizon.modules.planning.http.edits import router as edits_router
-from horizon.modules.planning.http.exports import exported_plan, published_plan
+from horizon.modules.planning.http.exports import exported_plan, last_published_plan, published_plan
 from horizon.modules.planning.http.fva import router as fva_router
 from horizon.modules.planning.http.grid import ranges_router
 from horizon.modules.planning.http.grid import router as grid_router
@@ -98,7 +101,10 @@ __all__: list[str] = [
     "GridNotReady",
     "Hierarchy",
     "InvalidGridQuery",
+    "ItemDemand",
+    "ItemsOfPlan",
     "Key",
+    "LastPublished",
     "Level",
     "Measure",
     "PlanAnswer",
@@ -120,6 +126,7 @@ __all__: list[str] = [
     "exported_plan",
     "fva_router",
     "grid_router",
+    "last_published_plan",
     "lock_plan",
     "locks_router",
     "make_move",
@@ -129,6 +136,7 @@ __all__: list[str] = [
     "ranges_router",
     "published_plan",
     "read_plan_demand",
+    "read_plan_items",
     "read_plan_rows",
     "remind_of_review",
     "review_told",

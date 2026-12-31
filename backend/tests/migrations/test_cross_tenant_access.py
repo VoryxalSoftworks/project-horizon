@@ -44,6 +44,7 @@ from fastapi.routing import APIRoute, iter_route_contexts
 from live_support import tab
 from members_support import InMemoryDirectory
 from redis.asyncio import Redis
+from supplier_support import InMemoryAccounts
 from temporalio.api.common.v1 import Payload
 from temporalio.exceptions import ApplicationError
 from temporalio.testing import ActivityEnvironment
@@ -113,6 +114,7 @@ SOON = (datetime.now(UTC) + timedelta(days=9)).isoformat()  # a deadline
 FIRST_STAGE, STAGES = "demand", ("demand", "supply", "pre_sop", "executive", "publish")
 STAGE = {"owners": ["user-8"], "due_at": SOON}
 CYCLE = {"scope": "default", "month": "2031-01", "stages": dict.fromkeys(STAGES, STAGE)}
+SHARED = {"name": "Share", "scope": "suppliers", "items": [{"item_code": "A"}], "periods": 2}
 EDIT = {"operation": "scale", "value": 2, "scope": []}
 INVITATION = {"email": "ana@example.test", "roles": ["viewer"]}
 # Open to a key, but no key can succeed there: an invitation is a user's.
@@ -250,6 +252,18 @@ BODIES: dict[str, dict[str, Any]] = {
         "Operations": [{"op": "replace", "path": "active", "value": False}],
     },
     "PUT /v1/dq-settings": {"referential_integrity": "warning"},
+    "POST /v1/suppliers": {"code": "S-1", "name": "Supplier"},
+    "PUT /v1/suppliers/{supplier_id}": {"code": "S-2", "name": "Changed"},
+    "POST /v1/suppliers/{supplier_id}:end": {},
+    "POST /v1/suppliers/{supplier_id}/people": {"email": "ana@supplier.example"},
+    "POST /v1/suppliers/{supplier_id}/people/{person_id}:renew": {},
+    "POST /v1/suppliers/{supplier_id}/people/{person_id}:end": {},
+    "POST /v1/supplier-shares": {"supplier_id": "{supplier_id}", **SHARED},
+    "PUT /v1/supplier-shares/{share_id}": {**SHARED, "name": "Changed"},
+    "POST /v1/supplier-shares/{share_id}:end": {},
+    "POST /v1/supplier-copies": {"share_ids": ["{ask_share_id}"]},
+    "POST /v1/supplier-copies:send": {"copy_ids": ["{send_copy_id}"]},
+    "POST /v1/supplier-copies/{copy_id}:withdraw": {},
     "PUT /v1/feature-flags/{key}": {"enabled": False},
     "POST /v1/policy-simulations": {"run_id": "{run_id}", "policies": [{"name": "faster", "lead_time_days": 1}]},
     "POST /v1/replenishment-calculations": {"plan_version_id": "{published_plan_version_id}"},
@@ -293,6 +307,8 @@ BODIES: dict[str, dict[str, Any]] = {
 # Query parameters that name a row, by route. Both callers are the user `user-1`, each in its own tenant.
 QUERIES: dict[str, dict[str, str]] = {
     "GET /v1/audit-events": {"actor_id": "user-1", "target_id": "{upload_id}"},
+    "GET /v1/supplier-shares": {"supplier_id": "{supplier_id}"},
+    "GET /v1/supplier-copies": {"share_id": "{share_id}"},
     "GET /v1/webhook-deliveries": {"webhook_id": "{webhook_id}"},
     "GET /v1/plan-versions/{plan_version_id}/people": {"q": "ze"},
 }
@@ -612,6 +628,7 @@ async def build(stack: Any, opened: AsyncExitStack[Any]) -> World:  # noqa: ANN4
             web_url="https://app.example.test",
             tenant_keys=tenant_keys(settings),
             webhook_sender=NoWebhook(),
+            supplier_accounts=InMemoryAccounts(),
         )
         jobs.update({job.name: job for job in registered(queues, role, resources)})
 
@@ -999,6 +1016,7 @@ async def fill(world: World) -> None:
     )["id"]
     await buy(world, ready[f"{move}:freeze plan_version_id"])
     await compare_policies(world)
+    await share_with_suppliers(world)
     # An upload of acme's agent that still waits for its parts.
     gateway = next(surface for surface in world.surfaces if surface.name == "gateway")
     waiting = await gateway.http.post(
@@ -1074,6 +1092,54 @@ async def compare_policies(world: World) -> None:
     asked = await world.request(world.surfaces[0], "POST /v1/policy-simulations", world.acme)
     assert asked.status_code == 202, asked.text
     world.ids["simulation_id"] = world.inputs["simulation_id"] = asked.json()["id"]
+
+
+async def share_with_suppliers(world: World) -> None:
+    """A supplier of acme with a person and a copy that it reads, and one for each step that ends something. The plan
+    is of a scope of its own: what the sweep publishes is not what a copy waits to be sent of."""
+    api, acme = world.surfaces[0], world.acme
+    await world.admin.execute(
+        "INSERT INTO planning.plan_versions (tenant_id, id, scope, version, name, run_id, created_by, status, "
+        "submitted_at, submitted_by, published_at, published_by) "
+        "VALUES ($1, $2, 'suppliers', 1, 'Of suppliers', $3, 'user-1', 'published', now(), 'user-1', now(), 'user-1')",
+        *(acme.tenant_id, uuid.uuid4(), uuid.UUID(world.ids["run_id"])),
+    )
+
+    async def ask(path: str, expect: int, body: dict[str, Any]) -> dict[str, Any]:
+        answer = await api.http.post(f"/v1/{path}", json=body, headers=dict(api.headers[acme]))
+        assert answer.status_code == expect, answer.text
+        return answer.json()  # type: ignore[no-any-return]
+
+    async def share(supplier: str) -> str:
+        return str((await ask("supplier-shares", 201, {"supplier_id": supplier, **SHARED}))["id"])
+
+    async def copy_of(share_id: str) -> str:
+        asked = await ask("supplier-copies", 202, {"share_ids": [share_id]})
+        assert await world.as_tenant(acme, "suppliers.copies.prepare") is True
+        return str(asked["copies"][0]["id"])
+
+    one, other = [(await ask("suppliers", 201, {"code": code, "name": "Synthetic"}))["id"] for code in ("S-8", "S-9")]
+    world.ids["supplier_id"] = one
+    world.ids["POST /v1/suppliers/{supplier_id}:end supplier_id"] = other
+    people = "POST /v1/suppliers/{supplier_id}/people/{person_id}"
+    for step in ("end", "renew"):
+        invited = await ask(f"suppliers/{one}/people", 202, {"email": f"{step}@supplier.example"})
+        world.ids["person_id"] = world.ids[f"{people}:{step} person_id"] = invited["id"]
+    assert await world.as_tenant(acme, "suppliers.people.see_to") is False
+    # As the portal's door does it: `test_supplier_isolation.py` has that one.
+    await world.admin.execute("SET session_replication_role = replica")
+    await world.admin.execute(
+        "UPDATE suppliers.people SET accepted_at = now() WHERE id = $1", uuid.UUID(world.ids["person_id"])
+    )
+    await world.admin.execute("SET session_replication_role = origin")
+
+    world.ids["share_id"] = await share(one)
+    world.ids["POST /v1/supplier-shares/{share_id}:end share_id"] = await share(other)
+    world.ids["ask_share_id"] = await share(other)
+    world.ids["copy_id"] = await copy_of(world.ids["share_id"])
+    await ask("supplier-copies:send", 200, {"copy_ids": [world.ids["copy_id"]]})
+    world.ids["send_copy_id"] = await copy_of(await share(one))
+    world.ids["POST /v1/supplier-copies/{copy_id}:withdraw copy_id"] = await copy_of(await share(one))
 
 
 @pytest.fixture(scope="module")
@@ -1334,7 +1400,8 @@ def test_no_cached_value_reaches_another_tenant(world: Shared) -> None:
     w, runner = world
     api = w.surfaces[0]
     # Answers are compared below, and `/readyz` changes when a dependency is slow. The route sweep covers it.
-    unsteady = {"GET /readyz"}
+    # The copies of a share are refused with the request's id in the answer: they too are in that sweep.
+    unsteady = {"GET /readyz", "GET /v1/supplier-copies"}
     reads = [
         route
         for route in api.routes()

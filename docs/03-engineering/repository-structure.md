@@ -31,6 +31,7 @@ Horizon is a **monorepo**. Everything that ships together lives together: backen
 │   │   │   ├── planning/
 │   │   │   ├── sop/
 │   │   │   ├── inventory/
+│   │   │   ├── suppliers/        # forecasts for suppliers, and their people (ADR-0036)
 │   │   │   ├── scenarios/
 │   │   │   ├── copilot/
 │   │   │   ├── notifications/
@@ -45,6 +46,7 @@ Horizon is a **monorepo**. Everything that ships together lives together: backen
 │   │   └── entrypoints/          # api.py, worker.py, ml.py, copilot.py
 │   ├── src/horizon_gateway/      # ingestion gateway for Bridge Agents: separate image; imports only horizon.core + ingestion contracts
 │   ├── src/horizon_console/      # internal admin console (ADR-0031): imports only horizon.core + tenancy, billing and audit contracts
+│   ├── src/horizon_portal/       # supplier portal (ADR-0036): imports only horizon.core + suppliers contracts; in no image yet
 │   ├── migrations/               # Alembic
 │   ├── templates/module/         # the §2 module layout that `make module` copies
 │   └── tests/
@@ -65,7 +67,8 @@ Horizon is a **monorepo**. Everything that ships together lives together: backen
 │   └── docker/                   # Dockerfiles, compose for local dev; the admin console's two have ignore files of their own
 ├── api/
 │   ├── openapi.yaml              # committed contract, diffed in CI
-│   └── console.openapi.yaml      # the internal admin console's own contract, for its app only
+│   ├── console.openapi.yaml      # the internal admin console's own contract, for its app only
+│   └── portal.openapi.yaml       # the supplier portal's own contract
 ├── tools/
 │   ├── workbot/                  # claims, dependencies, evidence and deployment gates (GitHub Actions)
 │   └── governance/               # applies teams, labels, environments, rulesets and the roadmap backlog; reports roadmap progress

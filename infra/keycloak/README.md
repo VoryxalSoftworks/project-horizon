@@ -105,3 +105,18 @@ A federated user is refused (`federated_user`): their second factor is their ide
 **One who leaves, or whose key or session may be stolen.** Disable the user and sign out their sessions: their access ends within 5 minutes. Their changes are in the log of each tenant, as `platform_admin` with their user id. The event names what a change of plan replaced.
 
 **A lost key.** Confirm who is asking by a call, delete the credential, set a new temporary password, and go on as for a new one.
+
+## The suppliers' realm
+
+`horizon-suppliers-realm.json` is the realm `horizon-suppliers`: the accounts of the people who read forecasts for a customer's supplier ([ADR-0036](../../docs/02-adr/0036-let-suppliers-in-through-a-door-of-their-own.md)). They are nobody's members, so they are apart from the customers' realm. Which customers a person reads for is in the database, not here.
+
+| Part | Setting |
+|---|---|
+| Sign-in | A password and a second factor (OTP or security key), as a local account of the customers' realm |
+| Other ways in | None: no self-registration, identity provider or password grant. An account is made only by an invitation |
+| `horizon-portal` | Bearer-only: the audience of the tokens. It has no role |
+| `horizon-portal-web` | Public client, Authorization Code + PKCE S256. The portal refuses a token of any other client |
+| `horizon-supplier-accounts` | Confidential client, client credentials only, with `manage-users` of this realm: the identity worker makes, mails and deletes accounts with it. Its secret is `HORIZON_KEYCLOAK_SUPPLIER_ACCOUNTS_SECRET`, made as that of `horizon-members` and mounted only into that worker and the operator jobs that erase a tenant or answer a data subject |
+| Tokens and sessions | As the customers' realm: 270 s, 30 minutes idle, 10 hours at most |
+
+No deployed environment has this realm yet.

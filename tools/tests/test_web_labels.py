@@ -237,9 +237,9 @@ def test_the_notice_of_a_support_request_names_what_the_approval_opens() -> None
 
 
 def recorded_actions() -> set[str]:
-    """Every action the backend's code names: in the mark of a route or an activity, or in what records an event."""
+    """Every action that the code of the backend's services names: in the mark of a route or an activity, or in what records an event."""
     found = set()
-    for file in BACKEND.rglob("*.py"):
+    for file in BACKEND.parent.rglob("*.py"):
         if "tests" in file.parts:
             continue
         for call in ast.walk(ast.parse(file.read_text(encoding="utf-8"))):

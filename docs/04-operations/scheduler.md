@@ -17,14 +17,14 @@ Starting is not doing: each kind of work runs on a worker of its queue. The kind
 | Kind (`core.due_work.kind`) | Queue |
 |---|---|
 | `forecast-run` | `horizon-forecast` |
-| `projection-retention`, `run-retention`, `plan-retention`, `plan-freeze`, `plan-accuracy` | `horizon-projection-load` |
+| `projection-retention`, `run-retention`, `plan-retention`, `plan-freeze`, `plan-accuracy`, `supplier-copies` | `horizon-projection-load` |
 | `outbox-dispatch`, `idempotency-purge`, `grant-runs-purge` | `horizon-default` |
 | `daily-usage`, `monthly-invoice`, `clickhouse-users` | `horizon-billing` |
 | `daily-audit` | `horizon-audit` |
 | `notification-mail` | `horizon-notifications` |
 | `webhook-delivery` | `horizon-webhooks` |
 | `members-sync` | `horizon-identity` |
-| `scim-apply` | `horizon-identity` |
+| `scim-apply`, `supplier-access` | `horizon-identity` |
 | `sample-load` | `horizon-ingest`, then `horizon-forecast` |
 | `erased-records`, `sso-reminder`, `scim-key-reminder`, `support-access`, `sop-deadline`, `demand-review-deadline` | none: the scheduler does it itself |
 

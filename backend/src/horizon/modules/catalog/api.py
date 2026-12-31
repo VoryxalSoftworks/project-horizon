@@ -34,6 +34,7 @@ from horizon.modules.catalog.domain.errors import (
     MasterDataRejected,
 )
 from horizon.modules.catalog.http.router import router
+from horizon.modules.catalog.infrastructure.hierarchy_reads import read_item_units as read_item_units_in
 from horizon.modules.catalog.infrastructure.hierarchy_reads import read_latest as read_latest_hierarchy_versions_in
 from horizon.modules.catalog.infrastructure.hierarchy_reads import read_level_counts as read_hierarchy_level_counts_in
 from horizon.modules.catalog.infrastructure.hierarchy_reads import read_lines as read_hierarchy_lines_in
@@ -60,6 +61,7 @@ __all__: list[str] = [
     "read_hierarchy_lines_in",
     "read_hierarchy_members_in",
     "read_item_locations",
+    "read_item_units_in",
     "read_items_launched_after",
     "read_items_no_longer_sold",
     "read_known_codes",
