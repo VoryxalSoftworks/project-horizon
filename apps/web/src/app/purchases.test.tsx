@@ -572,3 +572,100 @@ describe("how an action ended", () => {
     expect(shop.asked).toHaveLength(reads);
   });
 });
+
+describe("automatic calculations", () => {
+  const on = ptBR["purchases.automatic.on"];
+  const off = ptBR["purchases.automatic.off"];
+  const turnOff = () => screen.findByRole("button", { name: ptBR["purchases.automatic.turnOff"] });
+  const turnOn = () => screen.findByRole("button", { name: ptBR["purchases.automatic.turnOn"] });
+
+  it.each([
+    [true, on],
+    [false, off],
+  ])("says whether calculations start by themselves: %s", async (automatic, words) => {
+    shop.automatic = automatic;
+    open();
+    expect(await says(words)).toBeInTheDocument();
+    for (const list of ["accepted", "rejected"] as const) {
+      press(ptBR[`purchases.list.${list}`]);
+      await screen.findByRole("heading", { name: ptBR[`purchases.list.${list}`] });
+      expect(screen.getByText(words)).toBeInTheDocument();
+    }
+  });
+
+  it("keeps the list when the setting cannot be read", async () => {
+    shop.settingsRefused = refusal(429, "rate_limited");
+    open();
+    await listed(["P9", "P1", "P5"]);
+    expect(await says(ptBR["purchases.error.rate_limited"])).toBeInTheDocument();
+    expect(screen.queryByText(on)).not.toBeInTheDocument();
+    shop.settingsRefused = undefined;
+    press(ptBR["common.retry"]);
+    expect(await says(on)).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: ptBR["purchases.automatic.title"] })).toHaveFocus();
+  });
+
+  it("turns automatic calculations off and on, and says what each does", async () => {
+    open();
+    const button = await turnOff();
+    expect(button).toHaveAccessibleDescription(ptBR["purchases.automatic.about"]);
+    fireEvent.click(button);
+    expect(await says(ptBR["purchases.automatic.turnedOff"])).toBeInTheDocument();
+    expect(screen.getByText(off)).toBeInTheDocument();
+    expect(lastSent()).toEqual({
+      path: "/inventory/replenishment-settings",
+      body: { automatic: false },
+    });
+    fireEvent.click(await turnOn());
+    expect(await says(ptBR["purchases.automatic.turnedOn"])).toBeInTheDocument();
+    expect(screen.getByText(on)).toBeInTheDocument();
+    expect(lastSent().body).toEqual({ automatic: true });
+  });
+
+  it("only shows the setting without the permission", async () => {
+    open("/purchases", meFixture());
+    expect(await says(on)).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: ptBR["purchases.automatic.turnOff"] }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByText(ptBR["purchases.automatic.about"])).not.toBeInTheDocument();
+    expect(shop.sent).toEqual([]);
+  });
+
+  it("says that a change was refused and shows what is saved", async () => {
+    open();
+    const button = await turnOff();
+    shop.automatic = false; // somebody else turned it off meanwhile
+    shop.next = refusal(403, "forbidden");
+    fireEvent.click(button);
+    expect(
+      await says(`A mudança não foi feita. ${ptBR["purchases.error.forbidden"]}`),
+    ).toBeInTheDocument();
+    expect(screen.getByText(off)).toBeInTheDocument();
+    expect(await turnOn()).toBeInTheDocument();
+  });
+
+  it("reads what is saved when the answer is lost", async () => {
+    open();
+    const button = await turnOff();
+    shop.next = "lost";
+    fireEvent.click(button);
+    expect(await says(ptBR["purchases.automatic.lost"])).toBeInTheDocument();
+    expect(screen.getByText(off)).toBeInTheDocument();
+  });
+
+  it("says that the state is not known when it cannot be read after a refusal", async () => {
+    open();
+    const button = await turnOff();
+    shop.next = refusal(403, "forbidden");
+    shop.settingsRefused = refusal(429, "rate_limited");
+    fireEvent.click(button);
+    expect(await says(ptBR["purchases.automatic.notKnown"])).toBeInTheDocument();
+    expect(screen.queryByText(on)).not.toBeInTheDocument();
+    expect(screen.queryByText(off)).not.toBeInTheDocument();
+    shop.settingsRefused = undefined;
+    press(ptBR["common.retry"]);
+    expect(await says(on)).toBeInTheDocument();
+    expect(screen.queryByText(ptBR["purchases.automatic.notKnown"])).not.toBeInTheDocument();
+  });
+});
