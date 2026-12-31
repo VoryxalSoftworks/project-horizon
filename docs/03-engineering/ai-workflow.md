@@ -130,7 +130,7 @@ Context is re-sent on every turn, so every line loaded at the start of a session
 | Delegate noise | Wide searches go to Explore and check runs to `verifier`. Their raw output never enters the main context. |
 | Right model per job | Haiku for verification, Sonnet for review and most implementation, Opus for Tier 3 plans and hard debugging. |
 | No echo | Don't re-read edited files, paste logs or restate the plan. Replies are results only. |
-| Compact deliberately | `/compact` at about 60 % of context during a long build, after a green commit. |
+| Compact early | `.claude/settings.json` compacts as a conversation nears 300,000 tokens (`autoCompactWindow`). It holds for every model, and over the size in a person's own user settings. Claude Code's default is about 400,000. The session of #596 ran with 700,000 and grew to 665,000: by an estimate on its transcript, 400,000 would have cost about 22 % less, 300,000 about 28 %, and 200,000 hardly less than that with twice as many compactions. For another size in your own sessions: `.claude/settings.local.json`. |
 | Bounded retries | 2 failed fixes for the same error → escalate (§7) instead of looping. |
 
 ## 7. Stop and escalate

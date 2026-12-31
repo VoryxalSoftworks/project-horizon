@@ -321,6 +321,13 @@ def test_each_issue_gets_a_session_and_the_ready_ones_are_archived_together() ->
         assert condition in close, condition
 
 
+def test_long_conversations_are_compacted_early() -> None:
+    """Issue #642: each call sends the whole conversation again. Without a limit one session reached 665,000 tokens."""
+    settings = json.loads(read(".claude/settings.json"))
+    assert settings["autoCompactWindow"] == 300_000
+    assert "CLAUDE_CODE_AUTO_COMPACT_WINDOW" not in settings.get("env", {}), "it would win over a person's own choice"
+
+
 def test_every_agent_gets_the_runner_rule() -> None:
     command = "uv run --no-project tools/runner/enrol.py --auto"
     for path in ("AGENTS.md", ".claude/skills/work/SKILL.md"):

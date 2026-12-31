@@ -9,6 +9,7 @@ acceptance = [
   "The session that started them checks each one, names the ready ones in one list, and archives all of them on one yes",
   "A session that still has something open is not in the list, and it is said why",
   "A session without one that started it still asks for itself",
+  "A conversation is compacted as it nears 300,000 tokens, for everybody who works in this repository",
 ]
 prereqs = []
 evidence = "merged-pr"
