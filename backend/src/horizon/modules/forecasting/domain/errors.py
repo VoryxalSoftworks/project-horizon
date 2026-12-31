@@ -27,6 +27,22 @@ class HistoryTooShort(ForecastingError):
     title = "Not enough history for a forecast run"
 
 
+class TooManySeries(ForecastingError):
+    """The snapshot has more series than one run may have (`RunCaps`): the run is refused before it computes."""
+
+    code = "too_many_series"
+    status = 422
+    title = "Too many series for a forecast run"
+
+
+class RunLimitReached(ForecastingError):
+    """The tenant has as many runs that did not end as it may have at once (`RunCaps`)."""
+
+    code = "run_limit_reached"
+    status = 409
+    title = "Forecast run limit reached"
+
+
 class ModelWeightsUnavailable(ForecastingError):
     """A run names a pretrained model whose pinned weights the lake does not have, or has other bytes for."""
 

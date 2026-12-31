@@ -150,21 +150,22 @@ async def _lease(
                 WITH clock AS (
                     SELECT coalesce(CAST(:now AS timestamptz), now()) AS at  -- the database's time; a test's own day
                 ), candidates AS (
-                    SELECT tenant_id, kind, item_id, due_at FROM core.due_work, clock
+                    -- By when each could be taken: rows that wait again and again do not go before newer work.
+                    SELECT tenant_id, kind, item_id, greatest(due_at, held_until) AS since FROM core.due_work, clock
                     WHERE due_at <= clock.at AND (leased_until IS NULL OR leased_until <= clock.at)
                       AND (held_until IS NULL OR held_until <= clock.at)
                       AND kind = ANY(:kinds)
-                    ORDER BY due_at
+                    ORDER BY since
                     LIMIT :scan
                     FOR UPDATE SKIP LOCKED
                 ), picked AS (
                     SELECT tenant_id, kind, item_id FROM (
-                        SELECT tenant_id, kind, item_id, due_at,
-                               row_number() OVER (PARTITION BY tenant_id ORDER BY due_at) AS position
+                        SELECT tenant_id, kind, item_id, since,
+                               row_number() OVER (PARTITION BY tenant_id ORDER BY since) AS position
                         FROM candidates
                     ) ranked
                     WHERE position <= :per_tenant
-                    ORDER BY due_at
+                    ORDER BY since
                     LIMIT :limit
                 )
                 UPDATE core.due_work d SET leased_until = clock.at + :lease
@@ -243,6 +244,15 @@ async def _failed(engine: AsyncEngine, work: DueWork, now: datetime | None) -> N
 type Starter = Callable[[TenantContext, str, datetime, datetime], Awaitable[datetime | None]]
 
 
+class StartLater(Exception):  # noqa: N818 - not an error: the start waits
+    """Raised by a starter that cannot start now, though nothing failed: the row keeps its due time and is looked at
+    again after `wait`. It is on hold until then, so it counts neither as late nor as a failed start."""
+
+    def __init__(self, wait: timedelta) -> None:
+        super().__init__(f"to be started after {wait}")
+        self.wait = wait
+
+
 @dataclass(frozen=True, slots=True)
 class Tick:
     started: int  # rows whose starter ran
@@ -262,10 +272,11 @@ async def run_due(
     stop: asyncio.Event | None = None,
 ) -> Tick:
     """One tick: lease what is due and run each row's starter, `at_once` at a time. A starter that raises or runs
-    longer than `START_TIMEOUT` is held back (`backoff`), and the tick goes on with the others. A row whose
-    tenant is not active is put on hold and counts as neither started nor failed, unless its kind is one of
-    `while_closed`. Rows not begun once `stop` is set, or after `BEGIN_WITHIN`, are given back, so a tick ends in
-    `BEGIN_WITHIN` and one start's time at most. Times are the database's; `now` replaces them in tests only."""
+    longer than `START_TIMEOUT` is held back (`backoff`), and the tick goes on with the others. A row whose starter
+    raises `StartLater`, or whose tenant is not active (unless its kind is one of `while_closed`), is put on hold
+    and counts as neither started nor failed. Rows not begun once `stop` is set, or after `BEGIN_WITHIN`, are given
+    back, so a tick ends in `BEGIN_WITHIN` and one start's time at most. Times are the database's; `now` replaces
+    them in tests only."""
     taken_at, leased = await _lease(engine, now, list(starters), limit, per_tenant)
     if taken_at is None:  # nothing was due
         return Tick(0, 0, full=False)
@@ -286,7 +297,11 @@ async def run_due(
                     context = TenantContext(work.tenant_id)
                     if work.kind not in while_closed and await _held(unit_of_work, context, work, at):
                         return
-                    next_due = await starters[work.kind](context, work.item_id, work.due_at, at)
+                    try:
+                        next_due = await starters[work.kind](context, work.item_id, work.due_at, at)
+                    except StartLater as later:
+                        await _wait(engine, work, at + later.wait)
+                        return
                 await _finish(engine, work, next_due)
                 outcomes.append(True)
             except Exception:  # one tenant's failure never stops the tick
@@ -319,6 +334,23 @@ async def _held(unit_of_work: UnitOfWork, context: TenantContext, work: DueWork,
             key | {"until": at + HOLD},
         )
     return True
+
+
+async def _wait(engine: AsyncEngine, work: DueWork, until: datetime) -> None:
+    async with engine.begin() as connection:
+        await connection.execute(
+            text(
+                "UPDATE core.due_work SET leased_until = NULL, held_until = :until, attempts = 0 "
+                "WHERE tenant_id = :tenant AND kind = :kind AND item_id = :item AND due_at = :due"
+            ),
+            {
+                "tenant": work.tenant_id,
+                "kind": work.kind,
+                "item": work.item_id,
+                "due": work.due_at,
+                "until": until,
+            },
+        )
 
 
 async def _give_back(engine: AsyncEngine, work: DueWork) -> None:

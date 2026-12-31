@@ -171,11 +171,23 @@ Valkey, Ray scratch space and Temporal have no volumes of their own: they use th
 ### 5.3 Workload limits
 
 These limits keep sandbox inside its budget without changing any behaviour of the code:
-- **Forecast runs:** the sandbox Temporal task queue for runs has concurrency 1, and each run is capped at 5,000 series. Tenant isolation per Ray cluster is unchanged.
+- **Forecast runs:** each run is capped at 5,000 series, and a tenant has one at a time. The one compute worker also takes one run at a time, whoever it is of. Tenant isolation per Ray cluster is unchanged.
 - **Tenants:** at most 10 demo tenants.
 - **Ingestion:** at most 50 MB per upload.
 
-The caps are configuration values (`HORIZON_LIMITS_SERIES_PER_RUN`, `_RUN_CONCURRENCY`, `_TENANTS`, `_UPLOAD_MB`), and every environment has them; only the values differ. Each deployed environment sets them under `api.limits` in `infra/environments/<env>/api.values.yaml`, and the API refuses to start without them (roles that enforce no cap, such as the migration job, don't read them). The `dev`, `staging` and `production` values are provisional until M1.0 provisions those environments.
+The caps are configuration values (`HORIZON_LIMITS_SERIES_PER_RUN`, `_RUN_CONCURRENCY`, `_TENANTS`, `_UPLOAD_MB`), and every environment has them; only the values differ. Each deployed environment sets them under `api.limits` in `infra/environments/<env>/api.values.yaml`, and the API refuses to start without them (roles that enforce no cap, such as the migration job, don't read them). The scheduler gets the same values from the same place, and refuses to start without them too. The `dev`, `staging` and `production` values are provisional until M1.0 provisions those environments.
+
+Where the caps on forecast runs hold (#284):
+
+| Cap | What it counts | Start through the API, or of the sample data | Scheduled start |
+|---|---|---|---|
+| `HORIZON_LIMITS_SERIES_PER_RUN` | Every series of the run's demand snapshot, from the count that PostgreSQL has of it (`ingestion.dq_readiness`) | Refused, `422 too_many_series` | The run is registered and fails with `too_many_series` before it computes, so whoever saved the schedule is told |
+| `HORIZON_LIMITS_RUN_CONCURRENCY` | The tenant's runs that did not end, those that no worker registered yet included; never another tenant's | Refused, `409 run_limit_reached`; the sample's load asks again | Waits, and is looked at again every 15 minutes. When the schedule's next due time comes first it is given up, with `forecast_schedule.missed` in the audit log |
+
+- The worker checks the series of every run again, with the cap that its start carried. It counts a snapshot that nobody counted, once.
+- `run_concurrency` is per tenant. What an environment computes at once is its number of compute workers, one run each.
+- `HORIZON_LIMITS_TENANTS` is not enforced yet.
+- These caps protect the machines, and they block. The active series of a tenant's plan are another number, which never stops a forecast ([pricing §5](../00-product/pricing-and-packaging.md)).
 
 ## 6. Zero-cost guardrails
 

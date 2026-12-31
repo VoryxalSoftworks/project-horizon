@@ -21,6 +21,10 @@ export function errorMessage(code: string): MessageId {
       return "review.error.export_timeout";
     case "invalid_run_request":
       return "forecast.error.invalid_run_request";
+    case "run_limit_reached":
+      return "forecast.error.run_limit_reached";
+    case "too_many_series":
+      return "forecast.error.too_many_series";
     case "demand_snapshot_not_found":
       return "forecast.error.demand_snapshot_not_found";
     case "inventory_snapshot_not_found":
@@ -41,6 +45,8 @@ export function reasonMessage(code: string | null): MessageId | undefined {
   switch (code) {
     case "history_too_short":
       return "forecast.reason.history_too_short";
+    case "too_many_series":
+      return "forecast.reason.too_many_series";
     case "run_timed_out":
       return "forecast.reason.run_timed_out";
     case "run_lost":

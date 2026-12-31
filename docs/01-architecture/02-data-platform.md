@@ -573,11 +573,11 @@ The first production cell is sized from the result of this test ([infrastructure
 | PostgreSQL: `forecasting.exports` | derived | With its run or its plan | database function `forecasting.expire_runs` |
 | PostgreSQL: `forecasting.pruned_projections`, `forecasting.run_accuracy`, `forecasting.run_projections`, `forecasting.runs` | derived | With its run: 400 days | database function `forecasting.expire_runs` |
 | PostgreSQL: `forecasting.run_pins`, `planning.adjustment_folds`, `planning.adjustments`, `planning.grid_load_failures`, `planning.plan_version_hierarchies`, `planning.plan_versions` | business | Frozen: 2 or 5 years, or the contract's | database function `planning.expire_frozen_plans` |
+| PostgreSQL: `forecasting.run_starts`, `ingestion.retention_sweeps`, `ingestion.source_mapping_runs`, `tenancy.clickhouse_users` | technical | Until the tenant is erased | erasure of the tenant (#462) |
 | PostgreSQL: `identity.user_preferences`, `notifications.preferences`, `tenancy.members` | personal | Until the user is deleted or the tenant is erased | erasure of the tenant (#462) |
 | PostgreSQL: `ingestion.demand_snapshot_files`, `ingestion.demand_snapshots`, `ingestion.dq_readiness` | business | The last 26 versions, and those in use | database function `ingestion.remove_demand_snapshots` |
 | PostgreSQL: `ingestion.dq_batch_profiles`, `ingestion.dq_reports`, `ingestion.dq_series` | derived | Until the tenant is erased | erasure of the tenant (#462) |
 | PostgreSQL: `ingestion.inventory_snapshot_files`, `ingestion.inventory_snapshots` | business | The last 26 versions, and those in use | database function `ingestion.remove_inventory_snapshots` |
-| PostgreSQL: `ingestion.retention_sweeps`, `ingestion.source_mapping_runs`, `tenancy.clickhouse_users` | technical | Until the tenant is erased | erasure of the tenant (#462) |
 | PostgreSQL: `notifications.deliveries` | personal | With its notice | foreign key `notifications.notices` |
 | PostgreSQL: `notifications.notices` | personal | 90 days | scheduled workflow `notification-mail` |
 | PostgreSQL: `planning.comment_mentions` | personal | With its comment | foreign key `planning.comments` |

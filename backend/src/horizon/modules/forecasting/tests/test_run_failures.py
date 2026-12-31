@@ -15,8 +15,8 @@ from horizon.ml.backtest import BacktestSettings
 from horizon.ml.panel import complete_periods
 from horizon.modules.forecasting.domain.errors import InvalidRunRequest
 from horizon.modules.forecasting.domain.runs import RUN_LIFETIME, RunFailure, RunRecord, RunRequest, RunStatus
-from horizon.modules.forecasting.workflows.forecast_run import failure_of
-from horizon.modules.forecasting.workflows.run_input import RUN_BUDGET
+from horizon.modules.forecasting.workflows.forecast_run import END_RETRY, failure_of
+from horizon.modules.forecasting.workflows.run_input import END_WINDOW, RUN_BUDGET
 
 AS_OF = date(2026, 12, 24)  # a Thursday
 NOW = datetime(2026, 12, 24, 12, tzinfo=UTC)
@@ -127,3 +127,9 @@ def test_data_with_no_period_in_the_window_is_refused(bucket: Bucket) -> None:
     for data in ([], [(outside, outside)], [(AS_OF, AS_OF)], [(date(2000, 1, 3), outside), (AS_OF, date(2027, 3, 1))]):
         with pytest.raises(InvalidRunRequest):
             REQUEST.check_history(bucket, data)
+
+
+def test_the_step_that_frees_a_place_outlasts_a_short_outage() -> None:
+    """Ten attempts end after about four minutes; a run that nobody marked holds its tenant's place for hours (#284)."""
+    assert END_RETRY.maximum_attempts == 0  # as often as the window holds
+    assert timedelta(hours=1) <= END_WINDOW < RUN_LIFETIME

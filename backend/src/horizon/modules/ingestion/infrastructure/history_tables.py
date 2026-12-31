@@ -170,6 +170,12 @@ async def has_readiness(conn: AsyncConnection, snapshot_id: UUID) -> bool:
     return (await conn.execute(query)).first() is not None
 
 
+async def read_series_count(conn: AsyncConnection, snapshot_id: UUID) -> int | None:
+    query = select(dq_readiness.c.series).where(dq_readiness.c.snapshot_id == snapshot_id)
+    found: int | None = (await conn.execute(query)).scalar_one_or_none()
+    return found
+
+
 async def latest_readiness(conn: AsyncConnection) -> list[SnapshotReadiness]:
     """The newest profiled snapshot of each grain, the grain committed last first."""
     snapshots = DEMAND.snapshots.c

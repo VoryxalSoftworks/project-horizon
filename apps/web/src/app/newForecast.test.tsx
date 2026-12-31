@@ -337,6 +337,23 @@ describe("the form", () => {
     expect(sent[0]?.key).toMatch(/^[0-9a-f-]{36}$/);
   });
 
+  it.each(["run_limit_reached", "too_many_series"] as const)(
+    "says why a start is refused by a cap, and keeps the form: %s",
+    async (code) => {
+      refusals = [code];
+      open();
+      fireEvent.change(await screen.findByLabelText(/^Até quando/), { target: { value: "6" } });
+      fireEvent.click(await button("start"));
+      const alert = await screen.findByRole("alert");
+      expect(alert).toHaveTextContent(ptBR[`forecast.error.${code}`]);
+      const list = within(alert).queryByRole("link");
+      if (code === "run_limit_reached") expect(list).toHaveAttribute("href", "/forecast-runs");
+      else expect(list).toBeNull();
+      expect(field(/^Até quando/)).toHaveValue("6");
+      expect(await axeViolations()).toEqual([]);
+    },
+  );
+
   it("is only for who may start a run", async () => {
     runs = [listed({})];
     open(PATH, meFixture());
@@ -477,6 +494,7 @@ describe("the list", () => {
 
   it.each([
     ["history_too_short", "Envie dados que cubram", false],
+    ["too_many_series", "Use dados com menos séries", false],
     ["run_timed_out", "Inicie outra", true],
     ["run_lost", "Inicie outra", true],
   ] as const)("says why a run failed, and what to do: %s", async (code, todo, forSupport) => {

@@ -14,10 +14,10 @@ from temporalio.service import RPCError, RPCStatusCode
 
 from horizon.core.grants import TenantGrants
 from horizon.core.http.errors import WorkflowsUnavailable
-from horizon.core.ids import uuid7
 from horizon.core.tenancy import TenantContext
-from horizon.core.workflows.conventions import start_tenant_workflow, workflow_id
+from horizon.core.workflows.conventions import is_running, start_tenant_workflow, workflow_id
 from horizon.core.workflows.runs import StartedRuns
+from horizon.modules.forecasting.domain.run_places import RunIsOver, RunPlace
 from horizon.modules.forecasting.domain.runs import RunManifest, RunRequest
 from horizon.modules.forecasting.workflows.run_input import (
     FORECAST_COMPUTE_QUEUE,
@@ -38,43 +38,47 @@ async def start_forecast_run(
     runs: StartedRuns,
     context: TenantContext,
     manifest: RunManifest | RunRequest,
+    place: RunPlace,
     *,
-    run_id: UUID | None = None,
     requested_by: str | None = None,
     task_queue: str = FORECAST_TASK_QUEUE,
     compute_queue: str = FORECAST_COMPUTE_QUEUE,
 ) -> UUID:
-    """Start the run now and return its id, a new one unless `run_id` is given. Starting a run id again starts
-    nothing: the run that has it goes on (or has finished). A `RunRequest` (the API's) is resolved into the
-    manifest by the worker when it registers the run. `requested_by` is the user to tell how the run ended."""
+    """Start the run of `place` now and return its id. Only `run_places.start_in_place` calls it, in the transaction
+    that took the place. Starting a run id again starts nothing: the run that has it goes on, or `RunIsOver` is raised.
+    A `RunRequest` (the API's) is resolved into the manifest by the worker when it registers the run. `requested_by` is
+    the user to tell how the run ended."""
     fields = (
         {"request": request_json(manifest)}
         if isinstance(manifest, RunRequest)
         else {"manifest": manifest_json(manifest)}
     )
-    run_id = run_id or uuid7()
+    run_id = place.run_id
     try:
-        await start_tenant_workflow(
-            client,
-            grants,
-            runs,
-            context,
-            RUN_KIND,
-            lambda grant: RunInput(
-                grant=grant,
-                run_id=str(run_id),
-                compute_queue=compute_queue,
-                segments=True,
-                requested_by=requested_by or "",
-                **fields,
-            ),
-            kind=RUN_KIND,
-            key=str(run_id),
-            task_queue=task_queue,
-            ttl=RUN_BUDGET,
-        )
-    except WorkflowAlreadyStartedError:
-        pass
+        try:
+            await start_tenant_workflow(
+                client,
+                grants,
+                runs,
+                context,
+                RUN_KIND,
+                lambda grant: RunInput(
+                    grant=grant,
+                    run_id=str(run_id),
+                    compute_queue=compute_queue,
+                    segments=True,
+                    requested_by=requested_by or "",
+                    max_series=place.max_series,
+                    **fields,
+                ),
+                kind=RUN_KIND,
+                key=str(run_id),
+                task_queue=task_queue,
+                ttl=RUN_BUDGET,
+            )
+        except WorkflowAlreadyStartedError:
+            if not await is_running(client, workflow_id(str(context.tenant_id), RUN_KIND, str(run_id))):
+                raise RunIsOver from None
     except RPCError as exc:
         if exc.status in _UNREACHABLE:
             raise WorkflowsUnavailable("background work cannot be started now; try again") from None

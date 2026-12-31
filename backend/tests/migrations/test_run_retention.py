@@ -412,6 +412,7 @@ def test_a_new_reference_to_a_run_or_a_plan_must_be_known_to_retention(migrated:
             "forecasting.run_accuracy.run_id",
             "forecasting.run_pins.run_id",
             "forecasting.run_projections.run_id",
+            "forecasting.run_starts.run_id",  # deleted after two days, at the tenant's next start
             "inventory.policy_simulations.run_id",  # kept: ids only, and its results stay
             "inventory.replenishment_calculations.plan_version_id",  # kept: ids only
             "inventory.replenishment_calculations.run_id",  # as above

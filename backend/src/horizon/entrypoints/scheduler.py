@@ -8,6 +8,9 @@ the oldest due rows of `core.due_work` (`horizon.core.schedules.run_due`) and st
 starter, 16 at a time; while ticks come back full it does not pause. Several replicas can run: they take disjoint
 rows (`SKIP LOCKED`).
 
+It holds forecast runs to the caps of the environment (`HORIZON_LIMITS_*`), as the API does, and refuses to start
+without them. A scheduled run whose tenant has no free place waits (issue #284).
+
 It holds the API's database role, Temporal's credentials and the names of the keys, and refuses to start with any
 other secret (`refuse_other_credentials`). After SIGTERM it finishes the starts in progress, at most 16 of
 `START_TIMEOUT` each, and gives the other rows it leased back, so the pod's grace period is longer than that
@@ -35,7 +38,6 @@ import time
 from collections.abc import Sequence
 from datetime import datetime
 from pathlib import Path
-from uuid import UUID
 
 from opentelemetry import metrics
 from opentelemetry.metrics import CallbackOptions, Observation
@@ -54,11 +56,13 @@ from horizon.core.temporal import connect
 from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
 from horizon.core.workflows import grant_runs_purge, idempotency_purge, outbox_dispatch
-from horizon.core.workflows.runs import StartedRuns
+from horizon.core.workflows.runs import START_RECORDS_POOL, StartedRuns
 from horizon.modules.audit import api as audit
 from horizon.modules.billing import api as billing
+from horizon.modules.forecasting.application.run_places import caps_of
 from horizon.modules.forecasting.application.schedules import start_scheduled_run
 from horizon.modules.forecasting.domain.retention import RETENTION_KIND
+from horizon.modules.forecasting.domain.run_places import RunCaps, RunPlace
 from horizon.modules.forecasting.domain.run_retention import RUN_RETENTION_KIND
 from horizon.modules.forecasting.domain.runs import RunManifest
 from horizon.modules.forecasting.domain.schedules import SCHEDULE_KIND
@@ -85,15 +89,26 @@ READY_FILE = Path(tempfile.gettempdir()) / "horizon-scheduler-ready"  # /tmp in 
 _OTHER_CREDENTIALS = ("cache_url", "ch_key", "ch_url", "gateway_agent_ca_key", "s3_access_key", "s3_secret_key")
 
 
-def starters(unit_of_work: UnitOfWork, client: Client, grants: TenantGrants) -> dict[str, Starter]:
-    """Each kind of due work and what starts it."""
-    runs = StartedRuns.in_postgres(unit_of_work)
+NO_RUNS = RunCaps(series_per_run=0, run_concurrency=0)
 
-    async def start_run(context: TenantContext, manifest: RunManifest, run_id: UUID, saved_by: str | None) -> None:
-        await start_forecast_run(client, grants, runs, context, manifest, run_id=run_id, requested_by=saved_by)
+
+def starters(
+    unit_of_work: UnitOfWork,
+    client: Client,
+    grants: TenantGrants,
+    *,
+    caps: RunCaps = NO_RUNS,
+    start_records: UnitOfWork | None = None,
+) -> dict[str, Starter]:
+    """Each kind of due work and what starts it. Without `caps` no forecast run starts. `start_records` is the pool that
+    records the started workflows: a forecast run starts while its transaction holds a connection of the main one."""
+    runs = StartedRuns.in_postgres(start_records or unit_of_work)
+
+    async def start_run(context: TenantContext, manifest: RunManifest, place: RunPlace, saved_by: str | None) -> None:
+        await start_forecast_run(client, grants, runs, context, manifest, place, requested_by=saved_by)
 
     async def forecast_run(context: TenantContext, scope: str, due_at: datetime, now: datetime) -> datetime | None:
-        return await start_scheduled_run(unit_of_work, start_run, context, scope, due_at, now)
+        return await start_scheduled_run(unit_of_work, start_run, context, scope, due_at, now, caps)
 
     async def daily_usage(context: TenantContext, item_id: str, due_at: datetime, now: datetime) -> datetime | None:
         del item_id  # a tenant has one daily usage row
@@ -190,7 +205,7 @@ def starters(unit_of_work: UnitOfWork, client: Client, grants: TenantGrants) -> 
 
     uploads = ingestion.TemporalStarter(client, grants, runs)
     sample_files = trials.TemporalSampleFiles(client, grants, runs)
-    first_runs = FirstRuns(unit_of_work, client, grants, runs)
+    first_runs = FirstRuns(unit_of_work, client, grants, runs, caps)
 
     async def sample_load(context: TenantContext, item_id: str, due_at: datetime, now: datetime) -> datetime | None:
         del item_id, due_at  # one row a tenant; each step reads what the tenant has
@@ -252,10 +267,12 @@ async def run_scheduler(settings: Settings, stop: asyncio.Event | None = None) -
     grants = tenant_grants_from_settings(settings)
     if grants is None:
         raise SettingsError("the scheduler issues tenant grants; set HORIZON_KEY_SERVICE and HORIZON_GRANT_KEY")
+    caps = caps_of(settings.limits)
     engine = create_database_engine(settings)
+    records = create_database_engine(settings.model_copy(update=START_RECORDS_POOL))
     unit_of_work = UnitOfWork(engine)
     client = await connect(settings)
-    kinds = starters(unit_of_work, client, grants)
+    kinds = starters(unit_of_work, client, grants, caps=caps, start_records=UnitOfWork(records))
     meter = metrics.get_meter("horizon.scheduler")
     started = meter.create_counter("horizon.scheduler.starts", description="Scheduled starts run")
     failed = meter.create_counter("horizon.scheduler.failures", description="Scheduled starts that raised")
@@ -312,6 +329,7 @@ async def run_scheduler(settings: Settings, stop: asyncio.Event | None = None) -
                 pass
     finally:
         await engine.dispose()
+        await records.dispose()
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -321,6 +339,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         if not settings.temporal_configured:
             raise SettingsError("invalid configuration: the scheduler needs Temporal; set HORIZON_TEMPORAL_ADDRESS")
         refuse_other_credentials(settings)
+        settings.limits  # noqa: B018 - it holds forecast runs to the caps: refuse to start without them
     except SettingsError as exc:
         print(exc, file=sys.stderr)
         return 2

@@ -48,6 +48,7 @@ from horizon.modules.forecasting import api as forecasting
 from horizon.modules.forecasting.application import export_files, review, runs
 from horizon.modules.forecasting.application.run_tables import read_run_table
 from horizon.modules.forecasting.domain.errors import HistoryTooShort
+from horizon.modules.forecasting.domain.run_places import RunPlace
 from horizon.modules.forecasting.domain.runs import RUN_LIFETIME, Pin, RunFailure, RunRequest, compared_with
 from horizon.modules.forecasting.infrastructure import accuracy_table, runs_table
 from horizon.modules.forecasting.workflows.forecast_run import CompleteInput, ForecastActivities
@@ -75,6 +76,11 @@ def manifest(
     settings: forecasting.RunSettings = RUN_SETTINGS,
 ) -> forecasting.RunManifest:
     return forecasting.RunManifest(scope, snapshot_id, as_of, HORIZON, settings.configuration())
+
+
+def place(run_id: uuid.UUID | None = None) -> RunPlace:
+    """A place that nobody counted, for a test that is not about the caps (test_run_caps.py)."""
+    return RunPlace(run_id or uuid.uuid4(), max_series=5000)
 
 
 async def produced(
@@ -653,6 +659,7 @@ def test_a_run_on_demand_starts_once_and_survives_retried_steps(migrated: str, t
             StartedRuns.in_postgres(work),
             acme,
             plan,
+            place(),
             requested_by="user-ana",
             task_queue=queue,
             compute_queue=queue + COMPUTE,
@@ -664,7 +671,7 @@ def test_a_run_on_demand_starts_once_and_survives_retried_steps(migrated: str, t
                 StartedRuns.in_postgres(work),
                 acme,
                 plan,
-                run_id=run_id,
+                place(run_id),
                 task_queue=queue,
                 compute_queue=queue + COMPUTE,
             )
@@ -702,6 +709,7 @@ def test_a_cancelled_run_is_marked_and_the_previous_run_stays_published(
             StartedRuns.in_postgres(work),
             acme,
             manifest(snapshot.id),
+            place(),
             task_queue=queue,
             compute_queue=queue + COMPUTE,
         )
@@ -723,7 +731,14 @@ def test_a_run_that_cannot_register_fails_with_its_own_cause(migrated: str, tena
     ) -> None:
         plan = manifest(uuid.uuid4())  # no such snapshot
         run_id = await forecasting.start_forecast_run(
-            client, grants(), StartedRuns.in_postgres(work), acme, plan, task_queue=queue, compute_queue=queue + COMPUTE
+            client,
+            grants(),
+            StartedRuns.in_postgres(work),
+            acme,
+            plan,
+            place(),
+            task_queue=queue,
+            compute_queue=queue + COMPUTE,
         )
         with pytest.raises(WorkflowFailureError) as failed:
             await handle_of(client, acme, run_id).result()
@@ -747,6 +762,7 @@ def test_a_run_that_fails_keeps_the_modules_code_at_the_first_attempt(
             StartedRuns.in_postgres(work),
             acme,
             manifest(snapshot.id, settings=short),
+            place(),
             task_queue=queue,
             compute_queue=queue + COMPUTE,
         )
