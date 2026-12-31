@@ -1,4 +1,4 @@
-"""The requests that Entra ID and Okta document, in their order and shape (issue #134). What the bodies come from:
+"""The requests that Entra ID and Okta document, in their order and shape (issues #134 and #591). Their sources:
 
 - Entra ID: https://learn.microsoft.com/entra/identity/app-provisioning/use-scim-to-provision-users-and-groups and
   .../application-provisioning-config-problem-scim-compatibility (`aadOptscim062020`);
@@ -19,6 +19,7 @@ from scim_support import CORE, PATCH, Company, with_companies
 from horizon.core.http.scim import ERROR_SCHEMA
 from horizon.core.tenancy import TenantContext
 from horizon.modules.tenancy.domain.scim import LIST
+from horizon.modules.tenancy.domain.scim_filter import GROUP
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("local_lake")]
 
@@ -94,6 +95,100 @@ def test_the_requests_of_entra_id(migrated: str, tenants: list[TenantContext], c
         assert (await acme.call("GET", f"/Users/{ana['id']}")).status_code == 200  # inactive people are still found
         assert (await acme.call("DELETE", f"/Users/{ana['id']}")).status_code == 204  # 30 days later
         assert (await acme.call("GET", f"/Users/{ana['id']}")).status_code == 404
+
+    with_companies(tenants, scenario)
+
+
+@pytest.mark.parametrize("compliant", [False, True], ids=["default", "aadOptscim062020"])
+def test_the_group_requests_of_entra_id(migrated: str, tenants: list[TenantContext], compliant: bool) -> None:  # noqa: FBT001
+    async def scenario(acme: Company, _: Company) -> None:
+        object_id = "8aa1a0c0-c4c3-4bc0-b4a5-2ef676900159"
+        await acme.pair((object_id, "demand-planner"))
+        account = acme.member("ana", roles={"demand-planner"})
+        ana = await acme.add("ana")
+        search = {"excludedAttributes": "members", "filter": 'displayName eq "Planners"'}
+        assert (await acme.call("GET", "/Groups", **search)).json()["totalResults"] == 0
+        body = {
+            "schemas": [GROUP, "http://schemas.microsoft.com/2006/11/ResourceManagement/ADSCIM/2.0/Group"],
+            "externalId": object_id,
+            "displayName": "Planners",
+            "meta": {"resourceType": "Group"},
+        }
+        made = await acme.call("POST", "/Groups", body)
+        assert (made.status_code, made.json()["members"], made.json()["externalId"]) == (201, [], object_id)
+        group = made.json()
+        path = f"/Groups/{group['id']}"
+        assert [each["id"] for each in (await acme.call("GET", "/Groups", **search)).json()["Resources"]] == [
+            group["id"]
+        ]
+        read = await acme.call("GET", path, excludedAttributes="members")
+        assert read.status_code == 200 and "members" not in read.json()
+
+        rename = {"op": "Replace", "path": "displayName", "value": "Demand planners"}
+        add = {"op": "Add", "path": "members", "value": [{"$ref": None, "value": ana["id"]}]}
+        remove: dict[str, Any] = {"op": "Remove", "path": "members", "value": [{"$ref": None, "value": ana["id"]}]}
+        if compliant:
+            rename, add = {**rename, "op": "replace"}, {**add, "op": "add"}
+            remove = {"op": "remove", "path": f'members[value eq "{ana["id"]}"]'}
+        for operation in (rename, add):
+            answer = await acme.patch_group(group, operation)
+            assert (answer.status_code, answer.content) == (204, b"")
+        await acme.work()
+        assert (account.roles, account.sessions_ended) == ({"demand-planner"}, 0)
+        assert (await acme.patch_group(group, remove)).status_code == 204
+        await acme.work()
+        assert (account.roles, account.sessions_ended) == (set(), 1)
+        assert (await acme.call("DELETE", path)).status_code == 204
+
+    with_companies(tenants, scenario)
+
+
+@pytest.mark.parametrize("wizard", [False, True], ids=["PATCH", "PUT"])
+def test_the_group_requests_of_okta(migrated: str, tenants: list[TenantContext], wizard: bool) -> None:  # noqa: FBT001
+    async def scenario(acme: Company, _: Company) -> None:
+        await acme.pair(("Test SCIMv2", "viewer"))
+        accounts = [acme.member(name, roles={"viewer"}) for name in ("ana", "bia")]
+        ana, bia = [{"value": (await acme.add(name))["id"], "display": acme.address(name)} for name in ("ana", "bia")]
+        empty = (await acme.call("GET", "/Groups", startIndex="1", count="100")).json()
+        assert (empty["totalResults"], empty["startIndex"], empty["itemsPerPage"], empty["Resources"]) == (0, 1, 0, [])
+        made = await acme.call("POST", "/Groups", {"schemas": [GROUP], "displayName": "Test SCIMv2", "members": []})
+        assert made.status_code == 201 and made.json()["meta"]["resourceType"] == "Group"
+        group = made.json()
+        path = f"/Groups/{group['id']}"
+        named_so = {"filter": 'displayName eq "Test SCIMv2"', "startIndex": "1", "count": "100"}
+        assert (await acme.call("GET", "/Groups", **named_so)).json()["totalResults"] == 1
+
+        async def members(*who: dict[str, Any], name: str = "Test SCIMv2") -> None:
+            """The whole group (custom applications), or its members and name (the catalogue's)."""
+            if wizard:
+                whole = {"schemas": [GROUP], "id": group["id"], "displayName": name, "members": list(who)}
+                answer = await acme.call("PUT", path, whole)
+                assert answer.status_code == 200 and answer.json()["displayName"] == name
+            else:
+                answer = await acme.patch_group(
+                    group,
+                    {"op": "replace", "path": "members", "value": list(who)},
+                    {"op": "replace", "value": {"id": group["id"], "displayName": name}},
+                )
+                assert answer.status_code == 204
+            await acme.work()
+
+        await members(ana, bia)
+        read = (await acme.call("GET", path)).json()["members"]
+        assert {each["value"] for each in read} == {ana["value"], bia["value"]}
+        if not wizard:
+            both = await acme.patch_group(
+                group,
+                {"op": "remove", "path": f'members[value eq "{ana["value"]}"]'},
+                {"op": "add", "path": "members", "value": [bia]},
+            )
+            assert both.status_code == 204
+            await acme.work()
+        await members(bia)
+        assert [(each.roles, each.sessions_ended) for each in accounts] == [(set(), 1), ({"viewer"}, 0)]
+        await members(bia, name="Test SCIMv20")  # the sign-in sends the new name, which no pair has
+        assert (accounts[1].roles, accounts[1].sessions_ended) == (set(), 1)
+        assert (await acme.call("DELETE", path)).status_code == 204
 
     with_companies(tenants, scenario)
 

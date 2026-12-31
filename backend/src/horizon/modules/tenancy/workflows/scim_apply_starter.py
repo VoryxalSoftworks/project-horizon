@@ -14,7 +14,7 @@ from horizon.core.unit_of_work import UnitOfWork
 from horizon.core.workflows.conventions import TenantScoped, is_running, start_tenant_workflow, workflow_id
 from horizon.core.workflows.runs import StartedRuns
 from horizon.modules.tenancy.domain.scim import SCIM_ITEM, SCIM_KIND
-from horizon.modules.tenancy.infrastructure import scim_table
+from horizon.modules.tenancy.infrastructure import scim_groups_table, scim_table
 from horizon.modules.tenancy.workflows.member_change import IDENTITY_TASK_QUEUE
 from horizon.modules.tenancy.workflows.scim_apply import SCIM_BUDGET, ScimApplyWorkflow
 
@@ -35,8 +35,9 @@ async def start_due_scim(
     if item_id != SCIM_ITEM:
         return None  # not a row the API writes: drop it
     async with unit_of_work.transaction(context) as connection:
-        if not await scim_table.anything_due(connection):
-            return None
+        due = await scim_table.anything_due(connection) or await scim_groups_table.anything_to_change(connection)
+    if not due:
+        return None
     if await is_running(client, workflow_id(str(context.tenant_id), SCIM_KIND, SCIM_ITEM)):
         return now + LOOK
     try:
