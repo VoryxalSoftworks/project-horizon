@@ -49,7 +49,9 @@ run_part() {
         for role in "${waiting[@]}"; do
           if [ -e "$state/image-$role.failed" ]; then echo "not loaded: image-$role failed" >&2; return 1; fi
           if [ -e "$state/image-$role.done" ]; then
-            kind load docker-image "horizon-$role:ci" --name preview
+            # As `kind load` does it, without the file of the whole image that it writes first.
+            docker save "horizon-$role:ci" | docker exec --privileged -i preview-control-plane \
+              ctr --namespace=k8s.io images import --all-platforms --digests --snapshotter=overlayfs -
           else
             later+=("$role")
           fi

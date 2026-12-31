@@ -8,7 +8,8 @@
 #   preview-workflow.sh check <ns> <api-release>   a webhook (#510), then sign a planner of the tenant in and run the workflow
 #                                through the API, with `network` and `invitation` beside it
 #   preview-workflow.sh invitation   the identity worker invites a member (#510); `check` runs it, over its way to the API
-#   preview-workflow.sh schedule <ns> <api-release>   schedule that workflow's scope (#279), and stop one scheduler
+#   preview-workflow.sh schedule <ns> <api-release>   schedule that workflow's scope (#279), and stop one scheduler;
+#                                after `browser`, whose forecast would compete with the run for the processor (#609)
 #   preview-workflow.sh browser <ns> the same path in a browser, in a tenant of its own (apps/web/e2e, #87), with
 #                                `console-network` and `console` beside it
 #   preview-workflow.sh console-network <ns>  the console and the provisioner reach the database and not the cache, and no
@@ -19,8 +20,8 @@
 #                                entry is there
 #   preview-workflow.sh created <ns> <api-release> <slug>  that tenant is whole in every store, and a member of it signs
 #                                in to the API; `console` runs it
-#   preview-workflow.sh scheduled <ns> <api-release>  the scheduler that is left started the run; after `browser`, whose
-#                                time is most of the wait
+#   preview-workflow.sh scheduled <ns> <api-release>  the scheduler that is left started the run; last, since the
+#                                steps before it take most of the wait
 #   preview-workflow.sh queues <ns>  every queue with a worker of its own has finished a workflow (#510); after `check`
 #   preview-workflow.sh stopped <ns> <release>  the deploy's stop of two workers, and the upgrade that starts them (#510)
 #   preview-workflow.sh logs <ns>    the API's and the workers' logs, after a failure

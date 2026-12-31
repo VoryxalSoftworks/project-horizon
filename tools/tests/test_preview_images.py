@@ -86,8 +86,10 @@ def test_everything_is_built_checked_and_loaded(preview: Preview) -> None:
     for role in IMAGES:
         [build] = [call for call in called if f"-f infra/docker/{role}.Dockerfile" in call]
         assert "HORIZON_COMMIT=abc123" in build and f"-t horizon-{role}:ci" in build
-    loads = [call for call in called if call.startswith("kind load")]
-    assert sorted(loads) == sorted(f"kind load docker-image horizon-{role}:ci --name preview" for role in LOADED)
+    loads = [call for call in called if call.startswith("docker save")]
+    assert sorted(loads) == sorted(f"docker save horizon-{role}:ci" for role in LOADED)
+    imports = [call for call in called if "preview-control-plane ctr --namespace=k8s.io images import" in call]
+    assert len(imports) == len(LOADED)
     for command in ("preview-workflow.sh cluster", "preview-workflow.sh services", "console-images.sh "):
         assert command in called
     assert any(IMPORT in call for call in called) and any("/agent/v1/heartbeat" in call for call in called)
@@ -101,7 +103,8 @@ def test_everything_is_built_checked_and_loaded(preview: Preview) -> None:
         ("preview-workflow.sh services", "services"),
         ("pnpm install", "browser"),
         ("playwright install", "browser"),
-        *((f"kind load docker-image horizon-{role}:ci", "load") for role in LOADED),
+        *((f"docker save horizon-{role}:ci", "load") for role in LOADED),
+        ("images import", "load"),
         ("--name gateway", "check-gateway"),
         (IMPORT, "check-worker"),
         ("console-images.sh", "check-console"),
@@ -134,7 +137,7 @@ def test_what_needs_a_failed_part_does_not_run(preview: Preview) -> None:
     code, said = preview.run("prepare", "abc123", FAILS="infra/docker/worker.Dockerfile")
 
     assert code == 1
-    assert not any(IMPORT in call or "horizon-worker:ci --name" in call for call in preview.called())
+    assert not any(IMPORT in call or "docker save horizon-worker:ci" in call for call in preview.called())
     assert "console-images.sh " not in preview.called()
     assert "not run: image-worker failed" in said and "not loaded: image-worker failed" in said
 
@@ -143,7 +146,7 @@ def test_an_image_is_loaded_while_a_slower_one_is_built(preview: Preview) -> Non
     code, said = preview.run("prepare", "abc123", SLOW="infra/docker/worker.Dockerfile")
 
     assert code == 0, said
-    loads = [call for call in preview.called() if call.startswith("kind load")]
+    loads = [call for call in preview.called() if call.startswith("docker save")]
     assert "horizon-worker:ci" in loads[-1]
 
 
@@ -151,7 +154,7 @@ def test_the_images_wait_for_the_cluster(preview: Preview) -> None:
     code, said = preview.run("prepare", "abc123", FAILS="preview-workflow.sh cluster")
 
     assert code == 1 and "not run: cluster failed" in said
-    assert not [call for call in preview.called() if call.startswith("kind load")]
+    assert not [call for call in preview.called() if call.startswith("docker save")]
 
 
 def test_the_summary_has_the_times_and_the_sizes(preview: Preview) -> None:

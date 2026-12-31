@@ -584,16 +584,16 @@ jobs:
       - run: bash infra/scripts/smoke.sh horizon horizon preview ${{ github.sha }}
       - name: The workflow through the API, with a webhook, an invited member and the webhooks worker's network (#152, #510)
         run: bash infra/scripts/preview-workflow.sh check horizon horizon-api
-      - name: Schedule a forecast run, and stop one of the two schedulers (#279)
-        run: bash infra/scripts/preview-workflow.sh schedule horizon horizon-api
       - name: The Phase 0 path and the internal admin console in two browsers, and the console's network (#87, #571, #589)
         run: bash infra/scripts/preview-workflow.sh browser horizon
-      - name: The scheduler started the run at its time
-        run: bash infra/scripts/preview-workflow.sh scheduled horizon horizon-api
+      - name: Schedule a forecast run, and stop one of the two schedulers (#279)
+        run: bash infra/scripts/preview-workflow.sh schedule horizon horizon-api
       - name: A workflow of each queue with a worker of its own has ended (#510)
         run: bash infra/scripts/preview-workflow.sh queues horizon
       - name: The deploy's stop of the audit and projection workers, and the upgrade that starts them (#510)
         run: bash infra/scripts/preview-workflow.sh stopped horizon horizon
+      - name: The scheduler started the run at its time
+        run: bash infra/scripts/preview-workflow.sh scheduled horizon horizon-api
       - name: What took the time, and the size of each image
         run: bash infra/scripts/preview-images.sh summary
       - uses: actions/upload-artifact@v4
