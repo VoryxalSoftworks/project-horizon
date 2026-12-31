@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Accepted |
-| **Last reviewed** | 2026-12-28 |
+| **Last reviewed** | 2026-12-29 |
 | **Related** | [Forecasting engine §9](04-forecasting-engine.md#9-uncertainty-and-calibration) · [Planning engine](05-planning-engine.md) |
 
 Inventory optimization is where a probabilistic forecast pays off in money. It is also the clearest functional gap in the leading Brazilian competitor's published offer ([competitive analysis](../00-product/competitive-analysis.md)). We ship it in the MVP.
@@ -15,7 +15,7 @@ Inventory optimization is where a probabilistic forecast pays off in money. It i
 | Phase | Capability |
 |---|---|
 | P1 | Inventory health (cover, excess, risk of stockout); ABC / XYZ segmentation; **service-level-driven safety stock and reorder points** per item-location; policy recommendations |
-| P2 | **Replenishment suggestions** (purchase and transfer orders) with MOQ, lot multiples, lead-time variability, shelf life; **DRP** across a single-level network (plants / central DC → regional DCs); policy simulation |
+| P2 | **Replenishment suggestions** (purchase and transfer orders) with MOQ, lot multiples, lead-time variability, shelf life; **DRP** across a network of up to 5 levels (plants, central and regional DCs, stores); policy simulation |
 | P3 | **Multi-echelon** inventory optimization (MEIO); capacity-aware supply (rough-cut) |
 
 ## 2. Inputs
@@ -89,12 +89,12 @@ The `ReplenishmentWorkflow` runs after each plan publication and each inventory 
 
 1. Project inventory per item-location per period: on hand + open supply − plan demand.
 2. Where the projected inventory position falls below the policy's reorder level within the horizon, generate a **planned order** sized to the order-up-to level, rounded to MOQ and lot multiples, and offset by lead time.
-3. For DRP, pass planned orders at downstream DCs up as dependent demand to the source location, then repeat there (single-level network in P2; MEIO in P3).
+3. For DRP, pass planned orders at downstream locations up as dependent demand to the source location, then repeat there, level by level (MEIO in P3).
 4. Each suggestion becomes a `Recommendation` with: quantity, release date, need date, reason ("projected stockout 2027-04-12 at DC Recife"), expected service impact and value.
 
 Planners **accept, edit or reject** recommendations. Accepted ones are exported to the ERP ([integrations §4](03-integrations.md#4-outbound-integrations)). Rejections require a reason code, which feeds back into policy tuning.
 
-**Implemented: purchase suggestions** in the API (`inventory.application.calculate`, #46) and on the web app's `/purchases` (#552, [frontend §2](10-frontend.md#2-application-structure)). A supply planner asks the API for a calculation; it does not start by itself yet, and the screen does not ask for one.
+**Implemented: purchase suggestions** in the API (`inventory.application.calculate`, #46) and on the web app's `/purchases` (#552, [frontend §2](10-frontend.md#2-application-structure)). A calculation starts by itself (#553, below), or when a supply planner asks the API for one; the screen does not ask for one.
 
 - **From what.** A published plan, or one frozen since; the levels of the run it is built on (§4); the newest stock balances. Purchases follow the number the company agreed on. MOQ and lot multiple come from the dataset `item_locations`, as they are when the calculation starts. A plan without locations is refused (`plan_without_locations`), and so are balances that are old by the rule of §9 (`inventory_balances_old`).
 - **Quantity.** Days count from `t`, the day of the calculation in UTC. `D(a, b)` is the plan's demand between two days, `L` the lead time, `R` the review period, and `E`, `SS` and `S` the run's expected demand over both, safety stock and order-up-to level:
@@ -110,7 +110,15 @@ Planners **accept, edit or reject** recommendations. Accepted ones are exported 
 - **Release.** `POST /v1/purchase-releases` gives accepted suggestions to a release, up to 50,000, for good: a suggestion has one release, and the database refuses to change it afterwards. The ERP's own process imports its lines, from the API or as a file ([integrations §4](03-integrations.md#4-outbound-integrations)).
 - **Audit.** Each calculation, change, decision and release is an event. The log keeps no quantity; the suggestion has the calculated one and the planner's.
 - **Kept.** Proposals nobody decided on go with the second calculation after theirs. The others stay until the tenant is erased. A calculation names its plan, run and balances, and does not hold them: a suggestion has the numbers it came from, so it stays whole when retention deletes those.
-- **Not yet:** calculations that start by themselves, value and expected service impact, orders beyond the next review, suppliers, shelf life and capacity.
+- **By itself** ([#553](https://github.com/VoryxalSoftworks/project-horizon/issues/553)). Two events want a calculation: a plan is published, or ClickHouse lists stock balances newer than those known. An event only marks the tenant (`inventory.replenishment_automation`) and makes its `replenishment-start` row of `core.due_work` due; the scheduler looks and starts at most one:
+  - **After the last event.** 10 minutes without another one, or an hour after the first. So the files of one night and the publication of the morning give one calculation.
+  - **Not while somebody decides.** A new calculation makes the open proposals expire. So it waits for 30 minutes without a decision or a release, up to 8 hours after the first event. Who only reads the list is not seen, and may find it changed.
+  - **On which plan.** The one published last, frozen or not, of the scope of the last calculation that completed; the first one takes that of any scope. So a publication of another scope starts none.
+  - **Only on something new.** None starts from the plan, the edits and the balances of the last one that completed, nor without a plan or balances. While one runs, the next waits for its end. A plan that is not loaded is tried again every 2 minutes for a day.
+  - **Asking for one** never waits for any of this.
+  - **The switch.** `PUT /v1/inventory/replenishment-settings` turns it off for the tenant (`recommendations.manage`, audited). It is on until then. Turned on again, it catches up.
+- **Urgent ones are told.** A calculation that proposes a purchase below the reorder point, for an item-location that had none in the one before, tells the supply planners once, except who asked for it ([security §9.1](08-multi-tenancy-and-security.md#91-notifications)).
+- **Not yet:** a notice of a calculation that failed, value and expected service impact, orders beyond the next review, suppliers and shelf life.
 
 Measured on 2026-12-28 (UTC) on a shared PC, on 52 weeks of one series per item-location, half of which needed a purchase. The memory is the worker's, idle included:
 
@@ -122,7 +130,47 @@ Measured on 2026-12-28 (UTC) on a shared PC, on 52 weeks of one series per item-
 | Accepting 500 | 1.7 s | 0.5 s |
 | Releasing 50,000 | 1.8 s | 1.5 s |
 
-A calculation reads the plan in blocks of about 5,000,000 numbers and adds its proposals 10,000 at a time. An attempt has 30 minutes. Three calculations of 1,000,000 proposals leave 1.6 GB in PostgreSQL.
+A calculation reads the plan in blocks of about 5,000,000 numbers and adds its proposals 10,000 at a time. An attempt has 30 minutes. Three calculations of 1,000,000 proposals leave 1.6 GB in PostgreSQL. Finding what is newly urgent took 2.9 to 4.7 s between two calculations of 1,000,000 proposals each, all urgent and none new (2026-12-29, a runner of `ci`). It runs before the calculation takes the tenant's lock, so no decision waits for it.
+
+**Implemented: transfers in a supply network, in the API** (`inventory.application.distribution`, #127). The tenant says which location supplies which. The calculation above then proposes a **transfer** for a location that another one supplies, and a purchase for the others. Without a network it proposes what it did before.
+
+- **The network.** `PUT /v1/inventory/supply-network` saves it whole: up to 5,000 locations, each with the one that supplies it, or none when it buys from suppliers. At most 5 levels, no cycles, each location once (`invalid_supply_network`). Each save is a version that never changes, and names the one it was made from (`supply_network_conflict`). A calculation uses the last version when it starts, and keeps its number.
+- **One source for each item and location.** Where an item differs from the network, the column `source_location_code` of `item_locations` wins: another location of the network, or the location's own code for "bought from a supplier". It counts once a network is saved. These exceptions can close a cycle for one item, make more than 5 levels, or name a location that the network does not have: such item-locations get nothing, and are counted as `supply_cycle` or `source_not_in_network`.
+- **From the last level up.** With the names of the rule above, a location asks until day `h` for `ask(h) = D(t, t+h+L+R) + k × SS − position`, if that is above zero, in whole lots and not below its MOQ; `ask(0)` is what it needs now. A centre has to cover its own sales over its `L + R`, `ask(L + R)` of each location it supplies, and its safety stock. What its position lacks is a purchase, or a transfer from its own source, one level up. Its reorder point is the same over `L` alone.
+- **Safety stock of a centre** is the square root of the sum of its own squared, and `(k × SS)² × (L + R of the centre) / (L + R of the location)` for each location it supplies. It takes them as independent. Buffers at two levels are more than the optimum (§8).
+- **Times.** Lead time, review period, MOQ and lots are those of the item-location that receives. A centre without demand of its own is not in the run: its times are its policy's, then master data's, then the default's, as they are when the calculation starts.
+- **A centre whose history is what it sends** to stores has to be saved with `sells_directly` false. Its demand and the stores' are the same goods, and it would buy them twice. Horizon cannot see this in the numbers.
+- **Short stock.** A centre can send what it has on hand, less allocated and blocked, its own sales since the balance, and what was promised from it and its balance does not show. What is on its way to it cannot be sent. If more is asked for, each location is filled up to the same share of its order-up-to level, a centre's own customers as one more. Quantities go down to whole lots, and to nothing below the MOQ. What that leaves goes out one lot at a time, to the lowest share first, while a lot fits. A transfer that was cut (`limited_by`) does not start the pause of a review period.
+- **Limits.** `shipping_limit` is the most that a location sends, and `supply_limit` the most that one gets from its source in the network, in 1 to 28 days. They count quantities in the items' own units, so they are for tenants that count in one unit, such as boxes. Transfers accepted in those days are taken off. The most urgent go first, over all items; each gets what still fits, in whole lots and not below its MOQ, or nothing (`over_capacity`). Stock that a limit holds back is not given to another location in the same calculation.
+- **Example.** Centre C supplies stores A and B. C has 90 on hand and 200 on order, `L` 14, `R` 7 and lots of 48.
+
+| | A | B |
+|---|---|---|
+| Plan a day, `L`, `R`, safety stock, lot | 10, 2, 7, 20, 12 | 5, 2, 7, 12, 6 |
+| Order-up-to level, position | 110, 30 | 57, 27 |
+| Asks for now | 84 | 30 |
+| The same share of each level, 88 %, in whole lots | 60 | 18 |
+| 12 are left: too few for A's lot, two lots for B | **60** | **30** |
+| If C may send only 70 more, A first: it is below its reorder point | 60 | 6 |
+| Asks for within the 21 days of C | 300 | 138 |
+
+  C has to cover 438 and a safety stock of 35.63. Its position is 290, so it needs 183.63 and buys 192.
+- **Nothing twice.** An item-location has one source, so it gets a purchase or a transfer. A centre's position has the stock that it sends from. An accepted transfer counts for the receiver as an accepted purchase does, and is taken off the sender until a balance of a later day than its release. What is accepted while a calculation runs takes back the proposals that shared its stock, and those that no longer fit under its limit.
+- **Missing data.** A centre without a balance sends nothing (`source_no_balance`) and buys nothing. A store without a balance or without a lead time gets nothing, and its demand still counts at its centre, as if its stock were at its level. A centre without a lead time buys nothing and sends what it has.
+- **By itself.** A calculation that nobody asked for (#553) uses the network as any other, and a decision or a release of transfers holds the next one back too. A saved network starts none, like a saved policy: the next calculation uses it. Urgent transfers are not told: the notice is of purchases.
+- **Decisions and releases** are those of purchases, with two differences. A transfer can be lowered and not raised, since the rest is given to others. A release has one kind: `POST /v1/transfer-releases` for transfers, whose lines also say where each leaves from.
+- **Not yet:** the screen, a notice of urgent transfers, limits in weight, volume or pallets, two sources for an item-location, moving excess between stores, and calendars of departures.
+
+Measured on 2026-12-28 (UTC) on a shared PC, on 52 weeks, with half of the item-locations short of stock, in three levels: a national centre, 4 regional ones and 20 stores. The memory is the worker's, 0.4 GB idle included:
+
+| Item-locations | A calculation | Time | Memory | Proposals |
+|---|---|---|---|---|
+| 200,000 | Without a network | 12 s | 0.9 GB | 98,019 purchases |
+| 200,000 | With it | 9 s | 1.1 GB | 4,000 purchases, 65,808 transfers |
+| 200,000 | With it, and limits on every centre and route | 7 s | 1.0 GB | 4,000 purchases, 46,872 transfers |
+| 2,000,000 | With it, and limits on every centre and route | 52 s | 1.4 GB | 40,000 purchases, 468,652 transfers |
+
+The differences in time at 200,000 are the PC's: the network adds less than they vary. Only transfers that a limit touches are held until the last block: 658,116 in the last row. A page of 500 transfers took 0.09 s there, and accepting them 1.1 s.
 
 ## 7. Policy simulation
 
@@ -131,7 +179,7 @@ Before changing a policy, the planner can **simulate** it over history and over 
 - **Historical replay:** the last 52 weeks with the proposed policy and actual demand. Output: service level achieved, average inventory, number of orders, stockout days.
 - **Forward simulation** (not yet): Monte Carlo over the forecast distribution for the next N periods.
 
-**Implemented: the replay in the API** (`ml.policy_replay`, `inventory.application.simulate`, #128; the screen is #564, the routes are in [API design §4](09-api-design.md#4-bulk-data-endpoints)). A planner names a completed run and one to three policies. Each says what it changes in the run's own policy: service levels by segment, lead time, its deviation, review period. The run's own is always there, as `current`. Nothing that the tenant set changes. It runs in one process on forecasting's compute queue, without Ray.
+**Implemented: the replay in the API** (`ml.policy_replay`, `inventory.application.simulate`, #128; the screens are #564 ([frontend §2](10-frontend.md#2-application-structure)), the routes are in [API design §4](09-api-design.md#4-bulk-data-endpoints)). A planner names a completed run and one to three policies. Each says what it changes in the run's own policy: service levels by segment, lead time, its deviation, review period. The run's own is always there, as `current`. Nothing that the tenant set changes. It runs in one process on forecasting's compute queue, without Ray.
 
 - **A day**, in this order: what arrives serves the demand that waits first; on a review day (every day for a review period of 0), an order brings the position (on hand, less waiting, plus on order) up to the level, with the MOQ and lots of §6; the day's demand is served, and what is not waits; the stock left is counted. Demand that waits is what the levels of §4 assume. The demand of a week or month is spread evenly over its days.
 - **Demand** is the recorded one, and in a stockout that the run found, its estimate ([forecasting engine](04-forecasting-engine.md)). A period without a record has no demand, and its days are not counted.
@@ -147,10 +195,10 @@ Before changing a policy, the planner can **simulate** it over history and over 
 | `average_inventory_value` | Stock at the end of each day at unit cost, on average |
 | `orders`, `stockout_days` | Orders placed, and days that ended with demand waiting, added up |
 
-- **Left out**, for all the policies alike and with the count of each reason: `no_lead_time`, `interval_too_long` (over 365 days), `short_history` (under 26 weeks before the run-in), `no_demand`. Item-locations without a unit cost are `unpriced`: they count for service cycles and orders only.
+- **Left out**, for all the policies alike and with the count of each reason: `no_lead_time`, `interval_too_long` (over 365 days), `short_history` (under 26 weeks before the run-in), `no_demand`. Item-locations without a unit cost are `unpriced`: they count for service cycles, orders and days out of stock only.
 - **What the numbers are for.** They compare policies on the same demand. They do not promise a service level: the replay forecasts more simply than a run does.
 - **Same every time.** The run and its history never change, and costs, MOQs and lots are read as of the request. An attempt that was lost starts again. One simulation runs at a time per tenant.
-- **Not yet:** the forward simulation, policies suggested by the optimizer (§5), lost sales instead of waiting demand, and a list of earlier simulations.
+- **Not yet:** the forward simulation, policies suggested by the optimizer (§5), and lost sales instead of waiting demand.
 
 **Example.** Demand of 10 a day for 28 days, a lead time of 3 days, a review every 7, a cost of 2.00 and a level that stays the same. An order goes out on days 7, 14 and 21:
 

@@ -24,6 +24,28 @@ def test_contract_is_openapi_3_1_with_the_v1_operations() -> None:
     assert "get" in contract["paths"]["/v1/audit-events"]
 
 
+def test_a_changed_recommendation_is_in_the_schema() -> None:
+    contract = yaml.safe_load(CONTRACT.read_text(encoding="utf-8"))
+    adding = {
+        path
+        for path, item in contract["paths"].items()
+        for operation in item.values()
+        if "recommendations" in str(operation["responses"].get("409"))
+    }
+    assert adding == {
+        "/v1/purchase-releases",
+        "/v1/recommendations/{recommendation_id}/quantity",
+        "/v1/recommendations:accept",
+        "/v1/recommendations:reject",
+        "/v1/recommendations:reopen",
+        "/v1/transfer-releases",
+    }
+    answer = contract["paths"]["/v1/purchase-releases"]["post"]["responses"]["409"]
+    added = answer["content"]["application/problem+json"]["schema"]["allOf"][1]["properties"]
+    assert added["recommendations"]["items"] == {"$ref": "#/components/schemas/RecommendationOut"}
+    assert {"nothing_to_release", "recommendation_changed"} <= set(added["code"]["enum"])
+
+
 def test_the_generator_writes_the_file_the_repository_commits() -> None:
     assert openapi.contract_path() == CONTRACT
 

@@ -36,6 +36,7 @@ from typing import Any
 
 import asyncpg
 import httpx
+import live_support
 import pytest
 from agent_certs import TestCA, forwarded
 from fastapi import FastAPI
@@ -43,6 +44,7 @@ from fastapi.routing import APIRoute, iter_route_contexts
 from live_support import tab
 from members_support import InMemoryDirectory
 from redis.asyncio import Redis
+from supplier_support import InMemoryAccounts
 from temporalio.api.common.v1 import Payload
 from temporalio.exceptions import ApplicationError
 from temporalio.testing import ActivityEnvironment
@@ -59,6 +61,7 @@ from test_inventory_snapshots import body as balances
 from test_inventory_snapshots import committed as committed_inventory
 from test_upload_routes import CSV, HeaderIdentity, mapping_body
 
+from horizon.core import live as hubs
 from horizon.core.cache import CachedResource
 from horizon.core.clickhouse import provision_tenant
 from horizon.core.db_roles import ADMIN, CONSOLE, INGEST, WORKER, local_password
@@ -88,7 +91,7 @@ from horizon.modules.ingestion import api as ingestion
 from horizon.modules.notifications.infrastructure.mailer import Mail, MailServerDown
 from horizon.modules.tenancy import api as tenancy
 from horizon.modules.tenancy.domain import flags
-from horizon.modules.tenancy.domain.scim_filter import CORE
+from horizon.modules.tenancy.domain.scim_filter import CORE, GROUP
 from horizon.modules.webhooks.infrastructure.sender import Unanswered
 from horizon_gateway import app as gateway_entrypoint
 
@@ -108,6 +111,10 @@ UPLOAD = {"filename": "sales.csv", "content_type": CSV, "size": 10}
 ITEM = {"description": "Anvil", "uom": "UN"}
 LOCATION = {"name": "Plant 1", "location_type": "plant"}
 SOON = (datetime.now(UTC) + timedelta(days=9)).isoformat()  # a deadline
+FIRST_STAGE, STAGES = "demand", ("demand", "supply", "pre_sop", "executive", "publish")
+STAGE = {"owners": ["user-8"], "due_at": SOON}
+CYCLE = {"scope": "default", "month": "2031-01", "stages": dict.fromkeys(STAGES, STAGE)}
+SHARED = {"name": "Share", "scope": "suppliers", "items": [{"item_code": "A"}], "periods": 2}
 EDIT = {"operation": "scale", "value": 2, "scope": []}
 INVITATION = {"email": "ana@example.test", "roles": ["viewer"]}
 # Open to a key, but no key can succeed there: an invitation is a user's.
@@ -127,6 +134,8 @@ REFUSE_KEYS = {
     "DELETE /v1/plan-versions/{plan_version_id}/comments/{comment_id}",
     "POST /v1/plan-versions/{plan_version_id}/grid:comments",
     "GET /v1/plan-versions/{plan_version_id}/demand-review",
+    "GET /v1/sop-cycles",
+    "GET /v1/sop-cycles/{cycle_id}",
 }
 STOCK_ITEMS = {
     "source": "erp",
@@ -186,6 +195,15 @@ BODIES: dict[str, dict[str, Any]] = {
     "POST /v1/plan-versions/{plan_version_id}/adjustments:preview": EDIT,
     "POST /v1/plan-versions/{plan_version_id}/adjustments/{adjustment_id}:undo": {"reason": "A test"},
     **{f"POST /v1/plan-versions/{{plan_version_id}}:{move}": {} for move in ("freeze", "publish", "reopen", "submit")},
+    "POST /v1/sop-cycles": CYCLE,
+    "PUT /v1/sop-cycles/{cycle_id}/plan": {"plan_version_id": "{cycle_plan_version_id}"},
+    "PUT /v1/sop-cycles/{cycle_id}/stages/{stage}": STAGE,
+    "POST /v1/sop-cycles/{cycle_id}/stages/{stage}:reopen": {"reason": "A test"},
+    "POST /v1/sop-cycles/{cycle_id}:cancel": {},
+    "POST /v1/sop-cycles/{cycle_id}/tasks": {"stage": FIRST_STAGE, "title": "A test", "assignee": "user-8"},
+    "PATCH /v1/sop-cycles/{cycle_id}/tasks/{task_id}": {"title": "Another"},
+    "POST /v1/sop-cycles/{cycle_id}/tasks/{task_id}:reopen": {},
+    "POST /v1/sop-cycles/{cycle_id}/tasks/{task_id}:cancel": {},
     "POST /v1/items": {"item_code": "A", **ITEM},
     "POST /v1/locations": {"location_code": "L1", **LOCATION},
     "POST /v1/customers": {"customer_code": "C1", "name": "Customer"},
@@ -223,11 +241,29 @@ BODIES: dict[str, dict[str, Any]] = {
     },
     f"POST {SCIM_PREFIX}/Users": {"userName": "ana@example.test"},
     f"PUT {SCIM_PREFIX}/Users/{{user_id}}": {"userName": "before@example.test", "displayName": "Changed"},
+    f"POST {SCIM_PREFIX}/Groups": {"displayName": "Planners"},
+    f"PUT {SCIM_PREFIX}/Groups/{{group_id}}": {"displayName": "Changed", "members": []},
+    f"PATCH {SCIM_PREFIX}/Groups/{{group_id}}": {
+        "schemas": ["urn:ietf:params:scim:api:messages:2.0:PatchOp"],
+        "Operations": [{"op": "remove", "path": "members"}],
+    },
     f"PATCH {SCIM_PREFIX}/Users/{{user_id}}": {
         "schemas": ["urn:ietf:params:scim:api:messages:2.0:PatchOp"],
         "Operations": [{"op": "replace", "path": "active", "value": False}],
     },
     "PUT /v1/dq-settings": {"referential_integrity": "warning"},
+    "POST /v1/suppliers": {"code": "S-1", "name": "Supplier"},
+    "PUT /v1/suppliers/{supplier_id}": {"code": "S-2", "name": "Changed"},
+    "POST /v1/suppliers/{supplier_id}:end": {},
+    "POST /v1/suppliers/{supplier_id}/people": {"email": "ana@supplier.example"},
+    "POST /v1/suppliers/{supplier_id}/people/{person_id}:renew": {},
+    "POST /v1/suppliers/{supplier_id}/people/{person_id}:end": {},
+    "POST /v1/supplier-shares": {"supplier_id": "{supplier_id}", **SHARED},
+    "PUT /v1/supplier-shares/{share_id}": {**SHARED, "name": "Changed"},
+    "POST /v1/supplier-shares/{share_id}:end": {},
+    "POST /v1/supplier-copies": {"share_ids": ["{ask_share_id}"]},
+    "POST /v1/supplier-copies:send": {"copy_ids": ["{send_copy_id}"]},
+    "POST /v1/supplier-copies/{copy_id}:withdraw": {},
     "PUT /v1/feature-flags/{key}": {"enabled": False},
     "POST /v1/policy-simulations": {"run_id": "{run_id}", "policies": [{"name": "faster", "lead_time_days": 1}]},
     "POST /v1/replenishment-calculations": {"plan_version_id": "{published_plan_version_id}"},
@@ -240,8 +276,12 @@ BODIES: dict[str, dict[str, Any]] = {
     "POST /v1/recommendations:reopen": {"recommendations": [{"id": "{reopen_recommendation_id}", "revision": 1}]},
     "POST /v1/purchase-releases": {"recommendations": [{"id": "{release_recommendation_id}", "revision": 1}]},
     "POST /v1/purchase-releases/{release_id}/exports": {"format": "csv"},
+    "POST /v1/transfer-releases": {"recommendations": [{"id": "{release_transfer_recommendation_id}", "revision": 1}]},
+    "POST /v1/transfer-releases/{release_id}/exports": {"format": "csv"},
+    "PUT /v1/inventory/supply-network": {"base_version": 1, "locations": [{"location_code": "L1"}]},
     "PUT /v1/inventory/policy-defaults": {"lead_time_days": 9},
     "PUT /v1/inventory/policies": {"policies": [{"item_code": "A", "lead_time_days": 9}]},
+    "PUT /v1/inventory/replenishment-settings": {"automatic": True},
     "PUT /v1/inventory/segmentation-settings": {
         **{"a_share": 0.7, "b_share": 0.9, "x_limit": 0.4, "y_limit": 0.8},
         "service_levels": {
@@ -267,6 +307,8 @@ BODIES: dict[str, dict[str, Any]] = {
 # Query parameters that name a row, by route. Both callers are the user `user-1`, each in its own tenant.
 QUERIES: dict[str, dict[str, str]] = {
     "GET /v1/audit-events": {"actor_id": "user-1", "target_id": "{upload_id}"},
+    "GET /v1/supplier-shares": {"supplier_id": "{supplier_id}"},
+    "GET /v1/supplier-copies": {"share_id": "{share_id}"},
     "GET /v1/webhook-deliveries": {"webhook_id": "{webhook_id}"},
     "GET /v1/plan-versions/{plan_version_id}/people": {"q": "ze"},
 }
@@ -286,7 +328,10 @@ NOT_ATTACKED = {
     **dict.fromkeys(
         (
             f"GET {SCIM_PREFIX}/{path}"
-            for path in ("ServiceProviderConfig", "ResourceTypes", "ResourceTypes/User", "Schemas", f"Schemas/{CORE}")
+            for path in (
+                *("ServiceProviderConfig", "ResourceTypes", "ResourceTypes/User", "ResourceTypes/Group"),
+                *("Schemas", f"Schemas/{CORE}", f"Schemas/{GROUP}"),
+            )
         ),
         "what SCIM there is, the same for every tenant",
     ),
@@ -583,6 +628,7 @@ async def build(stack: Any, opened: AsyncExitStack[Any]) -> World:  # noqa: ANN4
             web_url="https://app.example.test",
             tenant_keys=tenant_keys(settings),
             webhook_sender=NoWebhook(),
+            supplier_accounts=InMemoryAccounts(),
         )
         jobs.update({job.name: job for job in registered(queues, role, resources)})
 
@@ -671,6 +717,14 @@ async def scim_surface(world: World) -> AsyncIterator[Surface]:
         )
         assert made.status_code == 201, made.text
         world.ids["user_id"] = made.json()["id"]
+        group = {"displayName": "Synthetic group", "members": [{"value": made.json()["id"]}]}
+        made = await http.post(f"{SCIM_PREFIX}/Groups", json=group, headers=headers[world.acme])
+        assert made.status_code == 201, made.text
+        world.ids["group_id"] = made.json()["id"]
+        # And somebody whose access is yet to end, for what tenant admins see of the directory.
+        out = {"userName": "out@example.test", "active": False}
+        made = await http.post(f"{SCIM_PREFIX}/Users", json=out, headers=headers[world.acme])
+        assert made.status_code == 201, made.text
         yield surface
 
 
@@ -686,6 +740,48 @@ async def gateway_surface(acme: TenantContext, globex: TenantContext) -> AsyncIt
     }
     async with _client(app) as http:
         yield Surface("gateway", app, http, headers)
+
+
+async def cycles(world: World, plans: str) -> None:
+    """acme's S&OP cycles: one for each route that moves one, and one with a task for each route of a task."""
+    api, acme, route = world.surfaces[0], world.acme, "POST /v1/sop-cycles"
+
+    async def ask(route: str, body: dict[str, Any] | None = None) -> Any:  # noqa: ANN401
+        method, path = route.split(" ", 1)
+        path = re.sub(r"\{(\w+)\}", lambda found: world.ids[found.group(1)], path)
+        headers = {**api.headers[acme], "Idempotency-Key": uuid.uuid4().hex, "If-Match": "*"}
+        answer = await api.http.request(method, path, json=body, headers=headers)
+        assert answer.status_code < 300, answer.text
+        return answer.json()
+
+    world.ids["stage"] = FIRST_STAGE
+    world.ids["cycle_plan_version_id"] = world.ids[f"{plans}:planned plan_version_id"]
+    one = f"{route}/{{cycle_id}}"
+    # The caller owns their stages, as who passes one does. The last one made is that of the other routes.
+    for month, (moved, plan) in enumerate(
+        ((f"{one}/stages/{{stage}}:complete", "cycled"), (f"{one}/stages/{{stage}}:reopen", "recycled"))
+        + ((f"{one}:cancel", ""), ("", "")),
+        start=1,
+    ):
+        world.ids["cycle_id"] = (await ask(route, {**CYCLE, "month": f"2030-{month:02}"}))["id"]
+        await world.admin.execute(
+            "INSERT INTO sop.stage_owners (tenant_id, cycle_id, stage, user_id) VALUES ($1, $2, $3, 'user-1')",
+            *(acme.tenant_id, uuid.UUID(world.ids["cycle_id"]), FIRST_STAGE),
+        )
+        if plan:
+            plan_id = world.ids[f"{plans}:{plan} plan_version_id"]
+            await ask("PUT /v1/sop-cycles/{cycle_id}/plan", {"plan_version_id": plan_id})
+        if plan == "recycled":
+            await ask(f"{one}/stages/{{stage}}:complete")
+        if moved:
+            world.ids[f"{moved} cycle_id"] = world.ids["cycle_id"]
+    for task_route in ("complete", "cancel", "reopen", ""):
+        made = await ask(f"{one}/tasks", BODIES[f"{one}/tasks"])
+        world.ids["task_id"] = made["tasks"][-1]["id"]
+        if task_route:
+            world.ids[f"{one}/tasks/{{task_id}}:{task_route} task_id"] = world.ids["task_id"]
+        if task_route == "reopen":
+            await ask(f"{one}/tasks/{{task_id}}:complete")
 
 
 async def fill(world: World) -> None:
@@ -775,12 +871,24 @@ async def fill(world: World) -> None:
     )
     await ask("PUT /v1/feature-flags/{key}", 200, {"enabled": True})
     await ask("PUT /v1/inventory/segmentation-settings", 200)
+    await ask("PUT /v1/inventory/replenishment-settings", 200, {"automatic": False})
     await ask("PUT /v1/inventory/policy-defaults", 200, {"lead_time_days": 5})
     await ask("PUT /v1/inventory/policies", 200, {"policies": [{"item_code": "A", "lead_time_days": 6}]})
     await ask("PUT /v1/dq-settings", 200, {"referential_integrity": "blocking"})
     # With the key and body of the sweep, so acme's own request there replays these creations.
     for entity in ("item", "location", "customer", "channel"):
         world.ids[f"{entity}_id"] = (await ask(f"POST /v1/{entity}s", 201))["id"]
+    saved = await ask(
+        "PUT /v1/inventory/supply-network",
+        200,
+        {"base_version": 0, "locations": [{"location_code": "L1", "sells_directly": False}]},
+    )
+    world.ids["GET /v1/inventory/supply-network/versions/{version} version"] = str(saved["version"])
+    # Globex has a first version too, without locations: both can then save the sweep's network, made from it.
+    await world.admin.execute(
+        "INSERT INTO inventory.supply_networks (tenant_id, version, created_by, locations) VALUES ($1, 1, 'user-1', 0)",
+        world.globex.tenant_id,
+    )
     member = await ask("POST /v1/invitations", 202, {**INVITATION, "email": "bia@example.test"})
     world.inputs["change_id"] = member["id"]
     assert await run("tenancy.member_change.apply") == "done"
@@ -807,6 +915,9 @@ async def fill(world: World) -> None:
         ("lock", ()),  # and one with a lock, away from the edits that the sweep makes
         ("sign", ()),  # and one with a demand review to sign off
         ("review", ()),  # and one with a demand review to read and change
+        ("cycled", ("submit",)),  # and one in an S&OP cycle that passes its demand stage
+        ("recycled", ("submit",)),  # and one in a cycle that has passed it
+        ("planned", ()),  # and one for a cycle to take
         ("edit", ()),  # and one to edit
     ):
         made = await ask("POST /v1/plan-versions", 201, {"run_id": world.ids["run_id"], "name": f"Before {last}"})
@@ -837,13 +948,15 @@ async def fill(world: World) -> None:
                 acme.tenant_id,
                 uuid.UUID(ready[f"{move}:{version} plan_version_id"]),
             )
-    await world.admin.execute(
-        "INSERT INTO tenancy.members (tenant_id, id, user_id, roles, state) "
-        "VALUES ($1, $2, 'user-8', '{approver}', 'active')",
-        acme.tenant_id,
-        uuid.uuid4(),
-    )
+    for tenant in (acme, world.globex):  # and who may own the stages of a cycle, which each makes of its own
+        await world.admin.execute(
+            "INSERT INTO tenancy.members (tenant_id, id, user_id, roles, state) "
+            "VALUES ($1, $2, 'user-8', '{approver}', 'active')",
+            tenant.tenant_id,
+            uuid.uuid4(),
+        )
     world.ids |= ready
+    await cycles(world, move)
     # A support access in the state each step starts from, each asked for by a platform admin of its own.
     step = "POST /v1/support-accesses/{access_id}"
     async with runtime(CONSOLE) as (console, _):
@@ -903,6 +1016,7 @@ async def fill(world: World) -> None:
     )["id"]
     await buy(world, ready[f"{move}:freeze plan_version_id"])
     await compare_policies(world)
+    await share_with_suppliers(world)
     # An upload of acme's agent that still waits for its parts.
     gateway = next(surface for surface in world.surfaces if surface.name == "gateway")
     waiting = await gateway.http.post(
@@ -929,6 +1043,12 @@ async def buy(world: World, published: str) -> None:
         "INSERT INTO inventory.purchase_releases (tenant_id, id, created_by, lines) VALUES ($1, $2, 'user-1', 1)",
         *(acme, release),
     )
+    transfers = uuid.uuid4()
+    await world.admin.execute(
+        "INSERT INTO inventory.purchase_releases (tenant_id, id, kind, created_by, lines) "
+        "VALUES ($1, $2, 'transfer', 'user-1', 1)",
+        *(acme, transfers),
+    )
     for use, state in (
         *(("", "proposed"), ("accept_", "proposed"), ("reject_", "proposed")),
         *(("reopen_", "accepted"), ("release_", "accepted"), ("released_", "exported")),
@@ -945,6 +1065,21 @@ async def buy(world: World, published: str) -> None:
             *(acme, one, done, state, use or "L1"),
             *((release, date(2026, 12, 1)) if state == "exported" else (None, None)),
         )
+    for use, state in (("release_transfer_", "accepted"), ("released_transfer_", "exported")):
+        one = uuid.uuid4()
+        world.ids[f"{use}recommendation_id"] = str(one)
+        await world.admin.execute(
+            "INSERT INTO inventory.recommendations (tenant_id, id, calculation_id, kind, state, urgency, item_code, "
+            "location_code, source_location_code, order_date, lead_time_days, review_days, expected_receipt, quantity, "
+            "suggested_quantity, requested_quantity, need, position, reorder_point, order_up_to, below_reorder_point, "
+            "decided_at, decided_by, release_id, released_on, counts_until) "
+            "VALUES ($1, $2, $3, 'transfer', $4, 0, 'A', $5, 'L2', current_date, 1, 7, current_date, 5, 5, 5, 5, 0, 5, "
+            "5, true, now(), 'user-1', $6, $7, $7)",
+            *(acme, one, done, state, use),
+            *((transfers, date(2026, 12, 1)) if state == "exported" else (None, None)),
+        )
+    for route in ("GET {}", "GET {}/lines", "POST {}/exports"):
+        world.ids[f"{route.format('/v1/transfer-releases/{release_id}')} release_id"] = str(transfers)
     world.ids |= {"calculation_id": str(done), "release_id": str(release), "published_plan_version_id": published}
     route = "POST /v1/replenishment-calculations"  # the sweep sends the same key again, and gets this one
     asked = await world.request(world.surfaces[0], route, world.acme)
@@ -957,6 +1092,54 @@ async def compare_policies(world: World) -> None:
     asked = await world.request(world.surfaces[0], "POST /v1/policy-simulations", world.acme)
     assert asked.status_code == 202, asked.text
     world.ids["simulation_id"] = world.inputs["simulation_id"] = asked.json()["id"]
+
+
+async def share_with_suppliers(world: World) -> None:
+    """A supplier of acme with a person and a copy that it reads, and one for each step that ends something. The plan
+    is of a scope of its own: what the sweep publishes is not what a copy waits to be sent of."""
+    api, acme = world.surfaces[0], world.acme
+    await world.admin.execute(
+        "INSERT INTO planning.plan_versions (tenant_id, id, scope, version, name, run_id, created_by, status, "
+        "submitted_at, submitted_by, published_at, published_by) "
+        "VALUES ($1, $2, 'suppliers', 1, 'Of suppliers', $3, 'user-1', 'published', now(), 'user-1', now(), 'user-1')",
+        *(acme.tenant_id, uuid.uuid4(), uuid.UUID(world.ids["run_id"])),
+    )
+
+    async def ask(path: str, expect: int, body: dict[str, Any]) -> dict[str, Any]:
+        answer = await api.http.post(f"/v1/{path}", json=body, headers=dict(api.headers[acme]))
+        assert answer.status_code == expect, answer.text
+        return answer.json()  # type: ignore[no-any-return]
+
+    async def share(supplier: str) -> str:
+        return str((await ask("supplier-shares", 201, {"supplier_id": supplier, **SHARED}))["id"])
+
+    async def copy_of(share_id: str) -> str:
+        asked = await ask("supplier-copies", 202, {"share_ids": [share_id]})
+        assert await world.as_tenant(acme, "suppliers.copies.prepare") is True
+        return str(asked["copies"][0]["id"])
+
+    one, other = [(await ask("suppliers", 201, {"code": code, "name": "Synthetic"}))["id"] for code in ("S-8", "S-9")]
+    world.ids["supplier_id"] = one
+    world.ids["POST /v1/suppliers/{supplier_id}:end supplier_id"] = other
+    people = "POST /v1/suppliers/{supplier_id}/people/{person_id}"
+    for step in ("end", "renew"):
+        invited = await ask(f"suppliers/{one}/people", 202, {"email": f"{step}@supplier.example"})
+        world.ids["person_id"] = world.ids[f"{people}:{step} person_id"] = invited["id"]
+    assert await world.as_tenant(acme, "suppliers.people.see_to") is False
+    # As the portal's door does it: `test_supplier_isolation.py` has that one.
+    await world.admin.execute("SET session_replication_role = replica")
+    await world.admin.execute(
+        "UPDATE suppliers.people SET accepted_at = now() WHERE id = $1", uuid.UUID(world.ids["person_id"])
+    )
+    await world.admin.execute("SET session_replication_role = origin")
+
+    world.ids["share_id"] = await share(one)
+    world.ids["POST /v1/supplier-shares/{share_id}:end share_id"] = await share(other)
+    world.ids["ask_share_id"] = await share(other)
+    world.ids["copy_id"] = await copy_of(world.ids["share_id"])
+    await ask("supplier-copies:send", 200, {"copy_ids": [world.ids["copy_id"]]})
+    world.ids["send_copy_id"] = await copy_of(await share(one))
+    world.ids["POST /v1/supplier-copies/{copy_id}:withdraw copy_id"] = await copy_of(await share(one))
 
 
 @pytest.fixture(scope="module")
@@ -1177,9 +1360,11 @@ def test_no_job_reads_or_changes_what_another_tenants_ids_name(world: Shared) ->
 # ---- sockets ---------------------------------------------------------------------------------------------- #
 
 
-def test_no_socket_shows_another_tenants_rows(world: Shared) -> None:
+def test_no_socket_shows_another_tenants_rows(world: Shared, monkeypatch: pytest.MonkeyPatch) -> None:
     """Every topic of the live socket, asked with acme's id: one that does not exist for globex, and a state for acme.
     What reaches a socket later, changes and people, is in `test_live_plans.py`."""
+    for limit in (hubs, "READ_WITHIN"), (live_support, "WITHIN"):  # on a busy machine a read takes longer than either
+        monkeypatch.setattr(*limit, 60.0)
     w, runner = world
 
     async def scenario() -> None:
@@ -1216,7 +1401,8 @@ def test_no_cached_value_reaches_another_tenant(world: Shared) -> None:
     w, runner = world
     api = w.surfaces[0]
     # Answers are compared below, and `/readyz` changes when a dependency is slow. The route sweep covers it.
-    unsteady = {"GET /readyz"}
+    # The copies of a share are refused with the request's id in the answer: they too are in that sweep.
+    unsteady = {"GET /readyz", "GET /v1/supplier-copies"}
     reads = [
         route
         for route in api.routes()

@@ -17,7 +17,7 @@ from datetime import datetime
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
@@ -41,6 +41,7 @@ from horizon.modules.planning.domain.demand_types import DemandType
 from horizon.modules.planning.domain.errors import (
     AdjustmentsPending,
     DemandReviewOpen,
+    PlanInSopCycle,
     PlanVersionNotFound,
     PlanVersionWrongState,
     RunOfAnotherScope,
@@ -62,6 +63,15 @@ NO_NUL = r"^[^\x00]*$"  # PostgreSQL text holds none
 SCOPE_PATTERN = "^[a-z][a-z0-9_-]{0,63}$"  # as a forecast run's
 
 ETAG = {"ETag": {"description": "The revision, for If-Match (09-api-design §3.5)", "schema": {"type": "string"}}}
+
+
+def _in_cycle(request: Request) -> service.InCycle:
+    """The sop module's, which the entrypoint sets. Without it no plan moves."""
+    found: service.InCycle = request.app.state.plan_in_cycle
+    return found
+
+
+InCycle = Annotated[service.InCycle, Depends(_in_cycle)]
 
 
 class _Model(BaseModel):
@@ -266,13 +276,14 @@ async def submit_plan_version(
     actor: Caller,
     database: Database,
     workflows: WorkflowsIfAny,
+    in_cycle: InCycle,
     response: Response,
 ) -> PlanVersionOut:
     """Send a draft to review. Its edits are applied first: `409 adjustments_pending` until they are. One with a demand
     review goes when its last owner signs it off: `409 demand_review_open`."""
     try:
         moved = await service.move_version(
-            database, identity.tenant, plan_version_id, Move.SUBMIT, expected=expected, actor=actor
+            database, identity.tenant, plan_version_id, Move.SUBMIT, expected=expected, actor=actor, in_cycle=in_cycle
         )
     except AdjustmentsPending:  # their workflow may have been lost
         last = await last_edit(database, identity.tenant, plan_version_id)
@@ -285,13 +296,20 @@ async def submit_plan_version(
     "/plan-versions/{plan_version_id}:reopen", responses={200: {"headers": ETAG}}, dependencies=[PUBLISH, ONCE, TELL]
 )
 @audited("plan_version.reopened")
-@raises(PlanVersionNotFound, PlanVersionWrongState)
+@raises(PlanVersionNotFound, PlanVersionWrongState, PlanInSopCycle)
 async def reopen_plan_version(
-    plan_version_id: UUID, expected: IfMatch, identity: Identity, actor: Caller, database: Database, response: Response
+    plan_version_id: UUID,
+    expected: IfMatch,
+    identity: Identity,
+    actor: Caller,
+    database: Database,
+    in_cycle: InCycle,
+    response: Response,
 ) -> PlanVersionOut:
-    """Send a version under review back to draft. The owners of its demand review, if it has one, sign again."""
+    """Send a version under review back to draft. The owners of its demand review, if it has one, sign again.
+    `409 plan_in_sop_cycle` for one in a running S&OP cycle: reopen the cycle's demand stage."""
     moved = await service.move_version(
-        database, identity.tenant, plan_version_id, Move.REOPEN, expected=expected, actor=actor
+        database, identity.tenant, plan_version_id, Move.REOPEN, expected=expected, actor=actor, in_cycle=in_cycle
     )
     return _answer(moved, response)
 
@@ -300,14 +318,21 @@ async def reopen_plan_version(
     "/plan-versions/{plan_version_id}:publish", responses={200: {"headers": ETAG}}, dependencies=[PUBLISH, ONCE, TELL]
 )
 @audited("plan_version.published", "plan_version.superseded")
-@raises(PlanVersionNotFound, PlanVersionWrongState)
+@raises(PlanVersionNotFound, PlanVersionWrongState, PlanInSopCycle)
 async def publish_plan_version(
-    plan_version_id: UUID, expected: IfMatch, identity: Identity, actor: Caller, database: Database, response: Response
+    plan_version_id: UUID,
+    expected: IfMatch,
+    identity: Identity,
+    actor: Caller,
+    database: Database,
+    in_cycle: InCycle,
+    response: Response,
 ) -> PlanVersionOut:
     """Publish a version under review. It never goes back to draft, and the scope's published version, if there is one,
-    becomes `superseded`. A frozen one stays."""
+    becomes `superseded`. A frozen one stays. `409 plan_in_sop_cycle` for one in a running S&OP cycle: its last stage
+    publishes it."""
     moved = await service.move_version(
-        database, identity.tenant, plan_version_id, Move.PUBLISH, expected=expected, actor=actor
+        database, identity.tenant, plan_version_id, Move.PUBLISH, expected=expected, actor=actor, in_cycle=in_cycle
     )
     return _answer(moved, response)
 
@@ -318,11 +343,17 @@ async def publish_plan_version(
 @audited("plan_version.frozen")
 @raises(PlanVersionNotFound, PlanVersionWrongState)
 async def freeze_plan_version(
-    plan_version_id: UUID, expected: IfMatch, identity: Identity, actor: Caller, database: Database, response: Response
+    plan_version_id: UUID,
+    expected: IfMatch,
+    identity: Identity,
+    actor: Caller,
+    database: Database,
+    in_cycle: InCycle,
+    response: Response,
 ) -> PlanVersionOut:
     """Freeze a published version: no later publication supersedes it."""
     moved = await service.move_version(
-        database, identity.tenant, plan_version_id, Move.FREEZE, expected=expected, actor=actor
+        database, identity.tenant, plan_version_id, Move.FREEZE, expected=expected, actor=actor, in_cycle=in_cycle
     )
     return _answer(moved, response)
 

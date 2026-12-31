@@ -153,7 +153,10 @@ POSTGRESQL: Mapping[str, Retention] = {
     "inventory.purchase_releases": _BUSINESS,
     "inventory.recommendations": _BUSINESS,  # a proposal nobody decided on goes with the second calculation after it
     "inventory.replenishment_calculations": _BUSINESS,
+    "inventory.replenishment_automation": _CONFIGURATION,
     "inventory.segmentation_settings": _CONFIGURATION,
+    "inventory.supply_network_locations": _CONFIGURATION,
+    "inventory.supply_networks": _CONFIGURATION,
     "notifications.deliveries": Retention(
         RecordClass.PERSONAL, "With its notice", EnforcedBy.CASCADE, "notifications.notices"
     ),
@@ -197,6 +200,24 @@ POSTGRESQL: Mapping[str, Retention] = {
     ),
     "platform.idempotency_keys": Retention(RecordClass.TECHNICAL, "24 hours", EnforcedBy.WORKFLOW, "idempotency-purge"),
     "public.alembic_version": _NO_TENANT,
+    "sop.cycles": _BUSINESS,
+    "sop.stage_moves": Retention(RecordClass.BUSINESS, "With its cycle", EnforcedBy.CASCADE, "sop.stages"),
+    "sop.stage_owners": Retention(RecordClass.BUSINESS, "With its cycle", EnforcedBy.CASCADE, "sop.stages"),
+    "sop.stages": Retention(RecordClass.BUSINESS, "With its cycle", EnforcedBy.CASCADE, "sop.cycles"),
+    "sop.tasks": Retention(RecordClass.BUSINESS, "With its cycle", EnforcedBy.CASCADE, "sop.stages"),
+    "suppliers.copies": _until_erased(RecordClass.EVIDENCE),  # who sent what to whom, and when
+    "suppliers.copy_lines": Retention(
+        RecordClass.BUSINESS, "90 days after the copy was replaced or withdrawn", EnforcedBy.WORKFLOW, "supplier-copies"
+    ),
+    "suppliers.copy_openings": _until_erased(RecordClass.EVIDENCE),
+    "suppliers.directory": _until_erased(
+        RecordClass.PERSONAL, "While the person has access, or until the tenant is erased"
+    ),
+    "suppliers.people": _until_erased(RecordClass.PERSONAL),  # the address goes with the access
+    "suppliers.share_items": _BUSINESS,
+    "suppliers.shares": _BUSINESS,
+    "suppliers.suppliers": _BUSINESS,
+    "tenancy.clickhouse_users": _until_erased(RecordClass.TECHNICAL),
     "tenancy.closings": _ERASED,
     "tenancy.erasures": _ERASED,
     "tenancy.feature_flags": _CONFIGURATION,
@@ -204,6 +225,13 @@ POSTGRESQL: Mapping[str, Retention] = {
     "tenancy.members": _MEMBER,
     "tenancy.platform_flags": _CONFIGURATION,
     "tenancy.retention_holds": _CONFIGURATION,
+    "tenancy.scim_group_changes": Retention(
+        RecordClass.TECHNICAL, "Until the change is made", EnforcedBy.PROCESS, "horizon.entrypoints.worker"
+    ),
+    "tenancy.scim_group_members": _until_erased(
+        RecordClass.PERSONAL, "While the user is in the group, or until the tenant is erased"
+    ),
+    "tenancy.scim_groups": _CONFIGURATION,
     "tenancy.scim_users": _until_erased(RecordClass.PERSONAL),
     "tenancy.support_accesses": _until_erased(RecordClass.EVIDENCE),
     "tenancy.sso_connections": _CONFIGURATION,

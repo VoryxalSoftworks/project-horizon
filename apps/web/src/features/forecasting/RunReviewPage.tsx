@@ -1,3 +1,4 @@
+import { Link } from "@tanstack/react-router";
 import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { useIntl } from "react-intl";
 
@@ -33,8 +34,14 @@ function seriesName(series: Series): string {
     .join(" · ");
 }
 
+export interface RunReviewPageProps {
+  runId: string;
+  /** Whether the user may compare inventory policies on a run. */
+  canSimulate?: boolean;
+}
+
 /** One run: its manifest and accuracy, a series picker, the series' fan chart and the export. */
-export function RunReviewPage({ runId }: { runId: string }) {
+export function RunReviewPage({ runId, canSimulate = false }: RunReviewPageProps) {
   const intl = useIntl();
   const run = useLoad(() => getRun(runId), runId);
 
@@ -47,20 +54,20 @@ export function RunReviewPage({ runId }: { runId: string }) {
       {run.kind === "failed" && (
         <p role="alert">{intl.formatMessage({ id: errorMessage(run.code) })}</p>
       )}
-      {run.kind === "ready" && <Followed run={run.value} />}
+      {run.kind === "ready" && <Followed run={run.value} canSimulate={canSimulate} />}
     </div>
   );
 }
 
 /** The run as it is now: one under way updates by itself. */
-function Followed({ run }: { run: RunReview }) {
+function Followed({ run, canSimulate }: { run: RunReview; canSimulate: boolean }) {
   const given = useMemo(() => [run], [run]);
   const scope = useLoad(() => runsOf(run.scope), run.scope); // when it cannot be read, the run speaks for itself
   const others = scope.kind === "ready" ? scope.value.filter(({ id }) => id !== run.id) : [];
   const { runs, now } = useFollowedRuns(given, { others });
   const latest = runs[0] ?? run;
   const state = scope.kind === "loading" ? undefined : stateOf(latest, [latest, ...others], now);
-  return <Review run={latest} state={state} />;
+  return <Review run={latest} state={state} canSimulate={canSimulate} />;
 }
 
 /** Why the run failed and what to do about it. Only support can use most reasons, so those show the run's id. */
@@ -84,7 +91,7 @@ interface ReviewProps {
   state: RunState | undefined;
 }
 
-function Review({ run, state }: ReviewProps) {
+function Review({ run, state, canSimulate }: ReviewProps & { canSimulate: boolean }) {
   const intl = useIntl();
   return (
     <>
@@ -93,6 +100,15 @@ function Review({ run, state }: ReviewProps) {
         <Manifest run={run} state={state} />
         <Accuracy run={run} />
       </div>
+      {run.status === "completed" && canSimulate && (
+        <Link
+          to="/inventory/simulations/new"
+          search={{ run: run.id }}
+          className="self-start text-accent underline"
+        >
+          {intl.formatMessage({ id: "simulations.ofRun" })}
+        </Link>
+      )}
       {run.status === "completed" && (
         <Card title={intl.formatMessage({ id: "review.export.title" })}>
           <ExportButton

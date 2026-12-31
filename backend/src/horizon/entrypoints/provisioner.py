@@ -3,25 +3,29 @@
     python -m horizon.entrypoints.provisioner
 
 It runs the API's image, as the PostgreSQL role `provision_rt`. Of the processes that are always on, it alone holds
-what creating a tenant takes: the realm's client `horizon-provisioner`, the ClickHouse user that makes tenants' users,
-and the right to create tenants' keys. So it takes nothing from the network: it opens no port, and there is no way to
-call it. It looks in `tenancy.tenant_requests` every `TICK_SECONDS`, takes one request at a time, checks its slug and
-name again, since it does not trust the console, and creates the tenant by the steps of `admin create-tenant`:
+what creating a tenant takes: the realm's client `horizon-provisioner` and the right to create tenants' keys. It cannot
+reach ClickHouse, and holds nothing from which a password there can be made (issue #608). So it takes nothing from the
+network: it opens no port, and there is no way to call it. It looks in `tenancy.tenant_requests` every `TICK_SECONDS`,
+takes one request at a time, checks its slug and name again, since it does not trust the console, and creates the
+tenant by the steps of `admin create-tenant`:
 
 1. its organization, which settles its id; its row, with who asked in its log, and its key;
 2. its scheduled work;
-3. its two ClickHouse users.
+3. its two ClickHouse users, which it asks for: the scheduler starts the workflow, a worker makes them, and it waits
+   until `tenancy.clickhouse_users` says so.
 
 Each step finds what an earlier attempt made, so a request that stopped half-way is completed by the next attempt,
 and the slug never gets a second tenant. A tenant that no request made is not touched. A request is leased for longer
 than an attempt may take, and only the attempt that holds it says how it went.
 
-It refuses to start with the credential of another process, the ClickHouse administrator included, and without one of
-its own (`check_credentials`). After SIGTERM it finishes the attempt in progress, `ATTEMPT_TIMEOUT` at most.
+It refuses to start with the credential of another process, any of ClickHouse's included, and without one of its own
+(`check_credentials`). After SIGTERM it finishes the attempt in progress, `ATTEMPT_TIMEOUT` at most.
 `READY_FILE` exists once a look for requests has worked: the pod's readiness probe looks for it.
 
 Metrics: `horizon.provisioner.requests` (attempts, by the state they led to), `horizon.provisioner.lag` (seconds since
-the oldest due request fell due) and `horizon.provisioner.last_tick` (Unix seconds). docs/04-operations/provisioner.md.
+the oldest due request fell due), `horizon.provisioner.waiting` (seconds since the oldest open one was asked for) and
+`horizon.provisioner.last_tick` (Unix seconds). They are refreshed after each look and each attempt, so a long queue
+does not look like a process that stopped. docs/04-operations/provisioner.md §6.
 """
 
 from __future__ import annotations
@@ -42,14 +46,6 @@ import httpx
 from opentelemetry import metrics
 from opentelemetry.metrics import CallbackOptions, Observation
 
-from horizon.core.clickhouse import (
-    RETRYABLE,
-    ClickHouse,
-    ClickHouseError,
-    TenantIdentities,
-    provision_tenant,
-    provisioner_credentials,
-)
 from horizon.core.database import create_database_engine
 from horizon.core.db_roles import PROVISIONER
 from horizon.core.logging import configure_logging
@@ -74,7 +70,9 @@ _IDENTITY_TIMEOUT = 10.0  # seconds per call to Keycloak's admin API
 _NOT_ITS_OWN = (
     "cache_url",
     "ch_admin_user",
-    "ch_admin_password",  # its own ClickHouse user makes tenants' users, and nothing else
+    "ch_admin_password",
+    "ch_key",  # with it, it could sign in to ClickHouse as any tenant
+    "ch_url",
     "gateway_agent_ca_key",
     "grant_key",  # with it, it could start a workflow for any tenant
     "local_key",
@@ -84,9 +82,9 @@ _NOT_ITS_OWN = (
     "temporal_tls_cert",
     "temporal_tls_key",
 )
-# What creating a tenant takes. Sandbox has neither a key service nor ClickHouse's identities yet (#166).
+# What creating a tenant takes. Sandbox has no key service yet (#166).
 _ITS_OWN = ("oidc_issuer", "keycloak_provisioner_secret")
-_ITS_OWN_BUT_IN_SANDBOX = ("key_service", "tenant_key_pattern", "ch_url", "ch_provisioner_password")
+_ITS_OWN_BUT_IN_SANDBOX = ("key_service", "tenant_key_pattern")
 
 _REASONS: tuple[tuple[type[Exception], Reason], ...] = (
     (tenancy.TenantSlugTaken, Reason.SLUG_TAKEN),
@@ -97,6 +95,7 @@ _REASONS: tuple[tuple[type[Exception], Reason], ...] = (
     (tenancy.IdentityProviderRefused, Reason.IDENTITY_PROVIDER_REFUSED),
     (tenancy.IdentityProviderUnavailable, Reason.IDENTITY_PROVIDER_UNAVAILABLE),
     (KeyServiceError, Reason.KEY_SERVICE_UNAVAILABLE),
+    (tenancy.ClickHouseUsersNotMade, Reason.CLICKHOUSE_UNAVAILABLE),
 )
 
 
@@ -129,8 +128,6 @@ class Stores:
 
 
 def reason_of(error: Exception) -> Reason:
-    if isinstance(error, ClickHouseError):
-        return Reason.CLICKHOUSE_UNAVAILABLE if error.code in RETRYABLE else Reason.CLICKHOUSE_REFUSED
     return next((reason for kind, reason in _REASONS if isinstance(error, kind)), Reason.UNEXPECTED)
 
 
@@ -162,40 +159,42 @@ async def carry_out(unit_of_work: UnitOfWork, stores: Stores, request: tenancy.T
     return await tenancy.settle_request(unit_of_work, request, reason, context)
 
 
-async def run_due(unit_of_work: UnitOfWork, stores: Stores, stop: asyncio.Event | None = None) -> list[str]:
-    """Carry out every request that is due, one at a time; the state each is in after its attempt."""
+async def run_due(
+    unit_of_work: UnitOfWork,
+    stores: Stores,
+    stop: asyncio.Event | None = None,
+    after_each: Callable[[str], Awaitable[None]] | None = None,
+) -> list[str]:
+    """Carry out every request that is due, one at a time; the state each is in after its attempt, which `after_each`
+    is told of before the next begins."""
     states: list[str] = []
     while stop is None or not stop.is_set():
         request = await tenancy.take_request(unit_of_work)
         if request is None:
             break
         try:
-            states.append(await carry_out(unit_of_work, stores, request))
+            state = await carry_out(unit_of_work, stores, request)
         except tenancy.LeaseLost:  # this one took longer than its lease: who has it now says how it went
             logger.warning("a request for a tenant was taken by another attempt", extra={"request": str(request.id)})
+            continue
+        states.append(state)
+        if after_each is not None:
+            await after_each(state)
     return states
 
 
 @contextlib.asynccontextmanager
-async def open_stores(settings: Settings) -> AsyncIterator[Stores]:
+async def open_stores(settings: Settings, unit_of_work: UnitOfWork) -> AsyncIterator[Stores]:
     """The stores of the settings. Raises `SettingsError` for one that is not configured."""
     create_key = tenant_key_creator(settings)
-    clickhouse = ClickHouse.from_settings(settings)
-    identities, credentials = TenantIdentities.from_settings(settings), provisioner_credentials(settings)
 
     async def create_users(tenant_id: UUID) -> None:
-        if clickhouse is None:  # sandbox, as `create-tenant` does there
+        if settings.key_service is None:  # sandbox: no worker runs without one, and there are no users to make
             return
-        if identities is None or credentials is None:
-            raise SettingsError(f"set {ENV_PREFIX}CH_KEY and {ENV_PREFIX}CH_PROVISIONER_PASSWORD")
-        await provision_tenant(clickhouse, credentials, identities, tenant_id)
+        await tenancy.have_users_made(unit_of_work, operator_context(tenant_id))
 
-    try:
-        async with httpx.AsyncClient(timeout=_IDENTITY_TIMEOUT) as http:
-            yield Stores(tenancy.KeycloakOrganizations.from_settings(settings, http), create_key, create_users)
-    finally:
-        if clickhouse is not None:
-            await clickhouse.aclose()
+    async with httpx.AsyncClient(timeout=_IDENTITY_TIMEOUT) as http:
+        yield Stores(tenancy.KeycloakOrganizations.from_settings(settings, http), create_key, create_users)
 
 
 async def run_provisioner(settings: Settings, stop: asyncio.Event | None = None) -> None:
@@ -207,11 +206,14 @@ async def run_provisioner(settings: Settings, stop: asyncio.Event | None = None)
                 asyncio.get_running_loop().add_signal_handler(sig, stop.set)
     meter = metrics.get_meter("horizon.provisioner")
     attempts = meter.create_counter("horizon.provisioner.requests", description="Attempts, by the state they led to")
-    lag = 0.0
+    backlog = tenancy.Backlog(lag=0.0, waiting=0.0)
     last_tick: float | None = None
 
     def observe_lag(_: CallbackOptions) -> list[Observation]:
-        return [Observation(lag)]
+        return [Observation(backlog.lag)]
+
+    def observe_waiting(_: CallbackOptions) -> list[Observation]:
+        return [Observation(backlog.waiting)]
 
     def observe_last_tick(_: CallbackOptions) -> list[Observation]:
         return [] if last_tick is None else [Observation(last_tick)]
@@ -220,24 +222,39 @@ async def run_provisioner(settings: Settings, stop: asyncio.Event | None = None)
         "horizon.provisioner.lag", callbacks=[observe_lag], unit="s", description="Age of the oldest due request"
     )
     meter.create_observable_gauge(
+        "horizon.provisioner.waiting",
+        callbacks=[observe_waiting],
+        unit="s",
+        description="Age of the oldest open request",
+    )
+    meter.create_observable_gauge(
         "horizon.provisioner.last_tick", callbacks=[observe_last_tick], unit="s", description="When a look last worked"
     )
     engine = create_database_engine(settings)
     unit_of_work = UnitOfWork(engine)
     forget_at = 0.0
+
+    async def worked() -> None:
+        """The database answered: the metrics are fresh, and the pod is ready."""
+        nonlocal backlog, last_tick
+        backlog = await tenancy.request_backlog(unit_of_work)
+        last_tick = time.time()
+        READY_FILE.touch()
+
+    async def after_each(state: str) -> None:
+        attempts.add(1, {"state": state})
+        await worked()
+
     try:
-        async with open_stores(settings) as stores:
+        async with open_stores(settings, unit_of_work) as stores:
             logger.info("provisioner started")
             while not stop.is_set():
                 try:
-                    for state in await run_due(unit_of_work, stores, stop):
-                        attempts.add(1, {"state": state})
+                    await run_due(unit_of_work, stores, stop, after_each)
                     if time.monotonic() >= forget_at:
                         await tenancy.forget_requests(unit_of_work)
                         forget_at = time.monotonic() + FORGET_EVERY
-                    lag = await tenancy.request_lag(unit_of_work)
-                    last_tick = time.time()
-                    READY_FILE.touch()
+                    await worked()
                 except Exception:  # the database is down: the next look tries again
                     logger.exception("the look for requests failed")
                 with contextlib.suppress(TimeoutError):

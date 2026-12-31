@@ -86,7 +86,7 @@ class Shop:
     async def ask(self, method: str, path: str, *roles: str, **options: Any) -> httpx.Response:  # noqa: ANN401
         return await self.grid.ask(method, path, *(roles or (SUPPLY_PLANNER,)), **options)
 
-    async def stock(self, balances: dict[tuple[str, str], str], day: date = BALANCE) -> None:
+    async def stock(self, balances: dict[tuple[str, str], str], day: date = BALANCE) -> ingestion.InventorySnapshot:
         """On hand, in transit, allocated, blocked and on order of these; plenty of the others."""
         every = {(item, place): PLENTY for item in ITEMS for place in PLACES} | balances
         lines = [f"{item},{place},{day},{amounts}" for (item, place), amounts in every.items() if amounts]
@@ -94,6 +94,7 @@ class Shop:
         snapshot = await committed_stock(self.grid.acme, ("\n".join([head, *lines]) + "\n").encode(), STOCK)
         s = self.grid.serving
         await ingestion.load_balances(self.grid.storage, s.clickhouse, s.identities, self.grid.acme, snapshot)
+        return snapshot
 
     async def supply(self, *lines: str) -> None:
         await committed_master(self.grid.acme, "\n".join(["sku,site,minimum,lot", *lines, ""]).encode(), SUPPLY)
@@ -161,13 +162,18 @@ async def opened_shop(stack: Any, opened: AsyncExitStack[Any]) -> Shop:  # noqa:
     await store(g.storage, g.acme, run_id, *rows, policy("I7", "L2"))
     s = g.serving
     await forecasting.project_run(g.work, g.storage, s.clickhouse, s.identities, g.acme, run_id)
+    return Shop(g, await published(g), run_id)
+
+
+async def published(g: Grid) -> Plan:
+    """A new plan of the grid's run: twice its forecast."""
     plan = await Plan.new(g)
     await plan.edit("scale", 2)
     for move, role in (("submit", DEMAND_PLANNER), ("publish", APPROVER)):
         headers = g.api.caller(g.acme, (role,)) | {"If-Match": "*"}
         moved = await g.api.http.post(f"/v1/plan-versions/{plan.id}:{move}", headers=headers)
         assert moved.status_code == 200, moved.text
-    return Shop(g, plan, run_id)
+    return plan
 
 
 @pytest.fixture(scope="module")

@@ -4,13 +4,16 @@
 # The release is the `horizon` chart (infra/helm/horizon): <release>-api, <release>-web, <release>-scheduler, whose pods
 # are ready once a tick of theirs has worked, and the workers: <release>-worker, the shared pod, and one Deployment for
 # each queue with a worker of its own. A worker is ready once it reached Temporal, the grant key and the database.
-# And <release>-console, the internal admin console, in an environment that has it on.
+# And <release>-console, the internal admin console, and <release>-provisioner, which creates the tenants asked for there,
+# in an environment that has them on.
 set -euo pipefail
 ns="$1"; release="$2"; want_env="$3"; want_commit="${4:-}"
 
 own=(default billing audit notifications webhooks identity projection)  # the chart's worker.dedicated
 workers=(worker "${own[@]/#/worker-}")
-for role in api "${workers[@]}" web scheduler; do
+# The provisioner is ready once a look for requests has worked.
+provisioner="$(kubectl -n "$ns" get deployment "$release-provisioner" --ignore-not-found -o name)"
+for role in api "${workers[@]}" web scheduler ${provisioner:+provisioner}; do
   kubectl -n "$ns" rollout status "deploy/$release-$role" --timeout=300s
 done
 
@@ -36,8 +39,8 @@ echo "api version: $version"
 grep -q "\"environment\":\"$want_env\"" <<<"$version" || { echo "api: wrong environment"; exit 1; }
 if [ -n "$want_commit" ]; then grep -q "\"commit\":\"$want_commit\"" <<<"$version" || { echo "api: wrong commit"; exit 1; }; fi
 
-# workers and scheduler: every container is ready (the shared worker pod has one for each of its queues) and has not restarted.
-for role in "${workers[@]}" scheduler; do
+# workers, scheduler and provisioner: every container is ready (the shared worker pod has one for each of its queues) and has not restarted.
+for role in "${workers[@]}" scheduler ${provisioner:+provisioner}; do
   pods="app.kubernetes.io/name=horizon-$role,app.kubernetes.io/instance=$release"
   kubectl -n "$ns" wait pod -l "$pods" --for=condition=Ready --timeout=120s
   restarts="$(kubectl -n "$ns" get pod -l "$pods" \
@@ -74,4 +77,4 @@ if [ -n "$console" ]; then
   [ "$refused" = 401 ] || { echo "console: answered $refused without a token, not 401"; exit 1; }
 fi
 
-echo "smoke checks passed for $release in $ns ($want_env): api, ${#workers[@]} workers, web, scheduler${console:+, console}"
+echo "smoke checks passed for $release in $ns ($want_env): api, ${#workers[@]} workers, web, scheduler${console:+, console}${provisioner:+, provisioner}"

@@ -12,13 +12,18 @@ const CHANNELS = [
   ["mail", "notifications.preferences.mail"],
 ] as const;
 
+/** The kinds of the company's sign-in and its directory. */
+const OF_SSO: readonly Preference["kind"][] = ["sso_ending", "scim_key_ending"];
+
 export interface PreferencesPageProps {
   /** Whether the user is told of the company's sign-in: only who manages it is. */
   managesSso: boolean;
+  /** Whether the user is told of purchases: only who decides on them is. */
+  managesPurchases: boolean;
 }
 
 /** Where the user wants each kind of notification: in the app, by mail, both or neither. */
-export function PreferencesPage({ managesSso }: PreferencesPageProps) {
+export function PreferencesPage({ managesSso, managesPurchases }: PreferencesPageProps) {
   const intl = useIntl();
   const [attempt, setAttempt] = useState(0);
   const loaded = useLoad(readPreferences, String(attempt));
@@ -42,7 +47,11 @@ export function PreferencesPage({ managesSso }: PreferencesPageProps) {
       )}
       {loaded.kind === "ready" && (
         <PreferencesForm
-          initial={loaded.value.filter(({ kind }) => managesSso || kind !== "sso_ending")}
+          initial={loaded.value.filter(
+            ({ kind }) =>
+              (managesSso || !OF_SSO.includes(kind)) &&
+              (managesPurchases || kind !== "urgent_purchases"),
+          )}
         />
       )}
       <Link to="/notifications" className="self-start text-accent underline">

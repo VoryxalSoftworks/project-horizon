@@ -1324,6 +1324,20 @@ acceptance = [
 prereqs = ["p1-admin-console-tenants", "p1-admin-console-deploy"]
 
 [[issue]]
+key = "p1-provisioner-reads-no-projection"
+milestone = "m1-customer-platform"
+area = "platform"
+title = "security: the provisioner cannot read a tenant's projections"
+outcome = "The process that creates tenants can make their ClickHouse users and can read no row with what it holds."
+acceptance = [
+  "The provisioner holds no key from which the password of a tenant's user, or of the retention user, can be derived",
+  "With each credential that the provisioner holds, used directly, no row of a tenant is read, also through a user that it makes or changes for that",
+  "Creating a tenant, repeating a creation and the rotation of passwords work as before",
+  "ADR-0031 and the security document say what it can still reach",
+]
+prereqs = []
+
+[[issue]]
 key = "p1-support-access"
 milestone = "m1-customer-platform"
 area = "platform"
@@ -1391,6 +1405,21 @@ acceptance = [
   "Every text is in pt-BR, en and es-419, and the screens pass the accessibility checks",
 ]
 prereqs = ["p1-notifications"]
+
+# #610
+[[issue]]
+key = "p1-chance-failures"
+milestone = "m1-customer-platform"
+area = "platform"
+title = "platform: two tests that fail by chance, and the defect behind one of them"
+outcome = "Two checks no longer stop a pull request that did nothing wrong, and whoever follows a row live is told of people only once the row is known to exist."
+acceptance = [
+  "A viewer of a live topic gets no list of people before the read has said that the row exists, and none when it does not; a test holds that read back and fails without the change",
+  "Others who follow the row still see somebody who joined as soon as they do today",
+  "`test_no_socket_shows_another_tenants_rows` passes 50 times in a row on a busy machine",
+  "`TestTheRunningAgentSendsWhatWaitsBesideItsHeartbeats` stops the agent only once its queue is empty, and passes 50 times in a row with the race detector",
+]
+prereqs = []
 
 
 # =========================================================================== M1.6 Production foundation

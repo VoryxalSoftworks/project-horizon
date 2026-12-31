@@ -91,7 +91,15 @@ def _accounts(found: object) -> list[Account]:
 
 class KeycloakOrganizations:
     def __init__(
-        self, *, issuer: str, client_id: str, client_secret: str, http: httpx.AsyncClient, web_url: str | None = None
+        self,
+        *,
+        issuer: str,
+        client_id: str,
+        client_secret: str,
+        http: httpx.AsyncClient,
+        web_url: str | None = None,
+        web_client: str = _WEB_CLIENT,
+        has_roles: bool = True,
     ) -> None:
         base, separator, realm = issuer.rstrip("/").rpartition("/realms/")
         if not separator or not realm:
@@ -101,6 +109,8 @@ class KeycloakOrganizations:
         self._client = (client_id, client_secret)
         self._http = http
         self._web_url = web_url
+        self._web_client = web_client
+        self._has_roles = has_roles  # whether the realm has the roles of the API
         self._token: str | None = None
 
     @classmethod
@@ -125,6 +135,22 @@ class KeycloakOrganizations:
             client_secret=settings.keycloak_members_secret.get_secret_value(),
             http=http,
             web_url=settings.web_url,
+        )
+
+    @classmethod
+    def for_suppliers(cls, settings: Settings, http: httpx.AsyncClient) -> Self:
+        """The realm of suppliers' people (ADR-0036), which has accounts and no organization: for `find_account`,
+        `create_account`, `mail_access_link` and what else is of one account. Its client reaches no other realm."""
+        if settings.supplier_oidc_issuer is None or settings.keycloak_supplier_accounts_secret is None:
+            raise SettingsError("set HORIZON_SUPPLIER_OIDC_ISSUER and HORIZON_KEYCLOAK_SUPPLIER_ACCOUNTS_SECRET")
+        return cls(
+            issuer=settings.supplier_oidc_issuer,
+            client_id=settings.keycloak_supplier_accounts_client_id,
+            client_secret=settings.keycloak_supplier_accounts_secret.get_secret_value(),
+            http=http,
+            web_url=settings.portal_url,
+            web_client=settings.supplier_oidc_client_id,
+            has_roles=False,
         )
 
     async def find(self, alias: str) -> Organization | None:
@@ -222,7 +248,7 @@ class KeycloakOrganizations:
 
     async def roles_of(self, user_id: UUID) -> frozenset[str]:
         """The roles mapped to the user directly: the realm gives none through groups or composite roles."""
-        return frozenset(await self._roles(user_id, "")) & ROLES
+        return frozenset(await self._roles(user_id, "")) & ROLES if self._has_roles else frozenset()
 
     async def grant_roles(self, user_id: UUID, roles: frozenset[str]) -> None:
         await self._map_roles("POST", user_id, roles, await self._roles(user_id, "/available"))
@@ -308,7 +334,7 @@ class KeycloakOrganizations:
         )
         params = {"lifespan": str(int(INVITATION_TTL.total_seconds()))}
         if self._web_url is not None:
-            params |= {"client_id": _WEB_CLIENT, "redirect_uri": f"{self._web_url}/"}
+            params |= {"client_id": self._web_client, "redirect_uri": f"{self._web_url}/"}
         actions = ["VERIFY_EMAIL"] if "password" in held else ["UPDATE_PASSWORD", "VERIFY_EMAIL"]
         await self._request("PUT", f"/users/{user_id}/execute-actions-email", params=params, json=actions)
 

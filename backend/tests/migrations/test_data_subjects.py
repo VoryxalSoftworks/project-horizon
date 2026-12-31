@@ -155,7 +155,11 @@ async def seed(root: asyncpg.Connection, tenant: UUID, user: User, other: User, 
     # The row names the account in the tenants they are a member of, and only the address in the one they left.
     provisioned = {"user_name": user.email, "address": user.email, "email": user.email, "active": True}
     known = {"account_id": me} if listed else {}
-    await put("tenancy.scim_users", id=uuid4(), **provisioned, **known, given_name="Synthetic")
+    directory_id, group = uuid4(), uuid4()
+    await put("tenancy.scim_users", id=directory_id, **provisioned, **known, given_name="Synthetic")
+    await put("tenancy.scim_groups", id=group, display_name=f"Synthetic group {group}")
+    await put("tenancy.scim_group_members", group_id=group, user_id=directory_id)
+    await put("tenancy.scim_group_changes", user_id=directory_id, left_roles=["viewer"], joined_roles=[])
     await put("identity.user_preferences", user_id=me, locale="en")
     await put("notifications.preferences", user_id=me, kind="run_completed", in_app=True, mail=False)
     await put("notifications.notices", id=notice, user_id=me, kind="run_completed", run_id=run, scope="s", in_app=True)
@@ -204,10 +208,18 @@ async def seed(root: asyncpg.Connection, tenant: UUID, user: User, other: User, 
         **{"below_reorder_point": True, "decided_at": datetime.now(UTC), "decided_by": me},
     )
     await put("inventory.purchase_releases", id=uuid4(), created_by=me, lines=1)
+    await put("inventory.supply_networks", version=uuid4().int % 2**30 + 1, created_by=me, locations=0)
     review = {"plan_version_id": version, "round": 1}
     await put("planning.demand_reviews", **review, due_at=datetime.now(UTC), set_by=me)
     await put("planning.demand_review_owners", **review, user_id=me)
     await put("planning.demand_review_sign_offs", **review, seq=1, user_id=me)
+    cycle, now = {"cycle_id": uuid4(), "stage": "demand"}, datetime.now(UTC)
+    await put("sop.cycles", id=cycle["cycle_id"], scope=scope, month=day, created_by=me)
+    await put("sop.stages", **cycle, due_at=now, passed_at=now, passed_by=me)
+    await put("sop.stage_owners", **cycle, user_id=me)
+    ended_task = {"status": "done", "ended_at": now, "ended_by": me}
+    await put("sop.tasks", id=uuid4(), **cycle, title="secret of the task", assignee=me, created_by=me, **ended_task)
+    await put("sop.stage_moves", id=uuid4(), **cycle, kind="reopened", round=1, reason="secret: a reason", made_by=me)
     await put(
         "planning.plan_accuracy", plan_version_id=version, snapshot_version=1, first_period=date(2026, 1, 5), periods=1
     )
@@ -222,6 +234,27 @@ async def seed(root: asyncpg.Connection, tenant: UUID, user: User, other: User, 
         "secret_key": b"0",
     }
     await put("webhooks.endpoints", id=uuid4(), **hook, created_by=me)
+    supplier, access, share, copy = (uuid4() for _ in range(4))
+    # As the one who let a supplier in, and as somebody who came in for one: nobody is both, but the rows are the same.
+    now = datetime.now(UTC)
+    ended_here = {"ended_by": me, "ended_at": now}
+    await put("suppliers.suppliers", id=supplier, code="secret", name="secret", created_by=me, **ended_here)
+    came_in = {"supplier_id": supplier, "email": user.email, "locale": "en", "person_id": me, "accepted_at": now}
+    times = {"invited_at": now, "answer_by": now, "mailed_at": now, "ends_at": now + timedelta(days=30)}
+    if not listed:  # it has ended there, and the address went with it
+        came_in |= {"email": None, "ended_at": now}
+    await put("suppliers.people", id=access, **came_in, **times, invited_by=me)
+    gone = {"supplier_id": supplier, "email": None, "locale": "en", "invited_by": me, **ended_here}
+    await put("suppliers.people", id=uuid4(), **gone, **{**times, "mailed_at": None})
+    if listed:
+        await put("suppliers.directory", person_id=me)
+    shared = {"supplier_id": supplier, "name": "secret", "scope": "s", "by_location": False, "periods": 1, "lines": 1}
+    await put("suppliers.shares", id=share, **shared, created_by=me, changed_by=me, changed_at=now, **ended_here)
+    sent = {"share_id": share, "supplier_id": supplier, "share_revision": 1, "name": "secret", "by_location": False}
+    sent |= {"plan_version_id": version, "plan_published_at": now, "edits_seq": 0, "status": "withdrawn", "lines": 1}
+    sent |= {"starts": [date(2026, 1, 1), date(2026, 1, 8)], "missing": [], "requested_by": me}
+    await put("suppliers.copies", id=copy, **sent, sent_by=me, sent_at=now, closed_by=me, closed_at=now)
+    await put("suppliers.copy_openings", copy_id=copy, person=access, opened_at=now)
     asked = {"requested_by": "of the platform", "reason": "secret of the access", "hours": 1}
     asked |= dict.fromkeys(("requested_at", "answer_by", "answered_at", "ends_at", "ended_at"), datetime.now(UTC))
     answered = {"answer": "approved", "answered_by": me, "ended_by_user": me}
@@ -566,7 +599,7 @@ def test_a_correction_that_stopped_still_ends_the_sessions(
         await stage.correct(email="ana.new@example.test")
         assert stage.ana.sessions_ended == 1
 
-        async def nobody(*_: object) -> bool:  # another member gets the address after the check
+        async def nobody(*_: object, **_of: object) -> bool:  # another member gets the address after the check
             return False
 
         monkeypatch.setattr(data_subjects, "address_of_another", nobody)

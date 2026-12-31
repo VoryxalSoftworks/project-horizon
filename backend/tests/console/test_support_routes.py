@@ -22,6 +22,14 @@ LOOKS = {
     f"{ACCESS}/{{access_id}}/forecast-runs/{{run_id}}",
     f"{ACCESS}/{{access_id}}/data-loads",
     f"{ACCESS}/{{access_id}}/quality-reports/{{batch_id}}",
+    f"{ACCESS}/{{access_id}}/plan-versions",
+    f"{ACCESS}/{{access_id}}/forecast-schedules",
+    f"{ACCESS}/{{access_id}}/settings",
+    f"{ACCESS}/{{access_id}}/agents",
+    f"{ACCESS}/{{access_id}}/source-mappings",
+    f"{ACCESS}/{{access_id}}/source-mappings/{{mapping_id}}/versions",
+    f"{ACCESS}/{{access_id}}/webhooks",
+    f"{ACCESS}/{{access_id}}/webhook-deliveries",
 }
 
 

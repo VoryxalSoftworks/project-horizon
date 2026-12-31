@@ -22,7 +22,9 @@ from test_user_locale import with_api
 
 from horizon.core.db_roles import ADMIN, API, WORKER
 from horizon.core.http.pagination import PageParams
+from horizon.core.ids import uuid7
 from horizon.core.outbox import write_event
+from horizon.core.permissions import SUPPLY_PLANNER
 from horizon.core.schedules import run_due
 from horizon.core.settings import load_settings
 from horizon.core.temporal import connect
@@ -35,7 +37,16 @@ from horizon.core.workflows.runs import GrantRuns, StartedRuns
 from horizon.modules.notifications import api as notifications
 from horizon.modules.notifications.application import delivery, notices
 from horizon.modules.notifications.application.delivery import Outcome
-from horizon.modules.notifications.domain.notices import ALWAYS_TOLD, MAX_ATTEMPTS, RETENTION, Channels, NoticeKind
+from horizon.modules.notifications.domain.notices import (
+    ALWAYS_TOLD,
+    MAX_ATTEMPTS,
+    RETENTION,
+    URGENT_TOPIC,
+    About,
+    Channels,
+    NoticeKind,
+)
+from horizon.modules.notifications.infrastructure import tables
 from horizon.modules.notifications.infrastructure.mailer import Mail, MailDeferred, MailRefused, MailServerDown
 from horizon.modules.notifications.workflows import starter
 
@@ -76,7 +87,7 @@ class World:
             await connection.execute(
                 text(
                     "INSERT INTO tenancy.members (tenant_id, id, user_id, email, locale, roles, state) "
-                    "VALUES (:tenant, :id, :user, :email, :locale, '{viewer}', :state)"
+                    "VALUES (:tenant, :id, :user, :email, :locale, :roles, :state)"
                 ),
                 {
                     "tenant": self.acme.tenant_id,
@@ -84,16 +95,18 @@ class World:
                     "user": user,
                     "email": row.get("email", f"{user}@example.test"),
                     "locale": locale,
+                    "roles": row.get("roles", ["viewer"]),
                     "state": state,
                 },
             )
 
     async def happen(self, user: str | None, topic: str = COMPLETED, *, times: int = 1) -> uuid.UUID:
-        """A run of `user` in acme ends: its event, delivered `times` times. Returns the run's id."""
+        """A run or a purchase calculation of `user` ends: its event, delivered `times` times. Returns the id."""
         run_id, event_id = uuid.uuid4(), uuid.uuid4()
         consumers = notifications.consumers(self.work)
         async with self.work.transaction(self.acme) as connection:
-            payload = {"run_id": str(run_id), "scope": "default", "requested_by": user}
+            named = "calculation_id" if topic == URGENT_TOPIC else "run_id"
+            payload = {named: str(run_id), "scope": "default", "requested_by": user}
             await write_event(connection, self.acme, event_id, topic, payload)
         for _ in range(times):
             assert await deliver_event(self.work, self.acme, event_id, consumers)
@@ -123,7 +136,10 @@ class World:
 
     async def listed(self, user: str, tenant: TenantContext | None = None) -> list[tuple[str, uuid.UUID]]:
         found, _ = await notices.list_notices(self.api, tenant or self.acme, user, PAGE, unread=False)
-        return [(one.kind.value, one.about.run_id or one.about.comment_id or uuid.uuid4()) for one in found]
+        return [
+            (one.kind.value, one.about.run_id or one.about.comment_id or one.about.calculation_id or uuid.uuid4())
+            for one in found
+        ]
 
 
 def in_world(tenants: list[TenantContext], scenario: Callable[[World], Awaitable[None]]) -> None:
@@ -133,6 +149,40 @@ def in_world(tenants: list[TenantContext], scenario: Callable[[World], Awaitable
             await scenario(World(api, work, owner, acme, globex))
 
     asyncio.run(main())
+
+
+# What a notice of each kind is of, and its scope.
+OF_KIND: dict[NoticeKind, tuple[About, str]] = {
+    NoticeKind.RUN_COMPLETED: (About(run_id=uuid.uuid4()), "default"),
+    NoticeKind.RUN_FAILED: (About(run_id=uuid.uuid4()), "default"),
+    NoticeKind.COMMENT_MENTION: (About(plan_version_id=uuid.uuid4(), comment_id=uuid.uuid4()), "default"),
+    NoticeKind.COMMENT_REPLY: (About(plan_version_id=uuid.uuid4(), comment_id=uuid.uuid4()), "default"),
+    NoticeKind.SSO_ENDING: (About(), "2027-03-01"),
+    NoticeKind.SCIM_KEY_ENDING: (About(), "2027-03-01"),
+    NoticeKind.SUPPORT_REQUESTED: (About(support=True), "support"),
+    NoticeKind.SUPPORT_OPENED: (About(support=True), "support"),
+    NoticeKind.DEADLINE_SOON: (About(sop_cycle_id=uuid.uuid4(), sop_stage="demand_review"), "default"),
+    NoticeKind.DEADLINE_PASSED: (About(plan_version_id=uuid.uuid4()), "default"),
+    NoticeKind.URGENT_PURCHASES: (About(calculation_id=uuid.uuid4()), "purchases"),
+}
+
+
+def test_the_tables_take_every_kind_of_notice(migrated: str, tenants: list[TenantContext]) -> None:
+    """Each migration that adds a kind writes the checks again: one that forgets a kind of another fails here."""
+
+    async def scenario(w: World) -> None:
+        assert set(OF_KIND) == set(NoticeKind)
+        async with w.work.transaction(w.acme) as connection:
+            for kind, (about, scope) in OF_KIND.items():
+                await tables.add_notice(
+                    connection, w.acme.tenant_id, uuid7(), "ana", kind, about, scope, Channels(mail=False)
+                )
+        listed = {kind for kind, _ in await w.listed("ana")}
+        assert listed == {kind.value for kind in NoticeKind}
+        chosen = {kind: Channels(mail=False) for kind in NoticeKind if kind not in ALWAYS_TOLD}
+        assert await notices.set_channels(w.api, w.acme, "ana", chosen) == chosen
+
+    in_world(tenants, scenario)
 
 
 # ---- who is told, once ------------------------------------------------------------------------------------ #
@@ -161,6 +211,38 @@ def test_a_run_without_a_user_tells_nobody(migrated: str, tenants: list[TenantCo
     async def scenario(w: World) -> None:
         await w.happen(None)  # an API key's
         assert await w.log() == []
+
+    in_world(tenants, scenario)
+
+
+def test_supply_planners_are_told_of_urgent_purchases_once(migrated: str, tenants: list[TenantContext]) -> None:
+    async def scenario(w: World) -> None:
+        await w.member("ana", roles=["viewer", SUPPLY_PLANNER])
+        await w.member("bruno", roles=[SUPPLY_PLANNER])
+        nobody = {NoticeKind.URGENT_PURCHASES: Channels(in_app=True, mail=False)}
+        await notices.set_channels(w.api, w.acme, "bruno", nobody)
+        made = await w.happen("system:replenishment-start", URGENT_TOPIC, times=3)
+        for user in ("ana", "bruno"):
+            assert await w.listed(user) == [("urgent_purchases", made)]
+        assert await w.send() == [Outcome.SENT]
+        (mail,) = w.mailer.sent
+        assert (mail.to, mail.subject) == ("ana@example.test", "Novas sugestões urgentes de compra")
+        assert f"{WEB}/purchases" in mail.body
+
+        await w.happen("ana", URGENT_TOPIC)  # she asked for this one, and is looking at it
+        assert [len(await w.listed(user)) for user in ("ana", "bruno")] == [1, 2]
+
+    in_world(tenants, scenario)
+
+
+def test_nobody_else_is_told_of_purchases(migrated: str, tenants: list[TenantContext]) -> None:
+    async def scenario(w: World) -> None:
+        await w.member("ana", roles=["viewer", "demand-planner", "approver"])
+        await w.member("bruno", roles=[SUPPLY_PLANNER], state="disabled")
+        await w.member("caio", roles=[SUPPLY_PLANNER])
+        await w.happen("system:replenishment-start", URGENT_TOPIC)
+        assert [len(await w.listed(user)) for user in ("ana", "bruno", "caio")] == [0, 0, 1]
+        assert await w.listed("caio", w.globex) == []
 
     in_world(tenants, scenario)
 

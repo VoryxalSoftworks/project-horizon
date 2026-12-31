@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Accepted |
-| **Last reviewed** | 2026-12-28 |
+| **Last reviewed** | 2026-12-29 |
 | **Related** | [Planning engine](05-planning-engine.md) · [API design](09-api-design.md) · [ADR-0003](../02-adr/0003-python-backend-typescript-frontend.md) |
 
 ---
@@ -31,6 +31,7 @@
 apps/web/src/
 ├── app/              # shell, routing, providers
 ├── auth/             # sign-in, who is signed in
+├── excel/            # the add-in for Excel: pages of their own, outside the app and its router
 ├── features/
 │   ├── planning/     # grid, adjustments, comments, locks
 │   ├── forecasting/  # runs, accuracy, explanations
@@ -68,9 +69,11 @@ The members screen (`features/admin`, #413) at `/admin/members` lists a tenant's
 
 A member who came through the company's provider is marked, and one whose roles the provider's groups decide has no form for them.
 
-The support access screen (`features/admin/support`, #551) at `/admin/support-access` lists what the Horizon team asked for: requests that wait, open accesses and past ones. It needs `support_access.manage`. A request shows the reason, the hours and what support would see; approving asks once more, declining and ending do not. An answer that another admin gave meanwhile is shown, and each access links to its reads in the audit log.
+The support access screen (`features/admin/support`, #551) at `/admin/support-access` lists what the Horizon team asked for: requests that wait, open accesses and past ones. It needs `support_access.manage`. A request shows the reason, the hours and what support would see; approving asks once more, declining and ending do not. The approval sends the version of the list that this screen shows (`LIST_VERSION`, beside its lines in `api.ts`), never one that the API names, so an old tab approves only what it showed (#595). Each approved access says what it covers. An answer that another admin gave meanwhile is shown, and each access links to its reads in the audit log.
 
 The company sign-in screen (`features/admin/sso`, #546) at `/admin/sso` sets up [sign-in through a tenant's own provider](08-multi-tenancy-and-security.md#21-sign-in-through-a-tenants-own-provider), and needs `sso.manage`. It has the domains with their DNS records, what to register at the provider, the address people sign in at, and the connection with its pairs of group and role. Each change is followed as on the members screen, and one of the connection names the version it was decided from (`If-Match`). A client secret is held only in the state of the open form, which goes once it is sent; switching on or off sends the settings without it, and the API keeps the one it has. What signs people out asks first: removing a domain, other pairs, switching off. `tools/tests/test_web_labels.py` fails for a reason of failure without words.
+
+The same screen has the company's directory (`ProvisioningCard.tsx`, #592), for who also holds `api_keys.manage` and `users.manage`: the address to set at the provider, its [keys](08-multi-tenancy-and-security.md#22-provisioning-by-a-tenants-own-directory-scim), how many people it lists and who still has access. Replacing a key makes a second one, and each shows its last call, so that the old one is revoked once the directory uses the new one. The confirmation before revoking says which of the two that is. A new key's text is shown as on the API keys screen, by the same component. The card reads when it opens, after a change and when asked; it does not poll.
 
 The audit log screen (`features/admin`, #86) at `/admin/audit` shows the tenant's [audit log](08-multi-tenancy-and-security.md#10-audit-log), the newest first, and needs `audit.read`. Its filters (days in the browser's time zone, action, person, id of what was changed) are in the address, so a view can be reloaded and shared. Actions are in words: `tools/tests/test_web_labels.py` fails for one without them. A person is shown by address while they are a member, and by id afterwards.
 
@@ -110,8 +113,18 @@ The purchases (`features/inventory`, #552) are at `/purchases`, for whoever has 
 - **The lists.** Proposed, accepted or rejected suggestions, in the API's order, 100 at a time, narrowed by exact item and location code. The list and the codes are in the address. A row's details say in a sentence how its quantity came about, and give the numbers behind it.
 - **Decisions.** Up to 500 of those shown are accepted, rejected for a reason or taken back at once. The list is not read again after each: what was decided leaves it, so it keeps its place, and the next page is read when nothing is left.
 - **Two people at once.** A request names the revisions on screen. When some changed, nothing is written: the screen shows what each one was and is, takes those out of the choice, and sends the others only when asked again.
-- **A lost answer:** the same request can be sent again. When the API then says that every suggestion is already as this person asked, the screen says that it is done. A release sends its `Idempotency-Key` again.
+- **How an action ended** is said once, on the list where the person is. Another list or filter clears it. An answer that arrives later is announced there without taking the focus, and that list is read again, since the action may have changed it (#597).
+- **A lost answer:** the same request can be sent again. When the API then says that every suggestion is already as this person asked, the screen says that it is done. A release sends its `Idempotency-Key` again. Closing its dialog reads the list again, and a release of all keeps its key until an answer says what became of it, so that opening the dialog again cannot make a second one: when it was made, the screen says so, and that what was accepted since is still in the list.
+- **Automatic calculations** (#598). Every list says whether they start by themselves. Whoever may decide turns that on or off with one button, without a confirmation since it can be undone, and is told what each does; others only read it. After a change that the API refuses, or whose answer was lost, the setting is read again and what is saved is shown; when it cannot be read, the screen says that it is not known. The last change wins, since the API names no revision.
 - **Releases** are made from the accepted list, of the chosen ones or of all, after a confirmation that says it is for good. `/purchases/releases` lists them, the newest first, each with its file (`lib/ExportButton.tsx`, which the forecast review uses too).
+
+The policy simulations (`features/inventory`, #564) are at `/inventory/simulations`, for whoever has `data.read`; asking for one takes `inventory_policies.manage`. What they calculate is in [inventory §7](06-inventory-optimization.md#7-policy-simulation). None of the screens saves a policy.
+
+- **The list** has the earlier ones, 50 at a time, the newest first. The stock page leads to it.
+- **The form** (`/new`) asks for one: a completed run, the segments, location or item to compare on, and one to three policies. An empty field stays as the run has it. `?run=` chooses the run, from its review, and `?from=` fills the form in from an earlier simulation, so that one that was too large is narrowed without typing it again. The `Idempotency-Key` belongs to what the form says, so a request whose answer was lost can be sent again.
+- **While one runs,** it is read every 5 s, every 30 s after five minutes, after the first read only while the page is visible, and for six hours at most; then a button asks again. Its end is announced once, and the focus stays where it is.
+- **The comparison** has tables only: all the measures in all, then a table for each measure by segment, always with a column for each policy and the current one first. Under each value is the difference that the API gives, which a screen reader hears in words. No colour says which is better: less stock and more service pull in opposite ways.
+- **Said on the page:** that the numbers compare policies and promise no service level, what was left out and why, and what has no unit cost. A value that is missing says why. No currency is named, since the API does not say which one it is.
 
 The upload screens (`features/data`, #394) take a CSV or XLSX file to a loaded dataset: `/data/uploads` lists the uploads, `/data/uploads/new` sends one, and `/data/uploads/$uploadId` opens at the step the upload is at: its check, the columns to map, the load, its quality report ([data platform §2.2](02-data-platform.md#22-data-quality-rules)), or what to fix. Reading needs `data.read`; sending, mapping and loading need `data.ingest`.
 
@@ -139,6 +152,16 @@ The app signs users in at the environment's Keycloak ([security §2](08-multi-te
 
 The issuer is the environment's, not the build's: the app reads it from `/config.json`, which the `web` chart renders from `web.signIn.issuer`. The dev server uses the local stack's Keycloak, unless the local API runs with a development tenant ([security §4.1](08-multi-tenancy-and-security.md#41-where-the-tenant-context-comes-from)); the production build has no such exception.
 
+**In Excel** (#143) the pane has a session of its own, with the same client. Office shows the pane in a frame or an embedded browser, where Keycloak's pages do not open, so the sign-in runs in a dialog of Office:
+
+- The pane makes the state, the nonce and the PKCE verifier, and opens `/excel/dialog.html`. That page goes to the environment's Keycloak and to no other address, and comes back with the code.
+- The dialog gives the code to the pane, which exchanges it. The code is of no use without the verifier, which never leaves the pane.
+- The tokens are in the pane's memory only: never in storage, in the workbook, in a message or in an address. So closing the pane ends its session, and opening it again needs the button, not always the password.
+- Somebody of several organizations chooses one in the same dialog. Somebody who signs in with their company's own provider types the company's code.
+- Signing out sends no ID token, since it would be in an address: Keycloak asks for a confirmation.
+
+`/excel/` loads Microsoft's Office.js, from Microsoft's address, which changes without notice and so has no integrity hash. It is on the app's origin, so it is trusted as the app's own code there. The Content-Security-Policy allows it under `/excel/` and nowhere else, and only the pane may be framed, by Office's addresses (`infra/docker/web/excel-origins.inc`).
+
 ### 2.2 The internal admin console
 
 `apps/console` (#548) is the app of the [admin console](09-api-design.md#the-internal-admin-console), for the Horizon team only ([ADR-0031](../02-adr/0031-platform-admins-and-the-admin-console.md)). It is an app of its own and not a part of `apps/web`, so neither ships the other's code. It shares the design system and the session through `packages/web-kit`.
@@ -152,7 +175,7 @@ The issuer is the environment's, not the build's: the app reads it from `/config
 - **Feature flags** (#549) are a card of the tenant's page that loads by itself: each flag, whether it is on, who decided it (the environment, the tenant or Horizon) and by when it leaves the code. A decision shows what the tenant has and will have, and is sent only when confirmed. What follows on two people at once and on a lost answer holds for it too (`api/confirmed.ts`).
 - **Two people at once.** When somebody else changed the plan meanwhile, nothing is written. The screen shows what the plan was when it was opened, what it is now and what was asked for, and sends that only after another confirmation, against the new version.
 - **A lost answer:** the screen reads the tenant again. When the change is there, it says so. When it is not, it does not claim that nothing was saved, since the request may still be under way. Confirming again is safe: the version has moved if the change was made.
-- **Support access** ([security §2.3](08-multi-tenancy-and-security.md#23-support-access), #551). A tenant's page lists its accesses and asks for one, with a reason and hours. `/tenants/$tenantId/support/$accessId` shows the tenant's forecast runs and data loads while the access is open, with the hour of its end, the reads used and a line that says that each look is recorded. It reads only what is opened, never by itself again, since each read is an entry in the customer's log. Every 15 seconds it asks for the state of the access, which reads nothing of the tenant's. When that is not open, or no answer comes within 10 seconds, it clears what it shows, and only a click opens it again.
+- **Support access** ([security §2.3](08-multi-tenancy-and-security.md#23-support-access), #551). A tenant's page lists its accesses and asks for one, with a reason and hours. `/tenants/$tenantId/support/$accessId` shows what the approved list has while the access is open: forecast runs and data loads and, since version 2 (#595), plans, schedules, settings, agents, source mappings, webhooks and their deliveries, each behind a button of its own. An access approved for the first list offers the first two and says why. The page has the hour of the end of the access, the reads used and a line that says that each look is recorded. It reads only what is opened, never by itself again, since each read is an entry in the customer's log. Every 15 seconds it asks for the state of the access, which reads nothing of the tenant's. When that is not open, or no answer comes within 10 seconds, it clears what it shows, and only a click opens it again.
 - **Asking for a tenant** (#550). `/tenant-requests/new` takes a name and a slug, then shows both and says that the slug stays for good; only that second step sends. `/tenant-requests/$requestId` reads the request again every 3 seconds until it ends. It says in words why one failed or when the next attempt is, and warns when nobody has worked on it for 5 minutes. A failed one can be asked for again there, or leads to the one that repeated it. `/tenant-requests` lists them.
 - **Languages:** pt-BR and English, those of its realm. The rules of §5 hold for both.
 - **Content-Security-Policy:** scripts and requests to its own origin and the identity provider only. The end-to-end test runs the production build under it. It is not deployed yet: its image and its private address are the next part.

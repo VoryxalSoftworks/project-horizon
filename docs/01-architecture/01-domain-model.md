@@ -57,7 +57,8 @@ Every source system is mapped into one **canonical model**. Connectors are respo
 | `Customer` | `customer_code`, name, segment, region, attributes | Optional; many tenants forecast without customer |
 | `Channel` | `channel_code`, name | Retail, wholesale, e-commerce, export… |
 | `Supplier` | `supplier_code`, name, default lead time | For replenishment |
-| `ItemLocation` | item, location, sourcing (supplier / transfer source), lead time, MOQ, lot multiple, review period, shelf life | Planning parameters. Built: lead time, its standard deviation and review period ([#454](https://github.com/VoryxalSoftworks/project-horizon/issues/454)), MOQ and lot multiple ([#46](https://github.com/VoryxalSoftworks/project-horizon/issues/46)) |
+| `ItemLocation` | item, location, sourcing (supplier / transfer source), lead time, MOQ, lot multiple, review period, shelf life | Planning parameters. Built: lead time, its standard deviation and review period ([#454](https://github.com/VoryxalSoftworks/project-horizon/issues/454)), MOQ and lot multiple ([#46](https://github.com/VoryxalSoftworks/project-horizon/issues/46)), the source where it is not the supply network's ([#127](https://github.com/VoryxalSoftworks/project-horizon/issues/127)) |
+| `SupplyNetwork` | version, and for each location its source, limits and whether it sells directly | Which location supplies which (`inventory.supply_networks`, [#127](https://github.com/VoryxalSoftworks/project-horizon/issues/127)). Immutable versions, at most 5 levels |
 | `UnitConversion` | item, from UoM, to UoM, factor | Units, boxes, pallets, kg, BRL |
 | `Calendar` | period definitions: ISO week, month, retail 4-4-5, fiscal | Per tenant |
 | `Event` | kind (holiday, promotion, campaign, closure, other), name, first and last day, locations (none: all) | A tenant's own events (`forecasting.events`). Brazilian national, state and municipal holidays are provided by the calendar ([forecasting engine §5.1](04-forecasting-engine.md#51-features-for-global-models)) |
@@ -89,8 +90,11 @@ Every source system is mapped into one **canonical model**. Connectors are respo
 | `Snapshot` | Frozen copy of a published plan, used for accuracy measurement at lag |
 | `Scenario` | A fork of a plan version with assumption overrides |
 | `InventoryPolicy` | Policy type and parameters per item-location (service target, review period, safety stock method) |
-| `Recommendation` | Generated suggestion: purchase order, transfer, policy change; with status (proposed → accepted / rejected / expired; accepted → exported). Built: purchases ([#46](https://github.com/VoryxalSoftworks/project-horizon/issues/46)) |
-| `SopCycle`, `SopStage`, `Task`, `Decision` | The S&OP process |
+| `Recommendation` | Generated suggestion: purchase order, transfer, policy change; with status (proposed → accepted / rejected / expired; accepted → exported). Built: purchases ([#46](https://github.com/VoryxalSoftworks/project-horizon/issues/46)) and transfers ([#127](https://github.com/VoryxalSoftworks/project-horizon/issues/127)) |
+| `Supplier`, `SupplierPerson` | Whom the tenant sends forecasts to, and who reads them there: somebody from outside, never a member ([security §2.4](08-multi-tenancy-and-security.md#24-people-of-suppliers)) |
+| `SupplierShare`, `SupplierCopy` | What a supplier gets of a plan, and one copy of it as it was sent: immutable, with the version it was made of |
+| `SopCycle`, `SopStage`, `Task` | The S&OP cycle of a scope and month, its five stages with their owners and deadlines, and what is to be done in each ([planning engine §7](05-planning-engine.md#7-sop-cycle)) |
+| `Decision` | A decision of the S&OP process. Not built yet |
 
 ## 3. Entity relationships (core)
 

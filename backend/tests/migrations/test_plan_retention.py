@@ -106,6 +106,13 @@ def test_a_plan_goes_with_the_pins_only_it_holds(migrated: str, tenants: list[Te
                 x.acme.tenant_id,
                 first,
             )
+        await x.admin.execute(
+            "INSERT INTO sop.cycles (tenant_id, id, scope, month, status, stage, plan_version_id, plan_revision, "
+            "created_by, ended_at) VALUES ($1, $2, 'default', '2020-01-01', 'published', 'publish', $3, 2, 'u', now())",
+            x.acme.tenant_id,
+            uuid.uuid4(),
+            first,
+        )
         await x.admin.execute("SET session_replication_role = origin")
         await x.export(alone, -1, first)
         assert await x.expire_runs() == (0, 0)  # both are pinned
@@ -119,6 +126,10 @@ def test_a_plan_goes_with_the_pins_only_it_holds(migrated: str, tenants: list[Te
         ):
             assert await x.admin.fetchval(f"SELECT count(*) FROM planning.{table}") == 0  # noqa: S608
         assert await x.admin.fetchval("SELECT count(*) FROM forecasting.exports") == 0
+        # The S&OP cycle stays, without its plan.
+        assert [tuple(row) for row in await x.admin.fetch("SELECT plan_version_id, plan_revision FROM sop.cycles")] == [
+            (None, 2)
+        ]
         assert await x.expire_runs() == (1, 0)
         assert await x.runs() == {shared}
 

@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Accepted |
-| **Last reviewed** | 2026-12-28 |
+| **Last reviewed** | 2026-12-29 |
 | **Related** | [Security §4.3](../01-architecture/08-multi-tenancy-and-security.md#43-database-roles-and-runtime-credentials) · [The scheduler](scheduler.md) · [Audit integrity](audit-integrity.md) · [Incident response](incident-response.md) |
 
 ---
@@ -17,7 +17,7 @@ Each worker process (`python -m horizon.entrypoints.worker --task-queue <queue>`
 | `horizon-worker`, one container each | `horizon-ingest`, `horizon-forecast`, `horizon-forecast-compute`, `horizon-forecast-export` | Uploads, forecast runs, exports |
 | `horizon-worker-projection` | `horizon-projection-load` | Loads runs and plans for the grid, applies plan edits, retention |
 | `horizon-worker-default` | `horizon-default` | Hands outbox events to notifications and webhooks; purges |
-| `horizon-worker-billing` | `horizon-billing` | Daily usage, monthly invoices |
+| `horizon-worker-billing` | `horizon-billing` | Daily usage, monthly invoices, and the ClickHouse users of a tenant asked for in the admin console ([the provisioner](provisioner.md)) |
 | `horizon-worker-audit` | `horizon-audit` | Seals and checks the audit log, daily |
 | `horizon-worker-notifications` | `horizon-notifications` | Mail |
 | `horizon-worker-webhooks` | `horizon-webhooks` | Requests to customers' addresses |
@@ -49,10 +49,10 @@ Before the first deploy to an environment, a person makes these in its secret st
 | `horizon-worker-audit` | `audit_rt` | The audit bucket, never the lake: `HORIZON_S3_BUCKET` and its endpoint and region |
 | `horizon-worker-notifications` | `worker_rt` | `HORIZON_SMTP_HOST`, `_PORT`, `_FROM`, `_USER`, `_PASSWORD`, `_STARTTLS` or `_SSL`; `HORIZON_WEB_URL` |
 | `horizon-worker-webhooks` | `worker_rt` | Nothing |
-| `horizon-worker-identity` | `identity_rt` | `HORIZON_KEYCLOAK_MEMBERS_SECRET` ([how it is made](../../infra/keycloak/README.md)), `HORIZON_OIDC_ISSUER`, `HORIZON_WEB_URL` |
+| `horizon-worker-identity` | `identity_rt` | `HORIZON_KEYCLOAK_MEMBERS_SECRET` ([how it is made](../../infra/keycloak/README.md)), `HORIZON_OIDC_ISSUER`, `HORIZON_WEB_URL`. To invite people of suppliers also `HORIZON_SUPPLIER_OIDC_ISSUER`, `HORIZON_KEYCLOAK_SUPPLIER_ACCOUNTS_SECRET` and `HORIZON_PORTAL_URL`; without them an invitation waits |
 
 - **The store's identity.** On AWS no key: the pod's workload role, bound to its ServiceAccount (named as the Deployment), with the policies that Terraform outputs (`lake_policy_arns`, `audit_policy_arn`). On OCI, `HORIZON_S3_ACCESS_KEY` and `HORIZON_S3_SECRET_KEY`: the Customer Secret Key of the group that Terraform outputs (`lake_groups`, `audit_group`).
-- **AWS keys.** Each role goes in Terraform's `tenant_grant_verifiers` and `tenant_key_roles` (the audit worker's as `audit_worker`; in `workers`, the role of every other Deployment of §1, the shared pod's too), and gets the policy that `tenant_keys_policy_arns` outputs as `use`. `tenant_key_roles` also takes a `redrive` role, for the job that runs `admin projection-redrive`: it goes in `tenant_grant_issuers`, gets the policy `seal`, and trusts only that job's service account. Terraform cannot check that trust, nor that it is not the role of the job that creates tenants: a person does, before the first tenant is created. The first real re-drive then shows that the job works with `kms:Decrypt` refused. The workers' roles also use the keys through S3, for tenants' objects: that part comes with `lake_policy_arns`, not with `use`. Apply Terraform and give the operator job the new `tenant_key_policy` before the first tenant, then make the first check of [08 §6](../01-architecture/08-multi-tenancy-and-security.md#6-encryption-and-key-management). Name every role before the first tenant, since Terraform cannot tell if one is missing: a tenant's key keeps the policy it was made with ([08 §6](../01-architecture/08-multi-tenancy-and-security.md#6-encryption-and-key-management)).
+- **AWS keys.** The roles of the Deployments with ClickHouse (`horizon-worker`, `projection`, `billing`) go in `workers` of Terraform's `clickhouse_password_roles`. Each role goes in Terraform's `tenant_grant_verifiers` and `tenant_key_roles` (the audit worker's as `audit_worker`; in `workers`, the role of every other Deployment of §1, the shared pod's too), and gets the policy that `tenant_keys_policy_arns` outputs as `use`. `tenant_key_roles` also takes a `redrive` role, for the job that runs `admin projection-redrive`: it goes in `tenant_grant_issuers`, gets the policy `seal`, and trusts only that job's service account. Terraform cannot check that trust: a person does, before the first tenant is created. It does check that this is not the role of the job that creates tenants, nor the provisioner's. The first real re-drive then shows that the job works with `kms:Decrypt` refused. The workers' roles also use the keys through S3, for tenants' objects: that part comes with `lake_policy_arns`, not with `use`. Apply Terraform and give the operator job the new `tenant_key_policy` before the first tenant, then make the first check of [08 §6](../01-architecture/08-multi-tenancy-and-security.md#6-encryption-and-key-management). Name every role before the first tenant, since Terraform cannot tell if one is missing: a tenant's key keeps the policy it was made with ([08 §6](../01-architecture/08-multi-tenancy-and-security.md#6-encryption-and-key-management)).
 - **Sandbox** needs a key service first ([#166](https://github.com/VoryxalSoftworks/project-horizon/issues/166)): without one no worker starts.
 - `HORIZON_TENANT_KEY_PATTERN` is a name and comes from the values, as the size of the database pool does.
 - **Database connections:** up to 5 for each replica of a worker of its own, 10 for `webhooks`, 15 for `projection`.

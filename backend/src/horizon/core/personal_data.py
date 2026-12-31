@@ -43,10 +43,18 @@ class UserData:
     clears: str | None = None
     reason: str = ""  # why it is kept
     kept_for: str = ""  # and how long
+    also: str = ""  # what else is set where it is cleared
 
 
 _BUSINESS_RECORD = "The customer's business record. Without the account and the member row, the id leads to nobody"
 _RECORD_LIFE = "As long as the record"
+
+
+# By the row of `tenancy.scim_users`, which goes after these.
+_OF_DIRECTORY = (
+    "user_id IN (SELECT s.id FROM tenancy.scim_users s WHERE s.account_id = :user OR (s.account_id IS NULL "
+    "AND :email IN (s.address, s.former_address, lower(s.user_name))))"
+)
 
 
 def _author(
@@ -89,6 +97,22 @@ USER_DATA: tuple[UserData, ...] = (
         OnDeletion.DELETE,
     ),
     UserData(
+        "tenancy.scim_group_changes",
+        ("left_roles", "joined_roles", "taking"),
+        "Roles to look at, since the user's groups changed at the company's directory (SCIM)",
+        _OF_DIRECTORY,
+        ("changed_at", "left_roles", "joined_roles"),
+        OnDeletion.DELETE,
+    ),
+    UserData(
+        "tenancy.scim_group_members",
+        (),  # ids only
+        "The groups of the company's directory that the user is in (SCIM)",
+        _OF_DIRECTORY,
+        ("group_id",),
+        OnDeletion.DELETE,
+    ),
+    UserData(
         "tenancy.scim_users",
         ("user_name", "address", "former_address", "email", "external_id", "given_name", "family_name")
         + ("display_name", "external_digest", "account_id", "refused"),
@@ -128,7 +152,8 @@ USER_DATA: tuple[UserData, ...] = (
         ("user_id",),
         "What the user was told",
         "user_id = :user",
-        ("created_at", "id", "kind", "run_id", "plan_version_id", "comment_id", "scope", "in_app", "read_at"),
+        ("created_at", "id", "kind", "run_id", "plan_version_id", "comment_id", "scope", "in_app", "read_at")
+        + ("sop_cycle_id", "sop_stage", "sop_task_id"),
         OnDeletion.DELETE,
     ),
     UserData(
@@ -159,6 +184,7 @@ USER_DATA: tuple[UserData, ...] = (
     _author("inventory.policy_simulations", "created_by", "Policy simulations the user asked for"),
     _author("inventory.recommendations", "decided_by", "Purchase suggestions the user decided on", at="decided_at"),
     _author("inventory.purchase_releases", "created_by", "Purchase releases the user made"),
+    _author("inventory.supply_networks", "created_by", "Supply networks the user saved", names="version"),
     _author("planning.demand_reviews", "set_by", "Demand reviews the user set", at="set_at", names="plan_version_id"),
     _author("planning.demand_review_owners", "user_id", "Demand reviews the user owns", names="plan_version_id"),
     _author(
@@ -168,6 +194,15 @@ USER_DATA: tuple[UserData, ...] = (
         at="signed_at",
         names="plan_version_id",
     ),
+    _author("sop.cycles", "created_by", "S&OP cycles the user made"),
+    _author(
+        "sop.stages", "passed_by", "S&OP stages the user passed", at="passed_at", names="cycle_id", more=("stage",)
+    ),
+    _author("sop.stage_owners", "user_id", "S&OP stages the user owns", names="cycle_id", more=("stage",)),
+    _author("sop.stage_moves", "made_by", "S&OP stages the user passed or reopened", at="made_at", more=("kind",)),
+    _author("sop.tasks", "assignee", "S&OP tasks assigned to the user"),
+    _author("sop.tasks", "created_by", "S&OP tasks the user made"),
+    _author("sop.tasks", "ended_by", "S&OP tasks the user marked done or cancelled", at="ended_at"),
     _author(
         "planning.fva_results",
         "adjuster",
@@ -181,6 +216,45 @@ USER_DATA: tuple[UserData, ...] = (
     _author("tenancy.support_accesses", "answered_by", "Support accesses the user answered", at="answered_at"),
     _author("tenancy.support_accesses", "ended_by_user", "Support accesses the user ended", at="ended_at"),
     UserData(
+        "suppliers.people",
+        ("email", "locale", "error_code"),
+        "What a supplier's person may read, for each customer that let them in",
+        "person_id = :user",
+        ("invited_at", "email", "locale", "accepted_at", "renewed_at", "ends_at", "ended_at"),
+        OnDeletion.CLEAR,
+        clears="email",
+        also="ended_at = COALESCE(ended_at, now())",
+    ),
+    _author("suppliers.people", "person_id", "Customers that let a supplier's person in", at="invited_at"),
+    UserData(
+        "suppliers.directory",
+        ("person_id",),
+        "Which customers let a supplier's person in",
+        "person_id = :user",
+        (),
+        OnDeletion.CASCADE,  # the database takes it out when the access ends
+    ),
+    UserData(
+        "suppliers.copy_openings",
+        (),
+        "Forecasts that a supplier's person opened",
+        "person IN (SELECT id FROM suppliers.people WHERE person_id = :user)",
+        ("opened_at", "copy_id"),
+        OnDeletion.KEEP,
+        reason=_BUSINESS_RECORD,
+        kept_for=_RECORD_LIFE,
+    ),
+    _author("suppliers.suppliers", "created_by", "Suppliers the user created"),
+    _author("suppliers.suppliers", "ended_by", "Suppliers the user ended", at="ended_at"),
+    _author("suppliers.people", "invited_by", "People of suppliers the user invited", at="invited_at"),
+    _author("suppliers.people", "ended_by", "Accesses of suppliers' people the user ended", at="ended_at"),
+    _author("suppliers.shares", "created_by", "Shares with suppliers the user created"),
+    _author("suppliers.shares", "changed_by", "Shares with suppliers the user changed last", at="changed_at"),
+    _author("suppliers.shares", "ended_by", "Shares with suppliers the user ended", at="ended_at"),
+    _author("suppliers.copies", "requested_by", "Forecasts for suppliers the user prepared", at="requested_at"),
+    _author("suppliers.copies", "sent_by", "Forecasts for suppliers the user sent", at="sent_at"),
+    _author("suppliers.copies", "closed_by", "Forecasts for suppliers the user replaced or withdrew", at="closed_at"),
+    UserData(
         "audit.events",
         ("actor_id", "target_id", "details", "ip", "user_agent"),
         "What the user did, and what was done to their account",
@@ -193,7 +267,7 @@ USER_DATA: tuple[UserData, ...] = (
     UserData(
         "core.outbox",
         ("payload",),
-        "The id of who asked for a run, until its notice is made",
+        "The id of who asked for a run or a purchase calculation, until its notice is made",
         "payload ->> 'requested_by' = :user",
         (),
         OnDeletion.KEEP,
@@ -236,7 +310,7 @@ OTHER_COLUMNS: Mapping[str, tuple[str, ...]] = {
     "catalog.hierarchy_levels": ("name",),
     "catalog.hierarchy_nodes": ("node_code", "name"),
     "catalog.hierarchy_versions": ("content_sha256",),
-    "catalog.item_locations": ("item_code", "location_code"),
+    "catalog.item_locations": ("item_code", "location_code", "source_location_code"),
     "catalog.items": ("item_code", "description", "uom", "lifecycle_status", "attributes"),
     "catalog.items_history": ("item_code", "description", "uom", "lifecycle_status", "attributes"),
     "catalog.locations": (
@@ -309,10 +383,20 @@ OTHER_COLUMNS: Mapping[str, tuple[str, ...]] = {
     ),
     "inventory.policies": ("item_code", "location_code"),
     "inventory.policy_simulations": ("scope", "changes", "status", "error_code", "method", "skipped", "groups"),
-    "inventory.recommendations": ("state", "item_code", "location_code", "reason"),
+    "inventory.purchase_releases": ("kind",),
+    "inventory.recommendations": (
+        "kind",
+        "state",
+        "item_code",
+        "location_code",
+        "source_location_code",
+        "limited_by",
+        "reason",
+    ),
     "inventory.replenishment_calculations": ("status", "error_code", "skipped"),
     "inventory.segmentation_settings": ("service_levels",),
-    "notifications.notices": ("kind", "scope"),
+    "inventory.supply_network_locations": ("location_code", "source_location_code"),
+    "notifications.notices": ("kind", "scope", "sop_stage"),
     "notifications.preferences": ("kind",),
     "planning.adjustments": (
         *("operation", "scope", "demand_type", "reason", "status", "error_code"),
@@ -329,16 +413,32 @@ OTHER_COLUMNS: Mapping[str, tuple[str, ...]] = {
     "platform.grant_runs": ("grant_digest", "first_run_id"),
     "platform.idempotency_keys": ("key", "request_hash"),
     "public.alembic_version": ("version_num",),
+    "sop.cycles": ("scope", "status", "stage"),
+    # Titles and reasons are the customer's record, as the reason of an edit is.
+    "sop.stage_moves": ("stage", "kind", "reason"),
+    "sop.stage_owners": ("stage",),
+    "sop.stages": ("stage",),
+    "sop.tasks": ("stage", "title", "status"),
+    "suppliers.copies": ("name", "status", "error_code", "missing", "missing_locations"),
+    "suppliers.copy_lines": (
+        *("item_code", "own_code", "description", "unit"),
+        *("location_code", "location_name"),
+    ),
+    "suppliers.share_items": ("item_code", "own_code"),
+    "suppliers.shares": ("name", "scope", "locations"),
+    "suppliers.suppliers": ("code", "name"),
     "tenancy.closings": ("reference",),
     "tenancy.erasures": ("held", "reached", "certificate_sha256"),
     "tenancy.feature_flags": ("key",),
     "tenancy.member_changes": ("kind", "status", "error_code"),
     "tenancy.platform_flags": ("key",),
     "tenancy.retention_holds": ("reference",),
+    "tenancy.scim_groups": ("display_name", "external_id"),
     "tenancy.sso_connections": (
         "provider",
         "settings",
         "pairs",
+        "earlier_pairs",
         "secret",
         "secret_key",
         "status",

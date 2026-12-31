@@ -13,6 +13,7 @@ from console_support import console, make_tenant
 
 from horizon.core.db_roles import API, CONSOLE, OWNER, PROVISIONER, RUNTIME_ROLES
 from horizon.core.tenant_tables import TENANT_SETTING
+from horizon.modules.tenancy.domain.support_access import SINCE
 
 pytestmark = pytest.mark.integration
 
@@ -35,7 +36,7 @@ WRITABLE = {
     "audit.events",
 }
 # Support access: its requests, and views that answer only while a tenant admin allows it (test_support_isolation.py).
-SUPPORT = {"tenancy.support_accesses", "support.forecast_runs", "support.data_loads", "support.data_quality"}
+SUPPORT = {"tenancy.support_accesses", *(f"support.{view}" for view in SINCE)}
 
 
 def test_the_role_reads_only_what_is_declared(migrated: str, connect: Connect) -> None:
@@ -83,7 +84,9 @@ def test_no_policy_but_the_directorys_and_the_requests_shows_more_than_the_bound
             await owner.close()
 
     requests = "tenancy.tenant_requests"  # no tenant's table: who asked for one (issue #550)
+    of_the_person = "(person_id = NULLIF(current_setting('app.supplier_person'::text, true), ''::text))"
     assert asyncio.run(scenario()) == [
+        ("suppliers.directory", "of_the_person", "SELECT", OWNER, of_the_person),  # test_supplier_isolation.py
         (requests, "console_asks", "INSERT", CONSOLE, None),
         (requests, "console_reads", "SELECT", CONSOLE, "true"),
         (requests, "provisioner_forgets", "DELETE", PROVISIONER, "(ended_at < (now() - '90 days'::interval))"),

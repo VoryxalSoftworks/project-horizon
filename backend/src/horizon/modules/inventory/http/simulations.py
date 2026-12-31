@@ -9,7 +9,7 @@ import json
 from collections.abc import Awaitable, Callable
 from dataclasses import asdict
 from datetime import datetime
-from typing import Annotated, Literal, cast
+from typing import Annotated, Any, Literal, cast
 from uuid import UUID
 
 from fastapi import APIRouter, Depends
@@ -23,6 +23,7 @@ from horizon.core.http.conventions import api_router
 from horizon.core.http.errors import WorkflowsUnavailable
 from horizon.core.http.idempotency import IdempotentRequest, idempotency
 from horizon.core.http.identity import Identity
+from horizon.core.http.pagination import CursorPage, PageParams, page_params
 from horizon.core.http.permissions import require_permission
 from horizon.core.http.rate_limits import cost
 from horizon.core.http.resources import Database, Workflows
@@ -40,6 +41,7 @@ from horizon.modules.inventory.domain.simulations import (
     Scope,
     Simulation,
     SimulationStatus,
+    SimulationSummary,
 )
 from horizon.modules.inventory.workflows.simulation_starter import start_simulation
 
@@ -132,9 +134,8 @@ class SimulationGroup(_Model):
         )
 
 
-class SimulationOut(_Model):
-    """Every policy is replayed on the same item-locations and the same demand, so the results compare. They do not
-    promise a service level: the replay forecasts more simply than a run does."""
+class SimulationSummaryOut(_Model):
+    """A simulation without its results: read it by its `id` for them."""
 
     id: UUID
     run_id: UUID
@@ -149,6 +150,16 @@ class SimulationOut(_Model):
     created_at: datetime
     created_by: str
     finished_at: datetime | None
+
+    @classmethod
+    def of(cls, one: SimulationSummary) -> SimulationSummaryOut:
+        return cls(**_asked(one))
+
+
+class SimulationOut(SimulationSummaryOut):
+    """Every policy is replayed on the same item-locations and the same demand, so the results compare. They do not
+    promise a service level: the replay forecasts more simply than a run does."""
+
     skipped: dict[str, int] | None = Field(
         description="The item-locations left out, by reason: `no_lead_time`, `interval_too_long` (over 365 days of "
         "lead time and review), `short_history`, `no_demand`"
@@ -158,20 +169,26 @@ class SimulationOut(_Model):
     )
 
     @classmethod
-    def of(cls, one: Simulation) -> SimulationOut:
+    def told(cls, one: Simulation) -> SimulationOut:
         return cls(
-            id=one.id,
-            run_id=one.run_id,
-            scope=SimulationScope.model_validate({**asdict(one.scope), "segments": list(one.scope.segments)}),
-            policies=[SimulatedPolicy.model_validate(asdict(change)) for change in one.changes],
-            status=one.status,
-            error_code=one.error_code,
-            created_at=one.created_at,
-            created_by=one.created_by,
-            finished_at=one.finished_at,
+            **_asked(one),
             skipped=one.skipped,
             results=None if one.groups is None else [SimulationGroup.of(group) for group in one.groups],
         )
+
+
+def _asked(one: SimulationSummary) -> dict[str, Any]:
+    return {
+        "id": one.id,
+        "run_id": one.run_id,
+        "scope": SimulationScope.model_validate({**asdict(one.scope), "segments": list(one.scope.segments)}),
+        "policies": [SimulatedPolicy.model_validate(asdict(change)) for change in one.changes],
+        "status": one.status,
+        "error_code": one.error_code,
+        "created_at": one.created_at,
+        "created_by": one.created_by,
+        "finished_at": one.finished_at,
+    }
 
 
 def _result(one: PolicyResult, current: PolicyResult | None) -> PolicyResultOut:
@@ -247,7 +264,7 @@ def simulations_router(completed_run: Callable[..., CheckRun]) -> APIRouter:
                         connection, context, body.run_id, scope, changes, actor=actor
                     )
                     location = {"Location": f"/v1/policy-simulations/{made.id}"}
-                    return JSONResponse(SimulationOut.of(made).model_dump(mode="json"), 202, location)
+                    return JSONResponse(SimulationOut.told(made).model_dump(mode="json"), 202, location)
 
                 response = await idempotent.respond(connection, create)
         except SimulationRunning:
@@ -261,8 +278,18 @@ def simulations_router(completed_run: Callable[..., CheckRun]) -> APIRouter:
     return simulations
 
 
+@router.get("/policy-simulations", dependencies=[Depends(require_permission(Permission.DATA_READ))])
+@raises()
+async def list_policy_simulations(
+    identity: Identity, database: Database, page: Annotated[PageParams, Depends(page_params)]
+) -> CursorPage[SimulationSummaryOut]:
+    """The newest first, without their results."""
+    found, cursor = await service.list_simulations(database, identity.tenant, page)
+    return CursorPage(items=[SimulationSummaryOut.of(one) for one in found], next_cursor=cursor)
+
+
 @router.get("/policy-simulations/{simulation_id}", dependencies=[Depends(require_permission(Permission.DATA_READ))])
 @raises(SimulationNotFound)
 async def read_policy_simulation(simulation_id: UUID, identity: Identity, database: Database) -> SimulationOut:
     """The policies side by side once it is `completed`, in all and by segment."""
-    return SimulationOut.of(await service.get_simulation(database, identity.tenant, simulation_id))
+    return SimulationOut.told(await service.get_simulation(database, identity.tenant, simulation_id))

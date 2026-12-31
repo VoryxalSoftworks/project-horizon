@@ -183,6 +183,7 @@ def _own_temporal_namespace(
         monkeypatch.setattr("horizon.modules.planning.workflows.grid_load_starter.START_SECONDS", 30)
         if TEST_KEYCLOAK is not None:
             monkeypatch.setenv("HORIZON_OIDC_ISSUER", f"{TEST_KEYCLOAK}/realms/horizon")
+            monkeypatch.setenv("HORIZON_SUPPLIER_OIDC_ISSUER", f"{TEST_KEYCLOAK}/realms/horizon-suppliers")
 
 
 # What every deployed environment must set (`api.limits` in infra/environments/<env>/api.values.yaml).
@@ -275,6 +276,7 @@ def local_keycloak(tmp_path_factory: pytest.TempPathFactory) -> None:
                 monkeypatch.delenv(name)
         if TEST_KEYCLOAK is not None:
             monkeypatch.setenv("HORIZON_OIDC_ISSUER", f"{TEST_KEYCLOAK}/realms/horizon")
+            monkeypatch.setenv("HORIZON_SUPPLIER_OIDC_ISSUER", f"{TEST_KEYCLOAK}/realms/horizon-suppliers")
         module.bootstrap(load_settings())
 
 

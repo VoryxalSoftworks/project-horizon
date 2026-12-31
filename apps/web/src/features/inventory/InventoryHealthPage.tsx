@@ -22,7 +22,12 @@ export function InventoryHealthPage({ view, onView }: InventoryHealthPageProps) 
   const [attempt, setAttempt] = useState(0);
   const runs = useLoad(publishedRuns, String(attempt));
   const title = (
-    <h1 className="text-2xl font-semibold">{intl.formatMessage({ id: "inventory.title" })}</h1>
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <h1 className="text-2xl font-semibold">{intl.formatMessage({ id: "inventory.title" })}</h1>
+      <Link to="/inventory/simulations" className="text-accent underline">
+        {intl.formatMessage({ id: "simulations.title" })}
+      </Link>
+    </div>
   );
   if (runs.kind !== "ready")
     return (

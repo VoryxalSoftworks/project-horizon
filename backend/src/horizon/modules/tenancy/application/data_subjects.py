@@ -106,6 +106,7 @@ async def export_user(
     actor: Actor,
     directory: SubjectDirectory,
     contexts: Contexts,
+    of_suppliers: bool = False,
 ) -> Export:
     """Everything the product holds about the user and about nobody else, and record `user.data_exported`, with counts
     only, in each tenant that holds something. The event is written before the caller has the data, so none is handed
@@ -118,7 +119,7 @@ async def export_user(
     recorded: list[UUID] = []
     for tenant_id, organization in await _tenants(directory):
         async with unit_of_work.transaction(contexts(tenant_id)) as connection:
-            person = await person_in_tenant(connection, str(user_id), _lower(email))
+            person = await person_in_tenant(connection, str(user_id), None if of_suppliers else _lower(email))
             parts = await _parts(connection, person)
             if not parts and tenant_id not in member_of:
                 continue
@@ -159,6 +160,7 @@ async def correct_user(
     actor: Actor,
     directory: SubjectDirectory,
     contexts: Contexts,
+    of_suppliers: bool = False,
 ) -> list[UUID]:
     """Correct the account, then the address each tenant has, and record `user.corrected` with the names of the fields
     there: the tenants it was recorded in. A new address ends the user's sessions, and signing in again takes
@@ -173,7 +175,8 @@ async def correct_user(
         tenant_id
         for tenant_id in tenants
         # The check comes first: it also refuses an address that is another member's there.
-        if await _corrects(unit_of_work, contexts(tenant_id), user_id, correction) or tenant_id in member_of
+        if await _corrects(unit_of_work, contexts(tenant_id), user_id, correction, of_suppliers=of_suppliers)
+        or tenant_id in member_of
     ]
     if correction.email is not None:
         holder = await directory.find_account(correction.email)
@@ -209,6 +212,7 @@ async def delete_user(
     directory: SubjectDirectory,
     contexts: Contexts,
     pause: Callable[[float], Awaitable[object]] = asyncio.sleep,
+    of_suppliers: bool = False,
 ) -> Deletion:
     """Delete the user's data in every tenant, then the account. There is no way back.
 
@@ -220,18 +224,21 @@ async def delete_user(
     A call that stopped half-way is completed by the same call, which records its events again. That works without the
     account too: after a restore of the database, or when an administrator deleted the account by hand."""
     reference = valid_reference(reference)
-    found = await _find(unit_of_work, user_id, email.strip().lower(), directory, contexts)
+    address = email.strip().lower()
+    found = await _find(unit_of_work, user_id, address, directory, contexts, of_suppliers=of_suppliers)
     without_admin: list[UUID] = []
     if found.has_account:
         without_admin = await _lock_out(
             unit_of_work, user_id, found.organizations, directory, contexts, leave_without_admin=leave_without_admin
         )
         await pause(LAST_TOKEN_SECONDS)
+        if of_suppliers:  # who invited them meanwhile, and had found the account before it was locked
+            found = await _find(unit_of_work, user_id, address, directory, contexts, of_suppliers=True)
     deleted = cleared = 0
     for tenant_id in found.tenants:
         async with unit_of_work.transaction(contexts(tenant_id)) as connection:
             await lock_user(connection, user_id, idle_seconds=IDLE_SECONDS)
-            person = await person_in_tenant(connection, str(user_id), found.email)
+            person = await person_in_tenant(connection, str(user_id), None if of_suppliers else found.email)
             gone = await _forget(connection, person, OnDeletion.DELETE, OnDeletion.CLEAR)
             details: dict[str, str | int | None] = {
                 "reference": reference,
@@ -274,7 +281,13 @@ class _Found:
 
 
 async def _find(
-    unit_of_work: UnitOfWork, user_id: UUID, address: str, directory: SubjectDirectory, contexts: Contexts
+    unit_of_work: UnitOfWork,
+    user_id: UUID,
+    address: str,
+    directory: SubjectDirectory,
+    contexts: Contexts,
+    *,
+    of_suppliers: bool,
 ) -> _Found:
     """Raises `AccountEmailMismatch` when the address is not the user's, and `UserNotFound` when nothing has the id."""
     tenants = [tenant_id for tenant_id, _ in await _tenants(directory)]
@@ -295,7 +308,7 @@ async def _find(
     concerned = []
     for tenant_id in tenants:
         async with unit_of_work.transaction(contexts(tenant_id)) as connection:
-            person = await person_in_tenant(connection, str(user_id), email)
+            person = await person_in_tenant(connection, str(user_id), None if of_suppliers else email)
             if tenant_id in organizations or await _holds(connection, person):
                 concerned.append(tenant_id)
     if not has_account and not concerned:
@@ -339,11 +352,14 @@ async def _forget(connection: AsyncConnection, person: Person, *ways: OnDeletion
     return gone
 
 
-async def _corrects(unit_of_work: UnitOfWork, context: TenantContext, user_id: UUID, correction: Correction) -> bool:
+async def _corrects(
+    unit_of_work: UnitOfWork, context: TenantContext, user_id: UUID, correction: Correction, *, of_suppliers: bool
+) -> bool:
     """Whether the tenant lists the user. Raises `AddressTaken` when the new address is another member's there."""
     async with unit_of_work.transaction(context) as connection:
         listed = (await person_in_tenant(connection, str(user_id), None)).listed
-        if listed and correction.email and await address_of_another(connection, correction.email, str(user_id)):
+        taken = listed and correction.email
+        if taken and await address_of_another(connection, taken, str(user_id), of_suppliers=of_suppliers):
             raise AddressTaken("another member of one of the user's tenants has this address")
         return listed
 

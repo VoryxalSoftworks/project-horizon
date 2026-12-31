@@ -60,8 +60,10 @@ from horizon.core.workflows.sample import SampleWorkflow, greet
 from horizon.modules.audit import api as audit
 from horizon.modules.billing import api as billing
 from horizon.modules.ingestion import api as ingestion
+from horizon.modules.inventory.application import automatic  # not its `api`, which needs the ml group
 from horizon.modules.notifications import api as notifications
 from horizon.modules.planning import api as planning
+from horizon.modules.suppliers import api as suppliers
 from horizon.modules.tenancy import api as tenancy
 from horizon.modules.trials import api as trials
 from horizon.modules.webhooks import api as webhooks
@@ -101,6 +103,8 @@ class Resources:
     object_retention: bool = True  # whether the store locks and versions single objects (not on OCI)
     # The identity provider's admin API, on the identity worker only (ADR-0023).
     members: tenancy.SsoDirectory | None = None
+    # The accounts of suppliers' people, in a realm of their own; None where nobody of a supplier can be invited.
+    supplier_accounts: suppliers.SupplierAccounts | None = None
     # The mail server and the web app its mail links to, on the notifications worker only.
     mailer: notifications.Mailer | None = None
     web_url: str | None = None
@@ -147,7 +151,8 @@ class Registration:
 def _outbox_activities(resources: Resources) -> Sequence[Callable[..., Any]]:
     """The dispatcher's, with every consumer of outbox events: modules add theirs here as they gain them."""
     work = resources.unit_of_work
-    return dispatch_activities(work, [*notifications.consumers(work), *webhooks.consumers(work)])
+    consumers = [*notifications.consumers(work), *webhooks.consumers(work), *automatic.consumers(work)]
+    return dispatch_activities(work, consumers)
 
 
 def _billing_activities(resources: Resources) -> Sequence[Callable[..., Any]]:
@@ -165,6 +170,10 @@ def _billing_activities(resources: Resources) -> Sequence[Callable[..., Any]]:
 
     serving = Serving(clickhouse, identities)
     return billing.worker_activities(resources.unit_of_work, count, lake=resources.lake, serving=serving)
+
+
+def _clickhouse_users_activities(resources: Resources) -> Sequence[Callable[..., Any]]:
+    return tenancy.clickhouse_users_activities(resources.unit_of_work, resources.clickhouse, resources.identities)
 
 
 def _audit_activities(resources: Resources) -> Sequence[Callable[..., Any]]:
@@ -186,6 +195,7 @@ def _identity_activities(resources: Resources) -> Sequence[Callable[..., Any]]:
         *tenancy.members_sync_activities(work, members),
         *tenancy.sso_activities(sso),
         *tenancy.scim_activities(work, members),
+        *suppliers.account_activities(work, resources.supplier_accounts),
     ]
 
 
@@ -220,8 +230,10 @@ REGISTRY: dict[str, Registration] = {
         uses_clickhouse=False,
     ),
     billing.BILLING_TASK_QUEUE: Registration(
-        workflows=billing.WORKFLOWS,
-        activity_factories=[_billing_activities],
+        # And the ClickHouse users of a new tenant (ADR-0031): this worker holds the key of their passwords anyway, and
+        # its queue is never full of loads.
+        workflows=[*billing.WORKFLOWS, tenancy.ClickHouseUsersWorkflow],
+        activity_factories=[_billing_activities, _clickhouse_users_activities],
         max_concurrent_activities=COUNTS_AT_ONCE,
     ),
     # The audit worker (08 §10): a process of its own, as `audit_rt` and with the audit bucket's identity.
@@ -233,7 +245,7 @@ REGISTRY: dict[str, Registration] = {
     ),
     # The identity worker (ADR-0023): a process of its own, as `identity_rt` and with the realm's members client.
     tenancy.IDENTITY_TASK_QUEUE: Registration(
-        workflows=tenancy.WORKFLOWS,
+        workflows=[*tenancy.WORKFLOWS, suppliers.SupplierAccessWorkflow],
         activity_factories=[_identity_activities],
         database_role=IDENTITY,
         uses_lake=False,
@@ -349,12 +361,18 @@ def _projection() -> Registration:
 
     # Loads into ClickHouse: a few at a time per process (02-data-platform §4.5).
     return Registration(
-        workflows=(*forecasting.PROJECTION_WORKFLOWS, *planning.GRID_WORKFLOWS, inventory.ReplenishmentWorkflow),
+        workflows=(
+            *forecasting.PROJECTION_WORKFLOWS,
+            *planning.GRID_WORKFLOWS,
+            inventory.ReplenishmentWorkflow,
+            suppliers.SupplierCopiesWorkflow,
+        ),
         activity_factories=[
             forecasting.projection_activities,
             ingestion.projection_activities,
             _grid_activities,
             inventory.replenishment_activities,
+            suppliers.copy_activities,
         ],
         max_concurrent_activities=forecasting.LOADS_AT_ONCE,
     )
@@ -506,6 +524,9 @@ async def run_worker(settings: Settings, task_queue: str) -> None:
             settings.audit_lock_days,
             settings.object_retention,
             None if http is None else tenancy.KeycloakSso.for_members(settings, http),
+            None
+            if http is None or settings.keycloak_supplier_accounts_secret is None
+            else tenancy.KeycloakOrganizations.for_suppliers(settings, http),
             notifications.SmtpMailer.from_settings(settings) if registration.sends_mail else None,
             settings.web_url if registration.sends_mail else None,
             tenant_keys(settings) if registration.sends_webhooks or registration.manages_members else None,

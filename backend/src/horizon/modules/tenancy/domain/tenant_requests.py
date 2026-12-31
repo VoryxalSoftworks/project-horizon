@@ -30,8 +30,8 @@ class Reason(StrEnum):
     IDENTITY_PROVIDER_REFUSED = "identity_provider_refused"  # its secret or its roles
     IDENTITY_PROVIDER_UNAVAILABLE = "identity_provider_unavailable"
     KEY_SERVICE_UNAVAILABLE = "key_service_unavailable"
-    CLICKHOUSE_UNAVAILABLE = "clickhouse_unavailable"
-    CLICKHOUSE_REFUSED = "clickhouse_refused"  # it answered: the provisioner's user, its password or its role
+    CLICKHOUSE_UNAVAILABLE = "clickhouse_unavailable"  # no worker made the tenant's users there in time
+    CLICKHOUSE_REFUSED = "clickhouse_refused"  # not given since #608; requests that ended before may have it
     DAILY_LIMIT = "daily_limit"  # it only waits
     UNEXPECTED = "unexpected"
 
@@ -76,6 +76,14 @@ class TenantRequest:
     # Only the console looks for these two.
     tenant_id: UUID | None = None  # the tenant that this request, or another for the same one, made
     repeated_by: UUID | None = None  # the last request for the same slug and name, when it is a later one
+
+
+@dataclass(frozen=True, slots=True)
+class Backlog:
+    """How long the requests that have not ended wait, in seconds; 0 without one."""
+
+    lag: float  # since the one that is due the longest fell due
+    waiting: float  # since the oldest was asked for, whatever it waits for: its turn, an outage, the limit of a day
 
 
 def wait_after(reason: Reason, attempts: int) -> timedelta | None:

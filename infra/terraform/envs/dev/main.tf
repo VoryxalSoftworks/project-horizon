@@ -34,6 +34,23 @@ variable "tenant_key_roles" {
   default = null
 }
 
+variable "clickhouse_password_roles" {
+  description = "IAM role ARNs of what makes the passwords of tenants' ClickHouse users. Until they are named, nothing signs in to ClickHouse and no tenant can be created."
+  type = object({
+    api        = string
+    workers    = list(string)
+    operator   = string
+    migrations = string
+  })
+  default = null
+}
+
+variable "provisioner_role" {
+  description = "IAM role ARN of the provisioner of tenants, named with tenant_key_roles. It may be in no other list."
+  type        = string
+  default     = null
+}
+
 module "environment" {
   source = "../../modules/aws-environment"
 
@@ -44,7 +61,9 @@ module "environment" {
   app_min_nodes      = 1
   app_max_nodes      = 3
 
-  tenant_key_roles = var.tenant_key_roles
+  tenant_key_roles          = var.tenant_key_roles
+  clickhouse_password_roles = var.clickhouse_password_roles
+  provisioner_role          = var.provisioner_role
 }
 
 output "cluster_name" {
@@ -61,17 +80,22 @@ output "agent_plan_key" {
   value       = module.environment.agent_plan_key
 }
 
+output "clickhouse_key" {
+  description = "HORIZON_CH_KEY of the api, the workers with ClickHouse, the operator job and the migration job."
+  value       = module.environment.clickhouse_key
+}
+
 output "tenant_key_pattern" {
   description = "HORIZON_TENANT_KEY_PATTERN of the runtimes that use tenant keys."
   value       = module.environment.tenant_key_pattern
 }
 
 output "tenant_key_policy" {
-  description = "HORIZON_TENANT_KEY_POLICY of the operator job that creates tenants."
+  description = "HORIZON_TENANT_KEY_POLICY of the operator job that creates tenants and of the provisioner."
   value       = module.environment.tenant_key_policy
 }
 
 output "tenant_keys_policy_arns" {
-  description = "`use`: attached to the api, worker and audit worker workload roles; `seal`: to the ingestion gateway's and the re-drive job's; `provision`: to the operator job that creates tenants."
+  description = "`use`: attached to the api, worker and audit worker workload roles; `seal`: to the ingestion gateway's and the re-drive job's; `provision`: to the operator job that creates tenants and to the provisioner."
   value       = module.environment.tenant_keys_policy_arns
 }

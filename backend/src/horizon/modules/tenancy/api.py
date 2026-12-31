@@ -6,7 +6,9 @@ makes the tenant's organization in the identity provider through an `Organizatio
 deployed, and a test double in tests.
 The operator command `python -m horizon.entrypoints.admin create-tenant` calls it, and so does the provisioner
 (`horizon.entrypoints.provisioner`, ADR-0031), for each request that the admin console recorded with `request_tenant`:
-it takes one (`take_request`) and says how it went (`settle_request`).
+it takes one (`take_request`) and says how it went (`settle_request`). It has the tenant's ClickHouse users made with
+`have_users_made`: a `USERS_KIND` row of `core.due_work`, for which the scheduler starts `ClickHouseUsersWorkflow`
+(`start_due_clickhouse_users`) on the queue of a worker that reaches ClickHouse (`clickhouse_users_activities`).
 `deactivate_user` and `remove_member` end a user's access (`MemberDirectory`, the same adapter); the operator commands
 `deactivate-user` and `remove-member` call them. `set_member_roles` changes a member's roles (`RoleDirectory`, the
 same adapter); `set-member-roles` calls it.
@@ -28,7 +30,7 @@ data, for the operator commands `user-export`, `user-correct` and `user-delete` 
 command `retention-hold` (issue #463).
 `count_active_members` says how many members hold a role, for the planner seats that `billing` meters (issue #319).
 `read_colleagues` and `find_colleagues` are the members as other members see them, and `can` says what one may do
-(issue #108).
+(issue #108); `members_who_can` is whom an event tells (issue #553).
 `list_tenants` is the directory of all tenants, for the internal admin console (ADR-0031): only its database role sees
 more than the bound tenant.
 A tenant's sign-in through its own identity provider (issue #37, ADR-0032) is asked for through `sso_router` and made by
@@ -37,6 +39,8 @@ client secret that ends with `remind_of_sso`, for each `REMINDER_KIND` row: an `
 which goes to the `active_tenant_admins` (issue #546).
 A tenant's directory provisions its people over SCIM through `scim_router` (issue #134, ADR-0033). The same worker ends
 and gives back their access (`scim_activities`), started by the scheduler with `start_due_scim` for a `SCIM_KIND` row.
+Its groups come through `scim_groups_router` (issue #591, ADR-0035): the same worker takes the roles that are gone.
+`provisioning_router` shows tenant admins how many they are and who still has access (issue #592).
 Feature flags (issue #80) are defined in `tenancy.domain.flags`; routes and worker activities ask
 `flag_enabled(unit_of_work, context, key, environment, cache)`. The admin console reads who decided each with
 `read_flag_states`, and decides one for the tenant with `decide_flag` (issue #549).
@@ -49,15 +53,18 @@ from horizon.modules.tenancy.application.certificate import (
     certify_tenant,
     expire_erased_records,
 )
+from horizon.modules.tenancy.application.clickhouse_users import have_users_made
 from horizon.modules.tenancy.application.closing import Closed, ClosingDirectory, close_tenant, reopen_tenant
 from horizon.modules.tenancy.application.colleagues import (
     MIN_SEARCH,
     active_tenant_admins,
     can,
     find_colleagues,
+    members_who_can,
     read_colleagues,
     who_can,
 )
+from horizon.modules.tenancy.application.company_addresses import is_company_address
 from horizon.modules.tenancy.application.data_subjects import (
     Deletion,
     Export,
@@ -89,6 +96,7 @@ from horizon.modules.tenancy.application.member_count import count_active_member
 from horizon.modules.tenancy.application.member_roles import RoleDirectory, set_member_roles
 from horizon.modules.tenancy.application.members_sync import Synced, sync_members
 from horizon.modules.tenancy.application.organizations import (
+    Account,
     IdentityProviderRefused,
     Organization,
     OrganizationDirectory,
@@ -117,18 +125,20 @@ from horizon.modules.tenancy.application.tenant_requests import (
     forget_requests,
     get_tenant_request,
     list_tenant_requests,
-    request_lag,
+    request_backlog,
     request_tenant,
     settle_request,
     take_request,
 )
 from horizon.modules.tenancy.application.tenants import create_tenant, get_tenant, refuse_erased, refuse_erased_in
+from horizon.modules.tenancy.domain.clickhouse_users import USERS_KIND
 from horizon.modules.tenancy.domain.closing import Closing
 from horizon.modules.tenancy.domain.data_subjects import Correction, correction_of
 from horizon.modules.tenancy.domain.erasure import Erased, Erasure, ErasurePreview
 from horizon.modules.tenancy.domain.errors import (
     AccountEmailMismatch,
     AddressTaken,
+    ClickHouseUsersNotMade,
     ClosingChanged,
     ErasureRefused,
     FederatedUser,
@@ -139,6 +149,7 @@ from horizon.modules.tenancy.domain.errors import (
     InvalidReference,
     InvalidSlug,
     InvalidTenantName,
+    InvitationNotPossible,
     LastTenantAdmin,
     ManagedMember,
     MemberNotFound,
@@ -149,6 +160,7 @@ from horizon.modules.tenancy.domain.errors import (
     SupportAccessNotFound,
     SupportAccessWrongState,
     SupportReadsUsed,
+    SupportViewNotCovered,
     TenancyError,
     TenantErased,
     TenantNotActive,
@@ -162,7 +174,7 @@ from horizon.modules.tenancy.domain.errors import (
     UserNotFound,
 )
 from horizon.modules.tenancy.domain.flags import DecidedBy, Flag, FlagState
-from horizon.modules.tenancy.domain.members import MailContact, Member
+from horizon.modules.tenancy.domain.members import MailContact, Member, normal_email
 from horizon.modules.tenancy.domain.members_sync import SYNC_KIND
 from horizon.modules.tenancy.domain.scim import SCIM_KIND
 from horizon.modules.tenancy.domain.sso_reminders import REMINDER_KIND, SSO_ENDING_TOPIC
@@ -179,10 +191,12 @@ from horizon.modules.tenancy.domain.support_access import (
     SupportAccessState,
 )
 from horizon.modules.tenancy.domain.tenant import Tenant, TenantStatus
-from horizon.modules.tenancy.domain.tenant_requests import ATTEMPT_TIMEOUT, Reason, RequestState, TenantRequest
+from horizon.modules.tenancy.domain.tenant_requests import ATTEMPT_TIMEOUT, Backlog, Reason, RequestState, TenantRequest
 from horizon.modules.tenancy.http.members import router as members_router
+from horizon.modules.tenancy.http.provisioning import router as provisioning_router
 from horizon.modules.tenancy.http.router import router
 from horizon.modules.tenancy.http.scim import router as scim_router
+from horizon.modules.tenancy.http.scim_groups import router as scim_groups_router
 from horizon.modules.tenancy.http.sso import router as sso_router
 from horizon.modules.tenancy.http.support_access import router as support_access_router
 from horizon.modules.tenancy.infrastructure.certificates import LOCKED_FOR, Certificates
@@ -190,6 +204,9 @@ from horizon.modules.tenancy.infrastructure.dns_records import txt_records
 from horizon.modules.tenancy.infrastructure.erased_stores import ClickHouseStore, LakeStore, TemporalWorkflows
 from horizon.modules.tenancy.infrastructure.keycloak_organizations import KeycloakOrganizations
 from horizon.modules.tenancy.infrastructure.keycloak_sso import KeycloakSso
+from horizon.modules.tenancy.infrastructure.supplier_subjects import SupplierSubjects
+from horizon.modules.tenancy.workflows.clickhouse_users import ClickHouseUsersWorkflow, start_due_clickhouse_users
+from horizon.modules.tenancy.workflows.clickhouse_users_activities import clickhouse_users_activities
 from horizon.modules.tenancy.workflows.member_activities import member_activities
 from horizon.modules.tenancy.workflows.member_change import IDENTITY_TASK_QUEUE, MemberChangeWorkflow
 from horizon.modules.tenancy.workflows.members_sync import MembersSyncWorkflow
@@ -204,7 +221,19 @@ from horizon.modules.tenancy.workflows.sso_change import SsoChangeWorkflow
 WORKFLOWS: list[type] = [MemberChangeWorkflow, MembersSyncWorkflow, ScimApplyWorkflow, SsoChangeWorkflow]
 
 __all__: list[str] = [
+    "USERS_KIND",
+    "ClickHouseUsersNotMade",
+    "ClickHouseUsersWorkflow",
+    "clickhouse_users_activities",
+    "have_users_made",
+    "start_due_clickhouse_users",
     "ATTEMPT_TIMEOUT",
+    "Account",
+    "InvitationNotPossible",
+    "SupplierSubjects",
+    "is_company_address",
+    "normal_email",
+    "Backlog",
     "LeaseLost",
     "Reason",
     "RequestState",
@@ -216,7 +245,7 @@ __all__: list[str] = [
     "forget_requests",
     "get_tenant_request",
     "list_tenant_requests",
-    "request_lag",
+    "request_backlog",
     "request_tenant",
     "settle_request",
     "take_request",
@@ -313,6 +342,7 @@ __all__: list[str] = [
     "SupportAccessState",
     "SupportAccessWrongState",
     "SupportReadsUsed",
+    "SupportViewNotCovered",
     "ask_for_support_access",
     "end_support_access_for_platform",
     "lapse_support_access",
@@ -335,6 +365,7 @@ __all__: list[str] = [
     "export_user",
     "feature_flags",
     "list_tenants",
+    "members_who_can",
     "find_colleagues",
     "flag_enabled",
     "get_tenant",
@@ -350,6 +381,7 @@ __all__: list[str] = [
     "refuse_erased",
     "refuse_erased_in",
     "release_retention",
+    "provisioning_router",
     "remind_of_sso",
     "remove_member",
     "reopen_tenant",
@@ -358,6 +390,7 @@ __all__: list[str] = [
     "set_flag",
     "set_member_roles",
     "scim_activities",
+    "scim_groups_router",
     "scim_router",
     "sso_activities",
     "sso_router",

@@ -8,8 +8,8 @@ older than two days, so the table stays small.
 It only adds. Runs in progress when it is applied are counted by their rows in `forecasting.runs`.
 
 Revision ID: 6d2f8b4c1e97
-Revises: c3f81d6a9e27
-Create Date: 2026-12-29 20:00:00
+Revises: 7b2e9f4c6a18
+Create Date: 2026-12-30 22:00:00
 """
 
 from collections.abc import Sequence
@@ -19,7 +19,7 @@ from alembic import op
 from horizon.core.tenant_tables import tenant_isolation_statements
 
 revision: str = "6d2f8b4c1e97"
-down_revision: str | Sequence[str] | None = "c3f81d6a9e27"
+down_revision: str | Sequence[str] | None = "7b2e9f4c6a18"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

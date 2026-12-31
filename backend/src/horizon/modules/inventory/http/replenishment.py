@@ -1,4 +1,5 @@
-"""The routes of purchase suggestions (issue #46, 06-inventory-optimization §6, 09-api-design §4). Keep handlers thin.
+"""The routes of purchase and transfer suggestions (issues #46 and #127, 06-inventory-optimization §6, 09-api-design
+§4). Keep handlers thin. Releases of transfers are in `transfers`.
 
 Any role reads them. `recommendations.manage`, the supply planner, asks for calculations, decides and releases. The
 router needs the planning module's `published_plan`, which the entrypoint passes in."""
@@ -19,7 +20,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from horizon.core.auditing import audited
 from horizon.core.http.contract import raises
 from horizon.core.http.conventions import api_router
-from horizon.core.http.errors import WorkflowsUnavailable
+from horizon.core.http.errors import Additions, WorkflowsUnavailable
 from horizon.core.http.idempotency import IdempotentRequest, idempotency, not_idempotent
 from horizon.core.http.identity import Identity
 from horizon.core.http.pagination import CursorPage, PageParams, page_params
@@ -29,6 +30,7 @@ from horizon.core.http.resources import Database, Workflows
 from horizon.core.permissions import Permission
 from horizon.core.tenancy import TenantContext
 from horizon.modules.audit.api import Caller
+from horizon.modules.inventory.application import automatic
 from horizon.modules.inventory.application import recommendations as service
 from horizon.modules.inventory.domain.errors import (
     CalculationNotFound,
@@ -43,6 +45,8 @@ from horizon.modules.inventory.domain.recommendations import (
     MAX_DECISIONS,
     Calculation,
     CalculationStatus,
+    Kind,
+    LimitedBy,
     Recommendation,
     RejectionReason,
     Release,
@@ -83,9 +87,12 @@ class CalculationOut(_Model):
     order_date: date | None = Field(description="The day it counts from, in UTC; null until it completes")
     balance_day: date | None = Field(description="The day of the stock balances that it used")
     proposed: int | None = Field(description="How many purchases it proposes")
+    transfers: int = Field(description="How many transfers it proposes; 0 until it completes")
+    network_version: int | None = Field(description="The version of the supply network that it used; null without one")
     skipped: dict[str, int] | None = Field(
         description="The item-locations without a proposal, by reason: `enough_stock`, `ordered_recently`, "
-        "`no_balance`, `no_longer_sold`, `no_lead_time`, `horizon_too_short`, `no_forecast`"
+        "`no_balance`, `no_longer_sold`, `no_lead_time`, `horizon_too_short`, `no_forecast`; and in a supply network "
+        "`source_out_of_stock`, `source_no_balance`, `over_capacity`, `supply_cycle`, `source_not_in_network`"
     )
 
     @classmethod
@@ -94,19 +101,25 @@ class CalculationOut(_Model):
 
 
 class RecommendationOut(_Model):
-    """A purchase to make. Quantities are in the item's unit."""
+    """A purchase or a transfer to make. Quantities are in the item's unit."""
 
     id: UUID
     calculation_id: UUID
+    kind: Kind
     state: State = Field(description="`expired`: still proposed, by a calculation that is no longer the newest")
     revision: int = Field(description="Grows with each change; a decision names the one it saw")
     item_code: str
-    location_code: str
+    location_code: str = Field(description="Where it is needed")
+    source_location_code: str | None = Field(description="Of a transfer: the location it leaves")
     order_date: date
     lead_time_days: float
     expected_receipt: date = Field(description="The order date and the lead time")
     quantity: float
     suggested_quantity: float = Field(description="What was calculated, whatever a planner changed since")
+    requested_quantity: float | None = Field(
+        description="Of a transfer: what the location asks for, before the stock of its source and the limits"
+    )
+    limited_by: LimitedBy | None = Field(description="What cut a transfer below `requested_quantity`")
     need: float = Field(description="What the position lacks to `order_up_to`, before the minimum and the lots")
     minimum_order_quantity: float | None
     lot_multiple: float | None
@@ -171,7 +184,7 @@ class ReleaseOut(_Model):
 
     @classmethod
     def of(cls, one: Release) -> ReleaseOut:
-        return cls(**asdict(one))
+        return cls(id=one.id, created_at=one.created_at, created_by=one.created_by, lines=one.lines)
 
 
 class ReleaseMade(ReleaseOut):
@@ -200,7 +213,10 @@ class ReleaseLine(_Model):
         )
 
 
-def _changed_problem(refused: RecommendationChanged, request: Request) -> Response:
+CHANGED: Additions = {RecommendationChanged: {"recommendations": list[RecommendationOut]}}  # by `changed_problem`
+
+
+def changed_problem(refused: RecommendationChanged, request: Request) -> Response:
     """Adds the suggestions that changed, as they are now: a caller shows them instead of overwriting them."""
     now = [RecommendationOut.of(one).model_dump(mode="json") for one in refused.changed]
     extra = {"recommendations": now}
@@ -211,7 +227,7 @@ async def _answer(decision: Awaitable[list[Recommendation]], request: Request) -
     try:
         return DecisionOut.of(await decision)
     except RecommendationChanged as refused:
-        return _changed_problem(refused, request)
+        return changed_problem(refused, request)
 
 
 def _seen(given: list[SeenIn]) -> list[Seen]:
@@ -290,15 +306,21 @@ async def list_recommendations(
     state: State = State.PROPOSED,
     item_code: Code = None,
     location_code: Code = None,
+    kind: Annotated[Kind, Query(description="Purchases, or the transfers of a supply network")] = Kind.PURCHASE,
+    source_location_code: Code = None,
 ) -> CursorPage[RecommendationOut]:
-    """The suggestions in one state: below the reorder point first, then those whose stock ends first."""
-    found, cursor = await service.list_recommendations(database, identity.tenant, page, state, item_code, location_code)
+    """The suggestions of a kind in one state: below the reorder point first, then those whose stock ends first."""
+    found, cursor = await service.list_recommendations(
+        *(database, identity.tenant, page, state, item_code, location_code),
+        kind=kind,
+        source_location_code=source_location_code,
+    )
     return CursorPage(items=[RecommendationOut.of(one) for one in found], next_cursor=cursor)
 
 
 @router.put("/recommendations/{recommendation_id}/quantity", response_model=RecommendationOut, dependencies=[MANAGE])
 @audited("recommendation.changed")
-@raises(RecommendationNotFound, RecommendationChanged, InvalidOrderQuantity)
+@raises(RecommendationNotFound, RecommendationChanged, InvalidOrderQuantity, adds=CHANGED)
 async def change_recommendation_quantity(
     recommendation_id: UUID,
     body: QuantityIn,
@@ -307,19 +329,20 @@ async def change_recommendation_quantity(
     actor: Caller,
     database: Database,
 ) -> RecommendationOut | Response:
-    """Buy another quantity than the one proposed. It keeps the minimum order quantity and the lots. `409
+    """Take another quantity than the one proposed. It keeps the minimum order quantity and the lots. A transfer may
+    be lowered, and not raised above `suggested_quantity`: the rest is given to other locations. `409
     recommendation_changed` adds `recommendations`, with the suggestion as it is now."""
     seen = Seen(recommendation_id, body.revision)
     try:
         changed = await service.change_quantity(database, identity.tenant, seen, body.quantity, actor=actor)
     except RecommendationChanged as refused:
-        return _changed_problem(refused, request)
+        return changed_problem(refused, request)
     return RecommendationOut.of(changed)
 
 
 @router.post("/recommendations:accept", response_model=DecisionOut, dependencies=[MANAGE, AS_SEEN])
 @audited("recommendation.accepted")
-@raises(RecommendationNotFound, RecommendationChanged)
+@raises(RecommendationNotFound, RecommendationChanged, adds=CHANGED)
 async def accept_recommendations(
     body: DecisionIn, request: Request, identity: Identity, actor: Caller, database: Database
 ) -> DecisionOut | Response:
@@ -331,7 +354,7 @@ async def accept_recommendations(
 
 @router.post("/recommendations:reject", response_model=DecisionOut, dependencies=[MANAGE, AS_SEEN])
 @audited("recommendation.rejected")
-@raises(RecommendationNotFound, RecommendationChanged)
+@raises(RecommendationNotFound, RecommendationChanged, adds=CHANGED)
 async def reject_recommendations(
     body: RejectionIn, request: Request, identity: Identity, actor: Caller, database: Database
 ) -> DecisionOut | Response:
@@ -343,7 +366,7 @@ async def reject_recommendations(
 
 @router.post("/recommendations:reopen", response_model=DecisionOut, dependencies=[MANAGE, AS_SEEN])
 @audited("recommendation.reopened")
-@raises(RecommendationNotFound, RecommendationChanged)
+@raises(RecommendationNotFound, RecommendationChanged, adds=CHANGED)
 async def reopen_recommendations(
     body: DecisionIn, request: Request, identity: Identity, actor: Caller, database: Database
 ) -> DecisionOut | Response:
@@ -355,7 +378,7 @@ async def reopen_recommendations(
 
 @router.post("/purchase-releases", status_code=201, response_model=ReleaseMade, dependencies=[MANAGE])
 @audited("purchase_release.created")
-@raises(NothingToRelease, RecommendationNotFound, RecommendationChanged)
+@raises(NothingToRelease, RecommendationNotFound, RecommendationChanged, adds=CHANGED)
 async def create_purchase_release(
     body: ReleaseIn,
     request: Request,
@@ -373,13 +396,13 @@ async def create_purchase_release(
             async def create() -> Response:
                 chosen = None if body.recommendations is None else _seen(body.recommendations)
                 made, left = await service.release_in(connection, identity.tenant, chosen, actor=actor)
-                out = ReleaseMade(**asdict(made), left=left)
+                out = ReleaseMade(**ReleaseOut.of(made).model_dump(), left=left)
                 location = {"Location": f"/v1/purchase-releases/{made.id}"}
                 return JSONResponse(out.model_dump(mode="json"), 201, location)
 
             return await idempotent.respond(connection, create)
     except RecommendationChanged as refused:
-        return _changed_problem(refused, request)
+        return changed_problem(refused, request)
 
 
 @router.get("/purchase-releases", dependencies=[READ])
@@ -406,6 +429,33 @@ async def list_purchase_release_lines(
     """What to buy, by item and location. They never change."""
     found, cursor = await service.list_lines(database, identity.tenant, release_id, page)
     return CursorPage(items=[ReleaseLine.of(one) for one in found], next_cursor=cursor)
+
+
+class ReplenishmentSettings(_Model):
+    automatic: bool = Field(
+        description="Whether a purchase calculation starts by itself after a plan is published and after newer stock "
+        "balances are loaded. True until the tenant turns it off"
+    )
+
+
+@router.get("/inventory/replenishment-settings", dependencies=[READ])
+@raises()
+async def read_replenishment_settings(identity: Identity, database: Database) -> ReplenishmentSettings:
+    """Whether purchase calculations start by themselves."""
+    return ReplenishmentSettings(automatic=await automatic.is_automatic(database, identity.tenant))
+
+
+@router.put("/inventory/replenishment-settings", dependencies=[MANAGE])
+@audited("replenishment_settings.changed")
+@raises()
+async def save_replenishment_settings(
+    body: ReplenishmentSettings, identity: Identity, actor: Caller, database: Database
+) -> ReplenishmentSettings:
+    """Turn automatic purchase calculations on or off. A calculation starts 10 minutes after the last event, not while
+    somebody decides on suggestions, and only when the plan or the balances are new. Off, one starts only when somebody
+    asks, and one that runs goes on. Turned on again, it catches up with what happened meanwhile."""
+    await automatic.set_automatic(database, identity.tenant, body.automatic, actor=actor)
+    return body
 
 
 @raises(ReleaseNotFound)

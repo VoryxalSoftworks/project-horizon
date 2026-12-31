@@ -133,6 +133,7 @@ services:
     volumes:
       - ../keycloak/horizon-realm.json:/opt/keycloak/data/import/horizon-realm.json:ro
       - ../keycloak/horizon-platform-realm.json:/opt/keycloak/data/import/horizon-platform-realm.json:ro
+      - ../keycloak/horizon-suppliers-realm.json:/opt/keycloak/data/import/horizon-suppliers-realm.json:ro
     environment:
       # One issuer however a caller reaches Keycloak: tokens name it, the API checks it. Back-channel calls from
       # other containers (keycloak:8080) keep their own host.

@@ -12,6 +12,7 @@ all of them are there. Only the files that reach the last day are read, one at a
 from __future__ import annotations
 
 import asyncio
+import uuid
 from collections.abc import Callable
 from datetime import UTC, date, datetime
 from uuid import UUID
@@ -23,12 +24,15 @@ import pyarrow.parquet as pq
 from horizon.core.clickhouse import ClickHouse, Credentials, TenantIdentities, Value
 from horizon.core.clickhouse_loads import TENANT, ProjectionMismatch, one_block, structure
 from horizon.core.lake import TenantLake
+from horizon.core.outbox import write_event
 from horizon.core.platform.object_storage import ObjectStorage
 from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
 from horizon.modules.ingestion.domain.snapshots import InventorySnapshot, SnapshotVersion, newest_of_each_grain
+from horizon.modules.ingestion.events import BALANCES_LOADED_TOPIC
 from horizon.modules.ingestion.infrastructure import snapshot_tables
 
+_EVENTS = uuid.UUID("5c9e2b74-1f3a-4d68-8b07-e4a6d1c35f92")  # namespace of the ids of these events
 _COLUMNS = "snapshot_date, item_code, location_code, on_hand, in_transit, allocated, blocked, on_order"
 
 
@@ -36,6 +40,12 @@ async def list_inventory_versions(unit_of_work: UnitOfWork, context: TenantConte
     """Every inventory snapshot the tenant has, of every grain."""
     async with unit_of_work.transaction(context) as conn:
         return await snapshot_tables.list_versions(conn, snapshot_tables.INVENTORY)
+
+
+async def has_inventory(unit_of_work: UnitOfWork, context: TenantContext) -> bool:
+    """Whether the tenant has stock balances, of any grain."""
+    async with unit_of_work.transaction(context) as conn:
+        return await snapshot_tables.has_versions(conn, snapshot_tables.INVENTORY)
 
 
 async def load_balances(
@@ -92,6 +102,18 @@ async def load_balances(
     return sum(expected.values())
 
 
+async def tell_balances(unit_of_work: UnitOfWork, context: TenantContext, snapshot: InventorySnapshot) -> None:
+    """Write the event that ClickHouse lists the snapshot's balances: after `load_balances`, also when it had nothing
+    to load, since the attempt before may have stopped between the two. Once per snapshot, for as long as the outbox
+    keeps the event."""
+    days = [file.periods.last for file in snapshot.files if file.file.rows]
+    if not days:
+        return
+    payload = {"snapshot_id": str(snapshot.id), "last_day": max(days).isoformat()}
+    async with unit_of_work.transaction(context) as conn:
+        await write_event(conn, context, uuid.uuid5(_EVENTS, str(snapshot.id)), BALANCES_LOADED_TOPIC, payload)
+
+
 async def load_newest_balances(
     unit_of_work: UnitOfWork,
     storage: ObjectStorage,
@@ -109,6 +131,7 @@ async def load_newest_balances(
             snapshot = await snapshot_tables.read_snapshot(conn, snapshot_tables.INVENTORY, version.id)
         if snapshot is not None:  # None: retention removed it meanwhile
             loaded += await load_balances(storage, clickhouse, identities, context, snapshot, beat)
+            await tell_balances(unit_of_work, context, snapshot)
     return loaded
 
 

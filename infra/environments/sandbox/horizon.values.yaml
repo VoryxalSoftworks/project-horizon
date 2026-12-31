@@ -16,3 +16,13 @@ scheduler:
   resources:
     requests: { cpu: 15m, memory: 160Mi }  # 147 MiB measured, with 400 starts behind it
     limits: { memory: 384Mi }
+# The provisioner of tenants is off, since the capacity budget has no room for it (13-hosting-substrates-and-sandbox §5.1;
+# test_provisioner_deployment.py fails if it is turned on before there is).
+# Turning it on takes the steps of docs/04-operations/provisioner.md §3 first: its Secret, `issuer` and the addresses of
+# the identity provider. Without them the chart does not render.
+provisioner:
+  enabled: false
+  network:
+    destinations:
+      postgres: { cidrs: [10.244.0.0/16] }
+      collector: { cidrs: [10.244.0.0/16] }

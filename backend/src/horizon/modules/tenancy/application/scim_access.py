@@ -77,7 +77,7 @@ class ScimDirectory(MemberDirectory, Protocol):
 
 
 @dataclass(frozen=True, slots=True)
-class _Found:
+class Found:
     """A person's account, checked under the lock on the user."""
 
     id: UUID
@@ -102,7 +102,7 @@ async def apply_changes(
         return False  # the tenant is closed (ADR-0026): nobody of it signs in
     async with unit_of_work.transaction(context) as connection:
         entries = await scim_table.due_entries(connection, BATCH)
-    changes = _Changes(unit_of_work, context, organization, actor, directory)
+    changes = _changes(unit_of_work, context, organization, actor, directory)
     # First whose account an address was that was given up: somebody else has it now, and may be on their way out.
     failed = await changes.make([each for each in entries if each.former_address is not None])
     failed = await changes.make([each for each in entries if each.former_address is None]) or failed
@@ -116,7 +116,8 @@ async def look_again(
     unit_of_work: UnitOfWork, context: TenantContext, *, actor: Actor, directory: ScimDirectory
 ) -> int:
     """Once a day: shut out everybody inactive who has access all the same, and return how many were looked at. Their
-    account was made since, a tenant admin was the last one, or somebody enabled it by hand."""
+    account was made since, a tenant admin was the last one, or somebody enabled it by hand. Whoever lost their access
+    in another way meanwhile, removed or deactivated by hand, is no longer one who could not be shut out."""
     async with unit_of_work.transaction(context) as connection:
         if not await scim_table.anybody_inactive(connection):
             return 0
@@ -131,49 +132,23 @@ async def look_again(
             addresses=[each.email.lower() for each in enabled if each.email is not None],
             limit=AGAIN_AT_MOST,
         )
-    failed = await _Changes(unit_of_work, context, organization, actor, directory).make(found)
+        await scim_table.clear_refusals(connection, but=[str(each.id) for each in enabled])
+    failed = await _changes(unit_of_work, context, organization, actor, directory).make(found)
     if failed is not None:
         raise failed
     return len(found)
 
 
 @dataclass(frozen=True, slots=True)
-class _Changes:
+class Accounts:
+    """Whose account it is that somebody of the tenant's directory has, for their access and for their groups."""
+
     unit_of_work: UnitOfWork
     context: TenantContext
     organization: Organization
-    actor: Actor
     directory: ScimDirectory
 
-    async def make(self, entries: Sequence[Entry]) -> BaseException | None:
-        """Make each, whatever becomes of the others, and return the first failure."""
-        failed: BaseException | None = None
-        for some in batched(entries, AT_ONCE):
-            for result in await asyncio.gather(*map(self._one, some), return_exceptions=True):
-                if isinstance(result, BaseException):
-                    failed = failed or result
-        return failed
-
-    async def _one(self, entry: Entry) -> None:
-        try:
-            async with asyncio.timeout(CHANGE_SECONDS):
-                account = await self._account_of(entry)
-            if entry.former_address is not None:
-                await self._link(entry, account)
-            elif account is None:
-                await self._nobody(entry)
-            elif entry.active:
-                await self._let_in(entry, account)
-            else:
-                await self._shut_out(entry, account)
-        except _Stale:
-            return
-        except TimeoutError as error:
-            raise IdentityProviderUnavailable("the identity provider took too long") from error
-
-    # ---- whose account it is ------------------------------------------------------------------------------- #
-
-    async def _account_of(self, entry: Entry) -> UUID | None:
+    async def find(self, entry: Entry) -> UUID | None:
         """The account the person signs in with, as far as it is known before the lock."""
         if entry.account_id is not None:
             return UUID(entry.account_id)
@@ -195,7 +170,7 @@ class _Changes:
                 return account.id
         return None
 
-    async def _check(self, connection: AsyncConnection, entry: Entry, account_id: UUID) -> _Found | None:
+    async def check(self, connection: AsyncConnection, entry: Entry, account_id: UUID) -> Found | None:
         """The account, if it is this tenant's member and this person's. Under the lock on the user."""
         try:
             organizations = {each.id for each in await self.directory.organizations_of(account_id)}
@@ -210,14 +185,52 @@ class _Changes:
             same = entry.external_digest is not None and entry.external_digest == before.external_digest
             if not before.deleted or not same:
                 return None  # somebody who had the address before
-        return _Found(account_id, account.enabled, elsewhere=len(organizations) > 1, before=before)
+        return Found(account_id, account.enabled, elsewhere=len(organizations) > 1, before=before)
 
     @asynccontextmanager
-    async def _locked(self, account_id: UUID) -> AsyncIterator[AsyncConnection]:
+    async def locked(self, account_id: UUID) -> AsyncIterator[AsyncConnection]:
         async with self.unit_of_work.transaction(self.context) as connection:
             await lock_user(connection, account_id, idle_seconds=IDLE_SECONDS)
             async with asyncio.timeout(CHANGE_SECONDS):
                 yield connection
+
+
+@dataclass(frozen=True, slots=True)
+class _Changes:
+    unit_of_work: UnitOfWork
+    context: TenantContext
+    organization: Organization
+    actor: Actor
+    directory: ScimDirectory
+    accounts: Accounts
+
+    async def make(self, entries: Sequence[Entry]) -> BaseException | None:
+        """Make each, whatever becomes of the others, and return the first failure."""
+        failed: BaseException | None = None
+        for some in batched(entries, AT_ONCE):
+            for result in await asyncio.gather(*map(self._one, some), return_exceptions=True):
+                if isinstance(result, BaseException):
+                    failed = failed or result
+        return failed
+
+    async def _one(self, entry: Entry) -> None:
+        try:
+            async with asyncio.timeout(CHANGE_SECONDS):
+                account = await self.accounts.find(entry)
+            if entry.former_address is not None:
+                await self._link(entry, account)
+            elif account is None:
+                await self._nobody(entry)
+            elif entry.active:
+                await self._let_in(entry, account)
+            else:
+                await self._shut_out(entry, account)
+        except _Stale:
+            return
+        except TimeoutError as error:
+            raise IdentityProviderUnavailable("the identity provider took too long") from error
+
+    # ---- the row ------------------------------------------------------------------------------------------------ #
 
     async def _row(self, connection: AsyncConnection, entry: Entry) -> Entry:
         row = await scim_table.lock_entry(connection, entry)
@@ -226,7 +239,7 @@ class _Changes:
         return row
 
     async def _take_over(
-        self, connection: AsyncConnection, row: Entry, found: _Found, *, shutting_out: bool = False
+        self, connection: AsyncConnection, row: Entry, found: Found, *, shutting_out: bool = False
     ) -> bool:
         """Write whose account it is, and that SCIM shuts it out. The row from before they were deleted goes, and its
         mark comes along. Whether SCIM had shut the account out."""
@@ -247,10 +260,10 @@ class _Changes:
             async with self.unit_of_work.transaction(self.context) as connection:
                 await self._linked(connection, entry, found)
             return
-        async with self._locked(account_id) as connection:
-            await self._linked(connection, entry, await self._check(connection, entry, account_id))
+        async with self.accounts.locked(account_id) as connection:
+            await self._linked(connection, entry, await self.accounts.check(connection, entry, account_id))
 
-    async def _linked(self, connection: AsyncConnection, entry: Entry, found: _Found | None) -> None:
+    async def _linked(self, connection: AsyncConnection, entry: Entry, found: Found | None) -> None:
         row = await self._row(connection, entry)
         if found is not None:
             await self._take_over(connection, row, found)
@@ -268,8 +281,8 @@ class _Changes:
     # ---- out --------------------------------------------------------------------------------------------------- #
 
     async def _shut_out(self, entry: Entry, account_id: UUID) -> None:
-        async with self._locked(account_id) as connection:  # the mark first, in a transaction of its own
-            found = await self._check(connection, entry, account_id)
+        async with self.accounts.locked(account_id) as connection:  # the mark first, in a transaction of its own
+            found = await self.accounts.check(connection, entry, account_id)
             if found is not None:
                 row = await self._row(connection, entry)
                 shutting_out = found.enabled and not found.elsewhere
@@ -288,7 +301,7 @@ class _Changes:
         async with self.unit_of_work.transaction(self.context) as connection:
             await lock_user(connection, account_id, idle_seconds=IDLE_SECONDS)
             async with asyncio.timeout(CHANGE_SECONDS):
-                found = await self._check(connection, entry, account_id)
+                found = await self.accounts.check(connection, entry, account_id)
             if found is None or found.elsewhere:  # since the first transaction: the next run decides again
                 raise _Stale
             await keep_an_admin(
@@ -338,8 +351,8 @@ class _Changes:
     # ---- back -------------------------------------------------------------------------------------------------- #
 
     async def _let_in(self, entry: Entry, account_id: UUID) -> None:
-        async with self._locked(account_id) as connection:
-            found = await self._check(connection, entry, account_id)
+        async with self.accounts.locked(account_id) as connection:
+            found = await self.accounts.check(connection, entry, account_id)
             if found is not None:
                 row = await self._row(connection, entry)  # locked until they are in: whoever clears the mark waits
                 shut_out = await self._take_over(connection, row, found)
@@ -369,6 +382,17 @@ class _Changes:
             target=("user", account_id),
             details={"scim_user_id": str(entry.id), **details},
         )
+
+
+def _changes(
+    unit_of_work: UnitOfWork,
+    context: TenantContext,
+    organization: Organization,
+    actor: Actor,
+    directory: ScimDirectory,
+) -> _Changes:
+    accounts = Accounts(unit_of_work, context, organization, directory)
+    return _Changes(unit_of_work, context, organization, actor, directory, accounts)
 
 
 def _forgotten(entry: Entry) -> dict[str, object]:

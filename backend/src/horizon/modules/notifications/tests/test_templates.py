@@ -28,8 +28,8 @@ def mail(**changes: str) -> Mail:
 @pytest.mark.parametrize("kind", NoticeKind)
 def test_every_kind_has_a_mail_in_both_languages_with_the_same_fields(kind: NoticeKind) -> None:
     texts = TEMPLATES[kind]
-    # The mail of a comment, or of support access, has nothing of it but the way to it.
-    fields = {"link"} if kind.value.startswith(("comment_", "support_")) else {"scope", "link"}
+    # The mail of a comment, of support access or of purchases has nothing of it but the way to it.
+    fields = {"link"} if kind.value.startswith(("comment_", "support_", "urgent_")) else {"scope", "link"}
 
     assert set(texts) == {"pt-BR", "en"}
     for text in texts.values():
@@ -41,6 +41,7 @@ def test_every_kind_has_a_mail_in_both_languages_with_the_same_fields(kind: Noti
 def test_a_day_is_written_as_the_language_does() -> None:
     assert shown(NoticeKind.SSO_ENDING, "2027-03-01", "pt-BR") == "01/03/2027"
     assert shown(NoticeKind.SSO_ENDING, "2027-03-01", "en") == "March 1, 2027"
+    assert shown(NoticeKind.SCIM_KEY_ENDING, "2027-03-01", "pt-BR") == "01/03/2027"
     assert shown(NoticeKind.RUN_FAILED, "2027-03-01", "en") == "2027-03-01"  # a run's scope is what somebody named it
 
 

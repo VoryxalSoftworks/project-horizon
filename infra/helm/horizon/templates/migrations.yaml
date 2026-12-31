@@ -2,6 +2,27 @@
 {{- $environment := .Values.global.environment | default "local" }}
 {{- $local := has $environment (list "local" "ci" "preview") }}
 {{- $api := .Values.api.image }}
+# On AWS its workload role trusts this account alone: it makes the passwords of ClickHouse's two service users. A
+# hook too, before the Job (its weight): nothing else of the release exists when the Job first runs. Every deploy makes it
+# again, so what it needs is written here and never added by hand.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ .Release.Name }}-migrations
+  labels:
+    app.kubernetes.io/name: horizon-migrations
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/part-of: horizon
+    horizon.dev/environment: {{ $environment }}
+  annotations:
+    helm.sh/hook: pre-install,pre-upgrade
+    helm.sh/hook-weight: "-1"
+    helm.sh/hook-delete-policy: before-hook-creation
+    {{- with .Values.migrations.roleArn }}
+    eks.amazonaws.com/role-arn: {{ . }}
+    {{- end }}
+automountServiceAccountToken: false
+---
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -25,6 +46,7 @@ spec:
         app.kubernetes.io/instance: {{ .Release.Name }}
     spec:
       restartPolicy: Never
+      serviceAccountName: {{ .Release.Name }}-migrations
       automountServiceAccountToken: false
       {{- with .Values.global.imagePullSecrets }}
       imagePullSecrets: {{- toYaml . | nindent 8 }}
@@ -47,10 +69,11 @@ spec:
           command: ["sh", "-c"]
           args:
             # First what the stopped projection workers left running in ClickHouse (docs/04-operations/workers.md §4).
+            # Last, where the provisioner is on, the ClickHouse user with which a worker makes the users of its tenants.
             - >-
               python -m horizon.entrypoints.clickhouse_migrate --wait-for-inserts
               && alembic upgrade head
-              && python -m horizon.entrypoints.clickhouse_migrate
+              && python -m horizon.entrypoints.clickhouse_migrate{{ if .Values.provisioner.enabled }} --service-users{{ end }}
           env:
             - name: HORIZON_ENVIRONMENT
               value: {{ $environment | quote }}

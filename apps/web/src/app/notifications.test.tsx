@@ -23,6 +23,10 @@ function notification(change: Partial<Notification>): Notification {
     run_id: RUN,
     plan_version_id: null,
     comment_id: null,
+    sop_cycle_id: null,
+    sop_stage: null,
+    sop_task_id: null,
+    calculation_id: null,
     scope: "demand-weekly",
     created_at: "2026-12-24T12:00:00Z",
     read_at: null,
@@ -132,13 +136,15 @@ afterEach(() => {
 
 const ssoAdmin = meFixture({ roles: ["tenant-admin"], permissions: ["data.read", "sso.manage"] });
 
-describe("the notice that a certificate or a secret ends", () => {
-  it("a notice of an end opens the settings, with the day in the user's format", async () => {
-    list = [notification({ kind: "sso_ending", run_id: null, scope: "2027-03-01" })];
+const ENDING = ["sso_ending", "scim_key_ending"] as const;
+
+describe("the notice that a certificate, a secret or the directory's key ends", () => {
+  it.each(ENDING)("%s opens the settings, with the day in the user's format", async (kind) => {
+    list = [notification({ kind, run_id: null, scope: "2027-03-01" })];
     const router = open("/notifications", ssoAdmin);
     fireEvent.click(
       await screen.findByRole("link", {
-        name: `${ptBR["notifications.kind.sso_ending"]}: 01/03/2027`,
+        name: `${ptBR[`notifications.kind.${kind}`]}: 01/03/2027`,
       }),
     );
     await waitFor(() => {
@@ -147,14 +153,15 @@ describe("the notice that a certificate or a secret ends", () => {
   });
 
   it.each([true, false])(
-    "its preference shows only to who manages sign-in (%s)",
+    "their preferences show only to who manages sign-in (%s)",
     async (manages) => {
-      preferences = [...preferences, { kind: "sso_ending", in_app: true, mail: true }];
+      preferences = [...preferences, ...ENDING.map((kind) => ({ kind, in_app: true, mail: true }))];
       open("/notifications/preferences", manages ? ssoAdmin : meFixture());
       await screen.findByRole("group", { name: ptBR["notifications.kind.run_failed"] });
-      expect(
-        screen.queryAllByRole("group", { name: ptBR["notifications.kind.sso_ending"] }),
-      ).toHaveLength(manages ? 1 : 0);
+      for (const kind of ENDING)
+        expect(
+          screen.queryAllByRole("group", { name: ptBR[`notifications.kind.${kind}`] }),
+        ).toHaveLength(manages ? 1 : 0);
     },
   );
 });
@@ -171,6 +178,61 @@ describe("the notices of support access", () => {
       await waitFor(() => {
         expect(router.state.location.pathname).toBe("/admin/support-access");
       });
+    },
+  );
+});
+
+describe("the notices of a deadline", () => {
+  it.each([
+    ["plan-1", "/plans/plan-1"],
+    [null, "/plans"], // of a cycle that has no plan yet
+  ])("of the plan %s opens %s", async (planId, href) => {
+    list = [
+      notification({
+        kind: "deadline_soon",
+        run_id: null,
+        plan_version_id: planId,
+        sop_cycle_id: "cycle-1",
+        sop_stage: "supply",
+        scope: "default",
+      }),
+    ];
+    open("/notifications");
+    const link = await screen.findByRole("link", {
+      name: `${ptBR["notifications.kind.deadline_soon"]}: default`,
+    });
+    expect(link).toHaveAttribute("href", href);
+  });
+});
+
+describe("the notice of urgent purchases", () => {
+  const planner = meFixture({ permissions: ["data.read", "recommendations.manage"] });
+
+  it("links urgent purchases to their list", async () => {
+    list = [
+      notification({
+        kind: "urgent_purchases",
+        run_id: null,
+        calculation_id: RUN,
+        scope: "purchases",
+      }),
+    ];
+    open("/notifications", planner);
+    const link = await screen.findByRole("link", {
+      name: ptBR["notifications.kind.urgent_purchases"],
+    });
+    expect(link).toHaveAttribute("href", "/purchases");
+  });
+
+  it.each([true, false])(
+    "its preference shows only to who decides on purchases (%s)",
+    async (decides) => {
+      preferences = [...preferences, { kind: "urgent_purchases", in_app: true, mail: true }];
+      open("/notifications/preferences", decides ? planner : meFixture());
+      await screen.findByRole("group", { name: ptBR["notifications.kind.run_failed"] });
+      expect(
+        screen.queryAllByRole("group", { name: ptBR["notifications.kind.urgent_purchases"] }),
+      ).toHaveLength(decides ? 1 : 0);
     },
   );
 });

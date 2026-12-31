@@ -9,17 +9,19 @@ Each tenant has two users, both with its id fixed by a `CONST` setting, `SQL_ten
 change:
 - `t_<tenant>`, the reader: role `<database>_reader` (`SELECT` only), profile `<database>_interactive`.
 - `t_<tenant>_batch`, the loader: role `<database>_batch` (`INSERT` only), profile `<database>_batch`.
-Row policies show a tenant user only the rows of its tenant, and a check constraint refuses any row of
-another tenant on insert, so neither a missing filter nor a forged row crosses tenants. The profiles cap each
-user, and so each tenant (`clickhouse_sql/0002_identities.sql`).
+Row policies show a tenant user only the rows of its tenant, and only under the name of that tenant, and a check
+constraint refuses any row of another tenant on insert, so neither a missing filter nor a forged row crosses tenants.
+The profiles cap each user, and so each tenant (`clickhouse_sql/0002_identities.sql`).
 
 One more user is not a tenant's: `<database>_retention`, role and profile of the same name, which may only delete
 projection rows (`clickhouse_sql/0003_retention.sql`). Row policies do not limit deletes, so only the worker's
-retention code holds it, and every delete it sends names its tenant (issue #281).
+retention code holds it, and every delete it sends names its tenant (issue #281). Another is
+`<database>_tenant_users`, with which a worker makes the users of a new tenant (`clickhouse_sql/0015_tenant_users.sql`,
+ADR-0031): it creates users named `t_*`, changes none and reads nothing.
 
 Passwords are derived, never stored: `base64url(HMAC(key, user, version))`, made by the key service (KMS
 deployed) under `HORIZON_CH_KEY`. ClickHouse keeps only their SHA-256. A new `HORIZON_CH_PASSWORD_VERSION`, then
-`admin clickhouse-identities`, rotates every tenant's passwords.
+`admin clickhouse-identities`, rotates all of them.
 """
 
 from __future__ import annotations
@@ -37,7 +39,6 @@ from urllib.parse import urlencode
 from uuid import UUID
 
 import httpx
-from pydantic import SecretStr
 
 from horizon.core.platform.key_service import KeyService, key_service_from_settings
 from horizon.core.settings import SettingsError
@@ -289,6 +290,10 @@ def retention_name(database: str) -> str:
     return f"{identifier(database)}_retention"
 
 
+def tenant_users_name(database: str) -> str:
+    return f"{identifier(database)}_tenant_users"
+
+
 class TenantIdentities:
     """The credentials of each tenant's ClickHouse users, derived by the key service and cached in memory."""
 
@@ -319,6 +324,10 @@ class TenantIdentities:
     async def retention(self, database: str) -> Credentials:
         return await self._credentials(retention_name(database))
 
+    async def tenant_users(self, database: str) -> Credentials:
+        """What makes the users of tenants (`create_tenant_users`)."""
+        return await self._credentials(tenant_users_name(database))
+
     async def _credentials(self, user: str) -> Credentials:
         password = self._cache.get(user)
         if password is None:
@@ -333,6 +342,45 @@ class TenantIdentities:
         return Credentials(user, password)
 
 
+def _accepted(current: Credentials, previous: Credentials | None) -> str:
+    """What a user signs in with: its password, and the one before it while a rotation goes on."""
+    hashes = [hashlib.sha256(one.password.encode()).hexdigest() for one in (current, previous) if one is not None]
+    return ", ".join(f"sha256_hash BY '{digest}'" for digest in hashes)
+
+
+async def _tenant_users(
+    database: str, identities: TenantIdentities, tenant_id: UUID, *, keep_previous: bool = True
+) -> list[tuple[str, str, str, str]]:
+    """The tenant's two users: the name, what it signs in with, the role and the settings of each."""
+    previous = identities.previous() if keep_previous else None
+    tenant = str(UUID(str(tenant_id)))  # canonical: nothing but hex digits and dashes
+    reader, batch = await identities.reader(tenant_id), await identities.batch(tenant_id)
+    older = (await previous.reader(tenant_id), await previous.batch(tenant_id)) if previous else (None, None)
+    return [
+        (
+            identifier(current.user),
+            _accepted(current, before),
+            identifier(f"{database}_{role}"),
+            f"PROFILE '{identifier(f'{database}_{profile}')}', SQL_tenant_id = '{tenant}' CONST",
+        )
+        for current, before, role, profile in (
+            (reader, older[0], "reader", "interactive"),
+            (batch, older[1], "batch", "batch"),
+        )
+    ]
+
+
+async def create_tenant_users(clickhouse: ClickHouse, identities: TenantIdentities, tenant_id: UUID) -> None:
+    """Make a new tenant's two users, as the user that can do only this (`ensure_service_users`). Each is made in one
+    statement, so it is whole or not there, and one that exists is left as it is: safe to repeat."""
+    maker = await identities.tenant_users(clickhouse.database)
+    for name, accepted, role, settings in await _tenant_users(clickhouse.database, identities, tenant_id):
+        await clickhouse.execute(
+            maker,
+            f"CREATE USER IF NOT EXISTS {name} IDENTIFIED WITH {accepted} DEFAULT ROLE {role} SETTINGS {settings}",
+        )
+
+
 async def provision_tenant(
     clickhouse: ClickHouse,
     admin: Credentials,
@@ -341,44 +389,20 @@ async def provision_tenant(
     *,
     keep_previous: bool = True,
 ) -> None:
-    """Create the tenant's two users, or bring them to their current passwords, setting, role and profile. Safe to
-    repeat: `admin clickhouse-identities` runs it for existing tenants.
+    """Create the tenant's two users, or bring them to their current passwords, setting, role and profile, as the
+    administrator. Safe to repeat: `admin clickhouse-identities` runs it for existing tenants.
 
     A rotation is two passes. With a new `HORIZON_CH_PASSWORD_VERSION` in the job, the first pass makes each user
     accept the new password and the previous one (`keep_previous`), so runtimes still on the previous version keep
     working while they roll out. Once every runtime has the new version, a pass without `keep_previous` retires the
     previous password."""
-    database = clickhouse.database
-    previous = identities.previous() if keep_previous else None
-    for credentials, older, role, profile in (
-        (
-            await identities.reader(tenant_id),
-            await previous.reader(tenant_id) if previous else None,
-            f"{database}_reader",
-            f"{database}_interactive",
-        ),
-        (
-            await identities.batch(tenant_id),
-            await previous.batch(tenant_id) if previous else None,
-            f"{database}_batch",
-            f"{database}_batch",
-        ),
+    for name, accepted, role, settings in await _tenant_users(
+        clickhouse.database, identities, tenant_id, keep_previous=keep_previous
     ):
-        user = credentials.user
-        digest = hashlib.sha256(credentials.password.encode()).hexdigest()
-        accepted = f"sha256_hash BY '{digest}'"
-        if older is not None:
-            accepted += f", sha256_hash BY '{hashlib.sha256(older.password.encode()).hexdigest()}'"
-        name, role_, profile_ = identifier(user), identifier(role), identifier(profile)
-        tenant = str(UUID(str(tenant_id)))  # canonical: nothing but hex digits and dashes
-        await clickhouse.execute(admin, f"CREATE USER IF NOT EXISTS {name} IDENTIFIED WITH sha256_hash BY '{digest}'")
-        await clickhouse.execute(
-            admin,
-            f"ALTER USER {name} IDENTIFIED WITH {accepted} "
-            f"SETTINGS PROFILE '{profile_}', SQL_tenant_id = '{tenant}' CONST",
-        )
-        await clickhouse.execute(admin, f"GRANT {role_} TO {name}")
-        await clickhouse.execute(admin, f"SET DEFAULT ROLE {role_} TO {name}")
+        await clickhouse.execute(admin, f"CREATE USER IF NOT EXISTS {name} IDENTIFIED WITH {accepted}")
+        await clickhouse.execute(admin, f"ALTER USER {name} IDENTIFIED WITH {accepted} SETTINGS {settings}")
+        await clickhouse.execute(admin, f"GRANT {role} TO {name}")
+        await clickhouse.execute(admin, f"SET DEFAULT ROLE {role} TO {name}")
 
 
 async def provision_retention(
@@ -387,50 +411,50 @@ async def provision_retention(
     """Create the retention user, or bring it to its current password, role and profile; rotated like the tenants'
     users (`provision_tenant`). Safe to repeat."""
     database = clickhouse.database
-    credentials = await identities.retention(database)
     previous = identities.previous() if keep_previous else None
-    digest = hashlib.sha256(credentials.password.encode()).hexdigest()
-    accepted = f"sha256_hash BY '{digest}'"
-    if previous is not None:
-        older = await previous.retention(database)
-        accepted += f", sha256_hash BY '{hashlib.sha256(older.password.encode()).hexdigest()}'"
-    name = identifier(credentials.user)
-    await clickhouse.execute(admin, f"CREATE USER IF NOT EXISTS {name} IDENTIFIED WITH sha256_hash BY '{digest}'")
-    await clickhouse.execute(admin, f"ALTER USER {name} IDENTIFIED WITH {accepted} SETTINGS PROFILE '{name}'")
+    current, older = await identities.retention(database), await previous.retention(database) if previous else None
+    await _provision_service(clickhouse, admin, current, older, f"PROFILE '{identifier(current.user)}'")
+
+
+async def provision_tenant_users_maker(
+    clickhouse: ClickHouse, admin: Credentials, identities: TenantIdentities, *, keep_previous: bool = True
+) -> None:
+    """The same for the user that makes the users of tenants (`create_tenant_users`)."""
+    database = clickhouse.database
+    previous = identities.previous() if keep_previous else None
+    current, older = (
+        await identities.tenant_users(database),
+        await previous.tenant_users(database) if previous else None,
+    )
+    await _provision_service(clickhouse, admin, current, older, None)
+
+
+async def _provision_service(
+    clickhouse: ClickHouse, admin: Credentials, current: Credentials, previous: Credentials | None, settings: str | None
+) -> None:
+    """A user that is no tenant's, with the role of its own name."""
+    name, accepted = identifier(current.user), _accepted(current, previous)
+    has = f" SETTINGS {settings}" if settings else ""
+    await clickhouse.execute(admin, f"CREATE USER IF NOT EXISTS {name} IDENTIFIED WITH {accepted}")
+    await clickhouse.execute(admin, f"ALTER USER {name} IDENTIFIED WITH {accepted}{has}")
     await clickhouse.execute(admin, f"GRANT {name} TO {name}")
     await clickhouse.execute(admin, f"SET DEFAULT ROLE {name} TO {name}")
 
 
-async def ensure_retention(clickhouse: ClickHouse, admin: Credentials, identities: TenantIdentities) -> bool:
-    """Create the retention user when there is none; whether it did. The migration job calls it, since the provisioner
-    may not. It leaves an existing one as it is: a rotation is `provision_retention`'s."""
-    name = retention_name(clickhouse.database)  # looked for first: the key service is asked only when it is missing
-    if await clickhouse.query(admin, "SELECT name FROM system.users WHERE name = {name:String}", {"name": name}):
-        return False
-    await provision_retention(clickhouse, admin, identities)
-    return True
-
-
-def provisioner_name(database: str) -> str:
-    return f"{identifier(database)}_provisioner"
-
-
-async def ensure_provisioner(clickhouse: ClickHouse, admin: Credentials, password: SecretStr) -> None:
-    """Create the user of the process that creates tenants, or bring it to this password and its role
-    (`clickhouse_sql/0014_provisioner.sql`). Safe to repeat. A new password ends the previous one at once."""
-    name = identifier(provisioner_name(clickhouse.database))
-    digest = hashlib.sha256(password.get_secret_value().encode()).hexdigest()
-    await clickhouse.execute(admin, f"CREATE USER IF NOT EXISTS {name} IDENTIFIED WITH sha256_hash BY '{digest}'")
-    await clickhouse.execute(admin, f"ALTER USER {name} IDENTIFIED WITH sha256_hash BY '{digest}'")
-    await clickhouse.execute(admin, f"GRANT {name} TO {name}")
-    await clickhouse.execute(admin, f"SET DEFAULT ROLE {name} TO {name}")
-
-
-def provisioner_credentials(settings: Settings) -> Credentials | None:
-    """What makes the users of tenants, and nothing else (ADR-0031). None: not configured."""
-    if settings.ch_provisioner_password is None:
-        return None
-    return Credentials(provisioner_name(settings.ch_database), settings.ch_provisioner_password.get_secret_value())
+async def ensure_service_users(clickhouse: ClickHouse, admin: Credentials, identities: TenantIdentities) -> list[str]:
+    """Make the retention user and the one that makes the users of tenants, each when there is none; which were made.
+    The migration job calls it. It leaves an existing one as it is: a rotation is `admin clickhouse-identities`."""
+    made = []
+    for name, provision in (
+        (retention_name(clickhouse.database), provision_retention),
+        (tenant_users_name(clickhouse.database), provision_tenant_users_maker),
+    ):  # looked for first: the key service is asked only for one that is missing
+        if not await clickhouse.query(
+            admin, "SELECT name FROM system.users WHERE name = {name:String}", {"name": name}
+        ):
+            await provision(clickhouse, admin, identities)
+            made.append(name)
+    return made
 
 
 def admin_credentials(settings: Settings) -> Credentials | None:

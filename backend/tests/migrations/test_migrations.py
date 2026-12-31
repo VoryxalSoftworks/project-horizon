@@ -33,6 +33,7 @@ def alembic_config(output: io.StringIO | None = None) -> Config:
     return config
 
 
+@pytest.mark.whole
 def test_migrations_live_in_backend_migrations() -> None:
     script = ScriptDirectory.from_config(alembic_config())
 

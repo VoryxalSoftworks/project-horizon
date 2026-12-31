@@ -2,10 +2,10 @@
  * presses controls as a browser does: a key does nothing on an element that is not a control. */
 import { configure, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { Session } from "../auth/session";
-import { FakePurchases, suggestion } from "../features/inventory/purchaseFixtures";
+import { FakePurchases, refusal, suggestion } from "../features/inventory/purchaseFixtures";
 import { LOCALE_STORAGE_KEY } from "../i18n/locales";
 import { openApp } from "../test/app";
 import { axeViolations } from "../test/axe";
@@ -54,6 +54,7 @@ beforeEach(() => {
 afterEach(() => {
   session.close();
   localStorage.clear();
+  vi.restoreAllMocks();
 });
 
 describe("the purchase suggestions without a mouse or a screen", LONG, () => {
@@ -91,6 +92,144 @@ describe("the purchase suggestions without a mouse or a screen", LONG, () => {
     await user.keyboard("{Enter}");
     await screen.findByText(/^2 decisões desfeitas\./);
     expect(shop.rows.map(({ state }) => state)).toEqual(["proposed", "proposed", "proposed"]);
+  });
+
+  it("changes a quantity, releases and downloads with the keyboard alone", async () => {
+    const saved: string[] = [];
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (
+      this: HTMLAnchorElement,
+    ) {
+      saved.push(this.download);
+    });
+    URL.createObjectURL = () => "blob:test";
+    URL.revokeObjectURL = vi.fn();
+    const user = open();
+    const answer = shop.answer();
+    fakeProvider().api = (request) =>
+      request.url.endsWith("/exports/e1/download") ? new Response("PK") : answer(request);
+    await listed(3);
+    await tabTo(user, "Mudar a quantidade: item P1, local L1");
+    await user.keyboard("{Enter}");
+    const field = await screen.findByLabelText(ptBR["purchases.column.quantity"]);
+    await waitFor(() => {
+      expect(field).toHaveFocus();
+    });
+    await user.keyboard("{Control>}a{/Control}120{Enter}");
+    const changed = await screen.findByText(ptBR["purchases.done.quantity"]);
+    expect(shop.rows[0]?.quantity).toBe(120);
+    await waitFor(() => {
+      expect(changed).toHaveFocus();
+    });
+
+    await tabTo(user, box("P1"));
+    await user.keyboard(" ");
+    await tabTo(user, ptBR["purchases.accept"], true);
+    await user.keyboard("{Enter}");
+    await screen.findByText("1 sugestão aceita.");
+    await tabTo(user, ptBR["purchases.list.accepted"], true);
+    await user.keyboard("{Enter}");
+    await listed(1);
+    await tabTo(user, ptBR["purchases.releaseAll"]);
+    await user.keyboard("{Enter}");
+    await screen.findByRole("dialog");
+    await tabTo(user, "Confirmar: Liberar todas as aceitas");
+    await user.keyboard("{Enter}");
+    const released = await screen.findByText(/^Liberação feita com 1 linha\./);
+    await waitFor(() => {
+      expect(released).toHaveFocus();
+    });
+
+    await tabTo(user, ptBR["purchases.releases.download"]);
+    const button = document.activeElement;
+    shop.next = Response.json(
+      { id: "e1", kind: "release", release_id: "release-1", format: "csv", status: "ready" },
+      { status: 202 },
+    );
+    await user.keyboard("{Enter}");
+    await waitFor(() => {
+      expect(saved).toEqual(["release-release-1.csv"]);
+    });
+    expect(button).toHaveFocus();
+  });
+
+  it("turns automatic calculations off and on with the keyboard alone", async () => {
+    const user = open();
+    await screen.findByText(ptBR["purchases.automatic.on"]);
+    await tabTo(user, ptBR["purchases.automatic.turnOff"]);
+    const button = document.activeElement;
+    const answer = shop.hold();
+    await user.keyboard("{Enter}");
+    await user.keyboard("{Enter}"); // while one is sent
+    expect(button).toHaveAttribute("aria-disabled", "true");
+    expect(button).toHaveFocus();
+    answer();
+    await screen.findByText(ptBR["purchases.automatic.turnedOff"]);
+    expect(shop.sent).toHaveLength(1);
+    expect(button).toHaveFocus();
+    expect(button).toHaveTextContent(ptBR["purchases.automatic.turnOn"]);
+    await user.keyboard(" ");
+    await screen.findByText(ptBR["purchases.automatic.turnedOn"]);
+    expect(shop.automatic).toBe(true);
+    expect(button).toHaveFocus();
+  });
+
+  it("announces a change of the setting and a refusal", async () => {
+    const user = open();
+    const told = () => screen.getAllByRole("status").map((one) => one.textContent);
+    await user.click(
+      await screen.findByRole("button", { name: ptBR["purchases.automatic.turnOff"] }),
+    );
+    await waitFor(() => {
+      expect(told()).toContain(ptBR["purchases.automatic.turnedOff"]);
+    });
+    shop.next = refusal(403, "forbidden");
+    await user.click(screen.getByRole("button", { name: ptBR["purchases.automatic.turnOn"] }));
+    await waitFor(() => {
+      expect(told()).toContain(`A mudança não foi feita. ${ptBR["purchases.error.forbidden"]}`);
+    });
+  });
+
+  it("keeps the focus in the section when the setting is not known after a refusal", async () => {
+    const user = open();
+    await screen.findByText(ptBR["purchases.automatic.on"]);
+    await tabTo(user, ptBR["purchases.automatic.turnOff"]);
+    shop.next = refusal(403, "forbidden");
+    shop.settingsRefused = refusal(429, "rate_limited");
+    await user.keyboard("{Enter}");
+    const notKnown = await screen.findByText(ptBR["purchases.automatic.notKnown"]);
+    expect(notKnown.closest("[role=status]")).not.toBeNull();
+    await waitFor(() => {
+      expect(
+        screen.getByRole("heading", { name: ptBR["purchases.automatic.title"] }),
+      ).toHaveFocus();
+    });
+    expect(await axeViolations()).toEqual([]);
+  });
+
+  it("reaches the list of what changed with the Tab key", async () => {
+    const user = open();
+    await listed(3);
+    await user.click(screen.getByRole("checkbox", { name: box("P1") }));
+    shop.elsewhere("P1", { quantity: 120 });
+    await user.click(screen.getByRole("button", { name: ptBR["purchases.accept"] }));
+    const changes = await screen.findByRole("group", { name: ptBR["purchases.changed.title"] });
+    await waitFor(() => {
+      expect(screen.getByText(/^Nada foi gravado/).closest("[role=status]")).toHaveFocus();
+    });
+    await user.tab();
+    expect(changes).toHaveFocus();
+    expect(changes).toHaveTextContent("Item P1, local L1 A quantidade agora é 120; era 96.");
+  });
+
+  it("names the table of releases", async () => {
+    shop.releases = [
+      { id: "r1", created_at: "2026-12-27T10:00:00Z", created_by: "user-2", lines: 1 },
+    ];
+    open("/purchases/releases");
+    expect(
+      await screen.findByRole("table", { name: ptBR["purchases.releases.title"] }),
+    ).toBeInTheDocument();
+    expect(await axeViolations()).toEqual([]);
   });
 
   it("puts the focus on the result when the rows it was on are gone", async () => {
@@ -150,6 +289,14 @@ describe("the purchase suggestions without a mouse or a screen", LONG, () => {
     const user = open();
     await listed(3);
     await user.click(screen.getByRole("button", { name: "Detalhes: item P1, local L1" }));
+    await screen.findByText(ptBR["purchases.automatic.on"]);
+    expect(await axeViolations()).toEqual([]);
+    await user.click(screen.getByRole("button", { name: ptBR["purchases.automatic.turnOff"] }));
+    await screen.findByText(ptBR["purchases.automatic.turnedOff"]);
+    expect(await axeViolations()).toEqual([]);
+    shop.next = refusal(403, "forbidden");
+    await user.click(screen.getByRole("button", { name: ptBR["purchases.automatic.turnOn"] }));
+    await screen.findByText(/^A mudança não foi feita/);
     expect(await axeViolations()).toEqual([]);
 
     await user.click(screen.getByRole("button", { name: "Mudar a quantidade: item P1, local L1" }));
