@@ -449,6 +449,14 @@ class SupportAccessWrongState(TenancyError):
     title = "The support access is in another state"
 
 
+class SupportViewNotCovered(TenancyError):
+    """The access is open, for an earlier and shorter list of what support may see. Nothing was read or recorded."""
+
+    code = "support_view_not_covered"
+    status = 409
+    title = "Not on the list that was approved"
+
+
 class SupportReadsUsed(TenancyError):
     code = "support_reads_used"
     status = 409

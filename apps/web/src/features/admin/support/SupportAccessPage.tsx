@@ -4,8 +4,9 @@ import { useIntl } from "react-intl";
 import { Badge, type BadgeTone, Button, Card } from "@horizon/web-kit/design-system";
 import { ActionForm, ApiError, Failure, MoreButton, useLoad, usePages } from "@horizon/web-kit/lib";
 
+import type { MessageId } from "../../../i18n/locales";
 import { listMembers } from "../api";
-import { listAccesses, supportError, take, type Step, type SupportAccess } from "./api";
+import { listAccesses, SEES, supportError, take, type Step, type SupportAccess } from "./api";
 
 const MOST = 1000; // members that one request of the API reads
 const TONES: Record<SupportAccess["state"], BadgeTone> = {
@@ -16,8 +17,13 @@ const TONES: Record<SupportAccess["state"], BadgeTone> = {
   unanswered: "neutral",
   ended: "neutral",
 };
-const SEES = ["runs", "loads"] as const;
-const NOT = ["change", "download", "people"] as const;
+const LINES = Object.keys(SEES) as (keyof typeof SEES)[];
+/** What an access covers, by the version of the list that was approved. */
+const COVERS: Partial<Record<number, MessageId>> = {
+  1: "admin.support.covers.1",
+  2: "admin.support.covers.2",
+};
+const NOT = ["change", "download", "people", "numbers"] as const;
 
 export interface SupportAccessPageProps {
   /** Whether the reader may read the members, whose addresses stand for their ids. */
@@ -188,7 +194,7 @@ function Scope() {
           <p className="font-medium">{intl.formatMessage({ id: `admin.support.${part}` })}</p>
           <ul className="list-disc pl-5">
             {part === "sees"
-              ? SEES.map((one) => (
+              ? LINES.map((one) => (
                   <li key={one}>{intl.formatMessage({ id: `admin.support.sees.${one}` })}</li>
                 ))
               : NOT.map((one) => (
@@ -197,6 +203,7 @@ function Scope() {
           </ul>
         </div>
       ))}
+      <p>{intl.formatMessage({ id: "admin.support.names" })}</p>
       <p>{intl.formatMessage({ id: "admin.support.kept" })}</p>
     </div>
   );
@@ -228,6 +235,12 @@ function Facts({ access, people }: FactsProps) {
         id: state === "declined" ? "admin.support.declinedBy" : "admin.support.approvedBy",
       }),
       `${by === null ? "" : (people.get(by) ?? by)}, ${time(access.answered_at)}`,
+    ]);
+  const covers = COVERS[access.list_version ?? 0];
+  if (covers !== undefined)
+    facts.push([
+      intl.formatMessage({ id: "admin.support.covers" }),
+      intl.formatMessage({ id: covers }),
     ]);
   if (state === "open" && access.ends_at !== null)
     facts.push([intl.formatMessage({ id: "admin.support.endsAt" }), time(access.ends_at)]);

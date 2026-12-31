@@ -5,7 +5,19 @@ import { axeViolations } from "@horizon/web-kit/testing";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ACME, FakeService, openConsole, problem, ptBR } from "../../test/console";
-import type { SupportAccess, SupportLoad, SupportRun } from "./api";
+import type {
+  SupportAccess,
+  SupportAgent,
+  SupportDelivery,
+  SupportLoad,
+  SupportMapping,
+  SupportMappingVersion,
+  SupportPlanVersion,
+  SupportRun,
+  SupportSchedule,
+  SupportSettings,
+  SupportWebhook,
+} from "./api";
 import { ANSWER_MS, ASK_MS } from "./LookPage";
 
 const REASON = "A previsão de dezembro falhou";
@@ -29,10 +41,16 @@ function access(change: Partial<SupportAccess> = {}): SupportAccess {
     ended_by: null,
     reads: 0,
     max_reads: 1000,
+    list_version: null,
     ...change,
   };
 }
-const OPEN = { state: "open", answered_at: at(-0.5), ends_at: at(1.5) } as const;
+const OPEN = {
+  state: "open",
+  answered_at: at(-0.5),
+  ends_at: at(1.5),
+  list_version: 2,
+} as const;
 
 const RUN: SupportRun = {
   id: "run-1",
@@ -67,7 +85,123 @@ const LOAD: SupportLoad = {
   batch_finished_at: "2026-12-28T11:02:00Z",
 };
 
+/** What the views that version 2 of the list added answer, by the path of each. */
+const LATER = {
+  "plan-versions": [
+    {
+      id: "plan-1",
+      scope: "default",
+      version: 3,
+      name: "Plano de janeiro",
+      status: "in_review",
+      revision: 4,
+      run_id: "run-1",
+      based_on: null,
+      created_at: at(-9),
+      submitted_at: at(-8),
+      review_due_at: at(20),
+      published_at: null,
+      freezes_at: null,
+      superseded_at: null,
+      frozen_at: null,
+    } satisfies SupportPlanVersion,
+  ],
+  "forecast-schedules": [
+    {
+      scope: "default",
+      every: "weekly",
+      weekday: 0,
+      at_time: "06:00:00",
+      time_zone: "America/Sao_Paulo",
+      paused: false,
+      created_at: at(-9),
+      updated_at: at(-9),
+      next_start_at: at(9),
+      failed_starts: 2,
+    } satisfies SupportSchedule,
+  ],
+  agents: [
+    {
+      id: "agent-1",
+      name: "Fábrica 1",
+      status: "active",
+      version: "0.4.0",
+      created_at: at(-99),
+      enrolment_expires_at: null,
+      certificate_expires_at: at(99),
+      last_seen_at: at(-1),
+      revoked_at: null,
+    } satisfies SupportAgent,
+  ],
+  "source-mappings": [
+    {
+      id: "mapping-1",
+      agent_id: "agent-1",
+      name: "Vendas",
+      dataset: "demand_history",
+      feeds: "demand_history:week:item_code",
+      status: "active",
+      latest_version: 2,
+      approved_version: 1,
+      created_at: at(-99),
+      run_version: 1,
+      run_code: "source_failed",
+      run_database_code: "18456",
+      ran_at: at(-1),
+      read_through: "2026-12-20",
+    } satisfies SupportMapping,
+  ],
+  webhooks: [
+    {
+      id: "webhook-1",
+      host: "hooks.example.com",
+      events: ["plan_version.published"],
+      created_at: at(-99),
+      failing_since: at(-1),
+      disabled_at: null,
+    } satisfies SupportWebhook,
+  ],
+  "webhook-deliveries": [
+    {
+      id: "delivery-1",
+      webhook_id: "webhook-1",
+      event_id: "event-1",
+      event_type: "plan_version.published",
+      event_at: at(-1),
+      status: "failed",
+      attempts: 6,
+      next_attempt_at: null,
+      response_status: 503,
+      error_code: "http_status",
+      created_at: at(-1),
+      finished_at: at(0),
+    } satisfies SupportDelivery,
+  ],
+};
+const VERSION: SupportMappingVersion = {
+  mapping_id: "mapping-1",
+  version: 2,
+  created_at: at(-9),
+  approved_at: null,
+  definition: { filters: [{ column: "D2_CLIENTE", op: "in", values: 3 }] },
+};
+const NOTHING_SAVED: SupportSettings = {
+  referential_integrity: null,
+  quality_changed_at: null,
+  a_share: null,
+  b_share: null,
+  x_limit: null,
+  y_limit: null,
+  service_levels: null,
+  segmentation_changed_at: null,
+  lead_time_days: null,
+  lead_time_deviation_days: null,
+  review_days: null,
+  inventory_changed_at: null,
+};
+
 let service: FakeService;
+let settings: SupportSettings;
 let accesses: SupportAccess[];
 let sent: unknown[];
 let looks: string[]; // what would be in the customer's log
@@ -103,6 +237,9 @@ async function answer(request: Request): Promise<Response> {
     return item === undefined
       ? page([RUN])
       : Response.json({ ...RUN, configuration: { season_length: 52 } });
+  if (what === "settings") return Response.json(settings);
+  if (what === "source-mappings" && item !== undefined) return page([VERSION]);
+  if (what in LATER) return page(LATER[what as keyof typeof LATER]);
   if (what === "data-loads")
     return page([LOAD, { ...LOAD, id: "load-2", batch_id: null, batch_status: null, rows: null }]);
   return Response.json({
@@ -124,6 +261,7 @@ beforeEach(() => {
   sent = [];
   looks = [];
   instead = undefined;
+  settings = NOTHING_SAVED;
 });
 
 afterEach(() => {
@@ -242,6 +380,73 @@ describe("looking at a tenant's data", () => {
     expect(await screen.findByText(/duplicate_key/)).toBeInTheDocument();
     expect(await axeViolations()).toEqual([]);
     expect(looks.slice(2)).toEqual(["data-loads", "quality-reports/batch-1"]);
+  });
+
+  it("reads each new section only when it is opened", async () => {
+    accesses = [access(OPEN)];
+    await openConsole(LOOK, service);
+    for (const [section, row, what, ...shown] of [
+      ["support.plans", "plan-1", "plan-versions", "Plano de janeiro", "default, v3", "Em revisão"],
+      [
+        ...(["support.schedules", "default", "forecast-schedules"] as const),
+        "Toda semana, segunda-feira, às 06:00 (America/Sao_Paulo)",
+      ],
+      ["support.agents", "agent-1", "agents", "Fábrica 1", "0.4.0"],
+      ["support.webhooks", "webhook-1", "webhooks", "hooks.example.com"],
+      ["support.deliveries", "delivery-1", "webhook-deliveries", "Falhou (http_status)", "503"],
+      [
+        ...(["support.mappings", "mapping-1", "source-mappings"] as const),
+        "1 / 2",
+        "source_failed 18456",
+      ],
+    ] as const) {
+      looks = [];
+      fireEvent.click(await screen.findByRole("button", { name: ptBR[section] }));
+      const found = (await screen.findByRole("rowheader", { name: row })).closest("tr");
+      for (const text of shown) expect(found).toHaveTextContent(text);
+      expect(looks).toEqual([what]);
+      expect(await axeViolations()).toEqual([]);
+    }
+
+    click("support.versions");
+    expect(await screen.findByText(/"values": 3/)).toBeInTheDocument();
+    expect(screen.getByText(ptBR["support.versionsHint"])).toBeInTheDocument();
+    expect(looks).toEqual(["source-mappings", "source-mappings/mapping-1/versions"]);
+    expect(await axeViolations()).toEqual([]);
+  });
+
+  it("says which settings the tenant never saved", async () => {
+    accesses = [access(OPEN)];
+    await openConsole(LOOK, service);
+    fireEvent.click(await screen.findByRole("button", { name: ptBR["support.tenantSettings"] }));
+    expect(await screen.findAllByText(ptBR["support.tenant.standard"])).toHaveLength(6);
+
+    settings = {
+      ...NOTHING_SAVED,
+      lead_time_days: 12,
+      lead_time_deviation_days: 3,
+      inventory_changed_at: at(-1),
+      a_share: 0.7,
+      b_share: 0.9,
+      service_levels: { AX: 0.98 },
+    };
+    click("support.runs");
+    click("support.tenantSettings");
+    expect(await screen.findByText(/12 dias ± 3 dias/)).toHaveTextContent("salvo em");
+    expect(screen.getByText("0,7 · 0,9")).toBeInTheDocument();
+    expect(screen.getByText(/"AX": 0.98/)).toBeInTheDocument();
+    expect(await axeViolations()).toEqual([]);
+  });
+
+  it("offers only what an earlier approval covers, and says why", async () => {
+    accesses = [access({ ...OPEN, list_version: 1 })];
+    await openConsole(LOOK, service);
+    expect(await screen.findByText(ptBR["support.earlierList"])).toBeInTheDocument();
+    expect(button("support.runs")).toBeInTheDocument();
+    expect(button("support.loads")).toBeInTheDocument();
+    for (const id of ["support.plans", "support.tenantSettings", "support.deliveries"] as const)
+      expect(screen.queryByRole("button", { name: ptBR[id] })).toBeNull();
+    expect(looks).toEqual([]);
   });
 
   /** Opens the page and its runs with a clock that the test moves. */

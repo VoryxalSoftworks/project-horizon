@@ -33,6 +33,7 @@ function access(change: Partial<SupportAccess> = {}): SupportAccess {
     ended_at: null,
     ended_by: null,
     reads: 0,
+    list_version: null,
     ...change,
   };
 }
@@ -42,12 +43,14 @@ const OPEN = {
   answered_by: "user-1",
   ends_at: at(1.5),
   reads: 3,
+  list_version: 2,
 } as const;
 
 let provider: FakeProvider;
 let session: Session;
 let accesses: SupportAccess[];
 let sent: string[];
+let bodies: string[];
 let instead: ((path: string) => Response | Promise<Response> | undefined) | undefined;
 
 function open(me = admin) {
@@ -61,6 +64,7 @@ function open(me = admin) {
     if (!path.startsWith("/support-accesses")) return apiFor(me)(request);
     if (request.method === "GET") return Response.json({ items: accesses, next_cursor: null });
     sent.push(path);
+    bodies.push(await request.clone().text());
     const other = instead?.(path);
     if (other !== undefined) return other;
     const step = path.split(":")[1];
@@ -84,6 +88,7 @@ beforeEach(() => {
   session = new Session();
   accesses = [access()];
   sent = [];
+  bodies = [];
   instead = undefined;
 });
 
@@ -107,6 +112,13 @@ describe("the support access screen", () => {
     for (const id of [
       "admin.support.sees.runs",
       "admin.support.sees.loads",
+      "admin.support.sees.plans",
+      "admin.support.sees.schedules",
+      "admin.support.sees.settings",
+      "admin.support.sees.connections",
+      "admin.support.sees.webhooks",
+      "admin.support.not.numbers",
+      "admin.support.names",
       "admin.support.not.change",
       "admin.support.not.download",
       "admin.support.not.people",
@@ -210,6 +222,30 @@ describe("the support access screen", () => {
       expect(router.state.location.pathname).toBe("/admin/audit");
     });
     expect(router.state.location.search).toEqual({ target: "a-3" });
+  });
+
+  it("sends the version of the list it shows", async () => {
+    open();
+    await card("admin.support.waiting");
+    fireEvent.click(button(ptBR["admin.support.approve"]));
+    fireEvent.click(button("Aprovar por 2 horas"));
+    await card("admin.support.open");
+    expect(bodies.map((one) => JSON.parse(one) as unknown)).toEqual([{ list_version: 2 }]);
+  });
+
+  it("says what each access covers", async () => {
+    accesses = [
+      access({ id: "a-3" }),
+      access({ id: "a-2", ...OPEN }),
+      access({ ...OPEN, id: "a-1", state: "ended", ended_at: at(-1), list_version: 1 }),
+    ];
+    open();
+    const covers = ptBR["admin.support.covers"];
+    expect(await card("admin.support.waiting")).not.toHaveTextContent(covers); // nothing is approved yet
+    expect(await card("admin.support.open")).toHaveTextContent(ptBR["admin.support.covers.2"]);
+    const past = await card("admin.support.past");
+    expect(past).toHaveTextContent(ptBR["admin.support.covers.1"]);
+    expect(await axeViolations()).toEqual([]);
   });
 
   it("says when nobody ever asked", async () => {

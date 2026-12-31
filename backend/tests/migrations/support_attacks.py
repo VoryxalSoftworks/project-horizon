@@ -13,6 +13,7 @@ import asyncpg
 
 from horizon.core.db_roles import ADMIN, API, CONSOLE
 from horizon.core.tenant_tables import TENANT_SETTING
+from horizon.modules.tenancy.domain.support_access import LIST_VERSION
 
 Connect = Callable[[str, str], Awaitable[asyncpg.Connection]]
 SUPPORT_SETTING = "app.support_read"
@@ -32,6 +33,22 @@ ROWS = (
     "VALUES ($1, gen_random_uuid(), 'vendas.csv', 'csv', 10, gen_random_uuid()::text)",
     "INSERT INTO ingestion.dq_reports (tenant_id, batch_id, rows, findings, series_listed) "
     "VALUES ($1, gen_random_uuid(), 1, '[]', 0)",
+    "INSERT INTO planning.plan_versions (tenant_id, id, scope, version, name, run_id, created_by) "
+    "VALUES ($1, gen_random_uuid(), 'default', 1, 'Plano de dezembro', gen_random_uuid(), 'user-ana')",
+    "INSERT INTO forecasting.run_schedules (tenant_id, scope, every, at_time, time_zone) "
+    "VALUES ($1, 'default', 'daily', '06:00', 'America/Sao_Paulo')",
+    # `support.settings` has a row for each tenant, whatever it saved.
+    "INSERT INTO ingestion.dq_settings (tenant_id, referential_integrity) VALUES ($1, 'blocking')",
+    "INSERT INTO ingestion.agents (tenant_id, id, name, certificate_sha256) "
+    "VALUES ($1, gen_random_uuid(), 'Fábrica 1', repeat('b', 64))",
+    "INSERT INTO ingestion.source_mappings (tenant_id, id, agent_id, name, dataset, feeds) "
+    "VALUES ($1, gen_random_uuid(), gen_random_uuid(), 'Vendas', 'items', 'items')",
+    "INSERT INTO ingestion.source_mapping_versions (tenant_id, mapping_id, version, mapping, sha256) "
+    "VALUES ($1, gen_random_uuid(), 1, '{\"columns\": {}, \"filters\": []}', repeat('c', 64))",
+    "INSERT INTO webhooks.endpoints (tenant_id, id, url, events, secret, secret_key, created_by) "
+    "VALUES ($1, gen_random_uuid(), 'https://hooks.example.com/in', '{plan_version.published}', 's', 'k', 'user-ana')",
+    "INSERT INTO webhooks.deliveries (tenant_id, id, endpoint_id, event_id, event_type, event_at, data) "
+    "VALUES ($1, gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), 'plan_version.published', now(), '{}')",
 )
 
 
@@ -121,14 +138,17 @@ async def as_api(connect: Connect, database: str, tenant: UUID, sql: str, *args:
         await connection.close()
 
 
-async def approve(connect: Connect, database: str, tenant: UUID, access: UUID) -> None:
+async def approve(
+    connect: Connect, database: str, tenant: UUID, access: UUID, list_version: int = LIST_VERSION
+) -> None:
     done = await as_api(
         connect,
         database,
         tenant,
-        "UPDATE tenancy.support_accesses SET answer = 'approved', answered_by = $2 WHERE id = $1",
+        "UPDATE tenancy.support_accesses SET answer = 'approved', answered_by = $2, list_version = $3 WHERE id = $1",
         access,
         TENANT_ADMIN,
+        list_version,
     )
     assert done == "UPDATE 1"
 
