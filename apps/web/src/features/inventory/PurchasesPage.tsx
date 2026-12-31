@@ -8,6 +8,7 @@ import { Failure } from "../../lib/Failure";
 import { useFormat } from "../../lib/format";
 import { MoreButton } from "../../lib/MoreButton";
 import { useLoad, type Loaded } from "../../lib/useLoad";
+import { AutomaticCalculations } from "./AutomaticCalculations";
 import { Changed } from "./Changed";
 import { purchaseError } from "./messages";
 import { lostDecision, QuantityDialog, RejectDialog, ReleaseDialog } from "./PurchaseForms";
@@ -89,6 +90,7 @@ export function PurchasesPage({ view, canManage, onView }: PurchasesPageProps) {
           {intl.formatMessage({ id: "purchases.releases.title" })}
         </Link>
       </div>
+      <AutomaticCalculations canManage={canManage} />
       {state === "proposed" && <From calculations={calculations} />}
       <div
         role="group"
