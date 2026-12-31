@@ -8,7 +8,6 @@ from __future__ import annotations
 import asyncio
 import logging
 from typing import Any
-from uuid import uuid4
 
 import pytest
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
@@ -150,10 +149,7 @@ def test_pages_and_their_limits(migrated: str, tenants: list[TenantContext], mon
 
 def test_what_is_not_supported_says_so(migrated: str, tenants: list[TenantContext]) -> None:
     async def scenario(acme: Company, _: Company) -> None:
-        for method, path in (
-            *(("GET", "/Groups"), ("POST", "/Groups"), ("GET", f"/Groups/{uuid4()}"), ("GET", "/Me")),
-            *(("POST", "/Bulk"), ("POST", "/.search"), ("POST", "/Users/.search")),
-        ):
+        for method, path in (*(("GET", "/Me"), ("POST", "/Bulk"), ("POST", "/.search"), ("POST", "/Users/.search")),):
             refused(await acme.call(method, path, {} if method == "POST" else None), 501)
         refused(await acme.call("GET", "/Nothing"), 404)
         refused(await acme.call("DELETE", "/Users"), 405)
@@ -171,10 +167,12 @@ def test_what_is_not_supported_says_so(migrated: str, tenants: list[TenantContex
         config = (await acme.call("GET", "/ServiceProviderConfig")).json()
         supported = {name for name, each in config.items() if isinstance(each, dict) and each.get("supported")}
         assert supported == {"patch", "filter"}
-        [kind] = (await acme.call("GET", "/ResourceTypes")).json()["Resources"]
-        assert kind == (await acme.call("GET", "/ResourceTypes/User")).json()
-        [schema] = (await acme.call("GET", "/Schemas")).json()["Resources"]
-        assert schema == (await acme.call("GET", f"/Schemas/{kind['schema']}")).json()
+        kinds = (await acme.call("GET", "/ResourceTypes")).json()["Resources"]
+        schemas = (await acme.call("GET", "/Schemas")).json()["Resources"]
+        assert [each["id"] for each in kinds] == ["User", "Group"]
+        for kind, schema in zip(kinds, schemas, strict=True):
+            assert kind == (await acme.call("GET", f"/ResourceTypes/{kind['id']}")).json()
+            assert schema == (await acme.call("GET", f"/Schemas/{kind['schema']}")).json()
 
     with_companies(tenants, scenario)
 

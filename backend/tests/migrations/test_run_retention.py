@@ -434,6 +434,8 @@ def test_a_new_reference_to_a_run_or_a_plan_must_be_known_to_retention(migrated:
             "platform.grant_runs.first_run_id",  # a workflow's
             "sop.cycles.plan_version_id",  # emptied with the plan
             "sop.stage_moves.plan_version_id",  # kept: ids only
+            "support.plan_versions.based_on",  # a view: it keeps nothing
+            "support.plan_versions.run_id",
         }
         assert {row["t"] for row in references} == {
             "forecasting.exports > forecasting.runs",

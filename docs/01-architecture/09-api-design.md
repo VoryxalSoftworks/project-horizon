@@ -35,7 +35,8 @@ One API serves our own web app, customer integrations and partners. **The web ap
 ├── /members, /members/{id}           (GET, DELETE; PUT /members/{id}/roles), /member-changes/{id}
 ├── /support-accesses                (GET list, tenant admins; /{id}:approve, :decline, :end)
 ├── /groups, /api-keys
-├── /scim/v2/Users, /scim/v2/Users/{id}  (SCIM 2.0, for a company's directory)
+├── /scim/v2/Users, /scim/v2/Users/{id}, /scim/v2/Groups, /scim/v2/Groups/{id}  (SCIM 2.0, for a company's directory)
+├── /provisioning/keys, /provisioning/people, /provisioning/people/with-access  (GET, tenant admins)
 ├── /items, /locations, /customers, /channels      (GET, POST; /{id}: GET, PUT, DELETE; /{id}/versions)
 ├── /suppliers
 ├── /hierarchies, /hierarchies/{hierarchy}/versions (GET, POST)
@@ -86,7 +87,7 @@ One API serves our own web app, customer integrations and partners. **The web ap
 
 `GET /v1/me` answers who is signed in: the user id, their display name, the active tenant (id and name), their roles and the permissions those roles grant ([security §3](08-multi-tenancy-and-security.md#3-authorization)). It needs only a valid access token, whatever the roles. The name comes from the token, which carries it only when the web app signs in with the `profile` scope; without it, `display_name` is null. The answer describes only the token's user in the token's tenant, and is `404 tenant_not_found` when that tenant has no record. `locale` is the language the user chose in this tenant (`pt-BR`, `en` or `es-419`), null until they choose one. `PUT /v1/me/locale` with `{"locale": "en"}` saves it. It takes no user id: the user and the tenant are the token's. An API key has no language: its `locale` is null and the `PUT` answers `403 forbidden`.
 
-`GET /v1/notifications` lists the signed-in user's notifications in their active tenant, the newest first (`?unread=true` for the unread ones): the forecast runs they started or scheduled that finished (`run_completed`) or failed (`run_failed`), the comments on plans that mention or answer them, a deadline of theirs in an S&OP cycle or a demand review that is a day away or has passed (`deadline_soon`, `deadline_passed`) and, for tenant admins, a certificate or client secret of the organization's sign-in that ends (`sso_ending`), support access that is asked for or approved (`support_requested`, `support_opened`) and, for supply planners, new urgent purchase suggestions (`urgent_purchases`), for 90 days ([security §9.1](08-multi-tenancy-and-security.md#91-notifications)). `GET /v1/notifications/unread-count` counts the unread ones. `POST /v1/notifications/{id}:read` and `POST /v1/notifications:read-all` mark them read and answer `204`, also when they were read. `GET` and `PUT /v1/me/notification-preferences` say where the user wants each kind, `in_app` and by `mail`. A `PUT` leaves a kind it does not name as it is, and changes nothing that happened before. All need only a valid access token, take no user id, and answer `403 forbidden` to an API key.
+`GET /v1/notifications` lists the signed-in user's notifications in their active tenant, the newest first (`?unread=true` for the unread ones): the forecast runs they started or scheduled that finished (`run_completed`) or failed (`run_failed`), the comments on plans that mention or answer them, a deadline of theirs in an S&OP cycle or a demand review that is a day away or has passed (`deadline_soon`, `deadline_passed`) and, for tenant admins, a certificate or client secret of the organization's sign-in that ends (`sso_ending`), the key of its directory that ends (`scim_key_ending`), support access that is asked for or approved (`support_requested`, `support_opened`) and, for supply planners, new urgent purchase suggestions (`urgent_purchases`), for 90 days ([security §9.1](08-multi-tenancy-and-security.md#91-notifications)). `GET /v1/notifications/unread-count` counts the unread ones. `POST /v1/notifications/{id}:read` and `POST /v1/notifications:read-all` mark them read and answer `204`, also when they were read. `GET` and `PUT /v1/me/notification-preferences` say where the user wants each kind, `in_app` and by `mail`. A `PUT` leaves a kind it does not name as it is, and changes nothing that happened before. All need only a valid access token, take no user id, and answer `403 forbidden` to an API key.
 
 `GET /v1/feature-flags` answers every feature flag and whether it is on for the caller's tenant, for any role; the web app reads it at boot. `PUT /v1/feature-flags/{key}` with `{"enabled": true|false}` is a tenant admin's choice, only for a flag defined as a tenant's choice (`409 flag_not_tenant_choice` for one set per environment, or while the Horizon team decides it for the tenant; `404 flag_not_found` for an unknown key), and is audited as `feature_flag.changed` with the new state and the choice it replaces (`default` when the tenant had made none). How flags are defined: [development workflow §1](../03-engineering/development-workflow.md).
 
@@ -107,10 +108,13 @@ A service of its own, for the Horizon team only ([ADR-0031](../02-adr/0031-platf
     ├── /feature-flags              (GET: every flag, whether it is on, who decided it, and the version of the platform's decision)
     │   └── /{key}                  (PUT, If-Match: on, off, or null to give the decision back)
     └── /support-accesses           (GET list, POST: ask, with a reason and hours; /{id}: GET, :end)
-        └── /{id}/forecast-runs, /{id}/forecast-runs/{run}, /{id}/data-loads, /{id}/quality-reports/{batch}
+        └── /{id}/                  (GET each: what support may look at)
+            ├── /forecast-runs, /forecast-runs/{id}, /data-loads, /quality-reports/{batch}
+            └── since version 2 of the list: /plan-versions, /forecast-schedules, /settings, /agents,
+                /source-mappings, /source-mappings/{id}/versions, /webhooks, /webhook-deliveries
 ```
 
-The reads under a support access ([security §2.3](08-multi-tenancy-and-security.md#23-support-access)) are the only ones that show a tenant's data. Each is a `GET` that first writes the read into the tenant's log, and answers `409 support_access_wrong_state` unless the caller's own access is open.
+The reads under a support access ([security §2.3](08-multi-tenancy-and-security.md#23-support-access)) are the only ones that show a tenant's data. Each is a `GET` that first writes the read into the tenant's log, and answers `409 support_access_wrong_state` unless the caller's own access is open. One that was approved for an earlier and shorter list answers `409 support_view_not_covered` for what is not on it, and writes nothing. The lists added in version 2 give at most 50 rows a page.
 
 **Feature flags of a tenant** (#549). The platform's decision wins over the tenant's choice, and that over the environment's default (`decide` in `tenancy/domain/flags.py`, which the API, the workers and the console all use). It holds for any flag, also one that a tenant may not choose. A tenant's own choice is never changed: it holds again once the decision is given back. The change is `platform_flag.changed` in the tenant's log, with the decision it replaced. A decision's version never starts again, so one that was given back is not the same as none.
 
@@ -122,7 +126,7 @@ The API and the workers follow a decision within 60 seconds. The console holds n
 
 ### 3.1 Pagination
 
-Cursor-based: `?limit=100&cursor=…`; the response is `{items, next_cursor}`, with `next_cursor` null on the last page. Default limit 100, maximum 1,000. Offset pagination is not offered (unstable under concurrent writes and slow on large tables), except by SCIM, whose protocol has no other: its list has at most 10,000 people and 200 a page.
+Cursor-based: `?limit=100&cursor=…`; the response is `{items, next_cursor}`, with `next_cursor` null on the last page. Default limit 100, maximum 1,000. Offset pagination is not offered (unstable under concurrent writes and slow on large tables), except by SCIM, whose protocol has no other: its lists have at most 10,000 people or 1,000 groups, and 200 a page.
 
 Pages are keyset pages over a unique, non-null key, backed by an index that leads with `tenant_id` (`horizon.core.http.pagination`). The cursor is opaque: it holds the last row's key and a digest of the query (endpoint, filter, order). It is not signed, since RLS limits it to the caller's tenant whatever it holds; a malformed cursor, or one from another query, is `400 invalid_cursor`. A `GET` that lists answers a `CursorPage`, and a test fails a route that returns a bare list.
 
@@ -229,7 +233,9 @@ The contract declares them (`horizon.core.http.contract`). Each `/v1` operation 
 | `webhooks_error` | 400 | Webhooks request rejected | `modules.webhooks.domain.errors` |
 | `webhooks_unavailable` | 503 | Webhooks unavailable | `modules.webhooks.domain.errors` |
 | `roles_shared` | 409 | Roles shared with another tenant | `modules.tenancy.domain.errors` |
-| `scim_busy` | 503 | A change of this user is being made | `modules.tenancy.domain.errors` |
+| `scim_busy` | 503 | A change of this user or group is being made | `modules.tenancy.domain.errors` |
+| `scim_group_exists` | 409 | Group exists | `modules.tenancy.domain.errors` |
+| `scim_group_not_found` | 404 | No such group | `modules.tenancy.domain.errors` |
 | `scim_invalid` | 400 | SCIM request not valid | `modules.tenancy.domain.errors` |
 | `scim_user_exists` | 409 | User exists | `modules.tenancy.domain.errors` |
 | `scim_user_not_found` | 404 | No such user | `modules.tenancy.domain.errors` |
@@ -249,6 +255,7 @@ The contract declares them (`horizon.core.http.contract`). Each `/v1` operation 
 | `support_access_wrong_state` | 409 | The support access is in another state | `modules.tenancy.domain.errors` |
 | `support_item_not_found` | 404 | Not found in the tenant | `horizon_console.support` |
 | `support_reads_used` | 409 | No reads left in this support access | `modules.tenancy.domain.errors` |
+| `support_view_not_covered` | 409 | Not on the list that was approved | `modules.tenancy.domain.errors` |
 | `schedule_limit_reached` | 409 | Forecast schedule limit reached | `modules.forecasting.domain.schedules` |
 | `invalid_schedule` | 422 | Forecast schedule is not valid | `modules.forecasting.domain.schedules` |
 | `export_too_large` | 422 | Export too large for XLSX | `modules.forecasting.domain.exports` |
@@ -471,7 +478,7 @@ Each answers `202` with a change and its `Location`. `GET /v1/member-changes/{id
 
 A tenant's sign-in through its own identity provider is set up with `sso.manage` ([security §2.1](08-multi-tenancy-and-security.md#21-sign-in-through-a-tenants-own-provider)), and made by the same worker. `GET /v1/sso` answers the domains, the connection, what to register at the provider and, as `ETag`, the connection's version. `POST /v1/sso/domains` adds a domain and answers the DNS record that proves it; `POST /v1/sso/domains/{id}:verify` looks it up; `DELETE /v1/sso/domains/{id}` removes it. `PUT /v1/sso/connection` with `If-Match` makes the connection exactly what it says, on or off. The last three answer `202`: `GET /v1/sso` says how each ended. A client secret goes in and never comes out.
 
-Support access is answered with `support_access.manage`, which only tenant admins have ([security §2.3](08-multi-tenancy-and-security.md#23-support-access)). `GET /v1/support-accesses` lists what the Horizon team asked for, the newest first, with its `state`: `waiting`, `open`, `declined`, `withdrawn`, `unanswered` or `ended`. `POST …/{id}:approve` and `:decline` answer one that waits, and `:end` ends an open one at once. Each works once; after that, or when somebody else was faster, it is `409 support_access_wrong_state`. The reads are the events `support_access.read` of `GET /v1/audit-events?target_id={id}`.
+Support access is answered with `support_access.manage`, which only tenant admins have ([security §2.3](08-multi-tenancy-and-security.md#23-support-access)). `GET /v1/support-accesses` lists what the Horizon team asked for, the newest first, with its `state`: `waiting`, `open`, `declined`, `withdrawn`, `unanswered` or `ended`. `POST …/{id}:approve` and `:decline` answer one that waits, and `:end` ends an open one at once. Each works once; after that, or when somebody else was faster, it is `409 support_access_wrong_state`. The reads are the events `support_access.read` of `GET /v1/audit-events?target_id={id}`. `:approve` takes `{"list_version": 2}`, the version of the list of what support may see that the screen showed. Without it the approval is for the first list. The answer has `list_version` once the access is approved.
 
 A forecast run that `failed` has an `error_code` too: `history_too_short`, `run_inputs_changed`, `run_outputs_invalid` or `model_weights_unavailable` of the table in §3.3, `run_timed_out`, `run_lost` when it stopped and nobody marked its end, or `run_failed` for anything else ([forecasting engine §12.1](04-forecasting-engine.md)). It is null for a run that failed before reasons were kept.
 
@@ -596,13 +603,17 @@ A company's directory provisions its people at `/v1/scim/v2` with an API key tha
 | Supported | |
 |---|---|
 | `/Users` | `GET` with `filter`, `startIndex`, `count`; `POST`; `GET`, `PUT`, `PATCH`, `DELETE` of one |
+| `/Groups` | As `/Users`. A `PATCH` answers `204`, or the group when `attributes` is sent |
 | `/ServiceProviderConfig`, `/ResourceTypes`, `/Schemas` | `GET` |
-| Attributes | `userName`, `externalId`, `active`, `name.givenName`, `name.familyName`, `displayName`, one address in `emails`. Others of the standard schemas are taken and dropped |
-| Filters | `eq`, joined by `and`, on `id`, `userName`, `externalId`, `active` and `emails.value` |
-| `PATCH` | `add`, `replace`, `remove`, with a path or an object of values, at most 100 operations, all or none |
-| `attributes`, `excludedAttributes` | On every answer with a user |
+| Attributes of a group | `displayName`, `externalId`, `members`: the ids of provisioned users, without name or address. `GET` of one group has them all; a list has them only with `attributes=members`, and then at most 10,000 in all |
+| Attributes of a user | `userName`, `externalId`, `active`, `name.givenName`, `name.familyName`, `displayName`, one address in `emails`. Others of the standard schemas are taken and dropped |
+| Filters | `eq`, joined by `and`, on `id`, `userName`, `externalId`, `active` and `emails.value`; for groups on `id`, `displayName`, `externalId` and `members` |
+| `PATCH` | `add`, `replace`, `remove`, with a path or an object of values, at most 100 operations for a user and 10,000 for a group, all or none |
+| `attributes`, `excludedAttributes` | On every answer with a user or a group |
 
-A body has at most 64 KB. Refused: `/Groups`, `/Bulk`, `/Me` and `/.search` with `501`, any other filter with `400 invalidFilter`. There is no sorting, no `ETag` and no change of password. What a `PUT` leaves out is cleared, but for `active`, which stays as it is. `active: false` means that the end of the access was asked for; when it cannot be done, the user reads as `active: true`.
+A body has at most 64 KB for a user and 2 MB for a group, so that it can name all of its 10,000 members. Refused: `/Bulk`, `/Me` and `/.search` with `501`, any other filter with `400 invalidFilter`. There is no sorting, no `ETag` and no change of password. What a `PUT` leaves out is cleared, but for `active`, which stays as it is; of a group, what is left out stays. A member to add who is not a provisioned user is `400`, and nothing of that request is made. A group among the members is accepted and not followed. `active: false` means that the end of the access was asked for; when it cannot be done, the user reads as `active: true`.
+
+Tenant admins read how it goes, with the conventions of §3. `GET /v1/provisioning/keys` (`api_keys.manage`) has the keys that work, the last one that ended when none does, and when the directory last called. `GET /v1/provisioning/people` (`users.manage`) counts the people, and `GET /v1/provisioning/people/with-access` lists, a page at a time, who is inactive or deleted at the directory and still has access: `last_tenant_admin`, `managed_member` or `waiting`. The keys are made and revoked at `/v1/api-keys`.
 
 ## 5. Events: WebSocket and webhooks
 

@@ -50,6 +50,7 @@ accesses = Table(
     Column("lapsed", Boolean, nullable=False),
     Column("ended_at", DateTime(timezone=True)),
     Column("reads", INTEGER, nullable=False),
+    Column("list_version", SmallInteger, nullable=False),
 )
 _USERS = ("answered_by", "ended_by_user")  # columns that `console_rt` may not read
 
@@ -76,6 +77,7 @@ def _access(row: Row[Any]) -> SupportAccess:
         ended_at=found["ended_at"],
         reads=found["reads"],
         seen_at=found["seen_at"],
+        list_version=found["list_version"],
         answered_by=found.get("answered_by"),
         ended_by_user=found.get("ended_by_user"),
     )
@@ -131,6 +133,6 @@ async def page_of_accesses(
 
 
 async def take_step(connection: AsyncConnection, access_id: UUID, **step: object) -> None:
-    """Write one step of an access: `answer` with `answered_by`, `ended_by_user`, `ended_by_platform`, `lapsed` or
-    `reads`."""
+    """Write one step of an access: `answer` with `answered_by` (and, for an approval, `list_version`), `ended_by_user`,
+    `ended_by_platform`, `lapsed` or `reads`."""
     await connection.execute(update(accesses).where(accesses.c.id == access_id).values(**step))

@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from horizon.modules.tenancy.domain.errors import ScimInvalid
 
 CORE = "urn:ietf:params:scim:schemas:core:2.0:User"
+GROUP = "urn:ietf:params:scim:schemas:core:2.0:Group"
 MAX_FILTER = 2000  # characters
 _PATH = re.compile(r"[A-Za-z][\w.:$-]*")
 _WORD = re.compile(r"[A-Za-z]+")
@@ -65,6 +66,11 @@ def parse_path(text: str) -> Path:
     part = reader.name() if reader.takes(".") else None
     reader.end()
     return Path(name, inside, part, filtered=True)
+
+
+def without_schema(name: str) -> str:
+    """A lower-case name of an attribute, without the core schema of users or of groups in front."""
+    return name.removeprefix(f"{CORE.lower()}:").removeprefix(f"{GROUP.lower()}:")
 
 
 def _split(name: str) -> tuple[str, str | None]:
@@ -130,8 +136,7 @@ class _Reader:
         found = self._match(_PATH)
         if found is None:
             raise self.refuse("the name of an attribute is missing")
-        name = found.lower()
-        return name.removeprefix(f"{CORE.lower()}:")
+        return without_schema(found.lower())
 
     def takes(self, mark: str) -> bool:
         if self._text.startswith(mark, self._at):

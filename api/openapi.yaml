@@ -2,7 +2,7 @@
 openapi: 3.1.0
 info:
   title: Horizon API
-  version: 0.45.0
+  version: 0.47.0
 paths:
   /v1/agents:
     post:
@@ -26256,7 +26256,7 @@ paths:
           description: Tenant context missing
           content: *id003
         '503':
-          description: A change of this user is being made; Identity provider unavailable
+          description: A change of this user or group is being made; Identity provider unavailable
           content: *id003
       requestBody:
         required: true
@@ -26365,7 +26365,7 @@ paths:
           description: Tenant context missing
           content: *id005
         '503':
-          description: A change of this user is being made; Identity provider unavailable
+          description: A change of this user or group is being made; Identity provider unavailable
           content: *id005
       requestBody:
         required: true
@@ -26427,7 +26427,7 @@ paths:
           description: Tenant context missing
           content: *id006
         '503':
-          description: A change of this user is being made; Identity provider unavailable
+          description: A change of this user or group is being made; Identity provider unavailable
           content: *id006
       requestBody:
         required: true
@@ -26476,7 +26476,7 @@ paths:
           description: Tenant context missing
           content: *id007
         '503':
-          description: A change of this user is being made; Identity provider unavailable
+          description: A change of this user or group is being made; Identity provider unavailable
           content: *id007
       security:
       - bearerAuth: []
@@ -26581,12 +26581,12 @@ paths:
       security:
       - bearerAuth: []
       x-permission: scim.provision
-  /v1/scim/v2/Schemas:
+  /v1/scim/v2/ResourceTypes/Group:
     get:
       tags:
       - scim
-      summary: List Scim Schemas
-      operationId: list_scim_schemas_v1_scim_v2_Schemas_get
+      summary: Read Scim Group Type
+      operationId: read_scim_group_type_v1_scim_v2_ResourceTypes_Group_get
       responses:
         '200':
           description: Successful Response
@@ -26614,12 +26614,12 @@ paths:
       security:
       - bearerAuth: []
       x-permission: scim.provision
-  /v1/scim/v2/Schemas/urn:ietf:params:scim:schemas:core:2.0:User:
+  /v1/scim/v2/Schemas:
     get:
       tags:
       - scim
-      summary: Read Scim Schema
-      operationId: read_scim_schema_v1_scim_v2_Schemas_urn_ietf_params_scim_schemas_core_2_0_User_get
+      summary: List Scim Schemas
+      operationId: list_scim_schemas_v1_scim_v2_Schemas_get
       responses:
         '200':
           description: Successful Response
@@ -26647,6 +26647,649 @@ paths:
       security:
       - bearerAuth: []
       x-permission: scim.provision
+  /v1/scim/v2/Schemas/urn:ietf:params:scim:schemas:core:2.0:User:
+    get:
+      tags:
+      - scim
+      summary: Read Scim Schema
+      operationId: read_scim_schema_v1_scim_v2_Schemas_urn_ietf_params_scim_schemas_core_2_0_User_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/scim+json:
+              schema: {}
+        '401':
+          description: Authentication required
+          content: &id013
+            application/scim+json:
+              schema:
+                $ref: '#/components/schemas/ScimError'
+        '403':
+          description: Forbidden
+          content: *id013
+        '413':
+          description: Request body too large
+          content: *id013
+        '429':
+          description: Too many requests
+          content: *id013
+        '503':
+          description: Identity provider unavailable
+          content: *id013
+      security:
+      - bearerAuth: []
+      x-permission: scim.provision
+  /v1/scim/v2/Schemas/urn:ietf:params:scim:schemas:core:2.0:Group:
+    get:
+      tags:
+      - scim
+      summary: Read Scim Group Schema
+      operationId: read_scim_group_schema_v1_scim_v2_Schemas_urn_ietf_params_scim_schemas_core_2_0_Group_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/scim+json:
+              schema: {}
+        '401':
+          description: Authentication required
+          content: &id014
+            application/scim+json:
+              schema:
+                $ref: '#/components/schemas/ScimError'
+        '403':
+          description: Forbidden
+          content: *id014
+        '413':
+          description: Request body too large
+          content: *id014
+        '429':
+          description: Too many requests
+          content: *id014
+        '503':
+          description: Identity provider unavailable
+          content: *id014
+      security:
+      - bearerAuth: []
+      x-permission: scim.provision
+  /v1/scim/v2/Groups:
+    get:
+      tags:
+      - scim
+      summary: Find Provisioned Groups
+      description: 'The groups that the company''s directory sent, in the order they came. Their members are left out unless
+
+        `attributes` asks for `members`.'
+      operationId: find_provisioned_groups_v1_scim_v2_Groups_get
+      parameters:
+      - name: filter
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          description: 'Such as `displayName eq "Planners"`: `eq`, joined by `and`'
+          title: Filter
+        description: 'Such as `displayName eq "Planners"`: `eq`, joined by `and`'
+      - name: startIndex
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          description: The first to answer, from 1
+          title: Startindex
+        description: The first to answer, from 1
+      - name: count
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          description: How many at most; never more than 200
+          title: Count
+        description: How many at most; never more than 200
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/scim+json:
+              schema: {}
+        '400':
+          description: SCIM request not valid
+          content: &id015
+            application/scim+json:
+              schema:
+                $ref: '#/components/schemas/ScimError'
+        '401':
+          description: Authentication required
+          content: *id015
+        '403':
+          description: Forbidden
+          content: *id015
+        '413':
+          description: Request body too large
+          content: *id015
+        '429':
+          description: Too many requests
+          content: *id015
+        '500':
+          description: Tenant context missing
+          content: *id015
+        '503':
+          description: Identity provider unavailable
+          content: *id015
+      security:
+      - bearerAuth: []
+      x-permission: scim.provision
+    post:
+      tags:
+      - scim
+      summary: Provision Group
+      description: 'Add a group, with or without members, who must be users provisioned here. It gives nobody a role: the pairs of
+
+        group and role of the SSO connection do, at a sign-in.'
+      operationId: provision_group_v1_scim_v2_Groups_post
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/scim+json:
+              schema: {}
+        '400':
+          description: SCIM request not valid
+          content: &id016
+            application/scim+json:
+              schema:
+                $ref: '#/components/schemas/ScimError'
+        '401':
+          description: Authentication required
+          content: *id016
+        '403':
+          description: Forbidden
+          content: *id016
+        '409':
+          description: Group exists
+          content: *id016
+        '413':
+          description: Request body too large
+          content: *id016
+        '429':
+          description: Too many requests
+          content: *id016
+        '500':
+          description: Tenant context missing
+          content: *id016
+        '503':
+          description: A change of this user or group is being made; Identity provider unavailable
+          content: *id016
+      requestBody:
+        required: true
+        content:
+          application/scim+json:
+            schema:
+              type: object
+      security:
+      - bearerAuth: []
+      x-permission: scim.provision
+  /v1/scim/v2/Groups/{group_id}:
+    get:
+      tags:
+      - scim
+      summary: Read Provisioned Group
+      description: The group with all its members, by their ids, unless `excludedAttributes` leaves them out.
+      operationId: read_provisioned_group_v1_scim_v2_Groups__group_id__get
+      parameters:
+      - name: group_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Group Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/scim+json:
+              schema: {}
+        '400':
+          description: SCIM request not valid
+          content: &id017
+            application/scim+json:
+              schema:
+                $ref: '#/components/schemas/ScimError'
+        '401':
+          description: Authentication required
+          content: *id017
+        '403':
+          description: Forbidden
+          content: *id017
+        '404':
+          description: No such group
+          content: *id017
+        '413':
+          description: Request body too large
+          content: *id017
+        '429':
+          description: Too many requests
+          content: *id017
+        '500':
+          description: Tenant context missing
+          content: *id017
+        '503':
+          description: Identity provider unavailable
+          content: *id017
+      security:
+      - bearerAuth: []
+      x-permission: scim.provision
+    put:
+      tags:
+      - scim
+      summary: Replace Provisioned Group
+      description: 'Replace the group. What is left out stays, its members too: nobody loses a role by an omission. An empty list of
+
+        members removes them all.'
+      operationId: replace_provisioned_group_v1_scim_v2_Groups__group_id__put
+      parameters:
+      - name: group_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Group Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/scim+json:
+              schema: {}
+        '400':
+          description: SCIM request not valid
+          content: &id018
+            application/scim+json:
+              schema:
+                $ref: '#/components/schemas/ScimError'
+        '401':
+          description: Authentication required
+          content: *id018
+        '403':
+          description: Forbidden
+          content: *id018
+        '404':
+          description: No such group
+          content: *id018
+        '409':
+          description: Group exists
+          content: *id018
+        '413':
+          description: Request body too large
+          content: *id018
+        '429':
+          description: Too many requests
+          content: *id018
+        '500':
+          description: Tenant context missing
+          content: *id018
+        '503':
+          description: A change of this user or group is being made; Identity provider unavailable
+          content: *id018
+      requestBody:
+        required: true
+        content:
+          application/scim+json:
+            schema:
+              type: object
+      security:
+      - bearerAuth: []
+      x-permission: scim.provision
+    patch:
+      tags:
+      - scim
+      summary: Change Provisioned Group
+      description: 'Rename the group, and add, remove or replace members: all the operations, or none. Whoever left every group of a
+
+        role loses the role and is signed out within a minute or so; whoever joined one is signed out, and gets the role at
+
+        the next sign-in.'
+      operationId: change_provisioned_group_v1_scim_v2_Groups__group_id__patch
+      parameters:
+      - name: group_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Group Id
+      responses:
+        '200':
+          description: The group, when `attributes` asks for some
+          content:
+            application/scim+json: {}
+        '204':
+          description: Successful Response
+        '400':
+          description: SCIM request not valid
+          content: &id019
+            application/scim+json:
+              schema:
+                $ref: '#/components/schemas/ScimError'
+        '401':
+          description: Authentication required
+          content: *id019
+        '403':
+          description: Forbidden
+          content: *id019
+        '404':
+          description: No such group
+          content: *id019
+        '409':
+          description: Group exists
+          content: *id019
+        '413':
+          description: Request body too large
+          content: *id019
+        '429':
+          description: Too many requests
+          content: *id019
+        '500':
+          description: Tenant context missing
+          content: *id019
+        '503':
+          description: A change of this user or group is being made; Identity provider unavailable
+          content: *id019
+      requestBody:
+        required: true
+        content:
+          application/scim+json:
+            schema:
+              type: object
+      security:
+      - bearerAuth: []
+      x-permission: scim.provision
+    delete:
+      tags:
+      - scim
+      summary: Delete Provisioned Group
+      description: 'Delete the group: all its members have left it.'
+      operationId: delete_provisioned_group_v1_scim_v2_Groups__group_id__delete
+      parameters:
+      - name: group_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Group Id
+      responses:
+        '204':
+          description: Successful Response
+        '401':
+          description: Authentication required
+          content: &id020
+            application/scim+json:
+              schema:
+                $ref: '#/components/schemas/ScimError'
+        '403':
+          description: Forbidden
+          content: *id020
+        '404':
+          description: No such group
+          content: *id020
+        '413':
+          description: Request body too large
+          content: *id020
+        '429':
+          description: Too many requests
+          content: *id020
+        '500':
+          description: Tenant context missing
+          content: *id020
+        '503':
+          description: A change of this user or group is being made; Identity provider unavailable
+          content: *id020
+      security:
+      - bearerAuth: []
+      x-permission: scim.provision
+  /v1/provisioning/people:
+    get:
+      tags:
+      - tenancy
+      summary: Count Provisioned People
+      description: How many people the company's directory provisions, and how many of those it shut out still have access.
+      operationId: count_provisioned_people_v1_provisioning_people_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProvisionedPeopleOut'
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+      security:
+      - bearerAuth: []
+      x-permission: users.manage
+  /v1/provisioning/people/with-access:
+    get:
+      tags:
+      - tenancy
+      summary: List People With Access
+      description: 'Who is inactive or deleted at the company''s directory and still has access, with the reason. It cannot show
+
+        somebody whose address there is not the one they sign in with: no account is found for them.'
+      operationId: list_people_with_access_v1_provisioning_people_with_access_get
+      parameters:
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 1000
+          minimum: 1
+          default: 100
+          title: Limit
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            minLength: 1
+            maxLength: 1024
+          - type: 'null'
+          title: Cursor
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CursorPage_PersonWithAccessOut_'
+        '400':
+          description: Invalid cursor
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - invalid_cursor
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - validation_failed
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+      security:
+      - bearerAuth: []
+      x-permission: users.manage
   /v1/support-accesses:
     get:
       tags:
@@ -26793,9 +27436,11 @@ paths:
       tags:
       - tenancy
       summary: Approve Support Access
-      description: 'Let the person who asked look at the tenant''s forecast runs and data loads, read-only, from now on for the hours
+      description: 'Let the person who asked look at what the list names, read-only, from now on for the hours asked for. Name the
 
-        asked for. Each look is in the audit log, and any tenant admin can end it at once.'
+        `list_version` that the admin was shown: without it, the approval is for the first list. Each look is in the audit
+
+        log, and any tenant admin can end it at once.'
       operationId: approve_support_access_v1_support_accesses__access_id__approve_post
       parameters:
       - name: access_id
@@ -26805,6 +27450,14 @@ paths:
           type: string
           format: uuid
           title: Access Id
+      requestBody:
+        content:
+          application/json:
+            schema:
+              anyOf:
+              - $ref: '#/components/schemas/SupportApprovalIn'
+              - type: 'null'
+              title: Body
       responses:
         '200':
           description: Successful Response
@@ -27820,6 +28473,103 @@ paths:
       security:
       - bearerAuth: []
       x-permission: api_keys.manage
+  /v1/provisioning/keys:
+    get:
+      tags:
+      - identity
+      summary: Read Provisioning Keys
+      description: 'The keys with which the company''s directory provisions people (SCIM), and when it last called. Never the keys
+
+        themselves.'
+      operationId: read_provisioning_keys_v1_provisioning_keys_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProvisioningKeysOut'
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+      security:
+      - bearerAuth: []
+      x-permission: api_keys.manage
   /v1/notifications:
     get:
       tags:
@@ -27829,9 +28579,11 @@ paths:
 
         scheduled that finished or failed, the comments on plans that mention or answer them and, for tenant admins,
 
-        a certificate or client secret of the organization''s sign-in that ends, and the Horizon team''s requests to see
+        a certificate or client secret of the organization''s sign-in or the key of its directory that ends, and the
 
-        the tenant''s data; and for supply planners, a purchase calculation with new urgent suggestions. Kept for 90 days.'
+        Horizon team''s requests to see the tenant''s data; and for supply planners, a purchase calculation with new urgent
+
+        suggestions. Kept for 90 days.'
       operationId: list_notifications_v1_notifications_get
       parameters:
       - name: unread
@@ -31423,6 +32175,23 @@ components:
       - items
       - next_cursor
       title: CursorPage[NotificationOut]
+    CursorPage_PersonWithAccessOut_:
+      properties:
+        items:
+          items:
+            $ref: '#/components/schemas/PersonWithAccessOut'
+          type: array
+          title: Items
+        next_cursor:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Next Cursor
+      type: object
+      required:
+      - items
+      - next_cursor
+      title: CursorPage[PersonWithAccessOut]
     CursorPage_PlanVersionOut_:
       properties:
         items:
@@ -35697,6 +36466,7 @@ components:
       - deadline_soon
       - deadline_passed
       - urgent_purchases
+      - scim_key_ending
       title: NoticeKind
       description: What happened. A kind is added with the event it comes from.
     NotificationOut:
@@ -35759,7 +36529,7 @@ components:
         scope:
           type: string
           title: Scope
-          description: The scope of the run, of the plan version or of the S&OP cycle. For `sso_ending`, the last day (ISO 8601); for `support_requested` and `support_opened`, `support`; for `urgent_purchases`, `purchases`
+          description: The scope of the run, of the plan version or of the S&OP cycle. For `sso_ending` and `scim_key_ending`, the last day (ISO 8601); for `support_requested` and `support_opened`, `support`; for `urgent_purchases`, `purchases`
         created_at:
           type: string
           format: date-time
@@ -35935,6 +36705,47 @@ components:
       - user_id
       - email
       title: PersonOut
+    PersonWithAccessOut:
+      properties:
+        id:
+          type: string
+          format: uuid
+          title: Id
+        email:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Email
+          description: Of the account, for somebody deleted at the directory; null once it is gone
+        name:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Name
+          description: As the directory sent it; null when it sent none, or deleted the person
+        deleted:
+          type: boolean
+          title: Deleted
+          description: Deleted at the directory, and not only inactive there
+        asked_at:
+          type: string
+          format: date-time
+          title: Asked At
+          description: When the directory asked for the end of their access
+        reason:
+          type: string
+          title: Reason
+          description: '`last_tenant_admin`: the last tenant admin with a Horizon account. `managed_member`: a member of another organization too. `waiting`: not made yet, which normally takes less than a minute'
+      additionalProperties: false
+      type: object
+      required:
+      - id
+      - email
+      - name
+      - deleted
+      - asked_at
+      - reason
+      title: PersonWithAccessOut
     PinModel:
       properties:
         model:
@@ -36371,7 +37182,7 @@ components:
           items:
             $ref: '#/components/schemas/Preference'
           type: array
-          maxItems: 8
+          maxItems: 9
           minItems: 1
           title: Preferences
       additionalProperties: false
@@ -36597,6 +37408,108 @@ components:
       - rule
       title: ProblemOut
       description: 'A rule the file broke: counts and row numbers (from 0, after the header), never values.'
+    ProvisionedPeopleOut:
+      properties:
+        provisioned:
+          type: integer
+          title: Provisioned
+          description: 'Whom the directory lists: at most 10000'
+        active:
+          type: integer
+          title: Active
+        inactive:
+          type: integer
+          title: Inactive
+        with_access:
+          type: integer
+          title: With Access
+          description: 'Who still has access, inactive or deleted at the directory: `GET /v1/provisioning/people/with-access` lists them'
+      additionalProperties: false
+      type: object
+      required:
+      - provisioned
+      - active
+      - inactive
+      - with_access
+      title: ProvisionedPeopleOut
+    ProvisioningKeyOut:
+      properties:
+        id:
+          type: string
+          format: uuid
+          title: Id
+        name:
+          type: string
+          title: Name
+        created_by:
+          type: string
+          title: Created By
+          description: The id of the user who made it
+        created_at:
+          type: string
+          format: date-time
+          title: Created At
+        expires_at:
+          type: string
+          format: date-time
+          title: Expires At
+        ends_soon:
+          type: boolean
+          title: Ends Soon
+          description: Within 30 days
+        revoked_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Revoked At
+          description: Null while it is not revoked
+        last_used_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Last Used At
+          description: When the directory last called with it, up to two minutes late; null before the first call
+      additionalProperties: false
+      type: object
+      required:
+      - id
+      - name
+      - created_by
+      - created_at
+      - expires_at
+      - ends_soon
+      - revoked_at
+      - last_used_at
+      title: ProvisioningKeyOut
+    ProvisioningKeysOut:
+      properties:
+        keys:
+          items:
+            $ref: '#/components/schemas/ProvisioningKeyOut'
+          type: array
+          title: Keys
+          description: 'The keys that work, the newest first: at most 2'
+        last_ended:
+          anyOf:
+          - $ref: '#/components/schemas/ProvisioningKeyOut'
+          - type: 'null'
+          description: When no key works, the one that ended or was revoked last
+        last_called_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Last Called At
+          description: When the directory last called, with whichever key; null when no call was recorded
+      additionalProperties: false
+      type: object
+      required:
+      - keys
+      - last_ended
+      - last_called_at
+      title: ProvisioningKeysOut
     QuantileOut:
       properties:
         level:
@@ -39338,6 +40251,12 @@ components:
           type: integer
           title: Reads
           description: How often the Horizon team looked. Each time is in the audit log
+        list_version:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: List Version
+          description: 'Of an approved access: the version of the list of what support may see (`:approve`)'
       additionalProperties: false
       type: object
       required:
@@ -39354,6 +40273,7 @@ components:
       - ended_at
       - ended_by
       - reads
+      - list_version
       title: SupportAccessOut
     SupportAccessState:
       type: string
@@ -39365,6 +40285,18 @@ components:
       - unanswered
       - ended
       title: SupportAccessState
+    SupportApprovalIn:
+      properties:
+        list_version:
+          type: integer
+          maximum: 2.0
+          minimum: 1.0
+          title: List Version
+          description: 'The version of the list of what support may see that the admin was shown. 1: forecast runs, data loads and their quality reports. 2: also plan versions, forecast schedules, settings, agents, source mappings, webhooks and their deliveries'
+          default: 1
+      additionalProperties: false
+      type: object
+      title: SupportApprovalIn
     TaskChangeIn:
       properties:
         title:

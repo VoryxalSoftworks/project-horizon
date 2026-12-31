@@ -39,6 +39,8 @@ client secret that ends with `remind_of_sso`, for each `REMINDER_KIND` row: an `
 which goes to the `active_tenant_admins` (issue #546).
 A tenant's directory provisions its people over SCIM through `scim_router` (issue #134, ADR-0033). The same worker ends
 and gives back their access (`scim_activities`), started by the scheduler with `start_due_scim` for a `SCIM_KIND` row.
+Its groups come through `scim_groups_router` (issue #591, ADR-0035): the same worker takes the roles that are gone.
+`provisioning_router` shows tenant admins how many they are and who still has access (issue #592).
 Feature flags (issue #80) are defined in `tenancy.domain.flags`; routes and worker activities ask
 `flag_enabled(unit_of_work, context, key, environment, cache)`. The admin console reads who decided each with
 `read_flag_states`, and decides one for the tenant with `decide_flag` (issue #549).
@@ -155,6 +157,7 @@ from horizon.modules.tenancy.domain.errors import (
     SupportAccessNotFound,
     SupportAccessWrongState,
     SupportReadsUsed,
+    SupportViewNotCovered,
     TenancyError,
     TenantErased,
     TenantNotActive,
@@ -187,8 +190,10 @@ from horizon.modules.tenancy.domain.support_access import (
 from horizon.modules.tenancy.domain.tenant import Tenant, TenantStatus
 from horizon.modules.tenancy.domain.tenant_requests import ATTEMPT_TIMEOUT, Backlog, Reason, RequestState, TenantRequest
 from horizon.modules.tenancy.http.members import router as members_router
+from horizon.modules.tenancy.http.provisioning import router as provisioning_router
 from horizon.modules.tenancy.http.router import router
 from horizon.modules.tenancy.http.scim import router as scim_router
+from horizon.modules.tenancy.http.scim_groups import router as scim_groups_router
 from horizon.modules.tenancy.http.sso import router as sso_router
 from horizon.modules.tenancy.http.support_access import router as support_access_router
 from horizon.modules.tenancy.infrastructure.certificates import LOCKED_FOR, Certificates
@@ -328,6 +333,7 @@ __all__: list[str] = [
     "SupportAccessState",
     "SupportAccessWrongState",
     "SupportReadsUsed",
+    "SupportViewNotCovered",
     "ask_for_support_access",
     "end_support_access_for_platform",
     "lapse_support_access",
@@ -366,6 +372,7 @@ __all__: list[str] = [
     "refuse_erased",
     "refuse_erased_in",
     "release_retention",
+    "provisioning_router",
     "remind_of_sso",
     "remove_member",
     "reopen_tenant",
@@ -374,6 +381,7 @@ __all__: list[str] = [
     "set_flag",
     "set_member_roles",
     "scim_activities",
+    "scim_groups_router",
     "scim_router",
     "sso_activities",
     "sso_router",

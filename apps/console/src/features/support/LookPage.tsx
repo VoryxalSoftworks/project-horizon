@@ -1,19 +1,10 @@
 import { Link } from "@tanstack/react-router";
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactElement } from "react";
 import { useIntl } from "react-intl";
-import { Button, Card } from "@horizon/web-kit/design-system";
-import {
-  ApiError,
-  Failure,
-  MoreButton,
-  useFormat,
-  useLoad,
-  usePages,
-  type Pages,
-} from "@horizon/web-kit/lib";
+import { Button } from "@horizon/web-kit/design-system";
+import { ApiError, Failure, useFormat, usePages } from "@horizon/web-kit/lib";
 
 import { useConsole } from "../../auth/SignIn";
-import { known } from "../../i18n/locales";
 import {
   endAccess,
   lookAtLoads,
@@ -25,6 +16,26 @@ import {
   type AccessKey,
   type SupportAccess,
 } from "./api";
+import {
+  Agents,
+  Deliveries,
+  Mappings,
+  Plans,
+  Schedules,
+  TenantSettings,
+  Webhooks,
+} from "./LaterSections";
+import {
+  Detail,
+  Fact,
+  Json,
+  Listed,
+  Named,
+  Row,
+  Time,
+  useRefusal,
+  type SectionProps,
+} from "./parts";
 import { AccessState } from "./SupportCard";
 
 /** How often the page asks whether the access is still open. That reads nothing of the tenant's. */
@@ -33,12 +44,30 @@ export const ASK_MS = 15_000;
 export const ANSWER_MS = 10_000;
 
 type State = { access?: SupportAccess; code?: string };
-type Section = "runs" | "loads";
+
+/** The sections, and since which version of the approved list support may open each. The service, and the database behind
+ * it, decide: this only offers no button that they would refuse. */
+const SECTIONS = {
+  runs: { since: 1, Shown: Runs },
+  loads: { since: 1, Shown: Loads },
+  plans: { since: 2, Shown: Plans },
+  schedules: { since: 2, Shown: Schedules },
+  tenantSettings: { since: 2, Shown: TenantSettings },
+  agents: { since: 2, Shown: Agents },
+  mappings: { since: 2, Shown: Mappings },
+  webhooks: { since: 2, Shown: Webhooks },
+  deliveries: { since: 2, Shown: Deliveries },
+} as const satisfies Record<
+  string,
+  { since: number; Shown: (props: SectionProps) => ReactElement }
+>;
+type Section = keyof typeof SECTIONS;
+const NAMES = Object.keys(SECTIONS) as Section[];
 
 const canLook = (access?: SupportAccess) => access?.state === "open" && access.mine;
 
-/** A tenant's forecast runs and data loads, while the access is open. It shows nothing that nobody opened, and clears
- * what it shows once the access is not open, or when it cannot tell. */
+/** What a tenant's admin let support see, while the access is open. It shows nothing that nobody opened, and clears what
+ * it shows once the access is not open, or when it cannot tell. */
 export function LookPage(key: AccessKey) {
   const { tenantId, accessId } = key;
   const intl = useIntl();
@@ -114,6 +143,8 @@ export function LookPage(key: AccessKey) {
       </div>
     );
   const isOpen = canLook(access);
+  const covered = NAMES.filter((name) => SECTIONS[name].since <= (access.list_version ?? 0));
+  const Shown = section === undefined ? undefined : SECTIONS[section].Shown;
   return (
     <div className="flex max-w-6xl flex-col gap-4">
       {back}
@@ -145,8 +176,11 @@ export function LookPage(key: AccessKey) {
               },
             )}
           </p>
+          {covered.length < NAMES.length && (
+            <p>{intl.formatMessage({ id: "support.earlierList" })}</p>
+          )}
           <div className="flex flex-wrap gap-3">
-            {(["runs", "loads"] as const).map((one) => (
+            {covered.map((one) => (
               <Button
                 key={one}
                 variant={section === one ? "primary" : "secondary"}
@@ -162,25 +196,13 @@ export function LookPage(key: AccessKey) {
               {intl.formatMessage({ id: "support.end" })}
             </Button>
           </div>
-          {section === "runs" && <Runs access={{ tenantId, accessId }} onRefused={refused} />}
-          {section === "loads" && <Loads access={{ tenantId, accessId }} onRefused={refused} />}
+          {Shown !== undefined && (
+            <Shown key={section} access={{ tenantId, accessId }} onRefused={refused} />
+          )}
         </>
       )}
     </div>
   );
-}
-
-interface SectionProps {
-  access: AccessKey;
-  /** The service refused a look, with this code: the access may be over. */
-  onRefused: (code: string) => void;
-}
-
-function useRefusal(code: string | undefined, onRefused: (code: string) => void) {
-  useEffect(() => {
-    if (code === "support_access_wrong_state" || code === "tenant_not_active") onRefused(code);
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- once for each refusal
-  }, [code]);
 }
 
 function Runs({ access, onRefused }: SectionProps) {
@@ -314,187 +336,4 @@ function Loads({ access, onRefused }: SectionProps) {
       })}
     </Listed>
   );
-}
-
-type Column =
-  | "run"
-  | "load"
-  | "scope"
-  | "file"
-  | "status"
-  | "asOf"
-  | "dataset"
-  | "rows"
-  | "created"
-  | "finished"
-  | "more";
-
-interface ListedProps {
-  title: string;
-  columns: readonly Column[];
-  pages: Pages<unknown>;
-  onRetry: () => void;
-  children: ReactNode;
-}
-
-function Listed({ title, columns, pages, onRetry, children }: ListedProps) {
-  const intl = useIntl();
-  return (
-    <Card title={title}>
-      {pages.state === "loading" && (
-        <p role="status">{intl.formatMessage({ id: "common.loading" })}</p>
-      )}
-      {pages.state === "failed" && (
-        <Failure code={pages.code ?? "unexpected"} message={supportError} onRetry={onRetry} />
-      )}
-      {pages.state === "ready" && pages.items.length === 0 && (
-        <p>{intl.formatMessage({ id: "support.empty" })}</p>
-      )}
-      {pages.items.length > 0 && (
-        <>
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead className="text-left text-fg-muted">
-                <tr>
-                  {columns.map((name) => (
-                    <th key={name} scope="col" className="py-2 pr-3">
-                      {intl.formatMessage({ id: `support.column.${name}` })}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>{children}</tbody>
-            </table>
-          </div>
-          <MoreButton pages={pages} message={supportError} />
-        </>
-      )}
-    </Card>
-  );
-}
-
-interface RowProps {
-  id: string;
-  cells: readonly ReactNode[];
-  /** What the button shows; without `onToggle` there is nothing to show. */
-  more: "support.settings" | "support.quality";
-  isOpen: boolean;
-  onToggle?: () => void;
-  children: ReactNode;
-}
-
-function Row({ id, cells, more, isOpen, onToggle, children }: RowProps) {
-  const intl = useIntl();
-  return (
-    <>
-      <tr className="border-t border-line-subtle align-top">
-        <th scope="row" className="py-2 pr-3 text-left font-mono text-xs font-normal">
-          {id}
-        </th>
-        {cells.map((cell, place) => (
-          <td key={place} className="min-w-28 py-2 pr-3 wrap-anywhere">
-            {cell}
-          </td>
-        ))}
-        <td className="py-2">
-          {onToggle !== undefined && (
-            <Button size="sm" variant="secondary" aria-expanded={isOpen} onClick={onToggle}>
-              {intl.formatMessage({ id: more })}
-            </Button>
-          )}
-        </td>
-      </tr>
-      {isOpen && (
-        <tr>
-          <td colSpan={cells.length + 2} className="py-3">
-            {children}
-          </td>
-        </tr>
-      )}
-    </>
-  );
-}
-
-interface DetailProps<T> {
-  id: string;
-  load: () => Promise<T>;
-  onRefused: (code: string) => void;
-  children: (found: T) => ReactNode;
-}
-
-/** One item, read when it is opened. */
-function Detail<T>({ id, load, onRefused, children }: DetailProps<T>) {
-  const intl = useIntl();
-  const [round, setRound] = useState(0);
-  const found = useLoad(load, `${id} ${String(round)}`);
-  useRefusal(found.kind === "failed" ? found.code : undefined, onRefused);
-  if (found.kind === "loading")
-    return <p role="status">{intl.formatMessage({ id: "common.loading" })}</p>;
-  if (found.kind === "failed")
-    return (
-      <Failure
-        code={found.code}
-        message={supportError}
-        onRetry={() => {
-          setRound((before) => before + 1);
-        }}
-      />
-    );
-  return children(found.value);
-}
-
-function Fact({
-  name,
-  children,
-}: {
-  name:
-    | "support.snapshot"
-    | "support.inventory"
-    | "support.version"
-    | "support.settings"
-    | "support.problems"
-    | "support.rows"
-    | "support.grain"
-    | "support.findings"
-    | "support.totals";
-  children: ReactNode;
-}) {
-  const intl = useIntl();
-  return (
-    <div>
-      <dt className="text-fg-muted">{intl.formatMessage({ id: name })}</dt>
-      <dd className="wrap-anywhere">{children}</dd>
-    </div>
-  );
-}
-
-/** What the platform's own code wrote, as it is: whoever reads it knows its names. */
-function Json({ value }: { value: unknown }) {
-  if (value === null) return "—";
-  return (
-    <pre className="overflow-x-auto text-xs whitespace-pre-wrap">
-      {JSON.stringify(value, null, 2)}
-    </pre>
-  );
-}
-
-function Time({ at }: { at: string | null }) {
-  const intl = useIntl();
-  return at === null ? "—" : intl.formatDate(at, { dateStyle: "short", timeStyle: "medium" });
-}
-
-/** A state in words, with the code of why, which the runbooks and the logs use. */
-function Named({
-  prefix,
-  name,
-  why,
-}: {
-  prefix: "support.status";
-  name: string;
-  why: string | null;
-}) {
-  const intl = useIntl();
-  const id = known(prefix, name);
-  const words = id === undefined ? name : intl.formatMessage({ id });
-  return why === null ? words : `${words} (${why})`;
 }
