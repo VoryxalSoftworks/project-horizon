@@ -22,11 +22,13 @@ from horizon.modules.planning.domain.edits import Progress, to_carry
 from horizon.modules.planning.domain.errors import (
     AdjustmentsPending,
     DemandReviewOpen,
+    PlanInSopCycle,
     PlanVersionNotFound,
     RunOfAnotherScope,
 )
 from horizon.modules.planning.domain.versions import Move, PlanStatus, PlanVersion, after
 from horizon.modules.planning.infrastructure import adjustments_table, demand_reviews_table, versions_table
+from horizon.modules.planning.infrastructure.review_due import put_review_reminder
 
 PLAN_VERSION = "plan_version"  # the audit target type
 PUBLISHED_TOPIC = "planning.version_published"
@@ -42,6 +44,9 @@ ACTIONS = {
 # The forecasting module has it. Its `api.py` needs the `ml` group, which the API's image does not have, so the
 # entrypoint passes it in.
 PinRun = Callable[[AsyncConnection, TenantContext, UUID], Awaitable[str]]
+# Whether a running S&OP cycle has the plan version. The sop module, which builds on this one, has it, so the entrypoint
+# passes it in. It is asked under `lock_version`, which a cycle takes too before it takes a plan.
+InCycle = Callable[[AsyncConnection, UUID], Awaitable[bool]]
 
 
 async def create_version_in(
@@ -135,22 +140,21 @@ async def move_version(
     *,
     expected: Precondition,
     actor: Actor,
+    in_cycle: InCycle,
 ) -> PlanVersion:
     """Move the version the caller saw. Publishing one supersedes the scope's published version and writes its
     `planning.version_published` event. One that goes back to draft has its demand review signed again. Raises
-    PlanVersionNotFound, PlanVersionWrongState, AdjustmentsPending, PreconditionFailed or, for the submission of one
-    with a demand review, DemandReviewOpen, and then changes nothing."""
+    PlanVersionNotFound, PlanVersionWrongState, AdjustmentsPending, PreconditionFailed, for the submission of one
+    with a demand review DemandReviewOpen, or, for the publication or reopening of one in a running S&OP cycle,
+    PlanInSopCycle, and then changes nothing."""
     async with unit_of_work.transaction(context) as connection:
         version = await version_to_move(connection, context, version_id, move, expected)
         if move is Move.SUBMIT:
             progress = await applied_progress(connection, version_id)
             if await demand_reviews_table.get_review(connection, version_id, progress.last) is not None:
                 raise DemandReviewOpen("the plan goes to review when every owner of its demand review signed it off")
-        if move is Move.REOPEN:
-            seq = (await adjustments_table.progress(connection, version_id)).last
-            review = await demand_reviews_table.get_review(connection, version_id, seq)
-            if review is not None:
-                await demand_reviews_table.start_round(connection, context.tenant_id, review)
+        if move in (Move.PUBLISH, Move.REOPEN) and await in_cycle(connection, version_id):
+            raise PlanInSopCycle("the stages of the plan's S&OP cycle publish it and send it back")
         return await make_move(connection, context, version, move, actor=actor)
 
 
@@ -159,13 +163,19 @@ async def version_to_move(
 ) -> PlanVersion:
     """The version the caller saw, which nobody else edits or moves until the transaction ends. Raises
     PlanVersionNotFound, PlanVersionWrongState or PreconditionFailed."""
-    scope = (await _existing(connection, version_id)).scope
-    await versions_table.lock_scope(connection, context.tenant_id, scope)
-    await versions_table.lock_version(connection, version_id)
-    version = await _existing(connection, version_id)
+    version = await lock_plan(connection, context, version_id)
     expected.check(version.tag)
     after(move, version.status)
     return version
+
+
+async def lock_plan(connection: AsyncConnection, context: TenantContext, version_id: UUID) -> PlanVersion:
+    """The version as it is, which nobody else edits or moves until the transaction ends. Raises
+    PlanVersionNotFound."""
+    scope = (await _existing(connection, version_id)).scope
+    await versions_table.lock_scope(connection, context.tenant_id, scope)
+    await versions_table.lock_version(connection, version_id)
+    return await _existing(connection, version_id)
 
 
 async def applied_progress(connection: AsyncConnection, version_id: UUID) -> Progress:
@@ -179,9 +189,16 @@ async def applied_progress(connection: AsyncConnection, version_id: UUID) -> Pro
 async def make_move(
     connection: AsyncConnection, context: TenantContext, version: PlanVersion, move: Move, *, actor: Actor
 ) -> PlanVersion:
-    """Move a version that `version_to_move` answered, with its audit events and the event of a publication. The
-    database makes the freeze of a published one due (migration 6f2b9d4e8a13)."""
+    """Move a version that `version_to_move` or `lock_plan` answered, with its audit events and the event of a
+    publication. One that goes back to draft has its demand review signed again. The database makes the freeze of a
+    published one due (migration 6f2b9d4e8a13)."""
     to = after(move, version.status)
+    if move is Move.REOPEN:
+        seq = (await adjustments_table.progress(connection, version.id)).last
+        review = await demand_reviews_table.get_review(connection, version.id, seq)
+        if review is not None:
+            await demand_reviews_table.start_round(connection, context.tenant_id, review)
+            await put_review_reminder(connection, context.tenant_id, version.id, review.due_at)
     if to is PlanStatus.PUBLISHED:
         replaced = await versions_table.published_version(connection, version.scope)
         if replaced is not None:

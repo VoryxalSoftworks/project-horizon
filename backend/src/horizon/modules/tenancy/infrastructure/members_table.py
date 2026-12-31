@@ -231,6 +231,13 @@ async def users_of_admins(connection: AsyncConnection) -> list[str]:
     return list((await connection.execute(found.order_by(members.c.user_id))).scalars())
 
 
+async def users_with_roles(connection: AsyncConnection, roles: Collection[str], limit: int) -> list[str]:
+    """The active users with one of these roles, for the worker."""
+    held = members.c.roles.overlap(sorted(roles))
+    found = select(members.c.user_id).where(members.c.state == MemberState.ACTIVE.value, held)
+    return list((await connection.execute(found.order_by(members.c.user_id).limit(limit))).scalars())
+
+
 async def count_active(connection: AsyncConnection, roles: frozenset[str]) -> int:
     """How many active members hold any of `roles`. It reads no column that the worker may not."""
     held = members.c.roles.overlap(sorted(roles))

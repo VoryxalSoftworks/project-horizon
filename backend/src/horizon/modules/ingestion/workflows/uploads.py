@@ -41,7 +41,7 @@ with workflow.unsafe.imports_passed_through():
         InvalidHierarchy,
         MasterDataRejected,
     )
-    from horizon.modules.ingestion.application.balances import load_balances
+    from horizon.modules.ingestion.application.balances import load_balances, tell_balances
     from horizon.modules.ingestion.application.processing import inspect_upload, stage_batch
     from horizon.modules.ingestion.application.quality import validate_batch
     from horizon.modules.ingestion.application.readiness import profile_snapshot
@@ -218,7 +218,9 @@ class HistoryActivities:
                 batch_id = UUID(arg.batch_id)
                 inventory = await inventory_snapshot_of(self._unit_of_work, _tenant(), batch_id)
                 if inventory is not None:
-                    return await load_balances(*stores, _tenant(), inventory, activity.heartbeat)
+                    loaded_rows = await load_balances(*stores, _tenant(), inventory, activity.heartbeat)
+                    await tell_balances(self._unit_of_work, _tenant(), inventory)
+                    return loaded_rows
                 snapshot = await demand_snapshot_of(self._unit_of_work, _tenant(), batch_id)
                 if snapshot is None:
                     return 0

@@ -24,6 +24,7 @@
   "test_run_retention.py": 72,
   "test_bridge_agent_binary.py": 70,
   "test_cross_tenant_access.py": 64,
+  "test_distribution.py": 60,
   "test_policy_simulations.py": 60,
   "test_supplier_copies.py": 60,
   "test_workflow.py": 58,

@@ -26,7 +26,7 @@ Starting is not doing: each kind of work runs on a worker of its queue. The kind
 | `members-sync` | `horizon-identity` |
 | `scim-apply`, `supplier-access` | `horizon-identity` |
 | `sample-load` | `horizon-ingest`, then `horizon-forecast` |
-| `erased-records`, `sso-reminder`, `support-access` | none: the scheduler does it itself |
+| `erased-records`, `sso-reminder`, `support-access`, `sop-deadline`, `demand-review-deadline` | none: the scheduler does it itself |
 
 The charts deploy a worker for each queue ([the workers](workers.md)). Work of a queue whose worker is down starts, waits and ends at its own time limit, and the scheduler counts it as started: `WorkerQueueUnserved` tells of it.
 
