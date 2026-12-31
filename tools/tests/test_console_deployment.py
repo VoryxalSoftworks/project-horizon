@@ -214,6 +214,7 @@ NAMES_IT = {
     "infra/keycloak/README.md",
     "infra/keycloak/horizon-platform-realm.json",
     "infra/scripts/console-images.sh",
+    "infra/scripts/preview-images.sh",
     "infra/scripts/preview-workflow.sh",
     "infra/scripts/smoke.sh",
     # Another console: MinIO's, or the cloud provider's.
