@@ -13,7 +13,9 @@ PREFIX = "/v1/scim/v2"
 SCIM_JSON = "application/scim+json"
 ERROR_SCHEMA = "urn:ietf:params:scim:api:messages:2.0:Error"
 # Parts of SCIM that Horizon does not have, by the segment of the path that names them (09-api-design §4).
-_UNSUPPORTED = frozenset({"bulk", "me", "groups", ".search"})
+_UNSUPPORTED = frozenset({"bulk", "me", ".search"})
+
+MAX_GROUP_BODY = 2 * 1024 * 1024  # bytes: a request can name all of a group's 10,000 members
 
 
 class ScimResponse(JSONResponse):
@@ -22,6 +24,12 @@ class ScimResponse(JSONResponse):
 
 def is_scim(path: str) -> bool:
     return path == PREFIX or path.startswith(PREFIX + "/")
+
+
+def body_limit_of(path: str, otherwise: int) -> int:
+    """The most bytes that a request to this path sends."""
+    groups = f"{PREFIX}/Groups"
+    return MAX_GROUP_BODY if path == groups or path.startswith(f"{groups}/") else otherwise
 
 
 def is_unsupported(path: str) -> bool:

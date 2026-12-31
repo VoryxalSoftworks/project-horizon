@@ -2,17 +2,20 @@
 # HMAC of the user's name under this key, which never leaves KMS. Nobody stores one. Whoever may make these MACs can sign
 # in as any tenant's ClickHouse user, so the key policy names each of them:
 # - the api, and the workers that read or load ClickHouse;
-# - the operator job and the provisioner, which create tenants with their users;
-# - the migration job, which makes the retention user where there is none.
+# - the operator job, which creates tenants with their users;
+# - the migration job, which makes the users that are no tenant's where there are none.
+# The provisioner, which creates tenants too, is not one of them: a worker makes the users of its tenants (ADR-0031).
 #
 # As with the grants' key, no IAM policy elsewhere in the account can use it: the account keeps its administration, never
 # its use. Until the roles are named nobody can make a password.
 
 locals {
-  # Those that create tenants, or prepare their stores. They make passwords, and none of them may use a tenant's key.
+  # The jobs that create tenants, or prepare their stores. They make passwords.
   tenant_makers = var.clickhouse_password_roles == null ? [] : [
-    var.clickhouse_password_roles.operator, var.clickhouse_password_roles.provisioner, var.clickhouse_password_roles.migrations,
+    var.clickhouse_password_roles.operator, var.clickhouse_password_roles.migrations,
   ]
+  # None of these may use a tenant's key.
+  tenant_key_strangers = concat(local.tenant_makers, var.provisioner_role == null ? [] : [var.provisioner_role])
   clickhouse_password_makers = var.clickhouse_password_roles == null ? [] : distinct(concat(
     [var.clickhouse_password_roles.api], var.clickhouse_password_roles.workers, local.tenant_makers,
   ))
@@ -67,14 +70,19 @@ resource "aws_kms_key" "clickhouse_passwords" {
   lifecycle {
     # What creates tenants' keys can use none of them (tenant_keys.tf).
     precondition {
-      condition     = length(setintersection(local.tenant_makers, concat(local.tenant_key_users, local.tenant_key_sealers, local.tenant_key_lake))) == 0
+      condition     = length(setintersection(local.tenant_key_strangers, concat(local.tenant_key_users, local.tenant_key_sealers, local.tenant_key_lake))) == 0
       error_message = "The operator job, the provisioner and the migration job use no tenant's key: name none of their roles in tenant_key_roles."
     }
     # A key keeps the policy it was made with, so the check above comes before the first one: tenant_key_policy, without
     # which no key is made, exists only from the apply that names both.
     precondition {
-      condition     = var.tenant_key_roles == null || var.clickhouse_password_roles != null
-      error_message = "Name clickhouse_password_roles with tenant_key_roles: Terraform then checks that what creates tenants' keys uses none."
+      condition     = var.tenant_key_roles == null || (var.clickhouse_password_roles != null && var.provisioner_role != null)
+      error_message = "Name clickhouse_password_roles and provisioner_role with tenant_key_roles: Terraform then checks that what creates tenants' keys uses none."
+    }
+    # It creates tenants and reads none of them.
+    precondition {
+      condition     = var.provisioner_role == null || !contains(local.clickhouse_password_makers, coalesce(var.provisioner_role, "none"))
+      error_message = "The provisioner makes no ClickHouse password: its role is in none of clickhouse_password_roles."
     }
   }
 }

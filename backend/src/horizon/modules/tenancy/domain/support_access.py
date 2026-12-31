@@ -17,6 +17,24 @@ MIN_REASON, MAX_REASON = 10, 500  # characters
 MAX_HOURS = 4
 MAX_READS = 1000  # of one access
 
+# What support may see is a list with a version, which an approval names: the one that the tenant admin's screen showed.
+# Whatever shows more, a view or a column, is a new version, here and in `support.reading` (a test compares the two).
+FIRST_LIST = 1  # of an approval that names none
+LIST_VERSION = 2  # the newest
+SINCE = {  # each view, and the first version of the list that has it
+    "forecast_runs": 1,
+    "data_loads": 1,
+    "data_quality": 1,
+    "plan_versions": 2,
+    "forecast_schedules": 2,
+    "settings": 2,
+    "agents": 2,
+    "source_mappings": 2,
+    "source_mapping_versions": 2,
+    "webhooks": 2,
+    "webhook_deliveries": 2,
+}
+
 
 class SupportAccessState(StrEnum):
     WAITING = "waiting"  # for a tenant admin's answer
@@ -49,6 +67,7 @@ class SupportAccess:
     ended_at: datetime | None  # None also for one whose time is over and whose end nobody has written yet
     reads: int
     seen_at: datetime  # the database's clock at the read: what `state` goes by
+    list_version: int  # of what support may see, once it is approved
     answered_by: str | None = None  # a user of the tenant: only the tenant is told
     ended_by_user: str | None = None  # the same
 
@@ -65,6 +84,11 @@ class SupportAccess:
         if self.ended_at is not None or self.seen_at >= self.answer_by:
             return SupportAccessState.UNANSWERED
         return SupportAccessState.WAITING
+
+    @property
+    def covers(self) -> int | None:
+        """The version of the list that was approved; None when nothing was."""
+        return self.list_version if self.approved else None
 
     @property
     def over_at(self) -> datetime | None:

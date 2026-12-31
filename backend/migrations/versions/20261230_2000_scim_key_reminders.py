@@ -10,8 +10,8 @@ before its key ends (issue #592).
 - Each tenant with a provisioning key gets its `scim-key-reminder` row of `core.due_work`, due now.
 
 Revision ID: 6e3a9d5c1b84
-Revises: 5f1c8e3a9d27
-Create Date: 2026-12-30 12:00:00
+Revises: d7a4c2e81b56
+Create Date: 2026-12-30 20:00:00
 """
 
 from collections.abc import Sequence
@@ -19,7 +19,7 @@ from collections.abc import Sequence
 from alembic import op
 
 revision: str = "6e3a9d5c1b84"
-down_revision: str | Sequence[str] | None = "5f1c8e3a9d27"
+down_revision: str | Sequence[str] | None = "d7a4c2e81b56"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

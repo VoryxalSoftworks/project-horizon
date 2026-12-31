@@ -42,6 +42,7 @@ from horizon.modules.tenancy.domain.sso import (
 )
 from horizon.modules.tenancy.infrastructure.sso_secrets import SealedSecret
 
+MAX_EARLIER = 10  # changes of the pairs in a row that were not made
 metadata = MetaData(schema="tenancy")
 domains = Table(
     "sso_domains",
@@ -62,6 +63,7 @@ connections = Table(
     Column("provider", Text, nullable=False),
     Column("settings", JSONB, nullable=False),
     Column("pairs", JSONB, nullable=False),
+    Column("earlier_pairs", JSONB, nullable=False),  # each list that Keycloak can have until `pairs` are made
     Column("enabled", Boolean, nullable=False),
     Column("secret_ends_on", Date),
     Column("secret", LargeBinary),
@@ -167,11 +169,17 @@ async def put_connection(
 ) -> bool:
     """Write what is asked for. Without `secret`, one that still waits for the worker stays. False, and nothing written,
     when the version before this one is no longer the last."""
+    # The API's requests about a connection come one after the other, so nobody else replaces these pairs meanwhile.
+    earlier = await pairs_known(connection) or [()]
+    if len(earlier) > MAX_EARLIER:
+        # The first is the last one that was made. The empty one stands for those left out: with it no role is taken.
+        earlier = [earlier[0], (), *earlier[-(MAX_EARLIER - 1) :]]
     stored = {name: value for name, value in asdict(settings).items() if name != "provider" and value}
     values: dict[str, object] = {
         "provider": settings.provider.value,
         "settings": stored,
         "pairs": [asdict(pair) for pair in pairs],
+        "earlier_pairs": [[asdict(pair) for pair in each] for each in earlier],
         "enabled": enabled,
         "secret_ends_on": secret_ends_on,
         "sign_out": sign_out,
@@ -206,6 +214,23 @@ async def finish_connection(connection: AsyncConnection, version: int, *, error_
     if error_code is None:
         values |= {"secret": null(), "secret_key": null(), "sign_out": False}
     await connection.execute(update(connections).where(connections.c.version == version).values(**values))
+
+
+async def pairs_known(connection: AsyncConnection) -> list[tuple[GroupRole, ...]]:
+    """Every list of pairs that can be what decides at a sign-in: the one that was made or, while the last change is not
+    made, the one asked for and each that came before it. A change may have stopped half way, or been replaced by the
+    next one. None without a connection."""
+    columns = connections.c.status, connections.c.pairs, connections.c.earlier_pairs
+    row = (await connection.execute(select(*columns))).one_or_none()
+    if row is None:
+        return []
+    lists = [row.pairs] if row.status == SsoStatus.DONE.value else [*(row.earlier_pairs or [[]]), row.pairs]
+    found: list[tuple[GroupRole, ...]] = []
+    for pairs in lists:
+        each = tuple(sorted((GroupRole(**pair) for pair in pairs), key=lambda pair: (pair.group, pair.role)))
+        if each not in found:
+            found.append(each)
+    return found
 
 
 async def groups_decide(connection: AsyncConnection) -> bool:

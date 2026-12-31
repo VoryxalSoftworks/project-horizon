@@ -270,6 +270,12 @@ async def due_entries(connection: AsyncConnection, limit: int) -> list[Entry]:
     return [_entry(row) for row in await connection.execute(query)]
 
 
+async def get_entry(connection: AsyncConnection, user_id: UUID) -> Entry | None:
+    """The person's row, not locked; None for somebody the directory deleted."""
+    row = (await connection.execute(select(scim_users).where(_c.id == user_id, _LIVE))).one_or_none()
+    return None if row is None else _entry(row)
+
+
 async def lock_entry(connection: AsyncConnection, entry: Entry) -> Entry | None:
     """The row, locked until the transaction ends. None when it changed since `entry` was read, or another run made it.
     Whoever clears its mark waits meanwhile."""

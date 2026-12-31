@@ -30,6 +30,7 @@ from horizon.modules.audit.api import Actor
 from horizon.modules.tenancy.application.members_sync import sync_members
 from horizon.modules.tenancy.application.organizations import IdentityProviderRefused
 from horizon.modules.tenancy.application.scim_access import ScimDirectory, look_again
+from horizon.modules.tenancy.application.scim_group_access import tidy_groups
 from horizon.modules.tenancy.application.sso_outsiders import OutsiderDirectory, delete_outsiders, settle_domains
 from horizon.modules.tenancy.domain.errors import MembersSyncRefused, TenancyError
 from horizon.modules.tenancy.workflows.members_sync import COMPARE, FAIL
@@ -124,6 +125,7 @@ class MembersSyncActivities:
             raise ApplicationError(f"the database failed ({state})", type="database") from None
         if not synced.closed:
             await self._shut_out_the_inactive(context, actor)
+            await self._tidy_groups(context)
         if synced.lost_its_admins:
             logger.error("the tenant has no tenant admin now", extra=names)
             self._admins_lost.add(1)
@@ -143,6 +145,13 @@ class MembersSyncActivities:
             return
         if found:
             logger.warning("inactive people who had access", extra={**names, "count": found})
+
+    async def _tidy_groups(self, context: TenantContext) -> None:
+        try:
+            await tidy_groups(self._unit_of_work, context)
+        except (TenancyError, SQLAlchemyError) as error:  # tomorrow again: nothing depends on it
+            names = {"tenant_id": str(context.tenant_id), "error": type(error).__name__}
+            logger.error("groups of the directory not tidied", extra=names)
 
     def _ended(self, outcome: Outcome) -> None:
         self._runs.add(1, {"outcome": outcome.value})

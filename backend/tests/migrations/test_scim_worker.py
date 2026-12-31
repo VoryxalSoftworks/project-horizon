@@ -529,4 +529,10 @@ def test_the_scheduler_starts_the_worker_while_something_is_left(
         await acme.work()
         assert await look(acme) is None and len(started) == 1
 
+        await acme.pair(("Planners", "viewer"))  # the groups' work is done by the same workflow
+        await acme.add_group("Planners", await acme.add("bia"))
+        assert await look(acme) == now + scim_apply_starter.LOOK and len(started) == 2
+        await acme.work()
+        assert await look(acme) is None and len(started) == 2
+
     with_companies(tenants, scenario)

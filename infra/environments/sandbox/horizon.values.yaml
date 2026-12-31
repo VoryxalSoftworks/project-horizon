@@ -25,5 +25,4 @@ provisioner:
   network:
     destinations:
       postgres: { cidrs: [10.244.0.0/16] }
-      clickhouse: { cidrs: [10.244.0.0/16] }
       collector: { cidrs: [10.244.0.0/16] }

@@ -115,8 +115,7 @@ function Address() {
         </p>
       </div>
       <p className="text-sm text-fg-muted">
-        {intl.formatMessage({ id: "admin.directory.addressHint" })}{" "}
-        {intl.formatMessage({ id: "admin.directory.groupsOff" })}
+        {intl.formatMessage({ id: "admin.directory.addressHint" })}
       </p>
     </div>
   );

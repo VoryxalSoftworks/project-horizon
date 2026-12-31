@@ -170,7 +170,7 @@ def test_the_migration_enrols_the_keys_that_exist(
 ) -> None:
     slugs = ("with-key", "with-reader", "with-revoked", "with-ended")
     made = [asyncio.run(new_tenant(tenants, slug)).tenant_id for slug in slugs]
-    command.downgrade(alembic_config(), "5f1c8e3a9d27")
+    command.downgrade(alembic_config(), "d7a4c2e81b56")
     kinds = (
         ("scim.provision", "NULL", "now() + interval '9 days'"),
         ("data.read", "NULL", "now() + interval '9 days'"),

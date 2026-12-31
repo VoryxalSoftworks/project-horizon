@@ -47,6 +47,3 @@ stringData:
   HORIZON_PG_HOST: postgres
   HORIZON_PG_PASSWORD: provision_rt-local
   HORIZON_KEYCLOAK_PROVISIONER_SECRET: horizon-provisioner-local-not-a-secret
-  HORIZON_CH_URL: http://clickhouse:8123
-  HORIZON_CH_KEY: local-clickhouse-passwords
-  HORIZON_CH_PROVISIONER_PASSWORD: horizon-provisioner-local-not-a-secret

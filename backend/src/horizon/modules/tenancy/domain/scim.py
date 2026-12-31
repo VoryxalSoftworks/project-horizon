@@ -15,7 +15,7 @@ from uuid import UUID
 
 from horizon.modules.tenancy.domain.errors import ScimInvalid
 from horizon.modules.tenancy.domain.members import normal_email
-from horizon.modules.tenancy.domain.scim_filter import CORE, Condition, Path, parse_path
+from horizon.modules.tenancy.domain.scim_filter import CORE, Condition, Path, parse_path, without_schema
 
 LIST = "urn:ietf:params:scim:api:messages:2.0:ListResponse"
 PATCH = "urn:ietf:params:scim:api:messages:2.0:PatchOp"
@@ -125,12 +125,12 @@ class Draft:
         """Set what `path` names; null clears it. `adding` to several values leaves the others."""
         attribute = _checked(path)
         if attribute == "username":
-            self._person = replace(self._person, user_name=_text(value, "userName") or "")
+            self._person = replace(self._person, user_name=checked_text(value, "userName") or "")
         elif attribute == "active":
             if value is not None:
                 self._person = replace(self._person, active=_boolean(value))
         elif attribute in _TEXTS:
-            self._set(_TEXTS[attribute], _text(value, attribute))
+            self._set(_TEXTS[attribute], checked_text(value, attribute))
         elif attribute == "name":
             self._put_name(path, value)
         elif attribute == "emails":
@@ -149,7 +149,7 @@ class Draft:
     def _put_name(self, path: Path, value: object) -> None:
         if path.part is not None:
             if path.part in _NAMES:
-                self._set(_NAMES[path.part], _text(value, path.part))
+                self._set(_NAMES[path.part], checked_text(value, path.part))
             return
         if value is None:
             self._set("given_name", None)
@@ -167,7 +167,7 @@ class Draft:
             return  # a home address, say: Horizon keeps the one of work
         if path.part is not None:
             if path.part == "value":
-                self._set("email", _text(value, "emails"))
+                self._set("email", checked_text(value, "emails"))
             return
         self._set("email", _work_address(value, instead_of=self._person.email if adding else None))
 
@@ -205,7 +205,8 @@ def _checked(path: Path, *, read_only: bool = False) -> str:
     raise ScimInvalid("no such attribute", "invalidPath")
 
 
-def _text(value: object, name: str) -> str | None:
+def checked_text(value: object, name: str) -> str | None:
+    """A text to keep, or None for an empty one. Raises `ScimInvalid`."""
     if value is None or value == "":
         return None
     if not isinstance(value, str):
@@ -259,7 +260,7 @@ def _work_address(value: object, *, instead_of: str | None = None) -> str | None
     if not found:
         return instead_of
     best = min(found, key=lambda each: (not _same(each.get("type"), "work"), each.get("primary") is not True))
-    return _text(best["value"], "emails")
+    return checked_text(best["value"], "emails")
 
 
 # ---- answers --------------------------------------------------------------------------------------------------- #
@@ -282,28 +283,28 @@ def shown(user: ScimUser, base: str, *, only: frozenset[str], without: frozenset
         "active": user.has_access,
         "meta": {
             "resourceType": "User",
-            "created": _instant(user.created_at),
-            "lastModified": _instant(user.updated_at),
+            "created": instant(user.created_at),
+            "lastModified": instant(user.updated_at),
             "location": f"{base}/Users/{user.id}",
         },
     }
     return {
         each: value
         for each, value in found.items()
-        if value is not None and (each in ("schemas", "id") or _wanted(each, only, without))
+        if value is not None and (each in ("schemas", "id") or is_wanted(each, only, without))
     }
 
 
 def names_of(text: str | None) -> frozenset[str]:
     """The attributes a client names in `attributes` or `excludedAttributes`."""
-    names = (each.strip().lower().removeprefix(f"{CORE.lower()}:") for each in (text or "").split(","))
+    names = (without_schema(each.strip().lower()) for each in (text or "").split(","))
     return frozenset(each for each in names if each)
 
 
-def _wanted(name: str, only: frozenset[str], without: frozenset[str]) -> bool:
+def is_wanted(name: str, only: frozenset[str], without: frozenset[str]) -> bool:
     name = name.lower()
     return name not in without and (not only or name in {each.partition(".")[0] for each in only})
 
 
-def _instant(at: datetime) -> str:
+def instant(at: datetime) -> str:
     return at.astimezone(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")

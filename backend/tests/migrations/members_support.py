@@ -91,6 +91,8 @@ class InMemoryDirectory:
         self._user(user_id).roles |= roles
 
     async def revoke_roles(self, user_id: UUID, roles: frozenset[str]) -> None:
+        self._call("revoke_roles")
+        await self._pause("revoke_roles")
         self._user(user_id).roles -= roles
 
     async def end_sessions(self, user_id: UUID) -> None:

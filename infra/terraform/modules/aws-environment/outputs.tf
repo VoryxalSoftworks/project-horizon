@@ -26,7 +26,7 @@ output "agent_plan_key" {
 }
 
 output "clickhouse_key" {
-  description = "HORIZON_CH_KEY of the api, the workers with ClickHouse, the operator job, the provisioner and the migration job."
+  description = "HORIZON_CH_KEY of the api, the workers with ClickHouse, the operator job and the migration job."
   value       = aws_kms_alias.clickhouse_passwords.name
 }
 

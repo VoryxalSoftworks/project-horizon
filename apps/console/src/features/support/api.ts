@@ -10,6 +10,14 @@ export type SupportRun = Schemas["SupportRunOut"];
 export type SupportRunDetail = Schemas["SupportRunDetailOut"];
 export type SupportLoad = Schemas["SupportLoadOut"];
 export type SupportQuality = Schemas["SupportQualityOut"];
+export type SupportPlanVersion = Schemas["SupportPlanVersionOut"];
+export type SupportSchedule = Schemas["SupportScheduleOut"];
+export type SupportSettings = Schemas["SupportSettingsOut"];
+export type SupportAgent = Schemas["SupportAgentOut"];
+export type SupportMapping = Schemas["SupportMappingOut"];
+export type SupportMappingVersion = Schemas["SupportMappingVersionOut"];
+export type SupportWebhook = Schemas["SupportWebhookOut"];
+export type SupportDelivery = Schemas["SupportDeliveryOut"];
 
 /** An access of a tenant, by their ids. */
 export interface AccessKey {
@@ -111,6 +119,107 @@ export function lookAtQuality(
     api.GET(
       "/console/v1/tenants/{tenant_id}/support-accesses/{access_id}/quality-reports/{batch_id}",
       { params: { path: { ...of(key), batch_id: batchId } } },
+    ),
+  );
+}
+
+export function lookAtPlans(
+  api: ConsoleApi,
+  key: AccessKey,
+  cursor?: string,
+): Promise<Page<SupportPlanVersion>> {
+  return body(
+    api.GET("/console/v1/tenants/{tenant_id}/support-accesses/{access_id}/plan-versions", {
+      params: { path: of(key), query: query(cursor) },
+    }),
+  );
+}
+
+export function lookAtSchedules(
+  api: ConsoleApi,
+  key: AccessKey,
+  cursor?: string,
+): Promise<Page<SupportSchedule>> {
+  return body(
+    api.GET("/console/v1/tenants/{tenant_id}/support-accesses/{access_id}/forecast-schedules", {
+      params: { path: of(key), query: query(cursor) },
+    }),
+  );
+}
+
+export function lookAtAgents(
+  api: ConsoleApi,
+  key: AccessKey,
+  cursor?: string,
+): Promise<Page<SupportAgent>> {
+  return body(
+    api.GET("/console/v1/tenants/{tenant_id}/support-accesses/{access_id}/agents", {
+      params: { path: of(key), query: query(cursor) },
+    }),
+  );
+}
+
+export function lookAtMappings(
+  api: ConsoleApi,
+  key: AccessKey,
+  cursor?: string,
+): Promise<Page<SupportMapping>> {
+  return body(
+    api.GET("/console/v1/tenants/{tenant_id}/support-accesses/{access_id}/source-mappings", {
+      params: { path: of(key), query: query(cursor) },
+    }),
+  );
+}
+
+export function lookAtWebhooks(
+  api: ConsoleApi,
+  key: AccessKey,
+  cursor?: string,
+): Promise<Page<SupportWebhook>> {
+  return body(
+    api.GET("/console/v1/tenants/{tenant_id}/support-accesses/{access_id}/webhooks", {
+      params: { path: of(key), query: query(cursor) },
+    }),
+  );
+}
+
+export function lookAtDeliveries(
+  api: ConsoleApi,
+  key: AccessKey,
+  cursor?: string,
+): Promise<Page<SupportDelivery>> {
+  return body(
+    api.GET("/console/v1/tenants/{tenant_id}/support-accesses/{access_id}/webhook-deliveries", {
+      params: { path: of(key), query: query(cursor) },
+    }),
+  );
+}
+
+export function lookAtSettings(api: ConsoleApi, key: AccessKey): Promise<SupportSettings> {
+  return body(
+    api.GET("/console/v1/tenants/{tenant_id}/support-accesses/{access_id}/settings", {
+      params: { path: of(key) },
+    }),
+  );
+}
+
+const VERSIONS = 5; // of a mapping at a time: each has its whole definition
+
+export function lookAtVersions(
+  api: ConsoleApi,
+  key: AccessKey,
+  mappingId: string,
+  cursor?: string,
+): Promise<Page<SupportMappingVersion>> {
+  return body(
+    api.GET(
+      "/console/v1/tenants/{tenant_id}/support-accesses/{access_id}/source-mappings/{mapping_id}/versions",
+      {
+        params: {
+          path: { ...of(key), mapping_id: mappingId },
+          query: { ...query(cursor), limit: VERSIONS },
+        },
+      },
     ),
   );
 }

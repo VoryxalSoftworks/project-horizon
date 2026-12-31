@@ -67,9 +67,12 @@ export interface Sent {
     quantity?: number;
     revision?: number;
     format?: string;
+    automatic?: boolean;
   };
   key: string | null;
 }
+
+const SETTINGS = "/inventory/replenishment-settings";
 
 /** What a page of the fake has. */
 export const PAGE = 100;
@@ -79,6 +82,10 @@ export class FakePurchases {
   rows: Suggestion[] = [];
   calculations: Calculation[] = [calculation()];
   releases: Release[] = [];
+  /** Whether calculations start by themselves. */
+  automatic = true;
+  /** Answers the reads of that instead of the API, while it is set. */
+  settingsRefused?: Response;
   /** Every request but the reads, in order. */
   sent: Sent[] = [];
   /** The queries of the reads of the list. */
@@ -115,6 +122,8 @@ export class FakePurchases {
       if (path === "/replenishment-calculations") return list(this.calculations);
       if (path === "/purchase-releases" && request.method === "GET") return list(this.releases);
       if (path === "/recommendations") return this.list(Object.fromEntries(searchParams));
+      if (path === SETTINGS && request.method === "GET")
+        return this.settingsRefused?.clone() ?? Response.json({ automatic: this.automatic });
       if (request.method === "GET") return apiFor(me)(request);
       this.sent.push({
         path,
@@ -145,6 +154,10 @@ export class FakePurchases {
   }
 
   private write({ path, body, key }: Sent, by: string): Response {
+    if (path === SETTINGS) {
+      this.automatic = body.automatic === true;
+      return Response.json({ automatic: this.automatic });
+    }
     const made = key === null ? undefined : this.made.get(key);
     if (made !== undefined)
       return Response.json(

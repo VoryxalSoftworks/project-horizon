@@ -204,6 +204,7 @@ POSTGRESQL: Mapping[str, Retention] = {
     "sop.stage_owners": Retention(RecordClass.BUSINESS, "With its cycle", EnforcedBy.CASCADE, "sop.stages"),
     "sop.stages": Retention(RecordClass.BUSINESS, "With its cycle", EnforcedBy.CASCADE, "sop.cycles"),
     "sop.tasks": Retention(RecordClass.BUSINESS, "With its cycle", EnforcedBy.CASCADE, "sop.stages"),
+    "tenancy.clickhouse_users": _until_erased(RecordClass.TECHNICAL),
     "tenancy.closings": _ERASED,
     "tenancy.erasures": _ERASED,
     "tenancy.feature_flags": _CONFIGURATION,
@@ -211,6 +212,13 @@ POSTGRESQL: Mapping[str, Retention] = {
     "tenancy.members": _MEMBER,
     "tenancy.platform_flags": _CONFIGURATION,
     "tenancy.retention_holds": _CONFIGURATION,
+    "tenancy.scim_group_changes": Retention(
+        RecordClass.TECHNICAL, "Until the change is made", EnforcedBy.PROCESS, "horizon.entrypoints.worker"
+    ),
+    "tenancy.scim_group_members": _until_erased(
+        RecordClass.PERSONAL, "While the user is in the group, or until the tenant is erased"
+    ),
+    "tenancy.scim_groups": _CONFIGURATION,
     "tenancy.scim_users": _until_erased(RecordClass.PERSONAL),
     "tenancy.support_accesses": _until_erased(RecordClass.EVIDENCE),
     "tenancy.sso_connections": _CONFIGURATION,
