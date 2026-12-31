@@ -309,8 +309,10 @@ def join(root: Path, *, finish: bool = False) -> int:
     try:
         generate(root)
     except (subprocess.CalledProcessError, OSError) as error:
-        raise RuntimeError(f"{error}\nThe merge is there, but the contracts were not made again. Install the packages "
-                           "(`uv sync --project backend --all-groups`, `corepack pnpm install`) and use --finish") from error
+        raise RuntimeError(
+            f"{error}\nThe merge is there, but the contracts were not made again. Install the packages "
+            "(`uv sync --project backend --all-groups`, `corepack pnpm install`) and use --finish"
+        ) from error
     print(f"\nJoined and staged. Read `git diff --cached {MAIN}`, run `tools/check.py --changed`, then commit.")
     return 0
 
