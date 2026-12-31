@@ -127,7 +127,10 @@ SUPPORT_LINES = {
     "webhook_deliveries": "webhooks",
 }
 # Codes of SCIM (#134), which only a company's directory gets.
-OF_SCIM = {"scim_busy", "scim_invalid", "scim_user_exists", "scim_user_not_found"}
+OF_SCIM = {"scim_busy", "scim_invalid", "scim_user_exists", "scim_user_not_found"} | {
+    "scim_group_exists",
+    "scim_group_not_found",
+}
 # Codes only the internal admin console answers, whose app has its own words (ADR-0031).
 OF_CONSOLE = {"tenant_request_not_found", "tenant_request_open", "tenant_requests_full"}
 # Codes only operator commands answer, on a terminal: tenant-close and tenant-reopen (ADR-0026), user-export,

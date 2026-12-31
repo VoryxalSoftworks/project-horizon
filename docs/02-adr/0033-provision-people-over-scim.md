@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Accepted. Amends [ADR-0024](0024-api-keys-as-a-second-credential.md) §5; extends [ADR-0023](0023-identity-worker.md) and [ADR-0032](0032-sign-in-through-a-tenants-own-provider.md) |
+| **Status** | Accepted, amended by [ADR-0035](0035-take-roles-away-by-scim-groups.md) (groups). Amends [ADR-0024](0024-api-keys-as-a-second-credential.md) §5; extends [ADR-0023](0023-identity-worker.md) and [ADR-0032](0032-sign-in-through-a-tenants-own-provider.md) |
 | **Date** | 2026-12-29 |
 | **Deciders** | Recorded in [#134](https://github.com/VoryxalSoftworks/project-horizon/issues/134) |
 | **Related** | [08 §2.2](../01-architecture/08-multi-tenancy-and-security.md#22-provisioning-by-a-tenants-own-directory-scim) · [09 §4](../01-architecture/09-api-design.md#4-bulk-data-endpoints) · [Customer provisioning](../04-operations/customer-provisioning.md) |

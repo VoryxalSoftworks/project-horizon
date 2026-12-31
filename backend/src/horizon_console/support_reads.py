@@ -50,7 +50,7 @@ STATEMENT_TIMEOUT = "5s"  # the longest a read goes on after the access ended
 
 class View(StrEnum):
     """What support may look at: the views of the schema `support` (migrations 20261229_1900_support_access and
-    20261230_1100_support_access_lists)."""
+    20261230_1900_support_access_lists)."""
 
     FORECAST_RUNS = "forecast_runs"
     DATA_LOADS = "data_loads"

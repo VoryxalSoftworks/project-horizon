@@ -145,7 +145,9 @@ class _Entry:
     place: dict[str, Any] | None = None
     editing: bool = False
     next_beat: float = 0.0
-    shown: str = ""  # the last people sent, so that the same ones are not sent again
+    shown: str = ""  # the newest people sent, or kept for `join`, so that the same ones are not sent again
+    let_in: bool = False  # their own read found the row. Until then the others see them, and they are told nothing
+    missed: bool = False  # the hub found no row meanwhile, and did not say so
 
 
 @dataclass(eq=False)
@@ -230,7 +232,7 @@ class LiveHub:
         sweep = time.monotonic() + SWEEP
         tenant = self._tenants.setdefault(viewer.context.tenant_id, _Tenant(viewer.context, next_sweep=sweep))
         room = tenant.rooms.setdefault(key, _Room(viewer.context, topic, row))
-        room.viewers.setdefault(viewer, _Entry())  # before the read, so that no change falls in between
+        entry = room.viewers.setdefault(viewer, _Entry())  # before the read, so that no change falls in between
         try:
             async with asyncio.timeout(READ_WITHIN):
                 found = await topic.read(self._unit_of_work, viewer.context, [row])
@@ -244,6 +246,12 @@ class LiveHub:
             return False
         self._show(room, found[row])
         self._tell_state(viewer, room)
+        if not entry.let_in:
+            entry.let_in = True
+            if entry.shown:  # who was there while this was read
+                viewer.tell(json.loads(entry.shown))
+            if entry.missed:  # deleted since this read, or made before it: the hub's next read says which
+                room.dirty = True
         room.people_dirty = True
         return True
 
@@ -353,7 +361,11 @@ class LiveHub:
 
     def _arrived(self, room: _Room, state: TopicState | None) -> None:
         if state is None:  # deleted by its retention
-            for viewer in list(room.viewers):
+            room.moving_since = None  # who still joins keeps the room, and no work goes on
+            for viewer, entry in list(room.viewers.items()):
+                if not entry.let_in:  # `join` answers them
+                    entry.missed = True
+                    continue
                 self.leave(viewer, room.topic.kind, room.id)
                 viewer.tell({"type": "gone", "topic": room.name})
         elif self._show(room, state):
@@ -431,12 +443,13 @@ class LiveHub:
     def _tell_people(
         self, viewer: Viewer, entry: _Entry, room: _Room, people: list[dict[str, Any]] | None, count: int
     ) -> None:
-        """`people` None: not known now."""
+        """`people` None: not known now. Who is not let in yet gets the newest of these from `join`."""
         message = {"type": "presence", "topic": room.name, "people": people, "count": count}
         said = json.dumps(message, sort_keys=True)
         if said != entry.shown:
             entry.shown = said
-            viewer.tell(message)
+            if entry.let_in:
+                viewer.tell(message)
 
     async def _emails(self, tenant: _Tenant, topic: LiveTopic, users: Collection[str]) -> dict[str, str | None]:
         now = time.monotonic()

@@ -339,7 +339,7 @@ def test_a_request_that_stopped_after_its_organization_is_completed(
 
     async def scenario() -> None:
         settings = load_settings(local_database_role=PROVISIONER)
-        async with console() as http, work_as(PROVISIONER) as work, open_stores(settings) as stores:
+        async with console() as http, work_as(PROVISIONER) as work, open_stores(settings, work) as stores:
             asked = await http.post("/tenant-requests", json={"slug": name, "name": "Acme"})
             with pytest.raises(Stopped):
                 await run_due(work, replace(stores, create_key=stopped))

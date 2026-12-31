@@ -169,6 +169,10 @@ def _billing_activities(resources: Resources) -> Sequence[Callable[..., Any]]:
     return billing.worker_activities(resources.unit_of_work, count, lake=resources.lake, serving=serving)
 
 
+def _clickhouse_users_activities(resources: Resources) -> Sequence[Callable[..., Any]]:
+    return tenancy.clickhouse_users_activities(resources.unit_of_work, resources.clickhouse, resources.identities)
+
+
 def _audit_activities(resources: Resources) -> Sequence[Callable[..., Any]]:
     digests = audit.DigestStore(
         resources.storage, lock_days=resources.audit_lock_days, versioned=resources.object_retention
@@ -222,8 +226,10 @@ REGISTRY: dict[str, Registration] = {
         uses_clickhouse=False,
     ),
     billing.BILLING_TASK_QUEUE: Registration(
-        workflows=billing.WORKFLOWS,
-        activity_factories=[_billing_activities],
+        # And the ClickHouse users of a new tenant (ADR-0031): this worker holds the key of their passwords anyway, and
+        # its queue is never full of loads.
+        workflows=[*billing.WORKFLOWS, tenancy.ClickHouseUsersWorkflow],
+        activity_factories=[_billing_activities, _clickhouse_users_activities],
         max_concurrent_activities=COUNTS_AT_ONCE,
     ),
     # The audit worker (08 §10): a process of its own, as `audit_rt` and with the audit bucket's identity.

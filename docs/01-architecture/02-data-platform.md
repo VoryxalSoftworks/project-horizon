@@ -565,7 +565,7 @@ The first production cell is sized from the result of this test ([infrastructure
 | PostgreSQL: `billing.invoice_lines` | evidence | With its invoice | foreign key `billing.invoices` |
 | PostgreSQL: `billing.invoices` | evidence | 5 years after the month it was due in | database function `billing.expire_usage` |
 | PostgreSQL: `billing.plan_changes`, `forecasting.expired_runs`, `identity.api_keys`, `ingestion.agents`, `planning.expired_plans`, `tenancy.support_accesses` | evidence | Until the tenant is erased | erasure of the tenant (#462) |
-| PostgreSQL: `billing.subscriptions`, `billing.terms`, `forecasting.published_runs`, `forecasting.run_schedules`, `ingestion.agent_plans`, `ingestion.column_mappings`, `ingestion.dq_settings`, `ingestion.source_mapping_versions`, `ingestion.source_mappings`, `inventory.policies`, `inventory.replenishment_automation`, `inventory.segmentation_settings`, `inventory.supply_network_locations`, `inventory.supply_networks`, `tenancy.feature_flags`, `tenancy.platform_flags`, `tenancy.retention_holds`, `tenancy.sso_connections`, `tenancy.sso_domains`, `webhooks.endpoints` | configuration | While it is set, or until the tenant is erased | erasure of the tenant (#462) |
+| PostgreSQL: `billing.subscriptions`, `billing.terms`, `forecasting.published_runs`, `forecasting.run_schedules`, `ingestion.agent_plans`, `ingestion.column_mappings`, `ingestion.dq_settings`, `ingestion.source_mapping_versions`, `ingestion.source_mappings`, `inventory.policies`, `inventory.replenishment_automation`, `inventory.segmentation_settings`, `inventory.supply_network_locations`, `inventory.supply_networks`, `tenancy.feature_flags`, `tenancy.platform_flags`, `tenancy.retention_holds`, `tenancy.scim_groups`, `tenancy.sso_connections`, `tenancy.sso_domains`, `webhooks.endpoints` | configuration | While it is set, or until the tenant is erased | erasure of the tenant (#462) |
 | PostgreSQL: `billing.usage_daily`, `billing.usage_warnings` | evidence | 5 years after its month | database function `billing.expire_usage` |
 | PostgreSQL: `catalog.channels`, `catalog.channels_history`, `catalog.customers`, `catalog.customers_history`, `catalog.hierarchies`, `catalog.hierarchy_leaves`, `catalog.hierarchy_levels`, `catalog.hierarchy_nodes`, `catalog.hierarchy_versions`, `catalog.item_locations`, `catalog.items`, `catalog.items_history`, `catalog.locations`, `catalog.locations_history`, `forecasting.events`, `ingestion.batches`, `ingestion.uploads`, `inventory.policy_simulations`, `inventory.purchase_releases`, `inventory.recommendations`, `inventory.replenishment_calculations`, `sop.cycles` | business | Until the tenant is erased | erasure of the tenant (#462) |
 | PostgreSQL: `core.consumed_events`, `core.outbox` | technical | 7 days after delivery | scheduled workflow `outbox-dispatch` |
@@ -577,7 +577,7 @@ The first production cell is sized from the result of this test ([infrastructure
 | PostgreSQL: `ingestion.demand_snapshot_files`, `ingestion.demand_snapshots`, `ingestion.dq_readiness` | business | The last 26 versions, and those in use | database function `ingestion.remove_demand_snapshots` |
 | PostgreSQL: `ingestion.dq_batch_profiles`, `ingestion.dq_reports`, `ingestion.dq_series` | derived | Until the tenant is erased | erasure of the tenant (#462) |
 | PostgreSQL: `ingestion.inventory_snapshot_files`, `ingestion.inventory_snapshots` | business | The last 26 versions, and those in use | database function `ingestion.remove_inventory_snapshots` |
-| PostgreSQL: `ingestion.retention_sweeps`, `ingestion.source_mapping_runs` | technical | Until the tenant is erased | erasure of the tenant (#462) |
+| PostgreSQL: `ingestion.retention_sweeps`, `ingestion.source_mapping_runs`, `tenancy.clickhouse_users` | technical | Until the tenant is erased | erasure of the tenant (#462) |
 | PostgreSQL: `notifications.deliveries` | personal | With its notice | foreign key `notifications.notices` |
 | PostgreSQL: `notifications.notices` | personal | 90 days | scheduled workflow `notification-mail` |
 | PostgreSQL: `planning.comment_mentions` | personal | With its comment | foreign key `planning.comments` |
@@ -593,6 +593,8 @@ The first production cell is sized from the result of this test ([infrastructure
 | PostgreSQL: `sop.stages` | business | With its cycle | foreign key `sop.cycles` |
 | PostgreSQL: `tenancy.closings`, `tenancy.erasures` | evidence | 5 years after the certificate of the tenant's erasure | database function `tenancy.expire_erased` |
 | PostgreSQL: `tenancy.member_changes`, `tenancy.scim_users` | personal | Until the tenant is erased | erasure of the tenant (#462) |
+| PostgreSQL: `tenancy.scim_group_changes` | technical | Until the change is made | process `horizon.entrypoints.worker` |
+| PostgreSQL: `tenancy.scim_group_members` | personal | While the user is in the group, or until the tenant is erased | erasure of the tenant (#462) |
 | PostgreSQL: `tenancy.tenant_requests` | evidence | 90 days after it ended | process `horizon.entrypoints.provisioner` |
 | PostgreSQL: `tenancy.tenants` | configuration | 5 years after the certificate of the tenant's erasure | database function `tenancy.expire_erased` |
 | PostgreSQL: `webhooks.deliveries` | technical | 90 days | scheduled workflow `webhook-delivery` |

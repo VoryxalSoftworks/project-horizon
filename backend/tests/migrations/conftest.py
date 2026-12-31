@@ -131,7 +131,7 @@ def tenants(local_lake: None) -> Iterator[list[TenantContext]]:
 
 async def _drop_clickhouse(clickhouse: ClickHouse, admin: Credentials, database: str) -> None:
     """The database and everything named after it: its tenants' users, row policies, roles and profiles."""
-    roles = [f"{database}_{name}" for name in ("reader", "batch", "retention", "provisioner")]
+    roles = [f"{database}_{name}" for name in ("reader", "batch", "retention", "tenant_users")]
     users = await clickhouse.query(
         admin,
         "SELECT DISTINCT user_name FROM system.role_grants "

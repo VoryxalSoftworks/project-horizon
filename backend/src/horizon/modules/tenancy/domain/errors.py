@@ -99,6 +99,10 @@ class TenantNotActive(TenancyError):
     title = "Tenant not active"
 
 
+class ClickHouseUsersNotMade(Exception):  # noqa: N818 - a wait that ended, which no route answers
+    """No worker made the tenant's ClickHouse users in time. They may still come."""
+
+
 class TenantNotClosed(TenancyError):
     """The tenant was never closed: there is nothing to reopen."""
 
@@ -398,12 +402,28 @@ class ScimUserExists(TenancyError):
     scim_type = "uniqueness"
 
 
+class ScimGroupNotFound(TenancyError):
+    code = "scim_group_not_found"
+    status = 404
+    title = "No such group"
+
+
+class ScimGroupExists(TenancyError):
+    """Another group of the tenant's directory has this `externalId`, or this name and no `externalId`."""
+
+    code = "scim_group_exists"
+    status = 409
+    title = "Group exists"
+    scim_type = "uniqueness"
+
+
 class ScimBusy(TenancyError):
-    """The identity worker is making a change of this user, and holds their row meanwhile."""
+    """The identity worker is making a change of this user, or another request changes the tenant's groups or adds a
+    user: those run one after the other."""
 
     code = "scim_busy"
     status = 503
-    title = "A change of this user is being made"
+    title = "A change of this user or group is being made"
     retry_in = 10
 
 
