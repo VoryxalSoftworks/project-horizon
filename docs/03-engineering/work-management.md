@@ -107,6 +107,12 @@ Views: filter issues by `label:status:ready`, `label:status:blocked`, etc., or b
 - **Reminder:** 12 hours before the deadline the owner is mentioned in a reminder (once per deadline).
 - **Expiry:** at the deadline the sweep, which runs every 6 hours, releases the claim, removes the assignee, records the reason on the claim card and in a comment, and returns the issue to `status:ready`, or `status:blocked` if a prerequisite has since regressed, or `status:in-review` if its work is merged and waits for evidence.
 
+### The work so far
+
+The commits of an issue's branch are on GitHub from the first one, as `wip/<number>-<slug>` ([`tools/save_work.py`](../../tools/save_work.py)): Claude Code sends them after each commit and at the end of a turn, and any other agent or person runs the command. The branch has no pull request and starts no checks. The repository is public, so every commit is scanned for secrets first; with a finding, or without gitleaks and Docker, nothing is sent and the agent says so. What is not committed stays on the PC.
+
+When a claim expires or is released, workbot's comment names the branch, and whoever claims the issue goes on from there. The tool never overwrites commits that somebody else put on it. Workbot removes the branch once the issue is done.
+
 ## 5. Dependencies and completion evidence
 
 A prerequisite is **done** only when it is closed as completed **and** carries `evidence:verified`. Workbot adds that label when the issue is closed and its evidence checks out; otherwise it reopens the issue and says why.

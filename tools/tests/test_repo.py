@@ -283,11 +283,23 @@ def test_claude_hook_covers_claim_and_pr() -> None:
     assert group["matcher"] == "Bash|PowerShell"
     commands = ("gh issue comment", "gh pr create")
     conditions = {f"{tool}({command} *)" for tool in ("Bash", "PowerShell") for command in commands}
-    assert {hook["if"] for hook in group["hooks"]} == conditions
-    for hook in group["hooks"]:
+    reminders = [hook for hook in group["hooks"] if any("enrol.py" in arg for arg in hook["args"])]
+    assert {hook["if"] for hook in reminders} == conditions
+    for hook in reminders:
         assert [hook["command"], *hook["args"]][-1] == "--hook", "the hook only reminds; the agent runs --auto itself"
         script = hook["args"][-2].replace("${CLAUDE_PROJECT_DIR}", str(ROOT))
         assert Path(script).is_file()
+
+
+def test_claude_hooks_save_the_work() -> None:
+    """Issue #634: after a commit and at the end of a turn, the branch of an issue goes to GitHub."""
+    hooks = json.loads((ROOT / ".claude" / "settings.json").read_text(encoding="utf-8"))["hooks"]
+    after = [hook for hook in hooks["PostToolUse"][0]["hooks"] if any("save_work.py" in arg for arg in hook["args"])]
+    assert {hook["if"] for hook in after} == {"Bash(git commit *)", "PowerShell(git commit *)"}
+    ((end,),) = [group["hooks"] for group in hooks["Stop"]]
+    for hook in (*after, end):
+        assert [hook["command"], *hook["args"]] == [
+            "uv", "run", "--no-project", "${CLAUDE_PROJECT_DIR}/tools/save_work.py", "--hook"]
 
 
 def test_every_agent_gets_the_runner_rule() -> None:
