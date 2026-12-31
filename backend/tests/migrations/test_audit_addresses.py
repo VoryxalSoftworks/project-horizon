@@ -370,11 +370,15 @@ def test_the_earlier_clock_counts_and_a_tenant_must_be_bound(
 ) -> None:
     async def scenario() -> None:
         acme = await new_tenant(tenants, "acme")
-        await visited(connect, migrated, acme, six_months_before(now()) - timedelta(hours=1))
+        late = now() - timedelta(hours=20)
+        event = six_months_before(now()) - timedelta(hours=1)
+        # The 30th and the 31st can both be six months after the 30th: then the event is due by either clock.
+        due_by_both = event <= six_months_before(late)
+        await visited(connect, migrated, acme, event)
         async with runtime(AUDITOR) as (work, _):
-            behind = await clear_addresses(work, acme, clock=now() - timedelta(hours=20))
+            behind = await clear_addresses(work, acme, clock=late)
             ahead = await clear_addresses(work, acme, clock=now() + timedelta(hours=20))
-            assert (behind, ahead) == (cleared(0), cleared(1))
+            assert (behind, ahead) == ((cleared(1), cleared(0)) if due_by_both else (cleared(0), cleared(1)))
         auditor = await connect(AUDITOR, migrated)
         try:
             with pytest.raises(asyncpg.InsufficientPrivilegeError, match="no tenant is bound"):
