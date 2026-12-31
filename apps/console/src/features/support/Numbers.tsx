@@ -14,7 +14,6 @@ import {
   lookAtSeries,
   supportError,
   type SupportCodes,
-  type SupportPlanNumbers,
 } from "./api";
 import { Time, useRefusal, type SectionProps } from "./parts";
 
@@ -264,13 +263,11 @@ export function PlanNumbers({
   const [typed, setTyped] = useState("");
   const [wanted, setWanted] = useState<Wanted>({ item: "", only: false });
   const [round, setRound] = useState(0);
-  const [about, setAbout] = useState<SupportPlanNumbers>();
   const [opened, setOpened] = useState<string>();
   const pages = usePages(
     async (cursor) => {
       const page = await lookAtPlanNumbers(api, access, versionId, wanted, cursor);
-      setAbout(page);
-      return page;
+      return { items: [page], next_cursor: page.next_cursor };
     },
     `${versionId} ${wanted.item} ${String(wanted.only)} ${String(round)}`,
   );
@@ -279,7 +276,9 @@ export function PlanNumbers({
     setOpened(undefined);
     setWanted({ item: typed.trim(), only: only && typed.trim() !== "" });
   };
+  const about = pages.items.at(-1);
   const periods = about?.periods ?? [];
+  const rows = pages.items.flatMap((page) => page.items);
   return (
     <section className="flex flex-col gap-3">
       <form
@@ -331,10 +330,10 @@ export function PlanNumbers({
         </Said>
       )}
       {pages.state === "ready" && about?.pending === true && <Said id="support.numbers.pending" />}
-      {pages.state === "ready" && about?.loaded_at != null && pages.items.length === 0 && (
+      {pages.state === "ready" && about?.loaded_at != null && rows.length === 0 && (
         <Said id="support.empty" />
       )}
-      {pages.items.length > 0 && (
+      {rows.length > 0 && (
         <>
           <div className="overflow-x-auto">
             <table className="text-sm">
@@ -358,7 +357,7 @@ export function PlanNumbers({
                   </th>
                 </tr>
               </thead>
-              {pages.items.map((row) => (
+              {rows.map((row) => (
                 <tbody key={row.series_id} className="border-t border-line-subtle align-top">
                   {(["forecast", "plan"] as const).map((value) => (
                     <tr key={value}>

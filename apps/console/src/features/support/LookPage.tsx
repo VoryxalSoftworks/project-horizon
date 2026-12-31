@@ -217,7 +217,12 @@ function Runs(props: SectionProps) {
   const { api } = useConsole();
   const { day } = useFormat();
   const [round, setRound] = useState(0);
-  const [opened, setOpened] = useState<string>();
+  const [opened, setOpened] = useState<{ id: string; part: "settings" | "numbers" }>();
+  const toggle = (id: string, part: "settings" | "numbers") => {
+    setOpened((before) => (before?.id === id && before.part === part ? undefined : { id, part }));
+  };
+  const isOpen = (id: string, part: "settings" | "numbers") =>
+    opened?.id === id && opened.part === part;
   const pages = usePages((cursor) => lookAtRuns(api, access, cursor), String(round));
   useRefusal(pages.code, onRefused);
   return (
@@ -241,48 +246,41 @@ function Runs(props: SectionProps) {
             <Time key="f" at={run.finished_at} />,
           ]}
           more="support.settings"
-          isOpen={opened === run.id}
+          isOpen={isOpen(run.id, "settings")}
           onToggle={() => {
-            setOpened((before) => (before === run.id ? undefined : run.id));
+            toggle(run.id, "settings");
           }}
+          second={
+            covers < NUMBERS_SINCE
+              ? undefined
+              : {
+                  more: "support.numbers",
+                  isOpen: isOpen(run.id, "numbers"),
+                  onToggle: () => {
+                    toggle(run.id, "numbers");
+                  },
+                }
+          }
         >
-          <Detail load={() => lookAtRun(api, access, run.id)} id={run.id} onRefused={onRefused}>
-            {(found) => (
-              <dl className="flex flex-col gap-3">
-                <Fact name="support.snapshot">{found.snapshot_id}</Fact>
-                <Fact name="support.inventory">{found.inventory_snapshot_id ?? "—"}</Fact>
-                <Fact name="support.version">{found.code_version}</Fact>
-                <Fact name="support.settings">
-                  <Json value={found.configuration} />
-                </Fact>
-              </dl>
-            )}
-          </Detail>
-          {covers >= NUMBERS_SINCE && <Numbers {...props} runId={run.id} />}
+          {isOpen(run.id, "numbers") ? (
+            <RunNumbers {...props} runId={run.id} />
+          ) : (
+            <Detail load={() => lookAtRun(api, access, run.id)} id={run.id} onRefused={onRefused}>
+              {(found) => (
+                <dl className="flex flex-col gap-3">
+                  <Fact name="support.snapshot">{found.snapshot_id}</Fact>
+                  <Fact name="support.inventory">{found.inventory_snapshot_id ?? "—"}</Fact>
+                  <Fact name="support.version">{found.code_version}</Fact>
+                  <Fact name="support.settings">
+                    <Json value={found.configuration} />
+                  </Fact>
+                </dl>
+              )}
+            </Detail>
+          )}
         </Row>
       ))}
     </Listed>
-  );
-}
-
-/** The numbers of a run, behind a button of their own: each look is an entry in the customer's log. */
-function Numbers(props: SectionProps & { runId: string }) {
-  const intl = useIntl();
-  const [isOpen, setIsOpen] = useState(false);
-  return (
-    <div className="flex flex-col items-start gap-3 pt-3">
-      <Button
-        size="sm"
-        variant="secondary"
-        aria-expanded={isOpen}
-        onClick={() => {
-          setIsOpen(!isOpen);
-        }}
-      >
-        {intl.formatMessage({ id: "support.numbers" })}
-      </Button>
-      {isOpen && <RunNumbers {...props} />}
-    </div>
   );
 }
 

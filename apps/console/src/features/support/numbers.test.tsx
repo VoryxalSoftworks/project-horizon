@@ -168,7 +168,6 @@ const open = () => openConsole(`/tenants/${ACME}/support/a-1`, service);
 async function openRun() {
   await open();
   await press("support.runs");
-  await press("support.settings"); // the details of the run
   await press("support.numbers");
 }
 

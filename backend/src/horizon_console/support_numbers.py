@@ -4,8 +4,10 @@ This process holds no credential of ClickHouse. For each question PostgreSQL giv
 that names the record of the read, and only while the access is open. The key is good for a few seconds, for one tenant
 and for what the record names. ClickHouse shows nothing without it (`clickhouse_sql/0016_support.sql`).
 
-After each question the same key is tried once more (`_ask`): when it is no longer good, or not yet, an answer without
-rows would say that the tenant has none. And PostgreSQL is asked again before anything is shown (`Numbers._recorded`).
+Before and after each question the same key is tried alone (`_ask`): when it is no longer good, or not yet, an answer
+without rows would say that the tenant has none. A key is good for one stretch of time, so what is good before and after
+was good in between, on one server or behind an address that keeps to one. And PostgreSQL is asked again before anything
+is shown (`Numbers._recorded`).
 
 Nothing here starts work: what is not loaded is said to be so."""
 
@@ -290,13 +292,15 @@ class Numbers:
         who, setting = Credentials(given.login, given.password), {KEY_SETTING: given.key}
         door = f"support_{record.view.value.removesuffix('_numbers')}_key"
         try:
-            rows = await self.clickhouse.query(who, sql, params, setting)
-            is_open = await self.clickhouse.query(who, f"SELECT 1 AS open FROM {door} LIMIT 1", None, setting)  # noqa: S608
+            tried = f"SELECT 1 AS open FROM {door} LIMIT 1"  # noqa: S608 - a name from the code
+            before = await self.clickhouse.query(who, tried, None, setting)
+            rows = await self.clickhouse.query(who, sql, params, setting) if before else []
+            after = before and await self.clickhouse.query(who, tried, None, setting)
         except ClickHouseError as error:
             if error.code in RETRYABLE:
                 raise ServingBusy("the serving store did not answer; try again") from error
             raise
-        if not is_open:
+        if not after:
             raise SupportNumbersOpening("the numbers of this access are not open yet")
         return rows
 

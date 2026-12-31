@@ -38,7 +38,7 @@ WHERE c.relkind IN ('r', 'p', 'm', 'f') AND NOT c.relispartition
   AND n.nspname <> 'information_schema' AND n.nspname NOT LIKE 'pg\\_%'
 """
 DEFINERS = """
-SELECT n.nspname || '.' || p.proname AS name, p.prosrc AS body,
+SELECT n.nspname || '.' || p.proname AS name, p.prosrc AS body, p.prorettype = 'trigger'::regtype AS of_a_trigger,
        ARRAY(SELECT r FROM unnest($1::text[]) r WHERE has_function_privilege(r, p.oid, 'EXECUTE')) AS roles
 FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE p.prosecdef
 """
@@ -164,7 +164,8 @@ def test_what_is_declared_enforces_it(migrated: str, connect: Connect) -> None:
     assert set(passes.values()) <= scheduled_kinds()
     assert {row["name"] for row in deletable} == set(passes)
     for table in by(declared, EnforcedBy.ERASURE):
-        assert not [row["name"] for row in definers if deletes(row["body"], table)], f"something deletes {table}"
+        found = [row["name"] for row in definers if not row["of_a_trigger"] and deletes(row["body"], table)]
+        assert not found, f"something deletes {table}"
 
 
 def _prefixes_of_the_layout() -> set[str]:

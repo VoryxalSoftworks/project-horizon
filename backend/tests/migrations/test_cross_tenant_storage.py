@@ -426,10 +426,12 @@ def test_functions_with_their_owners_rights_act_on_the_bound_tenant_only(migrate
 
 
 NO_TENANT = {"schema_migrations"}  # which migrations ran
+# For the support of Horizon, which test_support_numbers_isolation.py attacks: nothing of them is for a tenant's users.
+OF_SUPPORT = "support_"
 
 
 async def serving_tables(s: Serving, database: str) -> list[str]:
-    """Every table and view but `NO_TENANT`; each must hold its rows' tenant in `tenant_id`."""
+    """Every table and view but `NO_TENANT` and `OF_SUPPORT`; each must hold its rows' tenant in `tenant_id`."""
     rows = await s.clickhouse.query(
         s.admin,
         "SELECT t.name AS table, (t.database, t.name) IN "
@@ -437,7 +439,8 @@ async def serving_tables(s: Serving, database: str) -> list[str]:
         "FROM system.tables t WHERE t.database = {db:String} ORDER BY table",
         {"db": database},
     )
-    found = {str(row["table"]): bool(row["keyed"]) for row in rows if row["table"] not in NO_TENANT}
+    tables = {str(row["table"]): bool(row["keyed"]) for row in rows}
+    found = {name: keyed for name, keyed in tables.items() if name not in NO_TENANT and not name.startswith(OF_SUPPORT)}
     assert all(found.values()), f"give the table a tenant_id, or list it in NO_TENANT with what it holds: {found}"
     return list(found)
 
@@ -490,6 +493,19 @@ def test_no_tenant_user_reaches_another_tenants_projection(clickhouse_database: 
             assert await writes(s, table, await s.identities.batch(acme), acme) is (table not in read_only), table
 
         assert await sweep_serving(s, tables, acme, globex) == []
+
+        of_support = await s.clickhouse.query(
+            s.admin,
+            "SELECT name FROM system.tables WHERE database = {db:String} AND startsWith(name, {prefix:String})",
+            {"db": clickhouse_database, "prefix": OF_SUPPORT},
+        )
+        assert of_support
+        for table in (str(row["name"]) for row in of_support):
+            for user in (await s.identities.reader(acme), await s.identities.batch(acme)):
+                with pytest.raises(ClickHouseError) as refused:
+                    await s.clickhouse.query(user, f"SELECT 1 FROM {identifier(table)}")  # noqa: S608 - from the catalog
+                assert refused.value.code == ACCESS_DENIED, table
+                assert not await writes(s, table, user, acme), table
 
         # The same sweep, once a migration has dropped a policy, and once it has made a table without the check.
         policy = f"{identifier(f'{clickhouse_database}_own_tenant')} ON {clickhouse_database}.forecast"

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import json
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
@@ -420,6 +421,37 @@ def test_a_filter_of_the_caller_says_nothing_of_another_tenants_row(stack: str, 
                 assert await told(numbers, view, key), f"{view}: the attack does not see an open table"
                 await numbers.clickhouse.execute(numbers.admin, f"CREATE {policy} USING {kept['f']} TO {user}")
                 assert not await told(numbers, view, key), view
+
+    attacked(stack, connect, attack)
+
+
+def test_a_look_reads_its_part_of_a_table_and_not_the_whole(stack: str, connect: Connect) -> None:
+    """The tenant is in a policy and not in the question, and ClickHouse still finds it by the order of the table."""
+    rows, run_id = 200_000, uuid.uuid4()
+
+    async def attack(numbers: Store, console: Attacker, globex: UUID) -> None:
+        for what in (RUN, PLAN):
+            await numbers.plant(console.tenant, what, what)
+        for table in ("forecast", "forecast_series_by_code"):
+            await numbers.clickhouse.execute(
+                numbers.admin,
+                f"INSERT INTO {table} (tenant_id, run_id, series_id, item_code) SELECT "  # noqa: S608 - the two above
+                "{t:UUID}, {r:UUID}, number, leftPad(toString(number), 6, '0') FROM numbers({n:UInt32})",
+                {"t": console.tenant, "r": run_id, "n": rows},
+            )
+        for what, view, which in (
+            (RUN, "support_run_forecast", "series_id = 100000"),
+            (PLAN, "support_plan_series_by_code", "item_code >= '100000' AND item_code <= '100049'"),
+        ):
+            answer = await numbers.clickhouse._send(
+                numbers.login,
+                f"SELECT count() AS n FROM {view} WHERE run_id = {{r:UUID}} AND {which} FORMAT JSONEachRow",  # noqa: S608
+                {"r": run_id},
+                {KEY_SETTING: what, "wait_end_of_query": 1},
+                body_is_query=True,
+            )
+            assert json.loads(answer.text)["n"] in (1, "1", 50, "50")
+            assert int(json.loads(answer.headers["X-ClickHouse-Summary"])["read_rows"]) < rows / 5, view
 
     attacked(stack, connect, attack)
 
