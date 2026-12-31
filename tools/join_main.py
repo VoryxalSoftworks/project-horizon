@@ -9,6 +9,7 @@ It settles, and stages:
 - the version of the backend: that of `main`, one minor higher when the branch had moved it;
 - the table of test times and the catalogues of texts, when both sides added keys. A key that both changed stays
   yours to decide;
+- the backlog of the roadmap, when both sides added items at the same place;
 - new migrations of the branch: behind the last one of `main`, in their order, and with file names that sort after it.
 
 Every other conflict stays as git left it and is listed, with the places that still name an old parent or file. It
@@ -22,6 +23,8 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
+import tomllib
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -32,6 +35,7 @@ VERSION = "backend/src/horizon/__init__.py"
 VERSIONS = "backend/migrations/versions"
 TIMES = "backend/tests/integration_times.json"
 CATALOGUE = re.compile(r"apps/[^/]+/src/i18n/[^/]+\.json")
+BACKLOG = re.compile(r"\.github/roadmap/backlog/[^/]+\.toml")
 # Each contract with the module that writes it, its client and the package that generates that.
 CONTRACTS = (
     ("api/openapi.yaml", "horizon.entrypoints.openapi", "packages/api-client-ts/src/schema.ts",
@@ -41,6 +45,9 @@ CONTRACTS = (
 )
 GENERATED = {path for contract, _, client, _ in CONTRACTS for path in (contract, client) if path}
 _REVISION = re.compile(r'^(revision|down_revision)\b[^=\n]*= *"([0-9a-f]+)"', re.MULTILINE)
+_CONFLICT = re.compile(
+    r"^<{7} [^\n]*\n(?P<ours>.*?)^\|{7} [^\n]*\n(?P<base>.*?)^={7}\n(?P<theirs>.*?)^>{7} [^\n]*\n", re.MULTILINE | re.DOTALL
+)
 _STAMP = re.compile(r"^(\d{8}_\d{4})_(.+\.py)$")
 
 
@@ -109,6 +116,28 @@ def settle_keys(root: Path, path: str, base: str) -> bool:
     if merged is None:
         return False
     settle(root, path, json.dumps(merged, indent=2, ensure_ascii=False) + "\n")
+    return True
+
+
+def merged_items(marked: str) -> str | None:
+    """A text with conflicts in git's `diff3` style, with what `main` added before what we did. None when one of them is
+    about lines that were there before."""
+    if any(found["base"].strip() for found in _CONFLICT.finditer(marked)):
+        return None
+    return _CONFLICT.sub(lambda found: f"{found['theirs'].rstrip()}\n\n{found['ours'].lstrip()}", marked)
+
+
+def settle_items(root: Path, path: str, base: str) -> bool:
+    with tempfile.TemporaryDirectory() as folder:
+        sides = []
+        for commit in ("HEAD", base, "MERGE_HEAD"):
+            sides.append(str(Path(folder, commit)))
+            Path(folder, commit).write_text(at(root, commit, path), encoding="utf-8", newline="\n")
+        merged = merged_items(git(root, "merge-file", "-p", "--diff3", *sides, ok=tuple(range(128))))
+    if merged is None:
+        return False
+    tomllib.loads(merged)
+    settle(root, path, merged)
     return True
 
 
@@ -262,6 +291,8 @@ def join(root: Path, *, finish: bool = False) -> int:
                 git(root, "checkout", "--theirs", "--", path)
                 git(root, "add", "--", path)
             elif (path == TIMES or CATALOGUE.fullmatch(path)) and settle_keys(root, path, base):
+                print(f"settled {path}")
+            elif BACKLOG.fullmatch(path) and settle_items(root, path, base):
                 print(f"settled {path}")
         print(f"version {settle_version(root, base)}")
     for line in settle_migrations(root):

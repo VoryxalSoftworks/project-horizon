@@ -24,7 +24,7 @@
 
 ### When `main` moved on
 
-`uv run --no-project tools/join_main.py` joins `main` into your branch. It settles what a machine can: the contracts and their clients, the version of the API, the table of test times, texts that both sides added, and the order of new migrations. It lists the conflicts that need reading, makes no commit and pushes nothing. After you resolved those, run it with `--finish`.
+`uv run --no-project tools/join_main.py` joins `main` into your branch. It settles what a machine can: the contracts and their clients, the version of the API, the table of test times, texts and roadmap items that both sides added, and the order of new migrations. It lists the conflicts that need reading, makes no commit and pushes nothing. After you resolved those, run it with `--finish`.
 
 What keeps the queue short:
 

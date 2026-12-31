@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
+import tomllib
 from collections.abc import Mapping
 from pathlib import Path
 
@@ -16,6 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import join_main  # noqa: E402
 
 TEXTS = "apps/web/src/i18n/en.json"
+BACKLOG = ".github/roadmap/backlog/phase-0.toml"
 
 
 def git(root: Path, *args: str) -> str:
@@ -32,6 +34,10 @@ def keys(**values: object) -> str:
     return json.dumps(values, indent=2) + "\n"
 
 
+def item(key: str) -> str:
+    return f'[[issue]]\nkey = "{key}"\nprereqs = []\n'
+
+
 class Repo:
     def __init__(self, folder: Path) -> None:
         self.origin, self.root = folder / "origin", folder / "clone"
@@ -44,6 +50,7 @@ class Repo:
             TEXTS: keys(hello="Hello", bye="Bye"),
             f"{join_main.VERSIONS}/20260101_0900_first.py": migration("aaa1", None),
             "notes.md": "one\n",
+            BACKLOG: item("first"),
         })
         git(folder, "clone", "-q", "-c", "core.autocrlf=false", str(self.origin), str(self.root))
         self.name(self.root)
@@ -127,6 +134,22 @@ def test_a_text_that_both_changed_stays_in_conflict(repo: Repo, capsys: pytest.C
     for path, text in {TEXTS: keys(hello="Hi", bye="Bye"), "notes.md": "both\n"}.items():
         join_main.settle(repo.root, path, text)
     assert join_main.join(repo.root, finish=True) == 0
+
+
+def test_items_added_to_the_backlog_by_both_are_all_there(repo: Repo) -> None:
+    repo.ours({BACKLOG: item("first") + "\n# mine\n" + item("mine")})
+    repo.theirs({BACKLOG: item("first") + "\n# other\n" + item("other")})
+
+    assert join_main.join(repo.root) == 0
+    assert [each["key"] for each in tomllib.loads(repo.read(BACKLOG))["issue"]] == ["first", "other", "mine"]
+
+
+def test_an_item_that_both_changed_stays_in_conflict(repo: Repo) -> None:
+    repo.ours({BACKLOG: item("mine")})
+    repo.theirs({BACKLOG: item("other")})
+
+    assert join_main.join(repo.root) == 1
+    assert join_main.unmerged(repo.root) == [BACKLOG]
 
 
 @pytest.mark.parametrize(
