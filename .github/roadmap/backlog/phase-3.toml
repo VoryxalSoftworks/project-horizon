@@ -61,6 +61,21 @@ outcome = "Planners read and write plan versions from Excel, under the same perm
 acceptance = ["Excel add-in writes to plan versions", "Conflicts handled like grid edits"]
 prereqs = ["p1-adjustments", "p1-public-api"]
 
+[[issue]]
+key = "p3-excel-addin-tryout"
+milestone = "m3-channels"
+area = "planning"
+title = "planning: try the Excel add-in in a real Excel"
+outcome = "A person has tried the add-in in a real Excel, on the web, on Windows and on Mac, and it is known to work there or what does not is an issue."
+acceptance = [
+  "Every line of the list in docs/04-operations/excel-add-in.md has a result for Excel on the web, on Windows and on Mac",
+  "The addresses that may frame the pane are those that Excel on the web was seen to use",
+  "The document no longer says that the add-in was not tried in a real Excel",
+]
+prereqs = ["p3-excel-addin", "p0-sandbox-edge"]
+evidence = "acceptance"
+evidence_details = "A maintainer reviews the results of the list, tried in the sandbox with synthetic data."
+
 # =========================================================================== M3.4 Finance and collaboration
 
 [[issue]]

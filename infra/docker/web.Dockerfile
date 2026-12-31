@@ -23,5 +23,7 @@ FROM nginxinc/nginx-unprivileged:1.29-alpine@sha256:0c79d56aee561a1d81c63f00eee5
 COPY infra/docker/web/nginx.conf /etc/nginx/conf.d/default.conf
 COPY infra/docker/web/headers.inc /etc/nginx/conf.d/headers.inc
 COPY infra/docker/web/csp-origins.inc /etc/nginx/conf.d/csp-origins.inc
+COPY infra/docker/web/excel-headers.inc /etc/nginx/conf.d/excel-headers.inc
+COPY infra/docker/web/excel-origins.inc /etc/nginx/conf.d/excel-origins.inc
 COPY --from=build /repo/apps/web/dist /usr/share/nginx/html
 EXPOSE 8080

@@ -304,9 +304,17 @@ Horizon processes mostly **business data**. Personal data is limited to: users o
 | inventory.policy_simulations: Policy simulations the user asked for | As long as the record | The customer's business record. Without the account and the member row, the id leads to nobody |
 | inventory.recommendations: Purchase suggestions the user decided on | As long as the record | The customer's business record. Without the account and the member row, the id leads to nobody |
 | inventory.purchase_releases: Purchase releases the user made | As long as the record | The customer's business record. Without the account and the member row, the id leads to nobody |
+| inventory.supply_networks: Supply networks the user saved | As long as the record | The customer's business record. Without the account and the member row, the id leads to nobody |
 | planning.demand_reviews: Demand reviews the user set | As long as the record | The customer's business record. Without the account and the member row, the id leads to nobody |
 | planning.demand_review_owners: Demand reviews the user owns | As long as the record | The customer's business record. Without the account and the member row, the id leads to nobody |
 | planning.demand_review_sign_offs: Plans the user signed off | As long as the record | The customer's business record. Without the account and the member row, the id leads to nobody |
+| sop.cycles: S&OP cycles the user made | As long as the record | The customer's business record. Without the account and the member row, the id leads to nobody |
+| sop.stages: S&OP stages the user passed | As long as the record | The customer's business record. Without the account and the member row, the id leads to nobody |
+| sop.stage_owners: S&OP stages the user owns | As long as the record | The customer's business record. Without the account and the member row, the id leads to nobody |
+| sop.stage_moves: S&OP stages the user passed or reopened | As long as the record | The customer's business record. Without the account and the member row, the id leads to nobody |
+| sop.tasks: S&OP tasks assigned to the user | As long as the record | The customer's business record. Without the account and the member row, the id leads to nobody |
+| sop.tasks: S&OP tasks the user made | As long as the record | The customer's business record. Without the account and the member row, the id leads to nobody |
+| sop.tasks: S&OP tasks the user marked done or cancelled | As long as the record | The customer's business record. Without the account and the member row, the id leads to nobody |
 | planning.fva_results: What the user's plan edits did to the accuracy | As long as the record | The customer's business record. Without the account and the member row, the id leads to nobody |
 | identity.api_keys: API keys the user created | As long as the record | The customer's business record. Without the account and the member row, the id leads to nobody |
 | webhooks.endpoints: Webhook endpoints the user created | As long as the record | The customer's business record. Without the account and the member row, the id leads to nobody |
@@ -314,7 +322,7 @@ Horizon processes mostly **business data**. Personal data is limited to: users o
 | tenancy.support_accesses: Support accesses the user answered | As long as the record | The customer's business record. Without the account and the member row, the id leads to nobody |
 | tenancy.support_accesses: Support accesses the user ended | As long as the record | The customer's business record. Without the account and the member row, the id leads to nobody |
 | audit.events: What the user did, and what was done to their account | 5 years; address and browser, 6 months | Append-only and sealed: removing an event would look like tampering. It holds ids, never a name |
-| core.outbox: The id of who asked for a run, until its notice is made | Until it is delivered and purged | Technical: an event on its way to a worker, with ids only |
+| core.outbox: The id of who asked for a run or a purchase calculation, until its notice is made | Until it is delivered and purged | Technical: an event on its way to a worker, with ids only |
 | platform.idempotency_keys: The stored answer of a request, for one that is repeated | 24 hours, then purged daily | Technical: it can hold an invited address, and nothing in it says whose it is |
 | A notice of a run that ended after the deletion: the user's id | 90 days | The run was already going. The same command, run again, deletes it |
 | Digests of the audit log: ids and hashes | 6 years | Locked in the audit bucket for 5 of them: nobody can shorten it |
@@ -406,7 +414,9 @@ A user is told in the app and by mail when a forecast run they started, or whose
 - **Comments.** The event `planning.comment_added` has the ids of the comment and the plan version. Whom it tells is read when the event is handled, so a comment that was deleted meanwhile tells nobody. Each person gets one notice per comment, the mention first, and nobody one of their own.
 - **The end of a company sign-in's certificate or secret.** The event `tenancy.sso_ending` has only the number of days left. Whom it tells is read when it is handled: every active tenant admin of the tenant. The notice and the mail have the last day and a link to the settings, and no name of the provider or the application.
 - **The end of the key of a company's directory** (§2.2). The event `identity.scim_key_ending`, handled in the same way. The notice and the mail have the last day and a link to the settings, and do not name the key.
+- **Deadlines** ([planning engine §7](05-planning-engine.md#7-sop-cycle), [#45](https://github.com/VoryxalSoftworks/project-horizon/issues/45)). The events `sop.deadline` and `planning.review_deadline` have ids, the round and the deadline. Whom they tell is read when they are handled: the owners of a stage or a review who may still approve, or a task's assignee, and nobody once the stage was passed, the task was done or the deadline is another. The mail has the scope and a link to the plan, and no title of a task.
 - **Support access** (§2.3). The events `tenancy.support_requested` and `tenancy.support_opened` have only the access's id. Every active tenant admin is told, in the app and by mail, whatever they chose for other kinds. Neither the notice nor the mail has the reason or a person: the screen does.
+- **Urgent purchases** ([#553](https://github.com/VoryxalSoftworks/project-horizon/issues/553)). The event `inventory.urgent_purchases_found` has the ids of the calculation and of who asked for it. Whom it tells is read when it is handled: every active member who may decide on suggestions (`recommendations.manage`), up to 200, but not who asked. Neither the notice nor the mail has an item, a location or a quantity: the list does.
 - **Credential.** Only the notifications worker holds the mail server's password (`HORIZON_SMTP_PASSWORD`); the api, the scheduler, the gateway and every other worker refuse to start with it. Outside the local environments the connection uses TLS.
 - **Retention.** Notices and their deliveries are deleted after 90 days.
 

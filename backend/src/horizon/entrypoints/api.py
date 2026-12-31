@@ -69,8 +69,12 @@ from horizon.modules.inventory.http.replenishment import router as replenishment
 from horizon.modules.inventory.http.router import router as inventory_router  # no ml either
 from horizon.modules.inventory.http.simulations import router as simulation_router
 from horizon.modules.inventory.http.simulations import simulations_router
+from horizon.modules.inventory.http.supply_network import router as supply_network_router
+from horizon.modules.inventory.http.transfers import exported_transfer_release
+from horizon.modules.inventory.http.transfers import router as transfers_router
 from horizon.modules.notifications import api as notifications
 from horizon.modules.planning import api as planning
+from horizon.modules.sop import api as sop
 from horizon.modules.tenancy import api as tenancy
 from horizon.modules.webhooks import api as webhooks
 
@@ -322,6 +326,7 @@ def create_app(
     app = FastAPI(title="Horizon API", version=__version__, docs_url=None, redoc_url=None, lifespan=lifespan)
     app.state.settings = settings
     app.state.semantic_models = semantic_models
+    app.state.plan_in_cycle = sop.in_running_cycle  # who publishes and reopens a plan (05 §7)
     app.state.readiness_checks = None  # set by the lifespan; None means the app was not started
     app.state.unit_of_work = None  # set by the lifespan when the database is configured
     app.state.rate_limiter = None  # set by the lifespan when the cache is configured
@@ -353,9 +358,12 @@ def create_app(
     app.include_router(simulation_router)
     app.include_router(calculations_router(planning.published_plan))
     app.include_router(replenishment_router)
-    app.include_router(release_exports_router(exported_release))
+    app.include_router(transfers_router)
+    app.include_router(supply_network_router)
+    app.include_router(release_exports_router(exported_release, exported_transfer_release))
     app.include_router(planning.creation_router(run_pinner))
     app.include_router(planning.router)
+    app.include_router(sop.router)
     app.include_router(planning.grid_router)
     app.include_router(planning.edits_router)
     app.include_router(planning.locks_router)

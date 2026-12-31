@@ -10,8 +10,8 @@ before its key ends (issue #592).
 - Each tenant with a provisioning key gets its `scim-key-reminder` row of `core.due_work`, due now.
 
 Revision ID: 6e3a9d5c1b84
-Revises: c3f81d6a9e27
-Create Date: 2026-12-30 01:00:00
+Revises: 5f1c8e3a9d27
+Create Date: 2026-12-30 12:00:00
 """
 
 from collections.abc import Sequence
@@ -19,19 +19,29 @@ from collections.abc import Sequence
 from alembic import op
 
 revision: str = "6e3a9d5c1b84"
-down_revision: str | Sequence[str] | None = "c3f81d6a9e27"
+down_revision: str | Sequence[str] | None = "5f1c8e3a9d27"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
-# Every kind of notice there is, as 3f7a9c1e5d24 left them, and the one of the directory's key.
+# Every kind of notice there is, as 9e4b7d1c6a25 left them, and the one of the directory's key.
 KINDS = """
-    (kind IN ('run_completed', 'run_failed') AND run_id IS NOT NULL AND num_nonnulls(plan_version_id, comment_id) = 0)
-    OR (kind IN ('comment_mention', 'comment_reply') AND run_id IS NULL
-        AND num_nonnulls(plan_version_id, comment_id) = 2)
-    OR (kind IN ({alone}) AND num_nonnulls(run_id, plan_version_id, comment_id) = 0)
+    (num_nonnulls(sop_cycle_id, sop_stage, sop_task_id, calculation_id) = 0 AND (
+        (kind IN ('run_completed', 'run_failed') AND run_id IS NOT NULL
+            AND num_nonnulls(plan_version_id, comment_id) = 0)
+        OR (kind IN ('comment_mention', 'comment_reply') AND run_id IS NULL
+            AND num_nonnulls(plan_version_id, comment_id) = 2)
+        OR (kind IN ({alone}) AND num_nonnulls(run_id, plan_version_id, comment_id) = 0)))
+    OR (kind = 'urgent_purchases' AND calculation_id IS NOT NULL
+        AND num_nonnulls(run_id, plan_version_id, comment_id, sop_cycle_id, sop_stage, sop_task_id) = 0)
+    OR (kind IN ('deadline_soon', 'deadline_passed') AND num_nonnulls(run_id, comment_id, calculation_id) = 0
+        AND num_nonnulls(plan_version_id, sop_cycle_id) >= 1 AND (sop_cycle_id IS NULL) = (sop_stage IS NULL)
+        AND (sop_task_id IS NULL OR sop_cycle_id IS NOT NULL))
 """
 ALONE = "'sso_ending', 'support_requested', 'support_opened'"
-CHOSEN = "'run_completed', 'run_failed', 'comment_mention', 'comment_reply', 'sso_ending'"
+CHOSEN = (  # the others: always told
+    "'run_completed', 'run_failed', 'comment_mention', 'comment_reply', 'sso_ending', 'urgent_purchases', "
+    "'deadline_soon', 'deadline_passed'"
+)
 NEW = "'scim_key_ending'"
 OF_A_DAY = """
     CASE WHEN kind IN ({kinds}) THEN scope ~ '^[0-9]{{4}}-[0-9]{{2}}-[0-9]{{2}}$'
