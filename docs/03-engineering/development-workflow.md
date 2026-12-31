@@ -22,6 +22,17 @@
 - Every pull request gets an ephemeral **preview environment** with seeded synthetic data.
 - Review checklist: correctness, tenant context and permissions, tests, telemetry, migrations backward-compatible, docs / ADR updated if needed.
 
+### When `main` moved on
+
+`uv run --no-project tools/join_main.py` joins `main` into your branch. It settles what a machine can: the contracts and their clients, the version of the API, the table of test times, texts and roadmap items that both sides added, and the order of new migrations. It lists the conflicts that need reading, makes no commit and pushes nothing. After you resolved those, run it with `--finish`.
+
+What keeps the queue short:
+
+- **The smallest pull request goes first.** Each merge makes the others join again, and a large one costs them the most.
+- **At most two open pull requests of a person with a migration.** Each merge of a migration moves all the others. A third waits as a branch.
+- **Say early what you change in a shared file.** Before you claim an issue, look at the open pull requests for the same module.
+- **Do not wait with a finished branch for somebody else's.** Whoever is green first goes first, and the other one joins.
+
 ## 3. CI pipeline (GitHub Actions)
 
 Implemented today in `.github/workflows/ci.yml`: `backend` (ruff, format, mypy, pytest), `integration` (integration tests against PostgreSQL, ClickHouse, Valkey, MinIO, Temporal and Keycloak service containers, in five parts; among them, every migration on an empty PostgreSQL, then down one step and up again), `coverage` (one PR comment with the backend coverage of the unit and integration tests), `workbot` (the `tools/` tests), `docs` (links), `infra` (terraform fmt / validate, helm lint), `secrets` (gitleaks), `preview` (image deployed with the real chart to a kind cluster + smoke checks), plus the `horizon/dependencies` and `horizon/approval` statuses from workbot. `.github/workflows/quickstart.yml` runs the README quickstart when the files it depends on change: on Linux and Windows for every such PR, and on macOS after the merge to `main` (on Linux while the repository is private, where macOS minutes count tenfold). The API contract is checked in these jobs: a `backend` test fails while `api/openapi.yaml` differs from the app, the `web` tests fail while the TypeScript client differs from the contract, and on pull requests `backend` runs [oasdiff](https://github.com/oasdiff/oasdiff) against the base branch's contract, failing a breaking change unless `info.version` (the backend's `__version__`) moves with it: major, or minor before 1.0. Regenerate both files with `make openapi`. Locally, `uv run --project backend tools/check.py` runs the same checks, except the comparison with the base branch. The table is the target pipeline; stages are added as the code they check appears.
