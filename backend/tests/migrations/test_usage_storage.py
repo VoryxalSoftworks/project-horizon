@@ -128,7 +128,8 @@ def test_every_table_is_shared_by_the_rows_of_each_tenant(clickhouse_database: s
     async def scenario(s: Serving) -> None:
         reads = clickhouse.Serving(s.clickhouse, s.identities)
         acme, globex, nobody = await s.tenant(), await s.tenant(), await s.tenant()
-        tables = await clickhouse_erasure.tenant_tables(s.clickhouse, s.admin)
+        every = await clickhouse_erasure.tenant_tables(s.clickhouse, s.admin)
+        tables = [table for table in every if table not in clickhouse_erasure.NOT_THE_TENANTS_OWN]
         assert {*tables} == {t for t in await serving_tables(s, clickhouse_database) if not t.endswith("_all")}
         for table in tables:
             await s.clickhouse.execute(s.admin, f"SYSTEM STOP MERGES {clickhouse_database}.{table}")

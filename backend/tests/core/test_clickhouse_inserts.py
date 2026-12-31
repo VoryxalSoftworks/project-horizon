@@ -87,7 +87,8 @@ def test_it_asks_every_replica_of_a_cluster_and_never_ends_a_query() -> None:
 def test_it_knows_every_table_that_holds_rows() -> None:
     """All are written by the projection queue alone. A table of another queue leaves this list, with its reason."""
     assert set(PROJECTION_TABLES) == {table for table, kept in CLICKHOUSE.items() if kept.by is not EnforcedBy.VIEW} - {
-        "schema_migrations"
+        "schema_migrations",
+        "support_keys",  # the billing queue's: one short insert for each support access
     }
 
 

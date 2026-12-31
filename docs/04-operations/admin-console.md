@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Accepted |
-| **Last reviewed** | 2026-12-29 |
+| **Last reviewed** | 2026-12-31 |
 | **Related** | [ADR-0031](../02-adr/0031-platform-admins-and-the-admin-console.md) · [Security §2](../01-architecture/08-multi-tenancy-and-security.md#2-identity) · [The app](../01-architecture/10-frontend.md#22-the-internal-admin-console) · [The realm](../../infra/keycloak/README.md#the-platform-admins-realm) · [The workers](workers.md) |
 
 ---
@@ -20,7 +20,7 @@ One Deployment, `horizon-console`, of the `horizon` release (`infra/helm/horizon
 | `service` | `horizon-console` | `horizon_console`, on `127.0.0.1:8000` of the pod, so nginx is the only way to it from the network |
 
 - **It has no address.** There is no `Service`, so no Ingress or gateway route has anything to point to. The chart has no value for one and refuses to render a value that it does not know. `tools/tests/test_console_deployment.py` fails when anything in `infra/` gives it a way in.
-- **Nothing in the cluster connects to it, and it connects to three things** besides DNS: PostgreSQL, the identity provider and the collector (its NetworkPolicy). `sandbox` enforces no NetworkPolicy ([13 §8.2](../01-architecture/13-hosting-substrates-and-sandbox.md#82-network)): there, another pod can open nginx, and still needs the token of a platform admin.
+- **Nothing in the cluster connects to it, and it connects to three things** besides DNS: PostgreSQL, the identity provider and the collector (its NetworkPolicy). With step 6 of §2 it connects to a fourth, ClickHouse. `sandbox` enforces no NetworkPolicy ([13 §8.2](../01-architecture/13-hosting-substrates-and-sandbox.md#82-network)): there, another pod can open nginx, and still needs the token of a platform admin.
 - **It holds one credential,** the password of the database role `console_rt`. The chart names each setting, so anything else in its Secret never reaches the process. The service does not start with a credential of another process or as another database role, and its last log line names the variable.
 - **The sign-in page is not private.** The realm `horizon-platform` is on the environment's Keycloak, whose address customers use too. That page alone opens nothing: it asks for the password and the security key, and sends people back to their own computer only.
 
@@ -39,6 +39,8 @@ A person does each of these, in this order:
 
 4. **The realm** `horizon-platform` is imported, and the first platform admin has an account ([how](../../infra/keycloak/README.md#the-platform-admins-realm)).
 5. **A pull request** that changes `infra/environments/<env>/console.values.yaml`: `enabled: true`, `signIn.issuer`, the single addresses of `identityProvider`, and `telemetry.endpoint`. `ci` fails when one that is required is missing. In `sandbox` it also fails until the [capacity budget](../01-architecture/13-hosting-substrates-and-sandbox.md#51-capacity-budget) has room for 25m of CPU and 224 MiB.
+
+6. **The numbers that a customer lets support see** ([support access](support-access.md)), in the same pull request or a later one: `numbers.url`, ClickHouse's address over https, `numbers.database` where `HORIZON_CH_DATABASE` of the other roles is not `horizon`, and the addresses of `network.destinations.clickhouse`. No credential: PostgreSQL gives one with each read. Without this step the console works and says that it does not reach the numbers. The chart does not render with half of it.
 
 The next deploy starts it, and `smoke.sh` checks it. **A console that does not get ready rolls the whole deploy back,** the customers' roles included, since they are one release: a missing key of the Secret, an identity provider that is not at the addresses given, a realm that is not imported. The version before goes on running.
 

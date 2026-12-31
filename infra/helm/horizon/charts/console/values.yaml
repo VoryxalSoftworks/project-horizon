@@ -21,13 +21,20 @@ signIn:
   jwksUrl: ""
 telemetry:
   endpoint: ""  # HORIZON_OTLP_ENDPOINT, the collector. Empty: nothing is exported
-# What the pod may connect to besides DNS. There is no fourth destination. One without addresses is refused.
+# The numbers that a customer lets support see (ADR-0034) are in ClickHouse. An address and no credential: PostgreSQL gives
+# a login with each read. Empty: the console works and says that it does not reach them.
+numbers:
+  url: ""  # HORIZON_SUPPORT_CH_URL, over https when deployed
+  database: ""  # HORIZON_CH_DATABASE, as the other roles have it. Empty: horizon
+# What the pod may connect to besides DNS. There is no fifth destination. One without addresses is refused, ClickHouse's
+# only with `numbers.url`.
 network:
   destinations:
     postgres: { port: 5432, cidrs: [] }
     # On port 443 much else listens in a private network, the Kubernetes API included: single addresses, never a range.
     identityProvider: { port: 443, cidrs: [] }
     collector: { port: 4318, cidrs: [] }
+    clickhouse: { port: 8443, cidrs: [] }
 resources:
   requests: { cpu: 20m, memory: 192Mi }  # 175 MiB measured, with a sign-in and changes of a plan behind it
   limits: { memory: 384Mi }

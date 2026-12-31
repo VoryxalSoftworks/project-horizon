@@ -141,6 +141,8 @@ SUPPORT_LINES = {
     "source_mapping_versions": "connections",
     "webhooks": "webhooks",
     "webhook_deliveries": "webhooks",
+    "run_numbers": "numbers",
+    "plan_numbers": "numbers",
 }
 # Codes of SCIM (#134), which only a company's directory gets.
 OF_SCIM = {"scim_busy", "scim_invalid", "scim_user_exists", "scim_user_not_found"} | {
@@ -217,6 +219,7 @@ SUPPORT_NOTICE = {
     "schedules": ("agendamentos", "schedules", "programación"),
     "settings": ("configurações", "settings", "configuración"),
     "connections": ("conexões", "connections", "conexiones"),
+    "numbers": ("os números das previsões e dos planos", "the numbers of forecasts and plans", "los números de los pronósticos y de los planes"),
     "webhooks": ("conexões", "connections", "conexiones"),
 }
 

@@ -27,12 +27,14 @@ import {
   type AccessKey,
   type SupportSchedule,
 } from "./api";
+import { PlanNumbers } from "./Numbers";
 import {
   Detail,
   Fact,
   Json,
   Listed,
   Named,
+  NUMBERS_SINCE,
   Row,
   Time,
   useRefusal,
@@ -71,6 +73,8 @@ function List<T>({ access, onRefused, title, columns, look, children }: ListProp
 }
 
 export function Plans(props: SectionProps) {
+  const [opened, setOpened] = useState<string>();
+  const numbers = props.covers >= NUMBERS_SINCE;
   return (
     <List
       {...props}
@@ -87,6 +91,7 @@ export function Plans(props: SectionProps) {
         "review",
         "published",
         "closed",
+        ...(numbers ? (["more"] as const) : []),
       ]}
     >
       {(plan) => (
@@ -106,7 +111,14 @@ export function Plans(props: SectionProps) {
             <Time key="p" at={plan.published_at} />,
             <Time key="f" at={plan.frozen_at ?? plan.superseded_at ?? plan.freezes_at} />,
           ]}
-        />
+          more={numbers ? "support.numbers" : undefined}
+          isOpen={opened === plan.id}
+          onToggle={() => {
+            setOpened((before) => (before === plan.id ? undefined : plan.id));
+          }}
+        >
+          <PlanNumbers {...props} versionId={plan.id} runId={plan.run_id} />
+        </Row>
       )}
     </List>
   );

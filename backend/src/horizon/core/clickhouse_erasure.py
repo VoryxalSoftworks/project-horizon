@@ -27,6 +27,7 @@ from horizon.core.clickhouse import (
 from horizon.core.tenancy import TenantContext
 
 NO_TENANT = frozenset({"schema_migrations"})  # which migrations ran
+NOT_THE_TENANTS_OWN = frozenset({"support_keys"})  # erased as the others, and closed to the tenant's own user
 _TABLES = """
 SELECT t.name AS name, t.engine AS engine, (t.database, t.name) IN
     (SELECT database, table FROM system.columns WHERE name = 'tenant_id' AND type = 'UUID') AS keyed
@@ -48,7 +49,7 @@ async def tenant_tables(clickhouse: ClickHouse, admin: Credentials) -> list[str]
     found = []
     for row in await clickhouse.query(admin, _TABLES, {"db": clickhouse.database}):
         name, engine = str(row["name"]), str(row["engine"])
-        if name in NO_TENANT or engine == "Merge":  # a Merge table reads others
+        if name in NO_TENANT or engine in ("Merge", "View"):  # these read others
             continue
         if not engine.endswith("MergeTree") or not int(str(row["keyed"])):
             raise UnknownTable(name)
@@ -108,5 +109,7 @@ async def check_sight(
     rows from users that no row policy names, and an erasure would then find nothing and say that all is gone."""
     reader = await identities.reader(context.tenant_id)
     for table, rows in (await count_rows(clickhouse, admin, context)).items():
+        if table in NOT_THE_TENANTS_OWN:
+            continue
         if not rows and await clickhouse.query(reader, f"SELECT 1 AS n FROM {identifier(table)} LIMIT 1"):  # noqa: S608
             raise ClickHouseError(0, f"the administrator does not see the rows of {table}")

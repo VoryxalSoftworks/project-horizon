@@ -1,5 +1,5 @@
 """The internal admin console's images and deployment (issue #571, ADR-0031): in no other image, off until an environment
-turns it on, without any address, with its own credential only, and reaching three things.
+turns it on, without any address, with its own credential only, and reaching three things, or four with ClickHouse.
 
 Renders the chart as test_helm_values.py does, for every environment. Standard library and pytest only. The tests that
 render skip where helm is not installed, unless HORIZON_REQUIRE_HELM is set (the CI infra job sets it). What is in the
@@ -25,6 +25,12 @@ ON = (
     "--set=console.telemetry.endpoint=http://collector.observability:4318",
     "--set=console.network.destinations.identityProvider.cidrs={10.30.1.7/32}",
     "--set=console.network.destinations.collector.cidrs={10.30.0.0/16}",
+)
+# And what lets it show the numbers of a support access (ADR-0034): an address, and no credential.
+NUMBERS = (
+    "--set=console.numbers.url=https://clickhouse.example.com:8443",
+    "--set=console.numbers.database=horizon_cell",
+    "--set=console.network.destinations.clickhouse.cidrs={10.30.0.0/16}",
 )
 OFF = ("--set=console.enabled=false",)
 needs_helm = pytest.mark.skipif(HELM is None, reason="helm not installed (the CI infra job runs these)")
@@ -300,7 +306,7 @@ def test_its_settings_are_settings_of_the_code() -> None:
     source = (ROOT / "backend/src/horizon/core/settings.py").read_text(encoding="utf-8")
     known = {f"HORIZON_{name.upper()}" for name in re.findall(r"^    (\w+): ", source, re.MULTILINE)}
 
-    assert GIVEN | set(FROM_ITS_SECRET) | {"HORIZON_PLATFORM_OIDC_JWKS_URL"} <= known
+    assert GIVEN | set(FROM_ITS_SECRET) | {"HORIZON_PLATFORM_OIDC_JWKS_URL", "HORIZON_SUPPORT_CH_URL", "HORIZON_CH_DATABASE"} <= known
 
 
 @needs_helm
@@ -333,3 +339,40 @@ def test_a_destination_without_an_address_is_refused_not_opened() -> None:
     policy = rendered("production", *ON, "--set=console.network.destinations.collector.cidrs=null")
 
     assert "collector" not in _egress(policy[("NetworkPolicy", NAME)])
+
+
+@needs_helm
+@pytest.mark.parametrize("env", DEPLOYED)
+def test_with_an_address_of_clickhouse_it_reaches_a_fourth_thing_and_holds_no_more(env: str) -> None:
+    without, manifests = rendered(env, *ON), rendered(env, *ON, *NUMBERS)
+
+    service = _containers(manifests[("Deployment", NAME)])["service"]
+    before = _containers(without[("Deployment", NAME)])["service"]
+    added = [line.strip() for line in service.splitlines() if line not in before.splitlines()]
+    assert added == [
+        "- name: HORIZON_SUPPORT_CH_URL",
+        'value: "https://clickhouse.example.com:8443"',
+        "- name: HORIZON_CH_DATABASE",
+        'value: "horizon_cell"',
+    ]
+    assert service.count("secretKeyRef") == before.count("secretKeyRef")
+    egress = _egress(manifests[("NetworkPolicy", NAME)])
+    assert egress.pop("clickhouse") == (["10.30.0.0/16"], [8443])
+    assert egress == _egress(without[("NetworkPolicy", NAME)])
+
+
+@needs_helm
+@pytest.mark.parametrize(
+    ("switches", "message"),
+    [
+        (NUMBERS[:1], "destinations.clickhouse.cidrs is required"),
+        (NUMBERS[2:], "name both or none"),
+        (("--set=console.numbers.url=http://clickhouse.example.com:8123", NUMBERS[2]), "console.numbers.url must be https"),
+        (("--set=console.numbers.url=https://user:word@clickhouse.example.com", NUMBERS[2]), "schema"),
+    ],
+)
+def test_half_an_address_of_clickhouse_does_not_render(switches: tuple[str, ...], message: str) -> None:
+    result = _render("production", *ON, *switches)
+
+    assert result.returncode != 0
+    assert message in result.stderr

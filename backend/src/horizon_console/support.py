@@ -10,20 +10,27 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator
 from datetime import date, datetime, time
-from typing import Annotated, Any
+from typing import Annotated, Any, cast
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query, Response
+from fastapi import APIRouter, Depends, Path, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from horizon.core.auditing import audited
+from horizon.core.clickhouse import ClickHouse
 from horizon.core.errors import HorizonError
 from horizon.core.http.contract import raises
-from horizon.core.http.errors import InvalidCursor
+from horizon.core.http.errors import InvalidCursor, ServingBusy
 from horizon.core.http.pagination import MAX_CURSOR, CursorPage, PageParams, page_params
 from horizon.modules.tenancy import api as tenancy
 from horizon_console.identity import Caller, Tenant, platform_admin
 from horizon_console.routes import PREFIX, Database
+from horizon_console.support_numbers import (
+    Numbers,
+    SupportNumbersNotConfigured,
+    SupportNumbersNotLoaded,
+    SupportNumbersOpening,
+)
 from horizon_console.support_reads import Reader
 
 
@@ -258,11 +265,99 @@ class SupportDeliveryOut(_Model):
     finished_at: datetime | None
 
 
+Code = Annotated[str, Field(max_length=256)]
+
+
+class SupportSeriesQuery(_Model):
+    """The codes of one series, all of them. In the body and never in an address, which logs keep."""
+
+    item_code: Code
+    location_code: Code = ""
+    customer_code: Code = ""
+    channel_code: Code = ""
+    demand_type: Code = Field("", description="order, shipment, invoice or pos; empty where the history has no types")
+
+
+class SupportSeriesFoundOut(_Model):
+    loaded_at: datetime | None = Field(description="Null: the run's numbers are not loaded, and nothing loads them now")
+    pruned_at: datetime | None = Field(description="When its numbers were deleted, some days after nothing used them")
+    keys: list[str] = Field(description="Which codes the run's series have")
+    series_id: str | None = Field(description="Null: the run has no series with exactly these codes")
+
+
+class SupportCodes(_Model):
+    """Of a series, never a name. Empty where its grain has none."""
+
+    item_code: str
+    location_code: str
+    customer_code: str
+    channel_code: str
+    demand_type: str
+
+
+class SupportHistoryPeriod(_Model):
+    period_start: date
+    quantity: float | None = Field(description="Null: nothing is known of this period, which is not a zero")
+
+
+class SupportQuantile(_Model):
+    level: float
+    value: float
+
+
+class SupportForecastPeriod(_Model):
+    period_start: date
+    forecast: float
+    quantiles: list[SupportQuantile] = Field(description="The range, the lowest level first")
+
+
+class SupportSeriesOut(_Model):
+    codes: SupportCodes | None = Field(description="Null on a page of older history, as `model`")
+    model: str | None
+    bucket: str = Field(description="day, week or month: how long a period is")
+    history: list[SupportHistoryPeriod] = Field(description="Quantities, by period; the oldest first")
+    older_before: date | None = Field(description="`before` for the page of older history; null: there is none")
+    forecast: list[SupportForecastPeriod] = Field(description="Empty on a page of older history")
+
+
+class SupportPlanNumbersQuery(_Model):
+    item_code: Code | None = Field(None, min_length=1, description="Only the series of this item")
+    from_item: Code | None = Field(None, min_length=1, description="Only the series of this item and those after it")
+    cursor: str | None = Field(None, min_length=1, max_length=MAX_CURSOR)
+    limit: int = Field(50, ge=1, le=50)
+
+
+class SupportPlanRow(_Model):
+    series_id: str
+    codes: SupportCodes
+    forecast: list[float] = Field(description="Of the run that the plan was made of, by period")
+    plan: list[float] = Field(description="The same with the edits of the plan")
+
+
+class SupportPlanNumbersOut(_Model):
+    loaded_at: datetime | None = Field(
+        description="Null: the plan is not loaded. Nothing loads it now; the customer opening it does"
+    )
+    failure_code: str | None = Field(description="Why its last load that failed for good did; it may have worked since")
+    failed_at: datetime | None
+    pending: bool = Field(description="Edits still wait to be applied, and are not in the numbers")
+    periods: list[date] = Field(description="The first day of each")
+    items: list[SupportPlanRow] = Field(description="By their codes")
+    next_cursor: str | None
+
+
 async def _reader(access_id: UUID, context: Tenant, actor: Caller, database: Database) -> AsyncIterator[Reader]:
     yield Reader(database, context, access_id, actor)
 
 
 Look = Annotated[Reader, Depends(_reader)]
+
+
+def _numbers(request: Request, look: Look) -> Numbers:
+    return Numbers(look, cast("ClickHouse | None", request.app.state.numbers))
+
+
+NumbersLook = Annotated[Numbers, Depends(_numbers)]
 Page = Annotated[PageParams, Depends(page_params)]
 MOST = 50  # rows of a page: a version of a mapping has up to 16 KB
 
@@ -453,3 +548,102 @@ async def look_at_webhook_deliveries(look: Look, page: ShortPage) -> CursorPage[
     Since version 2 of the list."""
     found, cursor = await look.webhook_deliveries(page)
     return CursorPage(items=[SupportDeliveryOut.model_validate(dict(each)) for each in found], next_cursor=cursor)
+
+
+# ---- numbers, since version 3 of the list (issue #596) ------------------------------------------------------- #
+
+_NUMBERS = (
+    *_LATER,
+    SupportItemNotFound,
+    SupportNumbersNotConfigured,
+    SupportNumbersOpening,
+    ServingBusy,
+)
+
+
+# ClickHouse's days, less a page of months at the start.
+OlderDay = Annotated[date, Field(ge=date(1985, 1, 1), le=date(2149, 1, 1))]
+
+
+def _codes(codes: tuple[str, ...]) -> SupportCodes:
+    return SupportCodes(**dict(zip(SupportCodes.model_fields, codes, strict=True)))
+
+
+@router.post(ACCESS + "/forecast-runs/{run_id}/series:find")
+@audited("support_access.read")
+@raises(*_NUMBERS)
+async def find_a_series(run_id: UUID, body: SupportSeriesQuery, look: NumbersLook) -> SupportSeriesFoundOut:
+    """The id of the run's series with these codes, and whether the run's numbers are loaded. The tenant's log does not
+    get the codes.
+
+    Since version 3 of the list."""
+    found = await look.find_series(
+        run_id, (body.item_code, body.location_code, body.customer_code, body.channel_code, body.demand_type)
+    )
+    if found is None:
+        raise SupportItemNotFound("the tenant has no such forecast run")
+    return SupportSeriesFoundOut(
+        loaded_at=found.loaded_at, pruned_at=found.pruned_at, keys=list(found.keys), series_id=found.series_id
+    )
+
+
+@router.get(ACCESS + "/forecast-runs/{run_id}/series/{series_id}")
+@audited("support_access.read")
+@raises(*_NUMBERS, SupportNumbersNotLoaded)
+async def look_at_a_series(
+    run_id: UUID,
+    series_id: Annotated[str, Path(pattern=r"^[0-9]{1,20}$")],  # text: it is above 2^53
+    look: NumbersLook,
+    before: Annotated[OlderDay | None, Query(description="Only the page of history before this day")] = None,
+) -> SupportSeriesOut:
+    """One series of a run: its forecast with the range, and the history before it. Quantities, and no money.
+
+    Since version 3 of the list."""
+    found = await look.series(run_id, int(series_id), before) if int(series_id) < 2**64 else None
+    if found is None:
+        raise SupportItemNotFound("the tenant has no such series in a forecast run")
+    return SupportSeriesOut(
+        codes=None if found.codes is None else _codes(found.codes),
+        model=found.model,
+        bucket=found.bucket,
+        history=[SupportHistoryPeriod(period_start=day, quantity=quantity) for day, quantity in found.history],
+        older_before=found.older,
+        forecast=[
+            SupportForecastPeriod(
+                period_start=one.period_start,
+                forecast=one.forecast,
+                quantiles=[SupportQuantile(level=level, value=value) for level, value in one.quantiles],
+            )
+            for one in found.forecast
+        ],
+    )
+
+
+@router.post(ACCESS + "/plan-versions/{version_id}/numbers:query")
+@audited("support_access.read")
+@raises(*_NUMBERS, InvalidCursor)
+async def look_at_plan_numbers(
+    version_id: UUID, body: SupportPlanNumbersQuery, look: NumbersLook
+) -> SupportPlanNumbersOut:
+    """The rows of a plan, one for each series: the forecast and the plan's number by period.
+
+    Since version 3 of the list."""
+    found = await look.plan(
+        version_id, item=body.item_code, from_item=body.from_item, cursor=body.cursor, limit=body.limit
+    )
+    if found is None:
+        raise SupportItemNotFound("the tenant has no such plan version")
+    return SupportPlanNumbersOut(
+        loaded_at=found.loaded_at,
+        failure_code=found.failure_code,
+        failed_at=found.failed_at,
+        pending=found.pending,
+        periods=list(found.starts),
+        items=[
+            SupportPlanRow(
+                series_id=row.series_id, codes=_codes(row.codes), forecast=list(row.forecast), plan=list(row.plan)
+            )
+            for row in found.rows
+        ],
+        next_cursor=found.next_cursor,
+    )

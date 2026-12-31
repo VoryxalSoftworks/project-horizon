@@ -17,7 +17,7 @@ Each worker process (`python -m horizon.entrypoints.worker --task-queue <queue>`
 | `horizon-worker`, one container each | `horizon-ingest`, `horizon-forecast`, `horizon-forecast-compute`, `horizon-forecast-export` | Uploads, forecast runs, exports |
 | `horizon-worker-projection` | `horizon-projection-load` | Loads runs and plans for the grid, applies plan edits, retention |
 | `horizon-worker-default` | `horizon-default` | Hands outbox events to notifications and webhooks; purges |
-| `horizon-worker-billing` | `horizon-billing` | Daily usage, monthly invoices, and the ClickHouse users of a tenant asked for in the admin console ([the provisioner](provisioner.md)) |
+| `horizon-worker-billing` | `horizon-billing` | Daily usage, monthly invoices, and the ClickHouse users of a tenant asked for in the admin console ([the provisioner](provisioner.md)), and the keys to the numbers of a support access ([ADR-0034](../02-adr/0034-support-access-approved-by-the-tenant.md)) |
 | `horizon-worker-audit` | `horizon-audit` | Seals and checks the audit log, daily |
 | `horizon-worker-notifications` | `horizon-notifications` | Mail |
 | `horizon-worker-webhooks` | `horizon-webhooks` | Requests to customers' addresses |

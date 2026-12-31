@@ -169,6 +169,11 @@ def starters(
         queue = billing.BILLING_TASK_QUEUE  # the light worker that reaches ClickHouse and holds its key
         await tenancy.start_due_clickhouse_users(client, grants, runs, context, task_queue=queue)
 
+    async def support_keys(context: TenantContext, item_id: str, due_at: datetime, now: datetime) -> None:
+        del due_at, now  # an access has one row, which goes with the start
+        queue = billing.BILLING_TASK_QUEUE  # as above: a light worker that reaches ClickHouse
+        await tenancy.start_due_support_keys(client, grants, runs, context, item_id, task_queue=queue)
+
     async def scim_apply(context: TenantContext, item_id: str, due_at: datetime, now: datetime) -> datetime | None:
         del due_at  # the starter reads what is due
         return await tenancy.start_due_scim(client, grants, runs, unit_of_work, context, item_id, now)
@@ -232,6 +237,7 @@ def starters(
         tenancy.REMINDER_KIND: sso_reminder,
         identity.REMINDER_KIND: scim_key_reminder,
         tenancy.SUPPORT_KIND: support_access,
+        tenancy.KEYS_KIND: support_keys,
         trials.SAMPLE_KIND: sample_load,
         START_KIND: purchases,
         suppliers.ACCESS_KIND: supplier_access,

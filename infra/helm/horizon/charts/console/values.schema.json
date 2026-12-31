@@ -16,6 +16,14 @@
         "jwksUrl": { "type": "string", "pattern": "^(https?://[A-Za-z0-9.-]+(:[0-9]+)?/[A-Za-z0-9._~/-]+)?$" }
       }
     },
+    "numbers": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "url": { "type": "string", "pattern": "^(https?://[A-Za-z0-9.-]+(:[0-9]+)?)?$" },
+        "database": { "type": "string", "pattern": "^([a-z][a-z0-9_]{0,62})?$" }
+      }
+    },
     "telemetry": {
       "type": "object",
       "additionalProperties": false,
@@ -31,7 +39,8 @@
           "properties": {
             "postgres": { "$ref": "#/definitions/destination" },
             "identityProvider": { "$ref": "#/definitions/destination" },
-            "collector": { "$ref": "#/definitions/destination" }
+            "collector": { "$ref": "#/definitions/destination" },
+            "clickhouse": { "$ref": "#/definitions/destination" }
           }
         }
       }

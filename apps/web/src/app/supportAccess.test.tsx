@@ -43,7 +43,7 @@ const OPEN = {
   answered_by: "user-1",
   ends_at: at(1.5),
   reads: 3,
-  list_version: 2,
+  list_version: 3,
 } as const;
 
 let provider: FakeProvider;
@@ -113,11 +113,12 @@ describe("the support access screen", () => {
       "admin.support.sees.runs",
       "admin.support.sees.loads",
       "admin.support.sees.plans",
+      "admin.support.sees.numbers",
       "admin.support.sees.schedules",
       "admin.support.sees.settings",
       "admin.support.sees.connections",
       "admin.support.sees.webhooks",
-      "admin.support.not.numbers",
+      "admin.support.not.money",
       "admin.support.names",
       "admin.support.not.change",
       "admin.support.not.download",
@@ -228,7 +229,7 @@ describe("the support access screen", () => {
     fireEvent.click(button(ptBR["admin.support.approve"]));
     fireEvent.click(button("Aprovar por 2 horas"));
     await card("admin.support.open");
-    expect(bodies.map((one) => JSON.parse(one) as unknown)).toEqual([{ list_version: 2 }]);
+    expect(bodies.map((one) => JSON.parse(one) as unknown)).toEqual([{ list_version: 3 }]);
   });
 
   it("says what each access covers", async () => {
@@ -240,7 +241,7 @@ describe("the support access screen", () => {
     open();
     const covers = ptBR["admin.support.covers"];
     expect(await card("admin.support.waiting")).not.toHaveTextContent(covers); // nothing is approved yet
-    expect(await card("admin.support.open")).toHaveTextContent(ptBR["admin.support.covers.2"]);
+    expect(await card("admin.support.open")).toHaveTextContent(ptBR["admin.support.covers.3"]);
     const past = await card("admin.support.past");
     expect(past).toHaveTextContent(ptBR["admin.support.covers.1"]);
     expect(await axeViolations()).toEqual([]);

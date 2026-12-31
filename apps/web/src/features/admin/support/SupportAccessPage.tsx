@@ -22,8 +22,9 @@ const LINES = Object.keys(SEES) as (keyof typeof SEES)[];
 const COVERS: Partial<Record<number, MessageId>> = {
   1: "admin.support.covers.1",
   2: "admin.support.covers.2",
+  3: "admin.support.covers.3",
 };
-const NOT = ["change", "download", "people", "numbers"] as const;
+const NOT = ["change", "download", "people", "money"] as const;
 
 export interface SupportAccessPageProps {
   /** Whether the reader may read the members, whose addresses stand for their ids. */

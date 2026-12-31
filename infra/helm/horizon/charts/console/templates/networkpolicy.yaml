@@ -19,9 +19,15 @@ spec:
       ports:
         - { protocol: UDP, port: 53 }
         - { protocol: TCP, port: 53 }
-    {{- range $name := list "postgres" "identityProvider" "collector" }}
+    {{- $needed := list "postgres" "identityProvider" }}
+    {{- if .Values.numbers.url }}
+    {{- $needed = append $needed "clickhouse" }}
+    {{- else if $destinations.clickhouse.cidrs }}
+    {{- fail "console.network.destinations.clickhouse without console.numbers.url: name both or none" }}
+    {{- end }}
+    {{- range $name := list "postgres" "identityProvider" "collector" "clickhouse" }}
     {{- $where := get $destinations $name }}
-    {{- if and (not $local) (ne $name "collector") (not $where.cidrs) }}
+    {{- if and (not $local) (has $name $needed) (not $where.cidrs) }}
     {{- fail (printf "console.network.destinations.%s.cidrs is required in a deployed environment" $name) }}
     {{- end }}
     {{- with $where.cidrs }}

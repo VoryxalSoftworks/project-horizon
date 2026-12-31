@@ -32,7 +32,14 @@ from pydantic import SecretStr
 from temporalio.client import Client
 from temporalio.common import SearchAttributePair, TypedSearchAttributes
 from test_clickhouse_projections import Serving, serving
-from test_tenant_erasure_stores import bucket, fingerprints, purge, put, versions  # noqa: F401 - `bucket` is a fixture
+from test_tenant_erasure_stores import (  # noqa: F401 - `bucket` is a fixture
+    bucket,
+    fingerprints,
+    purge,
+    put,
+    put_support_keys,
+    versions,
+)
 
 from horizon.core.clickhouse import batch_name, provision_tenant, reader_name
 from horizon.core.db_roles import ADMIN, OFFBOARD
@@ -194,8 +201,10 @@ def test_one_tenant_goes_from_every_store_and_another_keeps_everything(
                     for table in tables:
                         batch = await s.identities.batch(tenant.tenant_id)
                         assert await storage.writes(s, table, batch, tenant.tenant_id)
+                    await put_support_keys(s, tenant.tenant_id)
                     await put(lake, tenant, *OBJECTS)
                     await open_one(client, tenant.tenant_id)
+                tables.append("support_keys")
                 while not (await open_workflows(client, acme) and await open_workflows(client, globex)):
                     await asyncio.sleep(0.2)  # Temporal lists them a moment later
                 refuse_tenant_keys(monkeypatch)

@@ -1,8 +1,9 @@
 """Reading a tenant's data under a support access (issue #551, ADR-0034): the one module of the console that does.
 
-`reading` first has the read written into the tenant's log, and only then opens the transaction that reads: read-only,
-of this tenant, naming that record. The views of the schema `support` answer to nothing else. The database checks the
-approval, the time, the person and the record again at every statement, so nothing here has to be trusted.
+`record` first has the read written into the tenant's log, and only `Record.transaction` then reads: read-only, of this
+tenant, naming that record. The views of the schema `support` answer to nothing else. The database checks the
+approval, the time, the person and the record again at every statement, so nothing here has to be trusted. The numbers,
+which are in ClickHouse, open with a key that the same transaction gives (`horizon_console.support_numbers`).
 """
 
 from __future__ import annotations
@@ -49,8 +50,8 @@ STATEMENT_TIMEOUT = "5s"  # the longest a read goes on after the access ended
 
 
 class View(StrEnum):
-    """What support may look at: the views of the schema `support` (migrations 20261229_1900_support_access and
-    20261230_1900_support_access_lists)."""
+    """What support may look at: the views of the schema `support` (migrations 20261229_1900_support_access,
+    20261230_1900_support_access_lists and 20261231_2000_support_access_numbers)."""
 
     FORECAST_RUNS = "forecast_runs"
     DATA_LOADS = "data_loads"
@@ -63,6 +64,8 @@ class View(StrEnum):
     SOURCE_MAPPING_VERSIONS = "source_mapping_versions"
     WEBHOOKS = "webhooks"
     WEBHOOK_DELIVERIES = "webhook_deliveries"
+    RUN_NUMBERS = "run_numbers"
+    PLAN_NUMBERS = "plan_numbers"
 
 
 _metadata = MetaData(schema="support")
@@ -228,7 +231,64 @@ deliveries = Table(
     Column("created_at", DateTime(timezone=True)),
     Column("finished_at", DateTime(timezone=True)),
 )
+run_numbers = Table(
+    View.RUN_NUMBERS.value,
+    _metadata,
+    Column("id", Uuid, primary_key=True),
+    Column("snapshot_id", Uuid),
+    Column("horizon", Integer),
+    Column("keys", JSONB),
+    Column("bucket", Text),
+    Column("loaded_at", DateTime(timezone=True)),
+    Column("pruned_at", DateTime(timezone=True)),
+)
+plan_numbers = Table(
+    View.PLAN_NUMBERS.value,
+    _metadata,
+    Column("id", Uuid, primary_key=True),
+    Column("run_id", Uuid),
+    Column("revision", Integer),
+    Column("first_period", Date),
+    Column("periods", Integer),
+    Column("bucket", Text),
+    Column("demand_types", ARRAY(Text)),
+    Column("by_code", Boolean),
+    Column("loaded_at", DateTime(timezone=True)),
+    Column("failure_code", Text),
+    Column("failed_at", DateTime(timezone=True)),
+    Column("applied_seq", Integer),
+    Column("last_seq", Integer),
+    Column("folded_seq", Integer),
+    Column("failed_seqs", ARRAY(Integer)),
+)
 Found = tuple[list[RowMapping], str | None]  # one page, and the cursor of the next
+
+
+@dataclass(frozen=True, slots=True)
+class Record:
+    """A read that the tenant's log has. The database answers to it for some seconds, while the access is open."""
+
+    unit_of_work: UnitOfWork
+    context: TenantContext
+    view: View
+    event_id: UUID
+
+    @asynccontextmanager
+    async def transaction(self) -> AsyncIterator[AsyncConnection]:
+        """A transaction in which `view` answers. Raises `SupportAccessWrongState` when the database refuses."""
+        async with self.unit_of_work.transaction(self.context) as connection:
+            await connection.execute(text("SET TRANSACTION READ ONLY"))
+            await connection.execute(
+                select(
+                    func.set_config(RECORD_SETTING, str(self.event_id), True),
+                    func.set_config("statement_timeout", STATEMENT_TIMEOUT, True),
+                )
+            )
+            if await connection.scalar(select(func.support.reading(self.view.value))) is None:
+                # The access ended since the record, or the record was not found: never an empty answer, which would say
+                # that the tenant has nothing.
+                raise tenancy.SupportAccessWrongState("the access is not open")
+            yield connection
 
 
 @dataclass(frozen=True, slots=True)
@@ -240,25 +300,19 @@ class Reader:
     access_id: UUID
     actor: Actor
 
+    async def record(self, view: View, item: UUID | None = None, series: str | None = None) -> Record:
+        """Write the read into the tenant's log. Raises what `record_support_read` does."""
+        event_id = await tenancy.record_support_read(
+            self.unit_of_work, self.context, self.access_id, view.value, item, actor=self.actor, series=series
+        )
+        return Record(self.unit_of_work, self.context, view, event_id)
+
     @asynccontextmanager
     async def reading(self, view: View, item: UUID | None = None) -> AsyncIterator[AsyncConnection]:
         """A transaction in which `view` answers. The tenant's log has the read before anything is read. Raises what
-        `record_support_read` does, and `SupportAccessWrongState` when the database refuses."""
-        event_id = await tenancy.record_support_read(
-            self.unit_of_work, self.context, self.access_id, view.value, item, actor=self.actor
-        )
-        async with self.unit_of_work.transaction(self.context) as connection:
-            await connection.execute(text("SET TRANSACTION READ ONLY"))
-            await connection.execute(
-                select(
-                    func.set_config(RECORD_SETTING, str(event_id), True),
-                    func.set_config("statement_timeout", STATEMENT_TIMEOUT, True),
-                )
-            )
-            if await connection.scalar(select(func.support.reading(view.value))) is None:
-                # The access ended since the record, or the record was not found: never an empty answer, which would say
-                # that the tenant has nothing.
-                raise tenancy.SupportAccessWrongState("the access is not open")
+        `record` and `Record.transaction` do."""
+        record = await self.record(view, item)
+        async with record.transaction() as connection:
             yield connection
 
     async def _page(

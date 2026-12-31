@@ -124,9 +124,17 @@ async def withdraw_or_end(
 
 
 async def record_read(
-    unit_of_work: UnitOfWork, context: TenantContext, access_id: UUID, view: str, item: UUID | None, *, actor: Actor
+    unit_of_work: UnitOfWork,
+    context: TenantContext,
+    access_id: UUID,
+    view: str,
+    item: UUID | None,
+    *,
+    actor: Actor,
+    series: str | None = None,
 ) -> UUID:
-    """Write into the tenant's log that the platform admin reads `view`, or one item of it, and return the event's id.
+    """Write into the tenant's log that the platform admin reads `view`, or one item of it, or one `series` of
+    the item by its id, and return the event's id.
     It is committed when this returns: a view answers only to a later transaction that names it. Raises
     `TenantNotFound`, `TenantNotActive`, `SupportAccessNotFound`, `SupportAccessWrongState` when the access is not open,
     `SupportViewNotCovered` when it was approved for a list without this view, and `SupportReadsUsed`. A read that is
@@ -144,7 +152,11 @@ async def record_read(
         if found.reads >= MAX_READS:
             raise SupportReadsUsed(f"an access has at most {MAX_READS} reads")
         await table.take_step(connection, access_id, reads=found.reads + 1)
-        details = {"view": view} if item is None else {"view": view, "item": str(item)}
+        details = {"view": view}
+        if item is not None:
+            details["item"] = str(item)
+        if series is not None:
+            details["series"] = series
         return await record(
             connection,
             context.tenant_id,

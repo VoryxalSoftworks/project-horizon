@@ -436,6 +436,7 @@ def test_a_new_reference_to_a_run_or_a_plan_must_be_known_to_retention(migrated:
             "sop.cycles.plan_version_id",  # emptied with the plan
             "sop.stage_moves.plan_version_id",  # kept: ids only
             "suppliers.copies.plan_version_id",  # kept: ids only, and its numbers are its own
+            "support.plan_numbers.run_id",  # a view: it keeps nothing
             "support.plan_versions.based_on",  # a view: it keeps nothing
             "support.plan_versions.run_id",
         }

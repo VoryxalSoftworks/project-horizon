@@ -31,11 +31,13 @@ import {
   Json,
   Listed,
   Named,
+  NUMBERS_SINCE,
   Row,
   Time,
   useRefusal,
   type SectionProps,
 } from "./parts";
+import { RunNumbers } from "./Numbers";
 import { AccessState } from "./SupportCard";
 
 /** How often the page asks whether the access is still open. That reads nothing of the tenant's. */
@@ -143,7 +145,8 @@ export function LookPage(key: AccessKey) {
       </div>
     );
   const isOpen = canLook(access);
-  const covered = NAMES.filter((name) => SECTIONS[name].since <= (access.list_version ?? 0));
+  const covers = access.list_version ?? 0;
+  const covered = NAMES.filter((name) => SECTIONS[name].since <= covers);
   const Shown = section === undefined ? undefined : SECTIONS[section].Shown;
   return (
     <div className="flex max-w-6xl flex-col gap-4">
@@ -176,9 +179,7 @@ export function LookPage(key: AccessKey) {
               },
             )}
           </p>
-          {covered.length < NAMES.length && (
-            <p>{intl.formatMessage({ id: "support.earlierList" })}</p>
-          )}
+          {covers < NUMBERS_SINCE && <p>{intl.formatMessage({ id: "support.earlierList" })}</p>}
           <div className="flex flex-wrap gap-3">
             {covered.map((one) => (
               <Button
@@ -197,7 +198,12 @@ export function LookPage(key: AccessKey) {
             </Button>
           </div>
           {Shown !== undefined && (
-            <Shown key={section} access={{ tenantId, accessId }} onRefused={refused} />
+            <Shown
+              key={section}
+              access={{ tenantId, accessId }}
+              covers={covers}
+              onRefused={refused}
+            />
           )}
         </>
       )}
@@ -205,12 +211,18 @@ export function LookPage(key: AccessKey) {
   );
 }
 
-function Runs({ access, onRefused }: SectionProps) {
+function Runs(props: SectionProps) {
+  const { access, covers, onRefused } = props;
   const intl = useIntl();
   const { api } = useConsole();
   const { day } = useFormat();
   const [round, setRound] = useState(0);
-  const [opened, setOpened] = useState<string>();
+  const [opened, setOpened] = useState<{ id: string; part: "settings" | "numbers" }>();
+  const toggle = (id: string, part: "settings" | "numbers") => {
+    setOpened((before) => (before?.id === id && before.part === part ? undefined : { id, part }));
+  };
+  const isOpen = (id: string, part: "settings" | "numbers") =>
+    opened?.id === id && opened.part === part;
   const pages = usePages((cursor) => lookAtRuns(api, access, cursor), String(round));
   useRefusal(pages.code, onRefused);
   return (
@@ -234,23 +246,38 @@ function Runs({ access, onRefused }: SectionProps) {
             <Time key="f" at={run.finished_at} />,
           ]}
           more="support.settings"
-          isOpen={opened === run.id}
+          isOpen={isOpen(run.id, "settings")}
           onToggle={() => {
-            setOpened((before) => (before === run.id ? undefined : run.id));
+            toggle(run.id, "settings");
           }}
+          second={
+            covers < NUMBERS_SINCE
+              ? undefined
+              : {
+                  more: "support.numbers",
+                  isOpen: isOpen(run.id, "numbers"),
+                  onToggle: () => {
+                    toggle(run.id, "numbers");
+                  },
+                }
+          }
         >
-          <Detail load={() => lookAtRun(api, access, run.id)} id={run.id} onRefused={onRefused}>
-            {(found) => (
-              <dl className="flex flex-col gap-3">
-                <Fact name="support.snapshot">{found.snapshot_id}</Fact>
-                <Fact name="support.inventory">{found.inventory_snapshot_id ?? "—"}</Fact>
-                <Fact name="support.version">{found.code_version}</Fact>
-                <Fact name="support.settings">
-                  <Json value={found.configuration} />
-                </Fact>
-              </dl>
-            )}
-          </Detail>
+          {isOpen(run.id, "numbers") ? (
+            <RunNumbers {...props} runId={run.id} />
+          ) : (
+            <Detail load={() => lookAtRun(api, access, run.id)} id={run.id} onRefused={onRefused}>
+              {(found) => (
+                <dl className="flex flex-col gap-3">
+                  <Fact name="support.snapshot">{found.snapshot_id}</Fact>
+                  <Fact name="support.inventory">{found.inventory_snapshot_id ?? "—"}</Fact>
+                  <Fact name="support.version">{found.code_version}</Fact>
+                  <Fact name="support.settings">
+                    <Json value={found.configuration} />
+                  </Fact>
+                </dl>
+              )}
+            </Detail>
+          )}
         </Row>
       ))}
     </Listed>

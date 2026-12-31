@@ -9,9 +9,14 @@ import { supportError, type AccessKey } from "./api";
 
 export interface SectionProps {
   access: AccessKey;
+  /** The version of the list that was approved. */
+  covers: number;
   /** The service refused a look, with this code: the access may be over. */
   onRefused: (code: string) => void;
 }
+
+/** The first version of the list with the numbers of forecasts and plans. */
+export const NUMBERS_SINCE = 3;
 
 export function useRefusal(code: string | undefined, onRefused: (code: string) => void) {
   useEffect(() => {
@@ -105,13 +110,16 @@ interface RowProps {
   id: string;
   cells: readonly ReactNode[];
   /** What the button shows; a list without details has none. Without `onToggle` this row has nothing to show. */
-  more?: "support.settings" | "support.quality" | "support.versions";
+  more?: "support.settings" | "support.quality" | "support.versions" | "support.numbers";
   isOpen?: boolean;
   onToggle?: () => void;
+  /** Another button, for something of the row that is read apart. The children are of the one that is open. */
+  second?: { more: "support.numbers"; isOpen: boolean; onToggle: () => void };
   children?: ReactNode;
 }
 
-export function Row({ id, cells, more, isOpen = false, onToggle, children }: RowProps) {
+export function Row(props: RowProps) {
+  const { id, cells, more, isOpen = false, onToggle, second, children } = props;
   const intl = useIntl();
   return (
     <>
@@ -126,15 +134,27 @@ export function Row({ id, cells, more, isOpen = false, onToggle, children }: Row
         ))}
         {more !== undefined && (
           <td className="py-2">
-            {onToggle !== undefined && (
-              <Button size="sm" variant="secondary" aria-expanded={isOpen} onClick={onToggle}>
-                {intl.formatMessage({ id: more })}
-              </Button>
-            )}
+            <div className="flex gap-2">
+              {onToggle !== undefined && (
+                <Button size="sm" variant="secondary" aria-expanded={isOpen} onClick={onToggle}>
+                  {intl.formatMessage({ id: more })}
+                </Button>
+              )}
+              {second !== undefined && (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  aria-expanded={second.isOpen}
+                  onClick={second.onToggle}
+                >
+                  {intl.formatMessage({ id: second.more })}
+                </Button>
+              )}
+            </div>
           </td>
         )}
       </tr>
-      {isOpen && (
+      {(isOpen || second?.isOpen === true) && (
         <tr>
           <td colSpan={cells.length + 2} className="py-3">
             {children}

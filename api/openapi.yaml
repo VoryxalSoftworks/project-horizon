@@ -44039,10 +44039,10 @@ components:
       properties:
         list_version:
           type: integer
-          maximum: 2.0
+          maximum: 3.0
           minimum: 1.0
           title: List Version
-          description: 'The version of the list of what support may see that the admin was shown. 1: forecast runs, data loads and their quality reports. 2: also plan versions, forecast schedules, settings, agents, source mappings, webhooks and their deliveries'
+          description: 'The version of the list of what support may see that the admin was shown. 1: forecast runs, data loads and their quality reports. 2: also plan versions, forecast schedules, settings, agents, source mappings, webhooks and their deliveries. 3: also the numbers of forecasts and plans, of every series'
           default: 1
       additionalProperties: false
       type: object

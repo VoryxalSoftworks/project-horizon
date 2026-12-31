@@ -40,6 +40,9 @@ which goes to the `active_tenant_admins` (issue #546).
 A tenant's directory provisions its people over SCIM through `scim_router` (issue #134, ADR-0033). The same worker ends
 and gives back their access (`scim_activities`), started by the scheduler with `start_due_scim` for a `SCIM_KIND` row.
 Its groups come through `scim_groups_router` (issue #591, ADR-0035): the same worker takes the roles that are gone.
+An approval of a support access (ADR-0034) for a list with numbers makes a `KEYS_KIND` row due, for which the scheduler
+starts `SupportKeysWorkflow` (`start_due_support_keys`) on the queue of a worker that reaches ClickHouse
+(`support_keys_activities`).
 `provisioning_router` shows tenant admins how many they are and who still has access (issue #592).
 Feature flags (issue #80) are defined in `tenancy.domain.flags`; routes and worker activities ask
 `flag_enabled(unit_of_work, context, key, environment, cache)`. The admin console reads who decided each with
@@ -179,6 +182,7 @@ from horizon.modules.tenancy.domain.members_sync import SYNC_KIND
 from horizon.modules.tenancy.domain.scim import SCIM_KIND
 from horizon.modules.tenancy.domain.sso_reminders import REMINDER_KIND, SSO_ENDING_TOPIC
 from horizon.modules.tenancy.domain.support_access import (
+    KEYS_KIND,
     MAX_HOURS,
     MAX_READS,
     MAX_REASON,
@@ -217,6 +221,8 @@ from horizon.modules.tenancy.workflows.scim_apply_activities import scim_activit
 from horizon.modules.tenancy.workflows.scim_apply_starter import start_due_scim
 from horizon.modules.tenancy.workflows.sso_activities import sso_activities
 from horizon.modules.tenancy.workflows.sso_change import SsoChangeWorkflow
+from horizon.modules.tenancy.workflows.support_keys import SupportKeysWorkflow, start_due_support_keys
+from horizon.modules.tenancy.workflows.support_keys_activities import support_keys_activities
 
 WORKFLOWS: list[type] = [MemberChangeWorkflow, MembersSyncWorkflow, ScimApplyWorkflow, SsoChangeWorkflow]
 
@@ -329,6 +335,10 @@ __all__: list[str] = [
     "UserNotFound",
     "WORKFLOWS",
     "EndedBy",
+    "KEYS_KIND",
+    "SupportKeysWorkflow",
+    "start_due_support_keys",
+    "support_keys_activities",
     "MAX_HOURS",
     "MAX_READS",
     "MAX_REASON",

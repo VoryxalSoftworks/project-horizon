@@ -448,6 +448,8 @@ OTHER_COLUMNS: Mapping[str, tuple[str, ...]] = {
     "tenancy.sso_domains": ("name", "token", "state", "error_code"),
     # `requested_by` and `ended_by_platform` are of the Horizon team, in a realm of their own: no user of a tenant.
     "tenancy.support_accesses": ("requested_by", "reason", "answer", "ended_by_platform"),
+    "tenancy.support_logins": ("purpose", "login", "password"),
+    "tenancy.support_seeds": ("seed",),
     # `requested_by` is a person of the Horizon team, in a realm of their own: no user of a tenant.
     "tenancy.tenant_requests": ("slug", "name", "requested_by", "state", "reason"),
     "tenancy.tenants": ("slug", "name", "status"),
@@ -484,6 +486,7 @@ CLICKHOUSE_COLUMNS: Mapping[str, tuple[str, ...]] = {
     "plan_folds_by_code": _SERIES,
     "schema_migrations": ("name", "sha256"),
     "snapshot_files": ("source",),
+    "support_keys": ("what", "key_hash"),
 }
 
 
