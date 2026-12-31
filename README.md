@@ -230,7 +230,7 @@ Work is tracked as GitHub issues generated from the roadmap in `.github/roadmap/
 1. **Pick.** Choose a `status:ready` issue in the earliest open milestone. Comment `/claim`: workbot assigns it to you and starts a 48-hour clock, which each `/update` comment resets. `/start` moves it to In Progress ([work management](docs/03-engineering/work-management.md)).
 2. **Plan.** Post the plan on the issue. The change's **risk tier** decides what comes next ([AI workflow §3](docs/03-engineering/ai-workflow.md#3-risk-tiers)):
    - **Tier 1** (docs, tests, a fix with a failing test): build right away.
-   - **Tier 2** (a new endpoint, module, migration or dependency) and **Tier 3** (infra, security, tenancy, `.github/`, `tools/`, architecture docs): wait until a maintainer applies `plan:approved`. The `horizon/approval` check enforces it.
+   - **Tier 2** (a new endpoint, module, migration or dependency) and **Tier 3** (infra, security, tenancy, `.github/`, `tools/`, architecture docs): wait until `plan:approved` is applied, by a maintainer or by their agent on the terms of [AGENTS.md rule 6](AGENTS.md). The `horizon/approval` check enforces it.
 3. **Build.** One issue, one branch (`feat/<n>-<slug>`), one PR with `Closes #n`. For each criterion, write the failing test, then the code. Use Conventional Commits.
 4. **Check.** `uv run --project backend tools/check.py --changed` checks what the branch changes and prints only what fails; without `--changed` it runs every check. CI runs the same checks plus integration tests against the local stack's services.
 5. **Merge.** People merge, approve plans and apply infrastructure. When the PR merges, workbot verifies the evidence and unblocks the issues that depend on this one.

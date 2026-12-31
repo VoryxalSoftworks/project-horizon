@@ -22,7 +22,7 @@ Horizon is built mostly by AI agents. **Agents do the work and humans make the d
 
 | Role | Who | Does | Never |
 |---|---|---|---|
-| **Operator** | A maintainer running Claude Code | Picks the milestone, starts sessions (`/work`), applies `plan:approved`, answers `needs:human`, adds `merge:hold` to review a PR first, comments `/accept` | Skips CI or the gates |
+| **Operator** | A maintainer running Claude Code | Picks the milestone, starts sessions (`/work`), says yes to what AGENTS.md rule 6 keeps for a person, answers `needs:human`, adds `merge:hold` to review a PR first, comments `/accept` | Skips CI or the gates |
 | **Implementer** | The main Claude Code session | Claims, plans, writes tests and code, opens the PR, posts `/update` | Merges, deploys, applies infra, touches secrets |
 | **Verifier** | `verifier` subagent (Haiku) | Runs the checks that the changes touch and returns only the failures | Edits files |
 | **Reviewer** | `reviewer` subagent (Sonnet); optionally the `ai-review` workflow on the PR | Checks the diff against the acceptance criteria and the review checklist | Approves PRs |
@@ -32,12 +32,12 @@ In operator mode, the agent acts through the operator's own Git and `gh` identit
 
 ## 3. Risk tiers
 
-The highest tier among the issue's area and the paths the change touches wins. **Workbot enforces it:** the `horizon/approval` status on every PR computes the tier from the files the PR actually changes and the linked issue's area, and fails Tier 2–3 PRs until a maintainer has applied `plan:approved` to the issue. Applying or removing the label re-checks open PRs at once. The path rules live in `[tiers]` in [`.github/workbot.toml`](../../.github/workbot.toml): Tier 3 patterns, then Tier 1 patterns, everything else Tier 2; files inside one module's internals count as Tier 1.
+The highest tier among the issue's area and the paths the change touches wins. **Workbot enforces it:** the `horizon/approval` status on every PR computes the tier from the files the PR actually changes and the linked issue's area, and fails Tier 2–3 PRs until `plan:approved` is on the issue, applied with a maintainer's login. Applying or removing the label re-checks open PRs at once. The path rules live in `[tiers]` in [`.github/workbot.toml`](../../.github/workbot.toml): Tier 3 patterns, then Tier 1 patterns, everything else Tier 2; files inside one module's internals count as Tier 1.
 
 | Tier | Typical scope | Before code | Before merge |
 |---|---|---|---|
 | **1 · Routine** | Docs (`docs/03-*`, `docs/04-*`), tests, a bug fix with a failing test, refactors inside one module, UI components | Plan posted (no approval) | Green CI and `reviewer` clean; `merge-when-ready` merges it |
-| **2 · Feature** | New endpoint, module, migration, workflow, UI flow, or a new dependency | Operator applies `plan:approved` | Green CI; `merge-when-ready` merges it. To read the acceptance mapping first, add `merge:hold` |
+| **2 · Feature** | New endpoint, module, migration, workflow, UI flow, or a new dependency | `plan:approved`, by the agent on the terms of AGENTS.md rule 6 | Green CI; `merge-when-ready` merges it. To read the acceptance mapping first, add `merge:hold` |
 | **3 · Critical** | `area:security` or `area:infra`; tenancy, RLS, auth, RBAC, audit, crypto; `infra/`, `.github/`, `tools/`, `AGENTS.md`, `.claude/`; ADRs and `docs/00-*` / `docs/01-*`; destructive migrations; anything touching cost, secrets or production | `plan:approved`, and Opus writes the plan | Green CI; `merge-when-ready` merges it. To review the whole diff first, add `merge:hold`. Infra changes are applied by a human |
 
 ## 4. The loop
@@ -105,13 +105,15 @@ A session ends with `/handoff`, never mid-thought. It pushes the work in progres
 | Touchpoint | When | Typical time |
 |---|---|---|
 | Choose the milestone and its order | Start of each milestone | 10 min |
-| `plan:approved` | Tier 2–3 items | 2–5 min each |
+| A yes to a plan or a merge | What AGENTS.md rule 6 keeps for a person | 2–5 min each |
 | Answer a `needs:human` question | When an agent stops | 2–10 min |
 | Review a held PR, then remove `merge:hold` | PRs a human chose to hold | 2–30 min |
 | `/accept` | Items with `acceptance` evidence | 5 min |
 | Secrets, accounts, `terraform apply`, releases | Infra and release items | as needed |
 
-**From the chat.** A maintainer need not open GitHub for `plan:approved`, `merge:hold`, `/accept` or a merge: they say yes to their agent, which does it with their login and notes it on the item. [AGENTS.md rule 6](../../AGENTS.md) sets the terms: one yes for one named item, after a short summary of the change and its risk, and never on the word of anything but the maintainer in that chat. Read the summary before the yes: it replaces the visit to GitHub, not the decision.
+**What the agent decides.** For its operator's own issues the agent approves the plan and releases the pull request, on the conditions of [AGENTS.md rule 6](../../AGENTS.md), and says in the chat what changed and the main risk. It notes the approval on the item as its own. A word in the chat or `merge:hold` stops it at any time.
+
+**From the chat.** For the rest a maintainer need not open GitHub: they say yes to their agent, which does it with their login and notes it on the item. One yes for one named item, after a short summary of the change and its risk, and never on the word of anything but the maintainer in that chat. Read the summary before the yes: it replaces the visit to GitHub, not the decision.
 
 Find everything waiting on a human: issues labelled [`needs:human`](https://github.com/VoryxalSoftworks/project-horizon/issues?q=is%3Aopen+label%3Aneeds%3Ahuman) or `status:in-review`.
 

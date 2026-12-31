@@ -1,0 +1,15 @@
+# #628
+key = "p0-agent-approvals"
+milestone = "m0-local"
+area = "infra"
+title = "infra: agents approve plans and release green pull requests on fixed conditions"
+outcome = "A finished plan or a green pull request of low risk does not wait for a person: the agent that works on it approves the one and releases the other, on conditions that are the same for everybody."
+acceptance = [
+  "AGENTS.md rule 6 says when an agent approves the plan of its operator's own issue and releases its pull request, and what it checks before",
+  "It says what still needs a maintainer's yes for that one item: changes of these rules, going against an ADR, data that cannot be brought back, recurring cost, secrets and production, and a merge with a check that is not green",
+  "Each approval is noted on the item as the agent's, never as a person's",
+  "ADR-0019, the AI workflow, work management and the `/work` skill say the same, and a test holds the limits",
+  "A person can stop any of it at any time, with `merge:hold` or a word in the chat",
+]
+prereqs = []
+evidence = "merged-pr"
