@@ -300,13 +300,13 @@ def test_an_access_that_ends_during_a_read_shows_nothing(
 
         monkeypatch.setattr(store, "query", then_the_tenant_ends_it)
         ended = await support.ask("POST", f"forecast-runs/{run_id}/series:find", json={"item_code": "A"})
-        assert len(answers) == 2 and all(answers)  # ClickHouse did answer
+        assert len(answers) == 3 and all(answers)  # ClickHouse did answer: the key, the question, the key
         refused(ended, "support_access_wrong_state")
         refused(
             await support.ask("POST", f"forecast-runs/{run_id}/series:find", json={"item_code": "A"}),
             "support_access_wrong_state",
         )
-        assert len(answers) == 2
+        assert len(answers) == 3
 
     with_run(tenants, migrated, scenario)
 
