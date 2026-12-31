@@ -49,9 +49,7 @@ export function AutomaticCalculations({ canManage }: { canManage: boolean }) {
                 }}
               >
                 {intl.formatMessage({
-                  id: setting.value
-                    ? "purchases.automatic.turnOff"
-                    : "purchases.automatic.turnOn",
+                  id: setting.value ? "purchases.automatic.turnOff" : "purchases.automatic.turnOn",
                 })}
               </Button>
             </>
@@ -60,8 +58,8 @@ export function AutomaticCalculations({ canManage }: { canManage: boolean }) {
       )}
       <div role="status" className="font-medium">
         {outcome !== undefined && <Said outcome={outcome} />}
+        {unknown && <p>{intl.formatMessage({ id: "purchases.automatic.notKnown" })}</p>}
       </div>
-      {unknown && <p>{intl.formatMessage({ id: "purchases.automatic.notKnown" })}</p>}
       {setting.kind === "failed" && (
         <Failure
           code={setting.code}

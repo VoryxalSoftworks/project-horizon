@@ -1546,7 +1546,7 @@
   "purchases.automatic.turnedOn": "Cálculos automáticos activados.",
   "purchases.automatic.turnedOff": "Cálculos automáticos desactivados.",
   "purchases.automatic.refused": "El cambio no se hizo. {reason}",
-  "purchases.automatic.lost": "No se sabe si el cambio se hizo: la respuesta no llegó.",
+  "purchases.automatic.lost": "La respuesta al cambio no llegó.",
   "purchases.automatic.notKnown": "No se sabe ahora si los cálculos comienzan solos.",
   "purchases.from": "Calculadas el {order}, con los saldos del {balances}.",
   "purchases.running": "Hay un nuevo cálculo en curso: al terminar, reemplaza estas propuestas.",

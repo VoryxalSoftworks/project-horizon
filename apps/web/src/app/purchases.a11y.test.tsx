@@ -196,7 +196,8 @@ describe("the purchase suggestions without a mouse or a screen", LONG, () => {
     shop.next = refusal(403, "forbidden");
     shop.settingsRefused = refusal(429, "rate_limited");
     await user.keyboard("{Enter}");
-    await screen.findByText(ptBR["purchases.automatic.notKnown"]);
+    const notKnown = await screen.findByText(ptBR["purchases.automatic.notKnown"]);
+    expect(notKnown.closest("[role=status]")).not.toBeNull();
     await waitFor(() => {
       expect(
         screen.getByRole("heading", { name: ptBR["purchases.automatic.title"] }),
