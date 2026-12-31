@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 import { ApiError, Failure, MoreButton, useFormat, usePages } from "@horizon/web-kit/lib";
 import { Badge, Button, Card } from "@horizon/web-kit/design-system";
@@ -48,7 +48,7 @@ export function MembersPage() {
   const listed = members.state === "loading" ? (members.before ?? []) : members.items;
   const working = notice?.kind === "working";
   const busy = working || sending;
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (working) said.current?.focus(); // the form that had the focus is gone
   }, [working]);
   /** Reads the list again, as far as it was shown. */

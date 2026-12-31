@@ -52,6 +52,22 @@ def test_the_web_app_has_words_for_why_sso_failed() -> None:
     assert [c for c in {*refused, *ended} if not {f"admin.sso.error.{c}", f"admin.error.{c}"} & words] == []
 
 
+def test_the_web_app_has_words_for_why_somebody_keeps_their_access() -> None:
+    """What stops the end of the access of somebody whom the company's directory shut out (issue #592)."""
+    stopped = re.findall(
+        r"except (\w+) as error:\n(?: +#.*\n| +await self\.directory.*\n)* +await self\._refused\(",
+        source("modules/tenancy/application/scim_access.py"),
+    )
+    errors = source("modules/tenancy/domain/errors.py")
+    codes = dict(re.findall(r'^class (\w+)\(\w+\):.*?^    code = "(\w+)"', errors, re.MULTILINE | re.DOTALL))
+    assert {"LastTenantAdmin", "ManagedMember"} <= set(stopped), "the scan finds what stops it"
+    waiting = re.findall(r'^WAITING = "(\w+)"', source("modules/tenancy/domain/scim.py"), re.MULTILINE)
+    assert len(waiting) == 1
+
+    reasons = {codes[name] for name in stopped} | {*waiting, "other"}
+    assert unlabelled({f"admin.directory.reason.{reason}" for reason in reasons}) == set()
+
+
 def test_the_web_app_has_words_for_what_ingestion_names() -> None:
     needed = {f"data.dataset.{name}" for name in CONTRACTS}
     for contract in CONTRACTS.values():
@@ -221,9 +237,9 @@ def test_the_notice_of_a_support_request_names_what_the_approval_opens() -> None
 
 
 def recorded_actions() -> set[str]:
-    """Every action the backend's code names: in the mark of a route or an activity, or in what records an event."""
+    """Every action that the code of the backend's services names: in the mark of a route or an activity, or in what records an event."""
     found = set()
-    for file in BACKEND.rglob("*.py"):
+    for file in BACKEND.parent.rglob("*.py"):
         if "tests" in file.parts:
             continue
         for call in ast.walk(ast.parse(file.read_text(encoding="utf-8"))):

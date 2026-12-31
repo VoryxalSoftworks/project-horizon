@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Accepted |
-| **Last reviewed** | 2026-12-28 |
+| **Last reviewed** | 2026-12-30 |
 | **Related** | [Infrastructure §5](../01-architecture/11-infrastructure.md#5-infrastructure-as-code-and-delivery) · [Testing strategy](testing-strategy.md) · [Work management](work-management.md) · [CONTRIBUTING](../../CONTRIBUTING.md) |
 
 ---
@@ -21,6 +21,17 @@
 - Pull requests are small (guideline: < 400 changed lines excluding generated code), describe *why*, say `Closes #<work item>`, and include screenshots for UI changes.
 - Every pull request gets an ephemeral **preview environment** with seeded synthetic data.
 - Review checklist: correctness, tenant context and permissions, tests, telemetry, migrations backward-compatible, docs / ADR updated if needed.
+
+### When `main` moved on
+
+`uv run --no-project tools/join_main.py` joins `main` into your branch. It settles what a machine can: the contracts and their clients, the version of the API, the table of test times, texts and roadmap items that both sides added, and the order of new migrations. It lists the conflicts that need reading, makes no commit and pushes nothing. After you resolved those, run it with `--finish`.
+
+What keeps the queue short:
+
+- **The smallest pull request goes first.** Each merge makes the others join again, and a large one costs them the most.
+- **At most two open pull requests of a person with a migration.** Each merge of a migration moves all the others. A third waits as a branch.
+- **Say early what you change in a shared file.** Before you claim an issue, look at the open pull requests for the same module.
+- **Do not wait with a finished branch for somebody else's.** Whoever is green first goes first, and the other one joins.
 
 ## 3. CI pipeline (GitHub Actions)
 
@@ -59,6 +70,26 @@ To keep it that way:
 - **A test that is not about the models names one.** A forecast run computes every model unless its settings name some (`RUN_SETTINGS` in `backend/tests/migrations/test_forecast_runs.py`), which takes three times as long. One test keeps them all.
 - **Test names must not change from one process to the next** (no time, random value or set order in a parameter without an `id`): `pytest -n` refuses to start otherwise.
 - **A robot needs an event, not a clock.** `tools/tests/test_workflows.py` caps what the schedules may cost.
+
+#### What makes an image large or slow
+
+Every pull request that can affect them builds the six images on a fresh runner with four processors, and nothing is kept from an earlier run. The `preview` job then waits for the slowest image, the worker's. Its summary shows the seconds of each part and the size of each image: look there before and after you add a dependency.
+
+Where the time goes in the worker's image, measured on 2026-12-30 in `deploy` builds, and the last row in the `preview` job (127 packages, about 515 MB to download):
+
+| Step | Seconds | Grows with |
+|---|---|---|
+| Download | 8 to 12 | Little: the network is fast |
+| Compile to bytecode | 22 to 40 | **The number of Python files** (17,686), with what the package itself needs |
+| Copy into the final stage | 17 to 22 | **The unpacked size**, which PyTorch leads |
+| Load into the cluster | 30 to 84 for all images together, before #609 | The unpacked size |
+
+- **Add a package to the group that needs it.** `dependencies` go into every Python image; `ml` and `foundation` only into the worker's; `dev` into none.
+- **Look at what comes with it:** `uv tree --project backend --package <name>`. A small package can bring many.
+- **Never take the default PyTorch.** It brings several GB for graphics cards. `backend/pyproject.toml` pins the index of the CPU build.
+- **Never write a file twice.** uv links the packages from its cache (`UV_LINK_MODE=hardlink`), because both are in one layer. `copy` added 17 to 19 seconds. A cache mount is another file system, where uv has to copy again.
+- **The job's Docker uses the classic image store.** The default one of Docker 29 compresses each layer and keeps a second copy, for images that never leave the runner. `infra/scripts/preview-images.sh store` changes it, on GitHub's own runners only.
+- **A cache of layers would help little.** It empties whenever `backend/uv.lock` changes, which about one commit in five does, and the layer still has to be downloaded and unpacked.
 
 ## 4. Releases
 
@@ -171,7 +202,7 @@ Logs are one JSON object per line on stdout, uvicorn's included. Each line carri
 
 Integration tests (`@pytest.mark.integration`) use the running local stack and are left out of the default run. Run them after `make up`: `uv run --directory backend pytest -m integration`.
 
-The CI `integration` job runs the same tests against service containers that copy `compose.yaml`: the same images (tag and digest), credentials, commands and host ports. The settings therefore fall back to the same local defaults, with nothing set for CI. `tools/tests/test_local_stack.py` fails when the two drift, so a version bump in `compose.yaml` must change `ci.yml` in the same PR. It runs in five parts (`pytest --part 1/5`), of about 6 minutes each, and up to 9 on a slow runner. The limit of 15 minutes is there for a hang. The parts take about the same time: `backend/tests/integration_times.json` has the seconds of the slow test files, and a file that is not there counts as a short one. When a file takes much longer than its entry, the part ends with a warning on the pull request's checks, and `uv run --project backend tools/integration_times.py <run ids>` writes the table again from runs of `ci`; give it three or more, as one runner can take nearly twice as long as another. A file runs on one processor, so divide one that takes more than 4 minutes. Within a part, as in `backend`, `pytest -n` runs one process per processor (four at most), whole files at a time (`--dist loadfile`). Every test makes its own databases, tenants and lake prefixes, and every process its own Temporal namespace, so tests must not count on being alone on the stack, clean up only what they made, and compare no answer that changes when a service is slow: a set-up that every process shares goes through `_first_to_set_up` in `backend/tests/conftest.py`. The `coverage` job combines their coverage with that of the unit tests, which run in `backend`, and posts it as one PR comment, updated on every push. A fork PR gets only the job summary.
+The CI `integration` job runs the same tests against service containers that copy `compose.yaml`: the same images (tag and digest), credentials, commands and host ports. The settings therefore fall back to the same local defaults, with nothing set for CI. `tools/tests/test_local_stack.py` fails when the two drift, so a version bump in `compose.yaml` must change `ci.yml` in the same PR. It runs in five parts (`pytest --part 1/5`), of about 6 minutes each, and up to 9 on a slow runner. The limit of 15 minutes is there for a hang. The parts take about the same time: `backend/tests/integration_times.json` has the seconds of the slow test files, a new slow file says its own time in a line `# ci: about 60 s`, which counts until the table has the file, and any other counts as a short one. When a file takes much longer than its entry, the part ends with a warning on the pull request's checks, and `uv run --project backend tools/integration_times.py <run ids>` writes the table again from runs of `ci`; give it three or more, as one runner can take nearly twice as long as another. A file runs on one processor, so divide one that takes more than 4 minutes. Within a part, as in `backend`, `pytest -n` runs one process per processor (four at most), whole files at a time (`--dist loadfile`). Every test makes its own databases, tenants and lake prefixes, and every process its own Temporal namespace, so tests must not count on being alone on the stack, clean up only what they made, and compare no answer that changes when a service is slow: a set-up that every process shares goes through `_first_to_set_up` in `backend/tests/conftest.py`. The `coverage` job combines their coverage with that of the unit tests, which run in `backend`, and posts it as one PR comment, updated on every push. A fork PR gets only the job summary.
 
 ### Synthetic data
 

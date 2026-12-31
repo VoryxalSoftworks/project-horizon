@@ -43,6 +43,7 @@ class UserData:
     clears: str | None = None
     reason: str = ""  # why it is kept
     kept_for: str = ""  # and how long
+    also: str = ""  # what else is set where it is cleared
 
 
 _BUSINESS_RECORD = "The customer's business record. Without the account and the member row, the id leads to nobody"
@@ -215,6 +216,45 @@ USER_DATA: tuple[UserData, ...] = (
     _author("tenancy.support_accesses", "answered_by", "Support accesses the user answered", at="answered_at"),
     _author("tenancy.support_accesses", "ended_by_user", "Support accesses the user ended", at="ended_at"),
     UserData(
+        "suppliers.people",
+        ("email", "locale", "error_code"),
+        "What a supplier's person may read, for each customer that let them in",
+        "person_id = :user",
+        ("invited_at", "email", "locale", "accepted_at", "renewed_at", "ends_at", "ended_at"),
+        OnDeletion.CLEAR,
+        clears="email",
+        also="ended_at = COALESCE(ended_at, now())",
+    ),
+    _author("suppliers.people", "person_id", "Customers that let a supplier's person in", at="invited_at"),
+    UserData(
+        "suppliers.directory",
+        ("person_id",),
+        "Which customers let a supplier's person in",
+        "person_id = :user",
+        (),
+        OnDeletion.CASCADE,  # the database takes it out when the access ends
+    ),
+    UserData(
+        "suppliers.copy_openings",
+        (),
+        "Forecasts that a supplier's person opened",
+        "person IN (SELECT id FROM suppliers.people WHERE person_id = :user)",
+        ("opened_at", "copy_id"),
+        OnDeletion.KEEP,
+        reason=_BUSINESS_RECORD,
+        kept_for=_RECORD_LIFE,
+    ),
+    _author("suppliers.suppliers", "created_by", "Suppliers the user created"),
+    _author("suppliers.suppliers", "ended_by", "Suppliers the user ended", at="ended_at"),
+    _author("suppliers.people", "invited_by", "People of suppliers the user invited", at="invited_at"),
+    _author("suppliers.people", "ended_by", "Accesses of suppliers' people the user ended", at="ended_at"),
+    _author("suppliers.shares", "created_by", "Shares with suppliers the user created"),
+    _author("suppliers.shares", "changed_by", "Shares with suppliers the user changed last", at="changed_at"),
+    _author("suppliers.shares", "ended_by", "Shares with suppliers the user ended", at="ended_at"),
+    _author("suppliers.copies", "requested_by", "Forecasts for suppliers the user prepared", at="requested_at"),
+    _author("suppliers.copies", "sent_by", "Forecasts for suppliers the user sent", at="sent_at"),
+    _author("suppliers.copies", "closed_by", "Forecasts for suppliers the user replaced or withdrew", at="closed_at"),
+    UserData(
         "audit.events",
         ("actor_id", "target_id", "details", "ip", "user_agent"),
         "What the user did, and what was done to their account",
@@ -379,6 +419,14 @@ OTHER_COLUMNS: Mapping[str, tuple[str, ...]] = {
     "sop.stage_owners": ("stage",),
     "sop.stages": ("stage",),
     "sop.tasks": ("stage", "title", "status"),
+    "suppliers.copies": ("name", "status", "error_code", "missing", "missing_locations"),
+    "suppliers.copy_lines": (
+        *("item_code", "own_code", "description", "unit"),
+        *("location_code", "location_name"),
+    ),
+    "suppliers.share_items": ("item_code", "own_code"),
+    "suppliers.shares": ("name", "scope", "locations"),
+    "suppliers.suppliers": ("code", "name"),
     "tenancy.closings": ("reference",),
     "tenancy.erasures": ("held", "reached", "certificate_sha256"),
     "tenancy.feature_flags": ("key",),

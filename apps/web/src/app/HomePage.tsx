@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { FormattedMessage } from "react-intl";
 
 import { useAccount } from "../auth/AuthProvider";
@@ -34,7 +34,7 @@ export function HomePage() {
 /** Takes the focus: the button that accepted, which had it, is gone. */
 function Joined() {
   const said = useRef<HTMLParagraphElement>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     said.current?.focus();
   }, []);
   return (

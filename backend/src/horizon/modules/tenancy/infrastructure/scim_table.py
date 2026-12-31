@@ -42,8 +42,9 @@ from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.ext.asyncio import AsyncConnection
 from sqlalchemy.sql import ColumnElement
 
+from horizon.core.http.pagination import PageParams, paginate
 from horizon.modules.tenancy.domain.members import MemberState
-from horizon.modules.tenancy.domain.scim import Person, ScimUser
+from horizon.modules.tenancy.domain.scim import WAITING, PeopleCounts, Person, ScimUser, WithAccess
 from horizon.modules.tenancy.domain.scim_filter import Condition
 from horizon.modules.tenancy.infrastructure.members_table import members
 
@@ -75,6 +76,7 @@ scim_users = Table(
 )
 _c = scim_users.c
 _LIVE = _c.deleted_at.is_(None)
+_WITH_ACCESS = and_(~_c.active, or_(_c.due, _c.refused.is_not(None)))  # as the index `scim_users_with_access`
 
 
 @dataclass(frozen=True, slots=True)
@@ -226,6 +228,38 @@ async def anything_due(connection: AsyncConnection) -> bool:
     return bool((await connection.execute(select(exists().where(_c.due)))).scalar_one())
 
 
+# ---- tenant admins ------------------------------------------------------------------------------------------- #
+
+
+async def count_by_access(connection: AsyncConnection) -> PeopleCounts:
+    listed = select(func.count().filter(_c.active), func.count().filter(~_c.active)).where(_LIVE)
+    active, inactive = (await connection.execute(listed)).one()
+    kept = select(func.count()).select_from(scim_users).where(_WITH_ACCESS)
+    return PeopleCounts(active, inactive, int((await connection.execute(kept)).scalar_one()))
+
+
+async def list_with_access(connection: AsyncConnection, page: PageParams) -> tuple[list[WithAccess], str | None]:
+    """In the order they were added. The address of somebody deleted is the member's: the directory's is forgotten."""
+    names = (_c.display_name, _c.given_name, _c.family_name)
+    query = (
+        select(_c.id, _c.address, *names, _c.deleted_at, _c.changed_at, _c.refused, members.c.email.label("account"))
+        .select_from(scim_users.outerjoin(members, members.c.user_id == _c.account_id))
+        .where(_WITH_ACCESS)
+    )
+    rows, cursor = await paginate(connection, query, [_c.id], page, query_id="provisioned-with-access")
+    return [
+        WithAccess(
+            id=row.id,
+            email=row.address or row.account,
+            name=row.display_name or " ".join(filter(None, (row.given_name, row.family_name))) or None,
+            deleted=row.deleted_at is not None,
+            asked_at=row.changed_at,
+            reason=row.refused or WAITING,
+        )
+        for row in rows
+    ], cursor
+
+
 # ---- the identity worker --------------------------------------------------------------------------------------- #
 
 
@@ -301,6 +335,13 @@ async def make_due_again(
         update(scim_users).where(_c.id.in_(some.scalar_subquery())).values(due=True).returning(*scim_users.c)
     )
     return [_entry(row) for row in done]
+
+
+async def clear_refusals(connection: AsyncConnection, *, but: Collection[str]) -> None:
+    """Forget why somebody inactive could not be shut out, unless their account is one of these, which have access."""
+    has_access = _c.account_id == any_(cast(list(but), ARRAY(Text)))
+    kept = and_(~_c.active, ~_c.due, _c.refused.is_not(None))
+    await connection.execute(update(scim_users).where(kept, ~has_access).values(refused=None))
 
 
 async def clear_marks(connection: AsyncConnection, accounts: Collection[str]) -> None:

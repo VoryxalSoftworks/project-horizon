@@ -226,11 +226,84 @@ def test_preview_starts_with_the_other_jobs() -> None:
 
 
 def test_preview_joins_the_services_after_the_cluster_exists() -> None:
-    """The network `kind` comes with the cluster, which is created while the services start."""
+    """The network `kind` comes with the cluster, which is created while the services start (preview-images.sh)."""
     job = ci_jobs()["preview"]
-    steps = ["install_only: true", "start cluster bash", "start services bash", "kind load docker-image",
-             "preview-workflow.sh join", "helm upgrade --install"]
+    steps = ["preview-images.sh store", "install_only: true", "preview-images.sh prepare", "preview-workflow.sh join",
+             "helm upgrade --install"]
     assert sorted(steps, key=job.index) == steps
+
+
+# What the job proves, in its order. A check that is taken out, or moved, changes this list in the same pull request (#609).
+PREVIEW_STEPS = [
+    "preview-images.sh store",
+    "preview-images.sh prepare ${{ github.sha }}",
+    "preview-workflow.sh join",
+    "smoke.sh horizon horizon preview ${{ github.sha }}",
+    "preview-workflow.sh check horizon horizon-api",
+    "preview-workflow.sh browser horizon",
+    "preview-workflow.sh schedule horizon horizon-api",
+    "preview-workflow.sh queues horizon",
+    "preview-workflow.sh stopped horizon horizon",
+    "preview-workflow.sh scheduled horizon horizon-api",
+    "preview-images.sh summary",
+    "preview-workflow.sh logs horizon",
+    "preview-workflow.sh down",
+]
+# What runs inside a part or beside a step: a phrase of the check itself, in the commands that have to hold it.
+PREVIEW_INSIDE = {
+    ("preview-images.sh", "check-gateway"): ["needs image-gateway", "--read-only", "/healthz", '"$code" = 401'],
+    ("preview-images.sh", "check-worker"): ["needs image-worker", "import horizon.ml.foundation.chronos"],
+    ("preview-images.sh", "check-console"): ["bash infra/scripts/console-images.sh"],
+    ("preview-workflow.sh", "network"): ["reaches_the_database_only", "horizon-worker-webhooks"],
+    ("preview-workflow.sh", "invitation"): ["queues.py invitation"],
+    ("preview-workflow.sh", "check"): [
+        "beside network", "queues.py webhook", "beside invitation", "migrations/workflow.py", "\n    joined\n",
+    ],
+    ("preview-workflow.sh", "browser"): [
+        "beside console-network", "beside console ", "@horizon/web run e2e", "\n    joined\n",
+    ],
+    ("preview-workflow.sh", "console-network"): [
+        "deploy/horizon-console ", "deploy/horizon-provisioner ", "another pod reached the console",
+    ],
+    ("preview-workflow.sh", "console"): ["/console/v1/plans", "@horizon/console run e2e", '"$0" created'],
+}
+
+
+def test_preview_keeps_every_check() -> None:
+    job = ci_jobs()["preview"]
+    assert re.findall(r"run: bash infra/scripts/(.+)", job) == PREVIEW_STEPS
+    assert "helm upgrade --install horizon" in job
+    parts = re.search(r"^parts=\((.+)\)$", _script("preview-images.sh"), re.MULTILINE)
+    assert parts and parts[1].split() == [
+        '"${images[@]/#/image-}"', "cluster", "services", "browser", "load", "check-gateway", "check-worker", "check-console",
+    ]
+    for (script, command), phrases in PREVIEW_INSIDE.items():
+        body = re.search(rf"^ +{command}\)(.*?)^ +;;$", _script(script), re.MULTILINE | re.DOTALL)
+        assert body, command
+        for phrase in phrases:
+            assert phrase in body[1], (command, phrase)
+
+
+def _script(name: str) -> str:
+    return (ROOT / "infra/scripts" / name).read_text(encoding="utf-8")
+
+
+def test_only_githubs_own_runners_get_another_image_store() -> None:
+    """It restarts Docker, which on a person's PC would stop what runs there."""
+    step = re.search(r"- name: Docker's classic image store.*\n +if: (.+)\n +run: (.+)", ci_jobs()["preview"])
+    assert step and step.groups() == (
+        "runner.environment == 'github-hosted'", "bash infra/scripts/preview-images.sh store",
+    )
+
+
+def test_the_dependencies_point_to_what_they_cost() -> None:
+    project = (ROOT / "backend/pyproject.toml").read_text(encoding="utf-8")
+    guide = (ROOT / "docs/03-engineering/development-workflow.md").read_text(encoding="utf-8")
+    for start in ("dependencies = [", "ml = [", "foundation = ["):
+        before = project[: project.index(f"\n{start}")].splitlines()
+        comment = [line for line in before[-4:] if line.startswith("#")]
+        assert any("development-workflow.md" in line for line in comment), start
+    assert "\n#### What makes an image large or slow\n" in guide
 
 
 def test_ci_leaves_no_unit_test_out() -> None:

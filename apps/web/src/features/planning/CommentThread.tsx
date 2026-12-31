@@ -1,4 +1,12 @@
-import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from "react";
+import {
+  type ReactNode,
+  type RefObject,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { useIntl } from "react-intl";
 import { Button, cx, focusRing } from "@horizon/web-kit/design-system";
 import { Failure, MoreButton, usePages } from "@horizon/web-kit/lib";
@@ -203,7 +211,7 @@ export function Said({ comment, isTarget = false, arrivedRef, children }: SaidPr
   const intl = useIntl();
   const { me } = useAccount();
   const box = useRef<HTMLElement>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!isTarget || arrivedRef === undefined || arrivedRef.current) return;
     arrivedRef.current = true;
     box.current?.focus({ preventScroll: true });

@@ -1,8 +1,8 @@
 /** Accepting an invitation from the home page, where its mail leads: a user who is signed in and has no role. */
-import { act, fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Session } from "@horizon/web-kit/session";
-import { axeViolations, fakeProvider, type FakeProvider } from "@horizon/web-kit/testing";
+import { axeViolations, fakeProvider, focused, type FakeProvider } from "@horizon/web-kit/testing";
 
 import { LOOKS_MS } from "../features/admin/Invitation";
 import { LOCALE_STORAGE_KEY } from "../i18n/locales";
@@ -70,9 +70,7 @@ describe("an invited person", () => {
     await wait(2000);
 
     const joined = await screen.findByText(ptBR["admin.invitation.joined"]);
-    await waitFor(() => {
-      expect(joined).toHaveFocus();
-    });
+    await focused(() => joined);
     expect(screen.getByRole("link", { name: ptBR["data.nav"] })).toBeInTheDocument();
     expect(screen.queryByText(ptBR["home.noRole"])).not.toBeInTheDocument();
     expect(asked(ACCEPT)).toBe(1);

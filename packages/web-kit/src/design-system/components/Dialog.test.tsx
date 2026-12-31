@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { useRef, useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 
+import { focused } from "../../testing";
 import { Button } from "./Button";
 import { Dialog } from "./Dialog";
 
@@ -24,9 +25,7 @@ describe("Dialog", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Fechar" }));
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-    await waitFor(() => {
-      expect(trigger).toHaveFocus();
-    });
+    await focused(() => trigger);
   });
 });
 
@@ -50,9 +49,7 @@ describe("a dialog that a screen opens", () => {
       );
     }
     render(<Screen />);
-    await waitFor(() => {
-      expect(screen.getByRole("textbox")).toHaveFocus();
-    });
+    await focused(() => screen.getByRole("textbox"));
     fireEvent.click(screen.getByRole("button", { name: "Fechar" }));
     await waitFor(() => {
       expect(returned).toHaveBeenCalledOnce();

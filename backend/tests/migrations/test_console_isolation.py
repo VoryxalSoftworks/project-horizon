@@ -84,7 +84,9 @@ def test_no_policy_but_the_directorys_and_the_requests_shows_more_than_the_bound
             await owner.close()
 
     requests = "tenancy.tenant_requests"  # no tenant's table: who asked for one (issue #550)
+    of_the_person = "(person_id = NULLIF(current_setting('app.supplier_person'::text, true), ''::text))"
     assert asyncio.run(scenario()) == [
+        ("suppliers.directory", "of_the_person", "SELECT", OWNER, of_the_person),  # test_supplier_isolation.py
         (requests, "console_asks", "INSERT", CONSOLE, None),
         (requests, "console_reads", "SELECT", CONSOLE, "true"),
         (requests, "provisioner_forgets", "DELETE", PROVISIONER, "(ended_at < (now() - '90 days'::interval))"),

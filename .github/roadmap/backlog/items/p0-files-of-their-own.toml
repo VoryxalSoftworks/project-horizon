@@ -1,0 +1,15 @@
+# #632
+key = "p0-files-of-their-own"
+milestone = "m0-local"
+area = "infra"
+title = "infra: what branches add is in files of their own, so they do not conflict"
+outcome = "Two branches that each add an item, a table's grants or a slow test do not conflict, because each addition is in a file of its own."
+acceptance = [
+  "A new work item is a file of its own under `.github/roadmap/backlog/items/`, named after its key, and is read like the others whatever the order of the files",
+  "The grants on new tables are in a file of their own under `backend/migrations/privileges/`, and a grant that is declared twice fails a test",
+  "A new slow test file says its own time in its text, and the shares of `ci` use it until the table has one",
+  "The files that exist stay where they are, so no open branch gets a conflict from this change",
+  "The docs, the `/work` skill and workbot's answer name the new places",
+]
+prereqs = []
+evidence = "merged-pr"

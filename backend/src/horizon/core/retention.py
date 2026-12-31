@@ -204,6 +204,18 @@ POSTGRESQL: Mapping[str, Retention] = {
     "sop.stage_owners": Retention(RecordClass.BUSINESS, "With its cycle", EnforcedBy.CASCADE, "sop.stages"),
     "sop.stages": Retention(RecordClass.BUSINESS, "With its cycle", EnforcedBy.CASCADE, "sop.cycles"),
     "sop.tasks": Retention(RecordClass.BUSINESS, "With its cycle", EnforcedBy.CASCADE, "sop.stages"),
+    "suppliers.copies": _until_erased(RecordClass.EVIDENCE),  # who sent what to whom, and when
+    "suppliers.copy_lines": Retention(
+        RecordClass.BUSINESS, "90 days after the copy was replaced or withdrawn", EnforcedBy.WORKFLOW, "supplier-copies"
+    ),
+    "suppliers.copy_openings": _until_erased(RecordClass.EVIDENCE),
+    "suppliers.directory": _until_erased(
+        RecordClass.PERSONAL, "While the person has access, or until the tenant is erased"
+    ),
+    "suppliers.people": _until_erased(RecordClass.PERSONAL),  # the address goes with the access
+    "suppliers.share_items": _BUSINESS,
+    "suppliers.shares": _BUSINESS,
+    "suppliers.suppliers": _BUSINESS,
     "tenancy.clickhouse_users": _until_erased(RecordClass.TECHNICAL),
     "tenancy.closings": _ERASED,
     "tenancy.erasures": _ERASED,

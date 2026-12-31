@@ -1,5 +1,5 @@
 import { Link } from "@tanstack/react-router";
-import { useEffect, useRef, type ReactNode, type Ref } from "react";
+import { type ReactNode, type Ref, useLayoutEffect, useRef } from "react";
 import { useIntl } from "react-intl";
 import { Badge, Button, Card, focusRing } from "@horizon/web-kit/design-system";
 import { Failure, MoreButton, useLoad } from "@horizon/web-kit/lib";
@@ -26,7 +26,7 @@ export function MadeFrom({ plan, basedOn, takesFocus }: MadeFromProps) {
   const earlier = useLoad(() => readPlan(basedOn), basedOn);
   const line = useRef<HTMLParagraphElement>(null);
   const isRead = earlier.kind !== "loading";
-  useEffect(() => {
+  useLayoutEffect(() => {
     // Once it says all it has to, and not from where the person went meanwhile.
     if (takesFocus && isRead && document.activeElement === document.body) line.current?.focus();
   }, [takesFocus, isRead]);

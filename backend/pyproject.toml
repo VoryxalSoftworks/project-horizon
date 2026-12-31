@@ -3,6 +3,8 @@ name = "horizon"
 dynamic = ["version"]  # `__version__` of src/horizon/__init__.py, the one place it is written
 description = "Horizon demand forecasting & planning platform (backend)"
 requires-python = ">=3.12"
+# Each one is in every Python image. What a large one costs each pull request, and how to see it:
+# docs/03-engineering/development-workflow.md, "What makes an image large or slow".
 dependencies = [
     "alembic>=1.16",
     "asyncpg>=0.30",
@@ -47,7 +49,8 @@ dev = [
     "filelock>=3.20",
     {include-group = "synthetic"},
 ]
-# Forecasting engine (horizon.ml), the benchmark harness and the forecast exports (XLSX).
+# Forecasting engine (horizon.ml), the benchmark harness and the forecast exports (XLSX). In the worker's image, the
+# slowest of `ci` to build: development-workflow.md, "What makes an image large or slow".
 ml = [
     "holidays>=0.111",
     "lightgbm>=4.6",
@@ -58,7 +61,8 @@ ml = [
     "statsforecast>=2.1.1",
     "xlsxwriter>=3.2",
 ]
-# Pretrained forecasting models (horizon.ml.foundation): only the worker and the benchmark install them.
+# Pretrained forecasting models (horizon.ml.foundation): only the worker and the benchmark install them. PyTorch is the
+# largest package of all: development-workflow.md, "What makes an image large or slow".
 foundation = [
     "chronos-forecasting>=3.0",
     "torch>=2.7",
@@ -76,7 +80,7 @@ build-backend = "hatchling.build"
 path = "src/horizon/__init__.py"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/horizon", "src/horizon_gateway", "src/horizon_console"]
+packages = ["src/horizon", "src/horizon_gateway", "src/horizon_console", "src/horizon_portal"]
 exclude = ["src/horizon/modules/*/tests"]
 
 # Database migrations (backend/migrations/README.md). Run `alembic` from backend/, or `make migrate`.
@@ -126,7 +130,7 @@ omit = ["*/horizon/modules/*/tests/*"]
 
 # Module boundaries from docs/03-engineering/repository-structure.md §2, checked by `lint-imports`.
 [tool.importlinter]
-root_packages = ["horizon", "horizon_gateway", "horizon_console"]
+root_packages = ["horizon", "horizon_gateway", "horizon_console", "horizon_portal"]
 include_external_packages = true
 
 [[tool.importlinter.contracts]]
@@ -202,10 +206,27 @@ allow_indirect_imports = true  # what those files themselves import is their mod
 unmatched_ignore_imports_alerting = "none"
 
 [[tool.importlinter.contracts]]
+id = "portal-imports-core-and-suppliers"
+name = "The supplier portal imports only core and suppliers' api.py (ADR-0036)"
+type = "forbidden"
+source_modules = ["horizon_portal", "horizon_portal.**"]
+forbidden_modules = [
+    "horizon.modules",
+    "horizon.entrypoints",
+    "horizon.connectors",
+    "horizon.ml",
+    "horizon.benchmarks",
+    "horizon.synthetic",
+]
+ignore_imports = ["horizon_portal.** -> horizon.modules.suppliers.api"]
+allow_indirect_imports = true  # what that file itself imports is its module's own boundary
+unmatched_ignore_imports_alerting = "none"
+
+[[tool.importlinter.contracts]]
 id = "tenant-binding-guarded"
 name = "Tenants are bound only by the unit of work, provisioning, admin"
 type = "forbidden"
-source_modules = ["horizon.**", "horizon_gateway.**", "horizon_console.**"]  # every module and package, so a package import is caught too
+source_modules = ["horizon.**", "horizon_gateway.**", "horizon_console.**", "horizon_portal.**"]  # every module and package, so a package import is caught too
 forbidden_modules = ["horizon.core.tenant_binding", "horizon.core.provisioning"]
 ignore_imports = [
     "horizon.core.unit_of_work -> horizon.core.tenant_binding",
@@ -220,7 +241,7 @@ unmatched_ignore_imports_alerting = "none"
 id = "operator-context-guarded"
 name = "Only commands, console, provisioner make an operator's context"
 type = "forbidden"
-source_modules = ["horizon.**", "horizon_gateway.**", "horizon_console.**"]  # every module and package, so a package import is caught too
+source_modules = ["horizon.**", "horizon_gateway.**", "horizon_console.**", "horizon_portal.**"]  # every module and package, so a package import is caught too
 forbidden_modules = ["horizon.core.operator"]
 ignore_imports = [
     "horizon.entrypoints.admin -> horizon.core.operator",
@@ -231,10 +252,20 @@ allow_indirect_imports = true
 unmatched_ignore_imports_alerting = "none"
 
 [[tool.importlinter.contracts]]
+id = "portal-context-guarded"
+name = "Only the supplier portal makes a context from its path"
+type = "forbidden"
+source_modules = ["horizon.**", "horizon_gateway.**", "horizon_console.**", "horizon_portal.**"]  # as above
+forbidden_modules = ["horizon.core.portal_context"]
+ignore_imports = ["horizon_portal.identity -> horizon.core.portal_context"]
+allow_indirect_imports = true
+unmatched_ignore_imports_alerting = "none"
+
+[[tool.importlinter.contracts]]
 id = "provider-sdks-in-platform"
 name = "Provider SDKs only in horizon.core.platform (ADR-0017)"
 type = "forbidden"
-source_modules = ["horizon.**", "horizon_gateway.**", "horizon_console.**"]  # every module and package, so a package import is caught too
+source_modules = ["horizon.**", "horizon_gateway.**", "horizon_console.**", "horizon_portal.**"]  # every module and package, so a package import is caught too
 forbidden_modules = ["boto3", "botocore", "oci"]
 ignore_imports = [
     "horizon.core.platform -> boto3",

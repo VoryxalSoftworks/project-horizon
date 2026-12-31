@@ -58,6 +58,7 @@ def test_the_app_refuses_to_start_with_it_elsewhere(monkeypatch: pytest.MonkeyPa
     without_secrets = {
         "keycloak_provisioner_secret": None,
         "keycloak_members_secret": None,
+        "keycloak_supplier_accounts_secret": None,
     }
     forged = load_settings().model_copy(update={"environment": "staging", **without_secrets})
 

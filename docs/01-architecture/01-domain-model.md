@@ -91,6 +91,8 @@ Every source system is mapped into one **canonical model**. Connectors are respo
 | `Scenario` | A fork of a plan version with assumption overrides |
 | `InventoryPolicy` | Policy type and parameters per item-location (service target, review period, safety stock method) |
 | `Recommendation` | Generated suggestion: purchase order, transfer, policy change; with status (proposed → accepted / rejected / expired; accepted → exported). Built: purchases ([#46](https://github.com/VoryxalSoftworks/project-horizon/issues/46)) and transfers ([#127](https://github.com/VoryxalSoftworks/project-horizon/issues/127)) |
+| `Supplier`, `SupplierPerson` | Whom the tenant sends forecasts to, and who reads them there: somebody from outside, never a member ([security §2.4](08-multi-tenancy-and-security.md#24-people-of-suppliers)) |
+| `SupplierShare`, `SupplierCopy` | What a supplier gets of a plan, and one copy of it as it was sent: immutable, with the version it was made of |
 | `SopCycle`, `SopStage`, `Task` | The S&OP cycle of a scope and month, its five stages with their owners and deadlines, and what is to be done in each ([planning engine §7](05-planning-engine.md#7-sop-cycle)) |
 | `Decision` | A decision of the S&OP process. Not built yet |
 

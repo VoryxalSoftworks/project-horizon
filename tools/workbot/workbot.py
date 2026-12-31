@@ -737,7 +737,7 @@ class Bot:
             self.reply(
                 number, comment,
                 f"@{actor} this issue is **not on the roadmap** yet: it has no {' and no '.join(gaps)}. "
-                "Add an entry with a key and a milestone to `.github/roadmap/backlog/phase-N.toml`, then put the "
+                "Add an entry with a key and a milestone as `.github/roadmap/backlog/items/<key>.toml`, then put the "
                 "issue in that milestone and add the marker to its body (or run `tools/governance/sync_roadmap.py`). "
                 "See docs/03-engineering/work-management.md §2. Claim it again once it is mapped.",
                 reaction="-1")

@@ -3,6 +3,7 @@
 import hashlib
 import json
 import os
+import re
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from functools import cache
@@ -30,11 +31,21 @@ if "PYTEST_XDIST_WORKER" in os.environ:
 
 TIMES = Path(__file__).with_name("integration_times.json")  # seconds of the slow files, from tools/integration_times.py
 SHORT = 10.0  # seconds, about, of a file that is not there
+OWN = re.compile(r"^# ci: about (\d+) s$", re.MULTILINE)  # what a new slow file says of itself, until the table has it
 OLD = (60.0, 1.5)  # a file is slower than the table knows by over so many seconds, and by over so many times
 
 
 def pytest_addoption(parser: pytest.Parser) -> None:
     parser.addoption("--part", metavar="I/N", help="run only one of N shares of the test files (CI splits the suite)")
+
+
+def known_times(files: Iterable[Path]) -> dict[str, float]:
+    """The table, and for a file that is not there what it says of itself. A line in a new file never conflicts."""
+    times = {}
+    for file in files:
+        if file.is_file() and (found := OWN.search(file.read_text(encoding="utf-8"))):
+            times[file.name] = float(found[1])
+    return times | json.loads(TIMES.read_text(encoding="utf-8"))
 
 
 def share_files(files: Iterable[Path], parts: int, times: Mapping[str, float]) -> list[list[Path]]:
@@ -59,8 +70,8 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
     part, parts = (int(number) for number in option.split("/"))
     if not 1 <= part <= parts:
         raise pytest.UsageError("--part is I/N, with I from 1 to N")
-    times = json.loads(TIMES.read_text(encoding="utf-8"))
-    place = {file: at for at, file in enumerate(share_files({item.path for item in items}, parts, times)[part - 1])}
+    files = {item.path for item in items}
+    place = {file: at for at, file in enumerate(share_files(files, parts, known_times(files))[part - 1])}
     config.hook.pytest_deselected(items=[item for item in items if item.path not in place])
     items[:] = sorted((item for item in items if item.path in place), key=lambda item: place[item.path])
 
@@ -80,12 +91,15 @@ def pytest_terminal_summary(terminalreporter: pytest.TerminalReporter, config: p
     if not config.getoption("--part") or "GITHUB_ACTIONS" not in os.environ:
         return
     taken: dict[str, float] = {}
+    paths: set[Path] = set()
     for reports in terminalreporter.stats.values():
         for report in reports:
             if isinstance(report, pytest.TestReport):
-                name = report.nodeid.split("::")[0].rsplit("/", 1)[-1]
+                path = config.rootpath / report.nodeid.split("::")[0]
+                name = path.name
+                paths.add(path)
                 taken[name] = taken.get(name, 0.0) + report.duration
-    for name, (seconds, known) in slower_than_known(taken, json.loads(TIMES.read_text(encoding="utf-8"))).items():
+    for name, (seconds, known) in slower_than_known(taken, known_times(paths)).items():
         terminalreporter.write_line(
             f"::warning title=integration_times.json is out of date::{name} took {seconds:.0f} s and the table says "
             f"{known:.0f}. Write it again: uv run --project backend tools/integration_times.py <run ids>"
@@ -183,6 +197,7 @@ def _own_temporal_namespace(
         monkeypatch.setattr("horizon.modules.planning.workflows.grid_load_starter.START_SECONDS", 30)
         if TEST_KEYCLOAK is not None:
             monkeypatch.setenv("HORIZON_OIDC_ISSUER", f"{TEST_KEYCLOAK}/realms/horizon")
+            monkeypatch.setenv("HORIZON_SUPPLIER_OIDC_ISSUER", f"{TEST_KEYCLOAK}/realms/horizon-suppliers")
 
 
 # What every deployed environment must set (`api.limits` in infra/environments/<env>/api.values.yaml).
@@ -275,6 +290,7 @@ def local_keycloak(tmp_path_factory: pytest.TempPathFactory) -> None:
                 monkeypatch.delenv(name)
         if TEST_KEYCLOAK is not None:
             monkeypatch.setenv("HORIZON_OIDC_ISSUER", f"{TEST_KEYCLOAK}/realms/horizon")
+            monkeypatch.setenv("HORIZON_SUPPLIER_OIDC_ISSUER", f"{TEST_KEYCLOAK}/realms/horizon-suppliers")
         module.bootstrap(load_settings())
 
 

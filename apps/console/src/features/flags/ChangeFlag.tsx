@@ -3,7 +3,7 @@
  * only when that is confirmed, naming the version it was made from. When somebody else decided meanwhile, it shows that
  * and keeps what was picked.
  */
-import { useEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 import { SelectField } from "@horizon/web-kit/design-system";
 import { ActionForm } from "@horizon/web-kit/lib";
@@ -44,7 +44,7 @@ export function ChangeFlag({ tenantId, flag, onRead, onMade, onClose }: ChangeFl
   const [stopped, setStopped] = useState<Stopped>();
   const alert = useRef<HTMLParagraphElement>(null);
   const conflict = stopped?.kind === "conflict" ? stopped : undefined;
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (conflict !== undefined) alert.current?.focus();
   }, [conflict]);
 
