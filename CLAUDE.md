@@ -10,4 +10,5 @@
   - Where you cannot start sessions, give the operator one command for each: `claude --worktree issue-<number> "/work <number>"`.
   - At most two build at the same time on one PC. Start the next one when one ends.
   - You stay the session that was asked: it answers, starts and reports, and stays short. A question, a small fix or talk about the process needs no new session, and does not go into the session of an issue.
-- **The session of an issue closes itself** when it is delivered: step 13 of `/work`. In a terminal, `/clear` does it. Run `/compact` when a long implementation passes about 60 % of context.
+- **Delivered sessions are archived together, with one yes.** A session says when it is ready (step 13 of `/work`). You, who started them, check each one: its PR is merged, its issue is closed with `evidence:verified`, and its folder has nothing that is not in the PR. When none of them works any more, or your operator asks, name all the ready ones in one question, and those that are not with the reason. On the yes, archive all of them (`archive_session`). Never delete one. In a terminal, `/clear` ends a session.
+- Run `/compact` when a long implementation passes about 60 % of context.
