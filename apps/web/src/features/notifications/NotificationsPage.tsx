@@ -15,9 +15,13 @@ const isSupport = (kind: Notification["kind"]) =>
 /** Whether it is of the whole company, so that its scope says nothing. */
 const hasNoScope = (kind: Notification["kind"]) => isSupport(kind) || kind === "urgent_purchases";
 
+/** Whether its scope is a day: the last one of what ends. */
+const isEnding = (kind: Notification["kind"]) =>
+  kind === "sso_ending" || kind === "scim_key_ending";
+
 /** What a notification opens: its forecast run, its plan or the comment on it, the plans when the cycle whose deadline it
- * is has none yet, the settings of the company's sign-in, the accesses of the Horizon team, or the purchase
- * suggestions. */
+ * is has none yet, the settings of the company's sign-in and its directory, the accesses of the Horizon team, or
+ * the purchase suggestions. */
 const targetOf = ({
   kind,
   run_id: runId,
@@ -26,7 +30,7 @@ const targetOf = ({
 }: Notification) =>
   isSupport(kind)
     ? ({ to: "/admin/support-access" } as const)
-    : kind === "sso_ending"
+    : isEnding(kind)
       ? ({ to: "/admin/sso" } as const)
       : kind === "urgent_purchases"
         ? ({ to: "/purchases" } as const)
@@ -121,7 +125,7 @@ export function NotificationsPage({ onRead }: NotificationsPageProps) {
                     >
                       {kindName(intl, one.kind)}
                       {!hasNoScope(one.kind) &&
-                        `: ${one.kind === "sso_ending" ? day(one.scope) : one.scope}`}
+                        `: ${isEnding(one.kind) ? day(one.scope) : one.scope}`}
                     </Link>
                   </th>
                   <td>

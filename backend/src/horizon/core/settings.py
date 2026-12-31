@@ -85,7 +85,6 @@ _LOCAL_DEFAULTS: dict[str, str] = {
     "smtp_from": "no-reply@horizon.localhost",
     "ch_url": "http://127.0.0.1:8123",  # the Compose ClickHouse
     "ch_key": "local-clickhouse-passwords",  # a name only: the local key service derives its MAC key itself
-    "ch_provisioner_password": "horizon-provisioner-local-not-a-secret",  # `make migrate` makes its user with it
     "audit_lock_days": "1",  # a laptop's audit digests stay locked a day, not five years: a volume reset clears them
 }
 # The Compose ClickHouse's administrator (CLICKHOUSE_USER / CLICKHOUSE_PASSWORD): only the `admin` role gets it.
@@ -272,10 +271,6 @@ class Settings(BaseSettings):
     ch_password_version: int = Field(default=1, ge=1)
     ch_admin_user: str | None = None
     ch_admin_password: SecretStr | None = None
-    # The password of `<database>_provisioner`, which makes tenants' users and is not the administrator (ADR-0031). Read
-    # by the provisioner, and by the migration job, which makes that user. It is not derived under `ch_key`, as tenants'
-    # are: every runtime with that key could then sign in as it.
-    ch_provisioner_password: SecretStr | None = None
     ch_timeout_seconds: float = Field(default=30.0, gt=0, le=600)
     ch_max_connections: int = Field(default=32, gt=0, le=1_000)
     # New rows of the grid's tables go to those ordered by code (02-data-platform §4.3). Off only while a cell that has
@@ -638,10 +633,6 @@ def refuse_job_credentials(
     if settings.keycloak_provisioner_secret is not None:
         raise SettingsError(
             "tenant provisioning's secret (HORIZON_KEYCLOAK_PROVISIONER_SECRET) is for jobs and the provisioner only"
-        )
-    if settings.ch_provisioner_password is not None:
-        raise SettingsError(
-            "ClickHouse's user that makes tenants' users (HORIZON_CH_PROVISIONER_PASSWORD) is for the provisioner only"
         )
     if settings.tenant_key_policy is not None:
         raise SettingsError("creating tenant keys (HORIZON_TENANT_KEY_POLICY) is for jobs and the provisioner only")

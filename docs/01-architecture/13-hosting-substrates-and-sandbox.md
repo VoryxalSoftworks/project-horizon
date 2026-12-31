@@ -81,7 +81,6 @@ What the projections ([02 §4](02-data-platform.md#4-serving-store-clickhouse)) 
 | `HORIZON_CH_PASSWORD_VERSION` | `1` | raised for a rotation, then `admin clickhouse-identities` twice (08 §4.2) | same |
 | `HORIZON_SERIES_BY_CODE` | on | on; a cell that already has plans is deployed once with it off ([02 §4.3](02-data-platform.md#43-grid-query-pattern)) | same |
 | `HORIZON_CH_ADMIN_*` | the compose administrator | migration and operator jobs only; runtimes refuse it | same |
-| `HORIZON_CH_PROVISIONER_PASSWORD` | a synthetic value | the provisioner, and the migration job, which makes its user ([runbook](../04-operations/provisioner.md)); every other runtime refuses it | same |
 
 Server settings the loads and retention rely on, in the installation's configuration:
 

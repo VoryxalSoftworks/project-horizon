@@ -10,7 +10,8 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from horizon.core.http.api_keys import LOOKUPS, REMEMBER, ApiKey, ApiKeyVerifier, KeyRecord, bearer_key
+from horizon.core.http import api_keys
+from horizon.core.http.api_keys import LOOKUPS, REMEMBER, ApiKey, ApiKeyVerifier, KeyCaller, KeyRecord, bearer_key
 from horizon.core.http.errors import Unauthenticated
 from horizon.core.permissions import Permission
 from horizon.core.tenancy import TenantContext
@@ -155,3 +156,45 @@ def test_a_key_never_prints_its_secret() -> None:
 )
 def test_the_prefix_tells_a_key_from_an_access_token(header: str | None, found: str | None) -> None:
     assert bearer_key(header) == found
+
+
+def test_the_use_of_a_key_is_told_once_while_it_is_remembered(records: Records) -> None:
+    told: list[uuid.UUID] = []
+
+    async def used(caller: KeyCaller) -> None:
+        told.append(caller.key_id)
+
+    verifier = ApiKeyVerifier(records.find, used=used, clock=lambda: records.now, monotonic=lambda: records.uptime)
+    key = records.make()
+
+    async def scenario() -> None:
+        await asyncio.gather(*(verifier.verify(str(key)) for _ in range(20)))
+        assert told == [key.id]
+        records.wait(REMEMBER)
+        await verifier.verify(str(key))
+        assert told == [key.id, key.id]
+        for refused in (replace(key, secret="a" * 52), records.make(days=0)):
+            with pytest.raises(Unauthenticated):
+                await verifier.verify(str(refused))
+        assert len(told) == 2
+
+    asyncio.run(scenario())
+
+
+def test_a_key_is_accepted_when_its_use_cannot_be_recorded(
+    records: Records, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setattr(api_keys, "USE_SECONDS", 0.05)
+
+    async def fails(_caller: KeyCaller) -> None:
+        raise OSError("the database is away")
+
+    async def hangs(_caller: KeyCaller) -> None:
+        await asyncio.Event().wait()
+
+    for used in (fails, hangs):
+        key = records.make()
+        verifier = ApiKeyVerifier(records.find, used=used, clock=lambda: records.now)
+        assert asyncio.run(verifier.verify(str(key))).key_id == key.id
+        assert key.secret not in caplog.text
+    assert len(caplog.records) == 2

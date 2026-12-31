@@ -52,6 +52,22 @@ def test_the_web_app_has_words_for_why_sso_failed() -> None:
     assert [c for c in {*refused, *ended} if not {f"admin.sso.error.{c}", f"admin.error.{c}"} & words] == []
 
 
+def test_the_web_app_has_words_for_why_somebody_keeps_their_access() -> None:
+    """What stops the end of the access of somebody whom the company's directory shut out (issue #592)."""
+    stopped = re.findall(
+        r"except (\w+) as error:\n(?: +#.*\n| +await self\.directory.*\n)* +await self\._refused\(",
+        source("modules/tenancy/application/scim_access.py"),
+    )
+    errors = source("modules/tenancy/domain/errors.py")
+    codes = dict(re.findall(r'^class (\w+)\(\w+\):.*?^    code = "(\w+)"', errors, re.MULTILINE | re.DOTALL))
+    assert {"LastTenantAdmin", "ManagedMember"} <= set(stopped), "the scan finds what stops it"
+    waiting = re.findall(r'^WAITING = "(\w+)"', source("modules/tenancy/domain/scim.py"), re.MULTILINE)
+    assert len(waiting) == 1
+
+    reasons = {codes[name] for name in stopped} | {*waiting, "other"}
+    assert unlabelled({f"admin.directory.reason.{reason}" for reason in reasons}) == set()
+
+
 def test_the_web_app_has_words_for_what_ingestion_names() -> None:
     needed = {f"data.dataset.{name}" for name in CONTRACTS}
     for contract in CONTRACTS.values():
@@ -110,9 +126,27 @@ OF_SUPPORT = {
     "support_access_wrong_state",
     "support_access_exists",
     "support_reads_used",
+    "support_view_not_covered",
+}
+# The line of the approval that names each view of the schema `support` (#595).
+SUPPORT_LINES = {
+    "forecast_runs": "runs",
+    "data_loads": "loads",
+    "data_quality": "loads",
+    "plan_versions": "plans",
+    "forecast_schedules": "schedules",
+    "settings": "settings",
+    "agents": "connections",
+    "source_mappings": "connections",
+    "source_mapping_versions": "connections",
+    "webhooks": "webhooks",
+    "webhook_deliveries": "webhooks",
 }
 # Codes of SCIM (#134), which only a company's directory gets.
-OF_SCIM = {"scim_busy", "scim_invalid", "scim_user_exists", "scim_user_not_found"}
+OF_SCIM = {"scim_busy", "scim_invalid", "scim_user_exists", "scim_user_not_found"} | {
+    "scim_group_exists",
+    "scim_group_not_found",
+}
 # Codes only the internal admin console answers, whose app has its own words (ADR-0031).
 OF_CONSOLE = {"tenant_request_not_found", "tenant_request_open", "tenant_requests_full"}
 # Codes only operator commands answer, on a terminal: tenant-close and tenant-reopen (ADR-0026), user-export,
@@ -150,6 +184,56 @@ def test_the_web_app_has_words_for_why_a_member_change_failed() -> None:
     elsewhere = NOT_OF_MEMBERS | OF_OPERATORS | OF_SSO | OF_SCIM | OF_CONSOLE | OF_SUPPORT
     needed = {f"admin.error.{code}" for code in (refusals - elsewhere) | {*lost, *not_made}}
     assert unlabelled(needed) == set()
+
+
+def test_the_approval_of_a_support_access_names_all_that_it_opens() -> None:
+    """The web app sends the version of the list that it shows: it has a line for each view of that version, and says
+    what an access of each version covers."""
+    tree = ast.parse(source("modules/tenancy/domain/support_access.py"))
+    values = {
+        node.targets[0].id: ast.literal_eval(node.value)
+        for node in tree.body
+        if isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name)
+        and node.targets[0].id in ("LIST_VERSION", "SINCE")
+    }
+    screen = (ROOT / "apps/web/src/features/admin/support/api.ts").read_text(encoding="utf-8")
+    shown = re.search(r"^export const SEES = \{\n((?:  \w+: \d+,\n)+)\}", screen, re.MULTILINE)
+    sent = re.search(r"^export const LIST_VERSION = (\d+);", screen, re.MULTILINE)
+    assert shown and sent
+    lines = {name: int(since) for name, since in re.findall(r"(\w+): (\d+)", shown[1])}
+
+    assert int(sent[1]) == values["LIST_VERSION"] == max(values["SINCE"].values()) == max(lines.values())
+    assert {view: lines.get(SUPPORT_LINES.get(view, "")) for view in values["SINCE"]} == values["SINCE"]
+    needed = {f"admin.support.sees.{line}" for line in lines}
+    needed |= {f"admin.support.covers.{version}" for version in range(1, values["LIST_VERSION"] + 1)}
+    assert unlabelled(needed) == set()
+
+
+# What the notice of a request calls each line of the approval, in the app's languages. A mail has the first two.
+SUPPORT_NOTICE = {
+    "runs": ("previsões", "forecasts", "pronósticos"),
+    "loads": ("cargas de dados", "data loads", "cargas de datos"),
+    "plans": ("planos", "plans", "planes"),
+    "schedules": ("agendamentos", "schedules", "programación"),
+    "settings": ("configurações", "settings", "configuración"),
+    "connections": ("conexões", "connections", "conexiones"),
+    "webhooks": ("conexões", "connections", "conexiones"),
+}
+
+
+def test_the_notice_of_a_support_request_names_what_the_approval_opens() -> None:
+    from horizon.modules.notifications.domain.notices import NoticeKind
+    from horizon.modules.notifications.domain.templates import TEMPLATES
+
+    assert SUPPORT_NOTICE.keys() == set(SUPPORT_LINES.values())
+    mails = TEMPLATES[NoticeKind.SUPPORT_REQUESTED]
+    for place, language in enumerate(("pt-BR", "en", "es-419")):
+        catalogue = json.loads(CATALOGUE.with_name(f"{language}.json").read_text(encoding="utf-8"))
+        texts = [catalogue["notifications.kind.support_requested"]]
+        if language in mails:
+            texts.append(mails[language].body)
+        for text in texts:
+            assert [words for words in SUPPORT_NOTICE.values() if words[place] not in text] == []
 
 
 def recorded_actions() -> set[str]:

@@ -13,8 +13,10 @@ def test_a_deployed_gateway_refuses_to_start_with_the_plan_key() -> None:
     create_app(settings, readiness_checks={})  # local: every process has the same defaults
 
     others = (
-        *("ch_provisioner_password", "keycloak_members_secret", "keycloak_provisioner_secret", "smtp_password"),
+        "keycloak_members_secret",
+        "keycloak_provisioner_secret",
         "keycloak_supplier_accounts_secret",
+        "smtp_password",
     )
     deployed = {
         "environment": "production",

@@ -1,11 +1,12 @@
 """Apply the ClickHouse migrations (horizon.core.clickhouse_migrations) as the ClickHouse administrator.
 
-    python -m horizon.entrypoints.clickhouse_migrate [--wait-for-inserts]
+    python -m horizon.entrypoints.clickhouse_migrate [--wait-for-inserts | --service-users]
 
 `make migrate` runs it locally after the PostgreSQL migrations. Without ClickHouse settings it does nothing.
 
-Where HORIZON_CH_PROVISIONER_PASSWORD is set it then makes the user of the provisioner, with that password (ADR-0031),
-and the one of retention when there is none, which the provisioner may not make. Only that asks the key service.
+With `--service-users`, and always in the local environments, it then makes the two users that are no tenant's, each
+when there is none: the one that makes the users of new tenants (ADR-0031) and the one of retention. Only that asks the
+key service. A deploy asks for it where the provisioner is on; elsewhere the operator's jobs make tenants' users.
 
 `--wait-for-inserts` migrates nothing: it waits until the inserts that stopped projection workers left running have
 ended (horizon.core.clickhouse_inserts). A deploy's migration Job runs it first. It fails when they do not end in time
@@ -25,8 +26,7 @@ from horizon.core.clickhouse import (
     Credentials,
     TenantIdentities,
     admin_credentials,
-    ensure_provisioner,
-    ensure_retention,
+    ensure_service_users,
 )
 from horizon.core.clickhouse_inserts import InsertsStillRunning, wait_for_inserts
 from horizon.core.clickhouse_migrations import MigrationError, migrate
@@ -35,14 +35,13 @@ from horizon.core.platform.key_service import KeyServiceError
 from horizon.core.settings import Settings, SettingsError, load_settings
 
 
-async def _migrate(clickhouse: ClickHouse, admin: Credentials, settings: Settings) -> list[str]:
+async def _migrate(clickhouse: ClickHouse, admin: Credentials, settings: Settings, *, service_users: bool) -> list[str]:
     try:
         applied = await migrate(clickhouse, admin, cluster=settings.ch_cluster)
-        if settings.ch_provisioner_password is not None:
-            await ensure_provisioner(clickhouse, admin, settings.ch_provisioner_password)
+        if service_users:
             identities = TenantIdentities.from_settings(settings)
-            if identities is not None:  # `create-tenant` makes this one where there is no provisioner
-                await ensure_retention(clickhouse, admin, identities)
+            assert identities is not None  # noqa: S101 - the settings refuse HORIZON_CH_URL without its key
+            await ensure_service_users(clickhouse, admin, identities)
         return applied
     finally:
         await clickhouse.aclose()
@@ -57,8 +56,11 @@ async def _wait(clickhouse: ClickHouse, admin: Credentials, cluster: str | None)
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="horizon.entrypoints.clickhouse_migrate")
-    parser.add_argument("--wait-for-inserts", action="store_true", help="wait for stopped workers' inserts only")
-    waits = parser.parse_args(argv).wait_for_inserts
+    does = parser.add_mutually_exclusive_group()
+    does.add_argument("--wait-for-inserts", action="store_true", help="wait for stopped workers' inserts only")
+    does.add_argument("--service-users", action="store_true", help="also make the users that are no tenant's")
+    arguments = parser.parse_args(argv)
+    waits = arguments.wait_for_inserts
     try:
         settings = load_settings(local_database_role=ADMIN)
     except SettingsError as error:
@@ -86,12 +88,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
         return 0
     try:
-        applied = asyncio.run(_migrate(clickhouse, admin, settings))
+        service_users = arguments.service_users or settings.is_local
+        applied = asyncio.run(_migrate(clickhouse, admin, settings, service_users=service_users))
     except MigrationError as error:
         print(f"migration: {error}", file=sys.stderr)
         return 1
     except KeyServiceError as error:
-        print(f"the tables are migrated, but the retention user is not made: {error}", file=sys.stderr)
+        print(f"the tables are migrated, but the users that are no tenant's are not all made: {error}", file=sys.stderr)
         return 1
     print(f"ClickHouse {settings.ch_database}: " + (", ".join(applied) if applied else "up to date"))
     return 0

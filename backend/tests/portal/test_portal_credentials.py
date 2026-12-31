@@ -15,7 +15,6 @@ OTHERS = (
     "cache_url",
     "ch_admin_password",
     "ch_key",
-    "ch_provisioner_password",
     "gateway_agent_ca_key",
     "grant_key",
     "keycloak_members_secret",

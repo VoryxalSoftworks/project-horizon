@@ -216,6 +216,7 @@ POSTGRESQL: Mapping[str, Retention] = {
     "suppliers.share_items": _BUSINESS,
     "suppliers.shares": _BUSINESS,
     "suppliers.suppliers": _BUSINESS,
+    "tenancy.clickhouse_users": _until_erased(RecordClass.TECHNICAL),
     "tenancy.closings": _ERASED,
     "tenancy.erasures": _ERASED,
     "tenancy.feature_flags": _CONFIGURATION,
@@ -223,6 +224,13 @@ POSTGRESQL: Mapping[str, Retention] = {
     "tenancy.members": _MEMBER,
     "tenancy.platform_flags": _CONFIGURATION,
     "tenancy.retention_holds": _CONFIGURATION,
+    "tenancy.scim_group_changes": Retention(
+        RecordClass.TECHNICAL, "Until the change is made", EnforcedBy.PROCESS, "horizon.entrypoints.worker"
+    ),
+    "tenancy.scim_group_members": _until_erased(
+        RecordClass.PERSONAL, "While the user is in the group, or until the tenant is erased"
+    ),
+    "tenancy.scim_groups": _CONFIGURATION,
     "tenancy.scim_users": _until_erased(RecordClass.PERSONAL),
     "tenancy.support_accesses": _until_erased(RecordClass.EVIDENCE),
     "tenancy.sso_connections": _CONFIGURATION,

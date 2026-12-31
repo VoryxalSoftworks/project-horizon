@@ -11,6 +11,7 @@ from pydantic import BaseModel
 
 from horizon.core.http.body_limit import MAX_BODY, BodyLimitMiddleware
 from horizon.core.http.conventions import api_router
+from horizon.core.http.scim import MAX_GROUP_BODY, body_limit_of
 from horizon.core.settings import load_settings
 from horizon.entrypoints.api import create_app
 
@@ -88,3 +89,10 @@ def test_the_api_limits_bodies_before_it_checks_the_caller() -> None:
         small = api.post("/v1/uploads", json={})
     assert (big.status_code, big.json()["code"]) == (413, "request_too_large")
     assert small.status_code in (401, 422)  # within the limit: the route answers
+
+
+def test_only_the_groups_of_scim_take_a_larger_body() -> None:
+    for path in ("/v1/scim/v2/Groups", "/v1/scim/v2/Groups/some-id"):
+        assert body_limit_of(path, MAX_BODY) == MAX_GROUP_BODY
+    for path in ("/v1/scim/v2/Users", "/v1/scim/v2/GroupsOfMine", "/v1/uploads", "/Groups"):
+        assert body_limit_of(path, MAX_BODY) == MAX_BODY

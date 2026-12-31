@@ -140,3 +140,57 @@ def test_a_revoked_or_ended_key_stops(
         assert (await globex.call("GET", "/Users")).status_code == 401
 
     with_companies(tenants, scenario)
+
+
+async def last_used(company: Company) -> Any:
+    async with runtime(API) as (api, _), api.transaction(company.context) as connection:
+        query = text("SELECT last_used_at FROM identity.api_keys WHERE permissions = '{scim.provision}'")
+        return (await connection.execute(query)).scalar_one()
+
+
+def test_a_call_is_recorded_at_most_once_a_minute(
+    migrated: str, tenants: list[TenantContext], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(api_keys, "REMEMBER", 0.0)  # each request asks the database
+
+    async def scenario(acme: Company, globex: Company) -> None:
+        reader = (await acme.make_key("data.read")).json()
+        assert await last_used(acme) is None
+        await acme.call("GET", "/Users")
+        first = await last_used(acme)
+        assert first is not None
+        await acme.call("GET", "/Users")
+        assert await last_used(acme) == first
+        async with runtime(API) as (api, _), api.transaction(acme.context) as connection:
+            await connection.execute(text("UPDATE identity.api_keys SET last_used_at = now() - interval '2 minutes'"))
+        await acme.call("GET", "/Users")
+        assert await last_used(acme) >= first
+        assert await last_used(globex) is None
+
+        async with runtime(API) as (api, _), api.transaction(acme.context) as connection:
+            await connection.execute(text("UPDATE identity.api_keys SET last_used_at = NULL"))
+        assert (await acme.http.get("/v1/me", headers=bearing(reader["key"]))).status_code == 200
+        async with runtime(API) as (api, _), api.transaction(acme.context) as connection:
+            used = await connection.execute(text("SELECT count(last_used_at) FROM identity.api_keys"))
+            assert used.scalar_one() == 0  # only the directory's key
+
+    with_companies(tenants, scenario)
+
+
+def test_a_refused_key_records_nothing(migrated: str, tenants: list[TenantContext]) -> None:
+    async def scenario(acme: Company, _: Company) -> None:
+        wrong = acme.key[:-52] + "a" * 52
+        assert (await acme.http.get(f"{PREFIX}/Users", headers=bearing(wrong))).status_code == 401
+        assert await last_used(acme) is None
+
+    with_companies(tenants, scenario)
+
+
+def test_a_call_goes_on_while_its_key_is_locked(migrated: str, tenants: list[TenantContext]) -> None:
+    async def scenario(acme: Company, _: Company) -> None:
+        async with runtime(API) as (api, _), api.transaction(acme.context) as connection:
+            await connection.execute(text("SELECT 1 FROM identity.api_keys FOR UPDATE"))
+            assert (await acme.call("GET", "/Users")).status_code == 200
+        assert await last_used(acme) is None
+
+    with_companies(tenants, scenario)

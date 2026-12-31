@@ -2,7 +2,8 @@
 
 FastAPI reads a JSON body whole, into memory, before it resolves the route's dependencies, the caller's
 identity included. Without a limit, a caller with no token could send gigabytes and exhaust the process. Every
-body of `/v1` is small JSON (files go to the lake by pre-signed URL), so one limit fits them all.
+body of `/v1` is small JSON (files go to the lake by pre-signed URL), so one limit fits them all, but for the groups of
+SCIM, which name each member (`horizon.core.http.scim.body_limit_of`).
 
 A declared `Content-Length` over the limit is refused at once; a body without one (chunked) is counted as it
 arrives and refused as soon as it passes the limit. The answer is the problem `413 request_too_large`.
@@ -15,6 +16,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from horizon.core.http.errors import RequestTooLarge
 from horizon.core.http.problems import problem
+from horizon.core.http.scim import body_limit_of
 
 MAX_BODY = 1024 * 1024  # bytes
 
@@ -28,8 +30,9 @@ class BodyLimitMiddleware:
         if scope["type"] != "http":
             await self._app(scope, receive, send)
             return
-        if _declared_length(scope) > self._max:
-            await self._refuse(scope, receive, send)
+        limit = body_limit_of(scope["path"], self._max)
+        if _declared_length(scope) > limit:
+            await self._refuse(scope, receive, send, limit)
             return
         seen = 0
         refused = False
@@ -41,9 +44,9 @@ class BodyLimitMiddleware:
             message = await receive()
             if message["type"] == "http.request":
                 seen += len(message.get("body", b""))
-                if seen > self._max:
+                if seen > limit:
                     refused = True
-                    await self._refuse(scope, receive, send)
+                    await self._refuse(scope, receive, send, limit)
                     return {"type": "http.disconnect"}  # the app stops reading; its own answer is dropped below
             return message
 
@@ -53,8 +56,8 @@ class BodyLimitMiddleware:
 
         await self._app(scope, counted, guarded)
 
-    async def _refuse(self, scope: Scope, receive: Receive, send: Send) -> None:
-        detail = f"a request body is at most {self._max} bytes"
+    async def _refuse(self, scope: Scope, receive: Receive, send: Send, limit: int) -> None:
+        detail = f"a request body is at most {limit} bytes"
         response = problem(RequestTooLarge, detail=detail, instance=Request(scope).url.path)
         await response(scope, receive, send)
 

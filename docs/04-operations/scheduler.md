@@ -19,14 +19,14 @@ Starting is not doing: each kind of work runs on a worker of its queue. The kind
 | `forecast-run` | `horizon-forecast` |
 | `projection-retention`, `run-retention`, `plan-retention`, `plan-freeze`, `plan-accuracy`, `supplier-copies` | `horizon-projection-load` |
 | `outbox-dispatch`, `idempotency-purge`, `grant-runs-purge` | `horizon-default` |
-| `daily-usage`, `monthly-invoice` | `horizon-billing` |
+| `daily-usage`, `monthly-invoice`, `clickhouse-users` | `horizon-billing` |
 | `daily-audit` | `horizon-audit` |
 | `notification-mail` | `horizon-notifications` |
 | `webhook-delivery` | `horizon-webhooks` |
 | `members-sync` | `horizon-identity` |
 | `scim-apply`, `supplier-access` | `horizon-identity` |
 | `sample-load` | `horizon-ingest`, then `horizon-forecast` |
-| `erased-records`, `sso-reminder`, `support-access`, `sop-deadline`, `demand-review-deadline` | none: the scheduler does it itself |
+| `erased-records`, `sso-reminder`, `scim-key-reminder`, `support-access`, `sop-deadline`, `demand-review-deadline` | none: the scheduler does it itself |
 
 The charts deploy a worker for each queue ([the workers](workers.md)). Work of a queue whose worker is down starts, waits and ends at its own time limit, and the scheduler counts it as started: `WorkerQueueUnserved` tells of it.
 

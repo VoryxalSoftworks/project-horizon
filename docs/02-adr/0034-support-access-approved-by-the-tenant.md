@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Accepted. Amends [ADR-0016](0016-tenant-context-and-least-privilege-credentials.md) and [ADR-0031](0031-platform-admins-and-the-admin-console.md) |
+| **Status** | Accepted. Point 8 added in [#595](https://github.com/VoryxalSoftworks/project-horizon/issues/595). Amends [ADR-0016](0016-tenant-context-and-least-privilege-credentials.md) and [ADR-0031](0031-platform-admins-and-the-admin-console.md) |
 | **Date** | 2026-12-29 |
 | **Deciders** | Recorded in [#551](https://github.com/VoryxalSoftworks/project-horizon/issues/551) |
 | **Related** | [08 §2.3, §4, §10](../01-architecture/08-multi-tenancy-and-security.md#23-support-access) · [ADR-0016](0016-tenant-context-and-least-privilege-credentials.md) · [ADR-0021](0021-operator-tenant-context.md) · [ADR-0024](0024-api-keys-as-a-second-credential.md) · [ADR-0031](0031-platform-admins-and-the-admin-console.md) |
@@ -25,6 +25,7 @@ The Horizon team sometimes has to look at what a customer sees, to find why a fo
 5. **Read-only means a list of views.** No change, nothing that starts work, no file, no secret and no personal data of members. The console gets no new credential.
 6. **There is no other way in.** No emergency access, and no approval by the platform for a tenant without an admin.
 7. **Data outside PostgreSQL stays closed** until its store can check an approval as strictly. That needs an amendment of this decision.
+8. **An approval covers the list that its screen showed.** What support may see is a list with a version. The approval names the version that the tenant admin saw, the access keeps it, and the database compares it for each view. One that names none is for the first list. Whatever shows more is a new version, so nothing is added to an access that was approved before.
 
 ## Alternatives considered
 

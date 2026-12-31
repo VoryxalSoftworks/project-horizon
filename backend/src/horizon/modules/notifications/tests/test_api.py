@@ -98,6 +98,7 @@ def test_preferences_answer_every_kind(monkeypatch: pytest.MonkeyPatch) -> None:
             choice("deadline_soon", in_app=True, mail=True),
             choice("deadline_passed", in_app=True, mail=True),
             choice("urgent_purchases", in_app=True, mail=True),
+            choice("scim_key_ending", in_app=True, mail=True),
         ]  # and none of support access: nobody can switch those off
     }
 

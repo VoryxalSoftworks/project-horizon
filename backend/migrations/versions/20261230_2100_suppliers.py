@@ -15,8 +15,8 @@
 - `audit.events` accepts the actor type `supplier_user`.
 
 Revision ID: 7b2e9f4c6a18
-Revises: 5f1c8e3a9d27
-Create Date: 2026-12-30 15:00:00
+Revises: 6e3a9d5c1b84
+Create Date: 2026-12-30 21:00:00
 """
 
 from collections.abc import Sequence
@@ -26,7 +26,7 @@ from alembic import op
 from horizon.core.tenant_tables import tenant_isolation_statements
 
 revision: str = "7b2e9f4c6a18"
-down_revision: str | Sequence[str] | None = "5f1c8e3a9d27"
+down_revision: str | Sequence[str] | None = "6e3a9d5c1b84"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

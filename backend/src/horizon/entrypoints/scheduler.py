@@ -65,6 +65,7 @@ from horizon.modules.forecasting.domain.schedules import SCHEDULE_KIND
 from horizon.modules.forecasting.workflows.first_run import FirstRuns
 from horizon.modules.forecasting.workflows.retention_starter import start_due_retention, start_due_run_retention
 from horizon.modules.forecasting.workflows.starter import start_forecast_run
+from horizon.modules.identity import api as identity
 from horizon.modules.ingestion import api as ingestion
 from horizon.modules.inventory.domain.automatic import START_KIND
 from horizon.modules.inventory.workflows.automatic_starter import start_due_replenishment
@@ -148,6 +149,11 @@ def starters(unit_of_work: UnitOfWork, client: Client, grants: TenantGrants) -> 
         del item_id  # a tenant has one row
         return await tenancy.start_due_members_sync(client, grants, runs, context, due_at, now)
 
+    async def clickhouse_users(context: TenantContext, item_id: str, due_at: datetime, now: datetime) -> None:
+        del item_id, due_at, now  # a tenant has one row, which goes with the start
+        queue = billing.BILLING_TASK_QUEUE  # the light worker that reaches ClickHouse and holds its key
+        await tenancy.start_due_clickhouse_users(client, grants, runs, context, task_queue=queue)
+
     async def scim_apply(context: TenantContext, item_id: str, due_at: datetime, now: datetime) -> datetime | None:
         del due_at  # the starter reads what is due
         return await tenancy.start_due_scim(client, grants, runs, unit_of_work, context, item_id, now)
@@ -159,6 +165,12 @@ def starters(unit_of_work: UnitOfWork, client: Client, grants: TenantGrants) -> 
     async def sso_reminder(context: TenantContext, item_id: str, due_at: datetime, now: datetime) -> datetime | None:
         del due_at  # it reads what ends
         return await tenancy.remind_of_sso(unit_of_work, context, item_id, now)
+
+    async def scim_key_reminder(
+        context: TenantContext, item_id: str, due_at: datetime, now: datetime
+    ) -> datetime | None:
+        del due_at  # it reads what ends
+        return await identity.remind_of_scim_keys(unit_of_work, context, item_id, now)
 
     async def support_access(context: TenantContext, item_id: str, due_at: datetime, now: datetime) -> datetime | None:
         del due_at, now  # an access ends by the database's clock
@@ -199,9 +211,11 @@ def starters(unit_of_work: UnitOfWork, client: Client, grants: TenantGrants) -> 
         notifications.MAIL_KIND: notification_mail,
         webhooks.WEBHOOK_KIND: webhook_delivery,
         tenancy.SYNC_KIND: members_sync,
+        tenancy.USERS_KIND: clickhouse_users,
         tenancy.SCIM_KIND: scim_apply,
         tenancy.ERASED_RECORDS_KIND: erased_records,
         tenancy.REMINDER_KIND: sso_reminder,
+        identity.REMINDER_KIND: scim_key_reminder,
         tenancy.SUPPORT_KIND: support_access,
         trials.SAMPLE_KIND: sample_load,
         START_KIND: purchases,

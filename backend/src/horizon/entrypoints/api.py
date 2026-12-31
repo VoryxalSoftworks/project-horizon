@@ -24,7 +24,7 @@ from horizon.core.clickhouse import ClickHouse, Serving, TenantIdentities, check
 from horizon.core.database import create_database_engine
 from horizon.core.grants import tenant_grants_from_settings
 from horizon.core.http.access_tokens import AccessTokenVerifier
-from horizon.core.http.api_keys import ApiKeyVerifier, KeyRecord
+from horizon.core.http.api_keys import ApiKeyVerifier, KeyCaller, KeyRecord
 from horizon.core.http.body_limit import BodyLimitMiddleware
 from horizon.core.http.contract import install_contract
 from horizon.core.http.dev_identity import dev_identity
@@ -34,6 +34,7 @@ from horizon.core.http.problems import install_problem_handlers
 from horizon.core.http.rate_limits import RateLimiter, RateLimitHeadersMiddleware
 from horizon.core.live import LiveHub
 from horizon.core.logging import RequestContextMiddleware, configure_logging
+from horizon.core.permissions import Permission
 from horizon.core.platform.object_storage import ObjectStorage
 from horizon.core.readiness import (
     NOT_CONFIGURED,
@@ -243,7 +244,11 @@ def _key_verifier(unit_of_work: UnitOfWork | None) -> ApiKeyVerifier | None:
     async def find(context: TenantContext, key_id: UUID) -> KeyRecord | None:
         return await identity.find_key(unit_of_work, context, key_id)
 
-    return ApiKeyVerifier(find)
+    async def used(caller: KeyCaller) -> None:
+        if Permission.SCIM_PROVISION in caller.permissions:  # the only keys whose use a screen shows
+            await identity.record_use(unit_of_work, caller.tenant, caller.key_id)
+
+    return ApiKeyVerifier(find, used=used)
 
 
 def _identity_check(verifier: AccessTokenVerifier | None) -> ReadinessCheck:
@@ -375,8 +380,11 @@ def create_app(
     app.include_router(tenancy.members_router)
     app.include_router(tenancy.sso_router)
     app.include_router(tenancy.scim_router)
+    app.include_router(tenancy.scim_groups_router)
+    app.include_router(tenancy.provisioning_router)
     app.include_router(tenancy.support_access_router)
     app.include_router(identity.router)
+    app.include_router(identity.provisioning_router)
     app.include_router(notifications.router)
     app.include_router(webhooks.router)
     app.include_router(live_router)

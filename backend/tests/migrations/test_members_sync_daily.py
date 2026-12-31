@@ -16,6 +16,7 @@ import pytest
 from alembic import command
 from members_support import InMemoryDirectory
 from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
 from temporalio import activity
 from temporalio.client import Client, WorkflowFailureError
 from temporalio.exceptions import ApplicationError, ApplicationErrorCategory
@@ -289,3 +290,30 @@ def test_the_migration_enrols_the_tenants_that_exist(
 
 def test_a_closed_tenant_is_not_compared() -> None:
     assert tenancy.SYNC_KIND not in WHILE_CLOSED
+
+
+@pytest.mark.parametrize("fails", ["look_again", "tidy_groups"])
+def test_what_fails_after_the_comparison_does_not_cost_the_rest(
+    migrated: str, tenants: list[TenantContext], monkeypatch: pytest.MonkeyPatch, fails: str
+) -> None:
+    made: list[str] = []
+
+    def standing_in(name: str) -> None:
+        async def run(*_: object, **__: object) -> int:
+            made.append(name)
+            if name == fails:
+                raise SQLAlchemyError("synthetic")
+            return 0
+
+        monkeypatch.setattr(activities, name, run)
+
+    async def scenario(client: Client, acme: Tenant, _: Tenant) -> None:
+        del client
+        run = activities.MembersSyncActivities(acme.work, acme.directory)
+        join(acme, "ana", "tenant-admin")
+        assert await ActivityEnvironment().run(run._compare, acme.context) is activities.Outcome.CORRECTED
+        assert made == ["look_again", "tidy_groups"]  # who has to go comes first
+
+    standing_in("look_again")
+    standing_in("tidy_groups")
+    with_worker(tenants, scenario)

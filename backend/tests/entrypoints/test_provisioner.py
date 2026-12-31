@@ -18,6 +18,7 @@ from opentelemetry.sdk.metrics import MeterProvider
 from opentelemetry.sdk.metrics.export import InMemoryMetricReader
 from pydantic import SecretStr
 
+from horizon.core.clickhouse import ClickHouse, TenantIdentities
 from horizon.core.db_roles import API, PROVISIONER, WORKER
 from horizon.core.settings import Settings, SettingsError, load_settings
 from horizon.entrypoints import provisioner, scheduler, worker
@@ -36,15 +37,14 @@ OWN = {
     "HORIZON_KEY_SERVICE": "aws-kms",
     "HORIZON_TENANT_KEY_PATTERN": "alias/horizon-production-tenant-{tenant_id}",
     "HORIZON_TENANT_KEY_POLICY": '{"Statement": [], "For": "{tenant_id}"}',
-    "HORIZON_CH_URL": "https://clickhouse.example.test:8443",
-    "HORIZON_CH_KEY": "alias/horizon-production-clickhouse",
-    "HORIZON_CH_PROVISIONER_PASSWORD": "synthetic",
 }
 CHART = Path(__file__).resolve().parents[3] / "infra/helm/horizon/templates/provisioner.yaml"
 OTHERS = {
     "cache_url": "redis://cache.example.test:6379/0",
     "ch_admin_user": "admin",
     "ch_admin_password": "synthetic",
+    "ch_key": "alias/horizon-production-clickhouse",
+    "ch_url": "https://clickhouse.example.test:8443",
     "gateway_agent_ca_key": "synthetic",
     "grant_key": "alias/horizon-production-tenant-grants",
     "keycloak_members_secret": "synthetic",
@@ -58,6 +58,7 @@ OTHERS = {
     "temporal_tls_key": "synthetic",
 }
 NEEDS = {  # settings that make no sense alone
+    "ch_url": {"HORIZON_CH_KEY": "alias/horizon-production-clickhouse"},
     "gateway_agent_ca_key": {"HORIZON_GATEWAY_AGENT_CA": "synthetic"},
     "smtp_password": {"HORIZON_SMTP_USER": "horizon"},
     "temporal_tls_cert": {"HORIZON_TEMPORAL_TLS_KEY": "synthetic"},
@@ -108,7 +109,13 @@ def test_it_refuses_each_credential_of_another_process(
 def test_every_secret_setting_is_refused_or_its_own() -> None:
     """A secret added for another process joins the list above, or this test names it."""
     secret = {name for name, field in Settings.model_fields.items() if "SecretStr" in str(field.annotation)}
-    assert secret - set(OTHERS) == {"pg_password", "keycloak_provisioner_secret", "ch_provisioner_password"}
+    assert secret - set(OTHERS) == {"pg_password", "keycloak_provisioner_secret"}
+
+
+def test_it_can_derive_no_password(deployed: Load) -> None:
+    """With all that it may hold: not one of a tenant, of retention or of what makes tenants' users."""
+    settings = deployed(HORIZON_KMS_REGION="us-east-1")
+    assert TenantIdentities.from_settings(settings) is None and ClickHouse.from_settings(settings) is None
 
 
 @pytest.mark.parametrize(
@@ -118,8 +125,6 @@ def test_every_secret_setting_is_refused_or_its_own() -> None:
         "HORIZON_KEYCLOAK_PROVISIONER_SECRET",
         "HORIZON_TENANT_KEY_PATTERN",
         "HORIZON_TENANT_KEY_POLICY",
-        "HORIZON_CH_URL",
-        "HORIZON_CH_PROVISIONER_PASSWORD",
     ],
 )
 def test_it_does_not_start_without_one_of_its_own(deployed: Load, name: str) -> None:
@@ -133,11 +138,11 @@ def test_it_connects_as_its_own_database_role_only(deployed: Load, role: str) ->
         provisioner.check_credentials(deployed(HORIZON_PG_USER=role))
 
 
-def test_sandbox_may_lack_the_key_service_and_clickhouse(deployed: Load, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_sandbox_may_lack_the_key_service(deployed: Load, monkeypatch: pytest.MonkeyPatch) -> None:
     for name in OWN:
-        if name.startswith(("HORIZON_CH_", "HORIZON_KEY_S", "HORIZON_TENANT")):
+        if name.startswith(("HORIZON_KEY_S", "HORIZON_TENANT")):
             monkeypatch.delenv(name, raising=False)
-    kept = {name: value for name, value in OWN.items() if not name.startswith(("HORIZON_CH", "HORIZON_KEY_S"))}
+    kept = {name: value for name, value in OWN.items() if not name.startswith("HORIZON_KEY_S")}
     kept = {name: value for name, value in kept.items() if not name.startswith("HORIZON_TENANT")}
     for name, value in {**kept, "HORIZON_ENVIRONMENT": "sandbox"}.items():
         monkeypatch.setenv(name, value)
@@ -156,7 +161,7 @@ def _process(name: str) -> Callable[[Settings], Any]:
     }[name]
 
 
-@pytest.mark.parametrize("credential", ["keycloak_provisioner_secret", "ch_provisioner_password", "tenant_key_policy"])
+@pytest.mark.parametrize("credential", ["keycloak_provisioner_secret", "tenant_key_policy"])
 @pytest.mark.parametrize("process", ["api", "console", "gateway", "scheduler", *worker.REGISTRY, *worker.LAZY_REGISTRY])
 def test_every_other_process_refuses_the_provisioners(process: str, credential: str) -> None:
     # Deployed, with none of the secrets that a process may refuse first.
