@@ -41,7 +41,7 @@ People keep control: merging by hand works at any time, whatever the checks say,
 
 **No review approval is required.** The human decisions are made earlier:
 
-- `horizon/approval` fails every Tier 2–3 change until a maintainer applies `plan:approved` to its work item ([AI workflow §3](../03-engineering/ai-workflow.md#3-risk-tiers)). So a human has approved the plan of every non-routine change before it can go green.
+- `horizon/approval` fails every Tier 2–3 change until `plan:approved` is on its work item ([AI workflow §3](../03-engineering/ai-workflow.md#3-risk-tiers)). A maintainer's login applies it. Since #628 their agent does so on the conditions of AGENTS.md rule 6, and a person has approved the plan only of what that rule keeps for them.
 - `horizon/dependencies` fails unless the PR closes a work item claimed by its author whose prerequisites are done.
 - Anyone can add `merge:hold` to keep a PR open, for a review or for timing. Removing it re-evaluates the PR.
 
@@ -53,7 +53,9 @@ The App's token makes the updates too, so they start the checks. Restarts use th
 
 The `main` ruleset's pull request rule is aligned with this decision: no approving review, no code-owner review, no last-push approval. Squash stays the only merge method, so the App's merges pass once the ruleset is enforced.
 
-Agents never approve a review. They apply `plan:approved` or merge by hand only after a maintainer's yes in the chat to that item, on the terms of AGENTS.md rule 6 (amended in #370). Otherwise only the App merges.
+Agents never approve a review. They apply `plan:approved` and take a pull request out of draft on the conditions of AGENTS.md rule 6, and note it on the item as theirs. Changes to the rules themselves, against an ADR, with data that cannot be brought back, with a recurring cost, or to secrets and production need a maintainer's yes in the chat to that item, and so does a merge by hand (amended in #370 and #628). Otherwise only the App merges.
+
+What this gives up: on most changes no person has read the plan before `main` has it. The checks, the reviewer agent, the note on each item and `merge:hold` are what is left, and a revert is the way back.
 
 ## Alternatives considered
 
