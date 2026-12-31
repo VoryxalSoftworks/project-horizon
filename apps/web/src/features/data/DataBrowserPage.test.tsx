@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { axeViolations } from "@horizon/web-kit/testing";
+import { axeViolations, focused } from "@horizon/web-kit/testing";
 
 import { ptBR, withIntl } from "../../test/intl";
 import { withRouter } from "../../test/router";
@@ -51,9 +51,7 @@ describe("DataBrowserPage", () => {
     expect(screen.getByRole("cell", { name: "A-1" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: ptBR["common.more"] })).not.toBeInTheDocument();
     // The button it was on is gone, and the focus moves just after the rows are shown.
-    await waitFor(() => {
-      expect(screen.getByText("Mostrando 2")).toHaveFocus();
-    });
+    await focused(() => screen.getByText("Mostrando 2"));
   });
 
   it("searches by code after a pause, and says when nothing is found", async () => {

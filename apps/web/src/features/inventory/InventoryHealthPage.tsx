@@ -1,5 +1,5 @@
 import { Link } from "@tanstack/react-router";
-import { useEffect, useRef, useState, type SyntheticEvent } from "react";
+import { type SyntheticEvent, useLayoutEffect, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 import { Failure, MoreButton, useFormat, useLoad, usePages } from "@horizon/web-kit/lib";
 import { Button, Card, SelectField, TextField } from "@horizon/web-kit/design-system";
@@ -99,7 +99,7 @@ function Health({ run, view, onView }: InventoryHealthPageProps & { run: Run }) 
   );
   const heading = useRef<HTMLHeadingElement>(null);
   const before = useRef(narrowed);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (before.current === narrowed) return;
     before.current = narrowed;
     heading.current?.focus(); // what narrowed the groups, a link or a button, is gone

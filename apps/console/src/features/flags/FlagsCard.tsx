@@ -1,6 +1,6 @@
 /** A tenant's feature flags: whether each is on, who decided it, and the platform's own decision. It loads by itself, so
  * that the rest of the tenant's page does not wait for it, or fail with it. */
-import { useEffect, useRef, useState, type RefObject } from "react";
+import { type RefObject, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 import { Button, Card } from "@horizon/web-kit/design-system";
 import { ApiError, Failure, useFormat } from "@horizon/web-kit/lib";
@@ -48,7 +48,7 @@ export function FlagsCard({ tenantId, isErased }: FlagsCardProps) {
     };
   }, [api, tenantId, round]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (made !== undefined) notice.current?.focus(); // the form that had the focus is gone
   }, [made]);
 

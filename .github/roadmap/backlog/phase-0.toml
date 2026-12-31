@@ -2153,3 +2153,20 @@ acceptance = [
 ]
 prereqs = []
 evidence = "merged-pr"
+
+# #630
+[[issue]]
+key = "p0-join-main"
+milestone = "m0-local"
+area = "infra"
+title = "infra: one command joins main into a branch and settles what a machine can"
+outcome = "Joining a branch with `main` takes one command for what a machine can decide, so a person or an agent only reads the conflicts of meaning."
+acceptance = [
+  "One command joins `main` into the branch and settles the contracts and their clients, the API's version, the table of test times and the catalogues of texts when both sides only added",
+  "New migrations of the branch follow the last one of `main`, in their order, and sort after it by file name",
+  "What it cannot decide stays in conflict and is listed by name, with the places that still name an old parent or file",
+  "It changes nothing when the tree is not clean, makes no commit and pushes nothing",
+  "The docs say when to use it, and how to keep the queue short: the smallest pull requests first, and no more than two of a person with a migration at once",
+]
+prereqs = []
+evidence = "merged-pr"

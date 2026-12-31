@@ -1,4 +1,5 @@
 /** The releases of purchases to the ERP inside the app, against a synthetic API. */
+import { focused } from "@horizon/web-kit/testing";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -136,9 +137,7 @@ describe("a release of purchases", () => {
     fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
     const words = await screen.findByText(ptBR["purchases.release.unknown"]);
     await screen.findByText(ptBR["purchases.empty.accepted"]);
-    await waitFor(() => {
-      expect(words.closest("[role=status]")).toHaveFocus();
-    });
+    await focused(() => words.closest("[role=status]"));
   });
 
   it("does not read the list again when the dialog is closed without a request", async () => {
@@ -147,9 +146,7 @@ describe("a release of purchases", () => {
     const reads = shop.asked.length;
     press(ptBR["purchases.releaseAll"]);
     fireEvent.keyDown(await screen.findByRole("dialog"), { key: "Escape" });
-    await waitFor(() => {
-      expect(screen.getByRole("button", { name: ptBR["purchases.releaseAll"] })).toHaveFocus();
-    });
+    await focused(() => screen.getByRole("button", { name: ptBR["purchases.releaseAll"] }));
     expect(shop.asked).toHaveLength(reads);
   });
 

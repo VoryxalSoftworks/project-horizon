@@ -1,7 +1,7 @@
 /** Support access in the console: asking on the tenant's page, and looking while it is open. The service answers from
  * the accesses it keeps, and writes down each look. Everything is synthetic. */
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { axeViolations } from "@horizon/web-kit/testing";
+import { axeViolations, focused } from "@horizon/web-kit/testing";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ACME, FakeService, openConsole, problem, ptBR } from "../../test/console";
@@ -299,9 +299,7 @@ describe("asking for support access", () => {
     fireEvent.change(screen.getByLabelText(ptBR["support.hours"]), { target: { value: "3" } });
     click("support.send");
     const done = await screen.findByText(ptBR["support.done.asked"]);
-    await waitFor(() => {
-      expect(done).toHaveFocus();
-    });
+    await focused(() => done);
     expect(sent).toEqual([{ reason: REASON, hours: 3 }]);
     expect(await screen.findByText(ptBR["support.state.waiting"])).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: ptBR["support.look"] })).toBeNull();

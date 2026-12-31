@@ -3,7 +3,7 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Session } from "@horizon/web-kit/session";
-import { axeViolations, fakeProvider, type FakeProvider } from "@horizon/web-kit/testing";
+import { axeViolations, fakeProvider, focused, type FakeProvider } from "@horizon/web-kit/testing";
 
 import type { Me } from "../../auth/me";
 import { LOCALE_STORAGE_KEY } from "../../i18n/locales";
@@ -429,17 +429,13 @@ describe("the panel", () => {
     const button = screen.getByRole("button", { name: "Comentários do ajuste 1" });
     fireEvent.click(button);
     fireEvent.keyDown(await field(), { key: "Escape" });
-    await waitFor(() => {
-      expect(button).toHaveFocus();
-    });
+    await focused(() => button);
     press("c");
     const shown = await inPanel();
     const name = { name: ptBR["planning.comment.reply"] };
     fireEvent.click(await shown.findByRole("button", name));
     fireEvent.click(shown.getByRole("button", { name: ptBR["planning.comment.cancelReply"] }));
-    await waitFor(() => {
-      expect(shown.getByRole("button", name)).toHaveFocus();
-    });
+    await focused(() => shown.getByRole("button", name));
   });
 
   it("says why a comment was refused, and keeps the text", async () => {
@@ -584,9 +580,7 @@ describe("a mention", () => {
     expect(shown.queryByRole("listbox")).not.toBeInTheDocument();
     fireEvent.keyDown(text, { key: "Escape" });
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-    await waitFor(() => {
-      expect(grid()).toHaveFocus();
-    });
+    await focused(() => grid());
   });
 
   it("is not made by a place that somebody typed", async () => {
@@ -626,9 +620,7 @@ describe("the comment of a notice", () => {
     open(`${PAGE}?comment=${reply.id}`);
     const shown = await inPanel();
     const said = (await shown.findByText("Segunda")).closest("article");
-    await waitFor(() => {
-      expect(said).toHaveFocus();
-    });
+    await focused(() => said);
     expect(shown.getByText("Primeira")).toBeInTheDocument();
     // Closed and opened again, it does not take the focus from the button.
     const replies = shown.getByRole("button", { name: "2 respostas" });
@@ -654,9 +646,7 @@ describe("the comment of a notice", () => {
     await act(() => router.navigate({ to: ".", search: { comment: other.id } }));
     await act(() => new Promise((done) => setTimeout(done, 20))); // the first panel has gone
     const said = await (await inPanel()).findByText("Outra");
-    await waitFor(() => {
-      expect(said.closest("article")).toHaveFocus();
-    });
+    await focused(() => said.closest("article"));
   });
 
   it("gives way to the comments of a cell", async () => {

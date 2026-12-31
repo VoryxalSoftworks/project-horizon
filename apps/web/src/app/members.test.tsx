@@ -2,7 +2,7 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Session } from "@horizon/web-kit/session";
-import { axeViolations, fakeProvider, type FakeProvider } from "@horizon/web-kit/testing";
+import { axeViolations, fakeProvider, focused, type FakeProvider } from "@horizon/web-kit/testing";
 
 import type { Member, MemberChange } from "../features/admin/api";
 import { READ_MS, READS } from "../features/admin/outcome";
@@ -307,9 +307,7 @@ describe("the members screen", () => {
     click(on(ptBR["admin.members.remove"]));
     click(ptBR["admin.members.remove"]);
     const working = await screen.findByText(ptBR["admin.change.working"]);
-    await waitFor(() => {
-      expect(working.parentElement).toHaveFocus();
-    });
+    await focused(() => working.parentElement);
     expect(screen.getByRole("button", { name: ptBR["admin.members.invite"] })).toBeDisabled();
     expect(sent).toMatchObject([{ method: "DELETE", path: "/members/m-bia" }]);
   });

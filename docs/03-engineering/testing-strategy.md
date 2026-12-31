@@ -27,6 +27,8 @@
 | Security | Cross-tenant suite (API, WebSocket, copilot tools, background jobs, caches, export downloads, webhooks), credential and role checks, authorization matrix, DAST | pytest, OWASP ZAP | Every pull request (cross-tenant), nightly (roles, RLS), weekly (DAST) |
 | ML evaluation | Accuracy, calibration, run time | Benchmark harness | Nightly + on engine changes |
 
+**The focus in the web apps** (#622). A screen that moves the focus when something appears does it in `useLayoutEffect`, so both come at once and `toHaveFocus()` can ask right away. `useEffect` runs after the change is drawn: a person who uses the keyboard has the focus nowhere for a moment, and a test on a slow machine fails. ESLint refuses it (`packages/web-kit/eslint.base.js`). Where the focus has to wait, as when a dialog closes, the test waits with `focused()` of `@horizon/web-kit/testing`.
+
 ## 3. Property-based tests for planning invariants
 
 The planning engine's invariants ([domain model §6](../01-architecture/01-domain-model.md#6-invariants)) are tested with **Hypothesis**: random hierarchies, random locks, random sequences of adjustments. After every sequence:

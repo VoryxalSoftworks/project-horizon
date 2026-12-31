@@ -3,7 +3,7 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Session } from "@horizon/web-kit/session";
-import { axeViolations, fakeProvider, type FakeProvider } from "@horizon/web-kit/testing";
+import { axeViolations, fakeProvider, focused, type FakeProvider } from "@horizon/web-kit/testing";
 
 import type { Me } from "../../auth/me";
 import { LOCALE_STORAGE_KEY } from "../../i18n/locales";
@@ -648,9 +648,7 @@ describe("by keyboard", () => {
     expect(opener.tagName).toBe("BUTTON"); // Enter and Space press it
     fireEvent.click(opener);
     const shown = await form();
-    await waitFor(() => {
-      expect(shown).toHaveFocus();
-    });
+    await focused(() => shown);
     const fields = within(shown);
     const name = fields.getByLabelText(ptBR["planning.plans.name"]);
     // The browser moves between radios of one name with the arrows, and sends a form with Enter.
@@ -662,16 +660,15 @@ describe("by keyboard", () => {
     fireEvent.change(name, { target: { value: "Fevereiro" } });
     fireEvent.submit(shown);
     const line = await madeFrom();
-    await waitFor(() => {
-      expect(line).toHaveFocus();
-    });
+    await focused(() => line);
   });
 
   it("gives the focus back when it is closed", async () => {
     open();
     const shown = await openForm();
     fireEvent.click(shown.getByRole("button", { name: ptBR["common.close"] }));
-    expect(await button(ptBR["planning.copy.title"])).toHaveFocus();
+    const opener = await button(ptBR["planning.copy.title"]);
+    await focused(() => opener);
     expect(copies).toEqual([]);
   });
 });

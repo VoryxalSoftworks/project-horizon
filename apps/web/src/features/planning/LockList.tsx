@@ -1,4 +1,4 @@
-import { useEffect, useRef, type Ref, useImperativeHandle } from "react";
+import { type Ref, useEffect, useImperativeHandle, useLayoutEffect, useRef } from "react";
 import { useIntl } from "react-intl";
 import { Badge, Button, Card, focusRing } from "@horizon/web-kit/design-system";
 import { Failure } from "@horizon/web-kit/lib";
@@ -33,11 +33,11 @@ export function LockList({ ref, locks, levels, of, held, onAll, onUnlock, onGone
   useImperativeHandle(ref, () => card.current as HTMLElement);
   /** The focus is in here: a button that goes away with its lock does not say that it left. */
   const has = useRef(false);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (has.current && card.current?.contains(document.activeElement) === false)
       card.current.focus();
   });
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (of !== undefined) card.current?.focus();
   }, [of]);
   const gone = useRef(onGone);

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 import { Button, Card } from "@horizon/web-kit/design-system";
 import { ApiError, Failure, useFormat } from "@horizon/web-kit/lib";
@@ -42,7 +42,7 @@ export function TenantPage({ id }: { id: string }) {
     };
   }, [api, id, round]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (made !== undefined) notice.current?.focus(); // the form that had the focus is gone
   }, [made, state.kind]);
 
