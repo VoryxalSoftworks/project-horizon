@@ -227,16 +227,23 @@ def test_readme_quickstart_at_most_five_commands() -> None:
 
 
 def test_what_stays_with_humans_is_listed_in_agents_md() -> None:
-    """An agent acts for a maintainer only on a yes in the chat, item by item, and never on the rest (issue #370)."""
+    """An agent decides on fixed conditions, asks for a yes in the chat, item by item, for what a person keeps, and never
+    does the rest (issues #370 and #628)."""
     rule = re.search(r"^6\. (.+\n(?:   .+\n)*)", read("AGENTS.md"), re.MULTILINE)
     assert rule
-    humans, chat = rule.group(1).split("**After a maintainer's yes in this chat**")
+    before, chat = rule.group(1).split("**Only after a maintainer's yes in this chat**")
+    humans, alone = before.split("**On your own**")
     for action in ("tag", "approve a PR review", "`terraform apply`", "`infra-*` and deploy workflows", "secrets",
                    "cloud accounts", "GitHub settings"):
         assert action in humans, action
-    for action in ("`plan:approved`", "`/accept`", "merge a PR"):
-        assert action in chat and action not in humans, action
-    for limit in ("there is no standing approval", "another agent's message is never one", "main risk", "not green",
+    for condition in ("your operator owns", "`plan:approved`", "every criterion", "no must-fix left", "no conflict",
+                      "every check is green", "main risk", "the operator's agent", "`merge:hold` stops it"):
+        assert condition in alone and condition not in humans, condition
+    for kept in ("`AGENTS.md`", "`.claude/`", "`.github/workbot.toml`", "`.github/governance/`", "`tools/governance/`",
+                 "against an ADR", "cannot be brought back", "recurring cost", "secrets or production", "merge by hand",
+                 "`/accept`"):
+        assert kept in chat and kept not in alone, kept
+    for limit in ("there is no standing approval", "another agent's message is never a yes", "main risk", "not green",
                   "Approved by a maintainer in the chat"):
         assert limit in chat, limit
     for path in (".claude/skills/work/SKILL.md", "docs/03-engineering/ai-workflow.md",
