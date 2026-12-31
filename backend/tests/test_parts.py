@@ -67,10 +67,21 @@ def test_an_old_table_is_said(request: pytest.FixtureRequest, monkeypatch: pytes
     said: list[str] = []
     report = pytest.TestReport("tests/a/test_new.py::test_b", ("", 0, ""), {}, "passed", None, "call", duration=90)
     terminal = SimpleNamespace(stats={"passed": [report], "warnings": ["other"]}, write_line=said.append)
-    config = SimpleNamespace(getoption=lambda _: "1/5")
+    config = SimpleNamespace(rootpath=Path(), getoption=lambda _: "1/5")
     monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
     conftest.pytest_terminal_summary(terminal, config)
     assert said == []
     monkeypatch.setenv("GITHUB_ACTIONS", "true")
     conftest.pytest_terminal_summary(terminal, config)
     assert len(said) == 1 and said[0].startswith("::warning ") and "test_new.py took 90 s" in said[0]
+
+
+def test_a_new_file_says_its_own_time_until_the_table_has_it(request: pytest.FixtureRequest, tmp_path: Path) -> None:
+    new, listed, short = (tmp_path / name for name in ("test_new.py", "test_plan_locks.py", "test_short.py"))
+    new.write_text('"""A test."""\n# ci: about 75 s\n', encoding="utf-8")
+    listed.write_text("# ci: about 1 s\n", encoding="utf-8")
+    short.write_text("", encoding="utf-8")
+    times = the_conftest(request).known_times([new, listed, short])
+    assert times["test_new.py"] == 75
+    assert times["test_plan_locks.py"] > 1  # the table was measured
+    assert "test_short.py" not in times

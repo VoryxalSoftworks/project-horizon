@@ -6,7 +6,7 @@ How AI contributes here: [docs/03-engineering/ai-workflow.md](docs/03-engineerin
 ## Rules
 
 1. Work only on an issue you own (`/claim`). One issue → one branch → one PR with `Closes #n`. Its **Outcome** and **Acceptance criteria** are the spec: meet every criterion, add nothing else. Out-of-scope findings become new issues.
-   Every issue you create goes into a milestone when you create it (`gh issue create --milestone`), with the `<!-- roadmap:<key> -->` marker in its body and a matching entry in `.github/roadmap/backlog/phase-N.toml` ([work-management §2](docs/03-engineering/work-management.md#every-work-item-is-on-the-roadmap)). Workbot won't let anyone claim an unmapped one.
+   Every issue you create goes into a milestone when you create it (`gh issue create --milestone`), with the `<!-- roadmap:<key> -->` marker in its body and a matching entry in `.github/roadmap/backlog/items/<key>.toml` ([work-management §2](docs/03-engineering/work-management.md#every-work-item-is-on-the-roadmap)). Workbot won't let anyone claim an unmapped one.
    After `/claim`, and again before opening the PR, run `uv run --no-project tools/runner/enrol.py --auto` in the background: it sets up or repairs the CI runner on this person's PC and does nothing when that is done. Pass on to them what it prints. Never wait for it, and never use `--again` unless they ask.
 2. Check the tier (ai-workflow §3). Tier 2 and 3 need the `plan:approved` label before any code.
 3. Tenant safety: everything runs in a tenant context. Never bypass RLS. A new tenant table gets forced RLS and a cross-tenant test.
@@ -26,6 +26,7 @@ How AI contributes here: [docs/03-engineering/ai-workflow.md](docs/03-engineerin
 | Before a push: what the branch changes; `ci` runs the rest | `uv run --project backend tools/check.py --changed` |
 | All checks, failures only: for a wide change, or a private repository's paid minutes | `uv run --project backend tools/check.py [backend\|tools\|web\|infra\|docs\|agent]` |
 | Only the services a test needs | `docker compose -f infra/docker/compose.yaml up -d --wait postgres clickhouse minio temporal` |
+| Join `main` into the branch: it settles contracts, versions, texts and migrations, and lists the rest | `uv run --no-project tools/join_main.py` |
 | Remove the worktrees of merged PRs | `uv run --no-project tools/worktrees.py` lists them; `--remove` once nobody works in them |
 | One test file first | `uv run --project backend pytest -q -x backend/tests/<file>` |
 | Run the API | `uv run --project backend uvicorn horizon.entrypoints.api:app --reload --app-dir backend/src` |

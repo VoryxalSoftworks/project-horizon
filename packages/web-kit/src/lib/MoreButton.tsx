@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useLayoutEffect, useRef } from "react";
 import { useIntl } from "react-intl";
 
 import { Button } from "../design-system";
@@ -21,7 +21,7 @@ export function MoreButton({ pages, message }: MoreButtonProps) {
   const asked = useRef(false);
   const { more, loadingMore, items, code } = pages;
   const shown = more !== undefined || loadingMore;
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!shown && asked.current) count.current?.focus();
     if (!shown) asked.current = false;
   }, [shown]);

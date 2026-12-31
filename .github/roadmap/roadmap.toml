@@ -1,5 +1,5 @@
 # Roadmap as code: phases and milestones (docs/00-product/roadmap.md).
-# Work items live in backlog/phase-*.toml, read in file-name order.
+# Work items live in backlog/phase-*.toml, and new ones in backlog/items/<key>.toml, a file for each.
 # Synced to GitHub by tools/governance/sync_roadmap.py:
 #   phase     -> a tracking issue (label kind:milestone) listing its milestones and their exit criteria
 #   milestone -> a GitHub milestone; every work item belongs to exactly one

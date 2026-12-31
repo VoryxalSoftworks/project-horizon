@@ -7,12 +7,12 @@ from __future__ import annotations
 
 import asyncio
 import re
-import tomllib
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from uuid import uuid4
 
 import asyncpg
+import declared_privileges
 import pytest
 from console_support import make_tenant, work_as
 from sqlalchemy import text
@@ -140,6 +140,6 @@ def test_it_cannot_say_that_users_exist(migrated: str) -> None:
 
 
 def test_the_roles_grants_are_those_of_the_list() -> None:
-    """`READABLE` is what privileges.toml says, which a test compares with the database."""
-    granted = tomllib.loads((ROOT / "backend/migrations/privileges.toml").read_text(encoding="utf-8"))[PROVISIONER]
+    """`READABLE` is what the declared grants say, which a test compares with the database."""
+    granted = declared_privileges.declared()[PROVISIONER]
     assert {name.partition("(")[0] for name, rights in granted.items() if "SELECT" in rights} == READABLE

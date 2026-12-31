@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
+import { type KeyboardEvent, useId, useLayoutEffect, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 import { Button, cx, focusRing } from "@horizon/web-kit/design-system";
 
@@ -63,7 +63,7 @@ export function CommentForm({
   const [code, setCode] = useState<string>();
   const [sending, setSending] = useState(false);
   const [sent, setSent] = useState(false);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (takesFocus) field.current?.focus();
   }, [takesFocus]);
 

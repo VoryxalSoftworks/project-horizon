@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useRef, useState } from "react";
+import { Fragment, useLayoutEffect, useRef, useState } from "react";
 import { useIntl, type IntlShape } from "react-intl";
 import { Badge, Button, Card } from "@horizon/web-kit/design-system";
 import { Failure, type Formatters, MoreButton, useFormat, usePages } from "@horizon/web-kit/lib";
@@ -29,7 +29,7 @@ export function ItemLocations({ runId, picked, counted, onRecount, onClose }: It
     `${what} ${String(attempt)}`,
   );
   const heading = useRef<HTMLHeadingElement>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     heading.current?.focus();
   }, [what]);
   const again = () => {

@@ -38,7 +38,8 @@ The roadmap lives in [`.github/roadmap/`](../../.github/roadmap/) and is synced 
 | File | Holds |
 |---|---|
 | `roadmap.toml` | Phases and their milestones (owner, due date, goal, exit criteria) |
-| `backlog/phase-N.toml` | The work items of phase N, each assigned to one milestone |
+| `backlog/items/<key>.toml` | One work item, assigned to a milestone: a file for each, named after its key, so two branches never conflict |
+| `backlog/phase-N.toml` | The work items from before, by phase. They stay where they are; new ones do not go there |
 
 Work is organised as **phase → milestone → work item**:
 
@@ -58,8 +59,8 @@ Every `kind:work` issue has a backlog entry and sits in the milestone that entry
 
 A new work item gets onto the roadmap in one of two ways:
 
-- **Planned work.** Add the entry to `backlog/phase-N.toml`: a new key, the milestone, the area, the outcome, the acceptance criteria and the prerequisites as keys. After merge, `sync_roadmap.py` creates the issue with its marker and milestone.
-- **An issue filed by hand**, such as an out-of-scope finding or a follow-up from a review. File it with the *Work item* form, put it in its milestone, and append `<!-- roadmap:<key> -->` to its body at once. Then add the matching entry to the backlog, in the PR that found it or in a PR of its own. Add the marker before the next sync, or the sync will create a duplicate issue.
+- **Planned work.** Add `backlog/items/<key>.toml`: a new key, the milestone, the area, the outcome, the acceptance criteria and the prerequisites as keys. After merge, `sync_roadmap.py` creates the issue with its marker and milestone.
+- **An issue filed by hand**, such as an out-of-scope finding or a follow-up from a review. File it with the *Work item* form, put it in its milestone, and append `<!-- roadmap:<key> -->` to its body at once. Then add its file to `backlog/items/`, in the PR that found it or in a PR of its own. Add the marker before the next sync, or the sync will create a duplicate issue.
 
 To pick the milestone, choose the one whose goal the item serves and whose prerequisites it shares. A follow-up usually joins the milestone of the work it hardens, or a later one, rather than reopening a milestone that is done. Keys are never reused.
 
