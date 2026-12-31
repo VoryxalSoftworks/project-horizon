@@ -24,7 +24,13 @@ from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
 from horizon.modules.audit.api import Actor, record
 from horizon.modules.tenancy.application.sso_outsiders import proven_domains
-from horizon.modules.tenancy.domain.errors import ScimBusy, ScimInvalid, ScimUserExists, ScimUserNotFound
+from horizon.modules.tenancy.domain.errors import (
+    ScimBusy,
+    ScimGroupExists,
+    ScimInvalid,
+    ScimUserExists,
+    ScimUserNotFound,
+)
 from horizon.modules.tenancy.domain.scim import (
     MAX_PEOPLE,
     SCIM_ITEM,
@@ -34,7 +40,7 @@ from horizon.modules.tenancy.domain.scim import (
     is_ours,
 )
 from horizon.modules.tenancy.domain.scim_filter import Condition
-from horizon.modules.tenancy.infrastructure import scim_table
+from horizon.modules.tenancy.infrastructure import scim_groups_table, scim_table
 
 Change = Callable[[Person], Person]  # what somebody is after a request, from what they were
 LOCK_WAIT = "3s"
@@ -45,7 +51,7 @@ _TEXTS = frozenset({"id", "username", "externalid", "emails", "emails.value"})
 async def create_person(unit_of_work: UnitOfWork, context: TenantContext, person: Person, *, actor: Actor) -> ScimUser:
     """Add a person. Raises `ScimInvalid`, or `ScimUserExists` for a user name or an address that somebody has."""
     user_id, address = uuid7(), person.address
-    async with _writing(unit_of_work, context) as connection:
+    async with writing(unit_of_work, context) as connection:
         await scim_table.lock_creation(connection, context.tenant_id)
         if await scim_table.count_people(connection) >= MAX_PEOPLE:
             raise ScimInvalid(f"at most {MAX_PEOPLE} users are provisioned", "tooMany")
@@ -54,7 +60,7 @@ async def create_person(unit_of_work: UnitOfWork, context: TenantContext, person
         await scim_table.add_person(connection, context.tenant_id, user_id, person, due=due)
         await _recorded(connection, context, actor, "scim.user_created", user_id, active=int(person.active))
         if due:
-            await _wake(connection, context)
+            await wake(connection, context)
         return await _existing(connection, user_id)
 
 
@@ -63,7 +69,7 @@ async def change_person(
 ) -> ScimUser:
     """Make the person what `change` returns for what they are. One that changes nothing writes nothing. Raises
     `ScimUserNotFound`, `ScimInvalid` or `ScimUserExists`."""
-    async with _writing(unit_of_work, context) as connection:
+    async with writing(unit_of_work, context) as connection:
         user = await _existing(connection, user_id, lock=True)
         person = change(user.person)
         changed = person.changed(user.person)
@@ -80,17 +86,18 @@ async def change_person(
             connection, context, actor, "scim.user_changed", user_id, attributes=names, active=int(person.active)
         )
         if due:
-            await _wake(connection, context)
+            await wake(connection, context)
         return await _existing(connection, user_id)
 
 
 async def delete_person(unit_of_work: UnitOfWork, context: TenantContext, user_id: UUID, *, actor: Actor) -> None:
     """Forget a person and end their access. Raises `ScimUserNotFound`, also for one deleted before."""
-    async with _writing(unit_of_work, context) as connection:
+    async with writing(unit_of_work, context) as connection:
         user = await _existing(connection, user_id, lock=True)
         await scim_table.delete_person(connection, user)
+        await scim_groups_table.leave_groups(connection, user_id)
         await _recorded(connection, context, actor, "scim.user_deleted", user_id)
-        await _wake(connection, context)
+        await wake(connection, context)
 
 
 async def read_person(unit_of_work: UnitOfWork, context: TenantContext, user_id: UUID) -> ScimUser:
@@ -145,28 +152,32 @@ async def _recorded(
     await record(connection, context.tenant_id, actor, action, target=(TARGET, user_id), details=details)
 
 
-async def _wake(connection: AsyncConnection, context: TenantContext) -> None:
+async def wake(connection: AsyncConnection, context: TenantContext) -> None:
+    """Have the scheduler start the identity worker for the tenant."""
     await put_due(connection, context.tenant_id, SCIM_KIND, SCIM_ITEM, datetime.now(UTC))
 
 
 @asynccontextmanager
-async def _writing(unit_of_work: UnitOfWork, context: TenantContext) -> AsyncIterator[AsyncConnection]:
+async def writing(
+    unit_of_work: UnitOfWork, context: TenantContext, *, exists: ScimUserExists | ScimGroupExists | None = None
+) -> AsyncIterator[AsyncConnection]:
     """A transaction that waits a moment only for a person whose change is being made: the worker keeps the row locked
-    while Keycloak answers, and a directory that asks again and again must not take the API's connections."""
+    while Keycloak answers, and a directory that asks again and again must not take the API's connections. `exists` is
+    raised for what is there already."""
     try:
         async with unit_of_work.transaction(context) as connection:
             await connection.execute(text("SELECT set_config('lock_timeout', :wait, true)"), {"wait": LOCK_WAIT})
             yield connection
     except DBAPIError as error:
         if getattr(error.orig, "sqlstate", None) == "55P03":
-            raise ScimBusy("a change of this user is being made; try again") from None
+            raise ScimBusy("a change of this user, or of the groups, is being made; try again") from None
         if not isinstance(error, IntegrityError):
             raise
-        _refuse(error)
+        _refuse(error, exists)
 
 
-def _refuse(error: IntegrityError) -> NoReturn:
+def _refuse(error: IntegrityError, exists: ScimUserExists | ScimGroupExists | None) -> NoReturn:
     if getattr(error.orig, "sqlstate", None) != "23505":
         raise error
     # `from None`: the database's error names the address.
-    raise ScimUserExists("another user has this `userName` or this e-mail address") from None
+    raise exists or ScimUserExists("another user has this `userName` or this e-mail address") from None

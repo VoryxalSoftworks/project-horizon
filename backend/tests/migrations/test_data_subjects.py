@@ -155,7 +155,11 @@ async def seed(root: asyncpg.Connection, tenant: UUID, user: User, other: User, 
     # The row names the account in the tenants they are a member of, and only the address in the one they left.
     provisioned = {"user_name": user.email, "address": user.email, "email": user.email, "active": True}
     known = {"account_id": me} if listed else {}
-    await put("tenancy.scim_users", id=uuid4(), **provisioned, **known, given_name="Synthetic")
+    directory_id, group = uuid4(), uuid4()
+    await put("tenancy.scim_users", id=directory_id, **provisioned, **known, given_name="Synthetic")
+    await put("tenancy.scim_groups", id=group, display_name=f"Synthetic group {group}")
+    await put("tenancy.scim_group_members", group_id=group, user_id=directory_id)
+    await put("tenancy.scim_group_changes", user_id=directory_id, left_roles=["viewer"], joined_roles=[])
     await put("identity.user_preferences", user_id=me, locale="en")
     await put("notifications.preferences", user_id=me, kind="run_completed", in_app=True, mail=False)
     await put("notifications.notices", id=notice, user_id=me, kind="run_completed", run_id=run, scope="s", in_app=True)
