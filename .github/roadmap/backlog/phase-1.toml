@@ -1421,6 +1421,19 @@ acceptance = [
 ]
 prereqs = []
 
+# #625
+[[issue]]
+key = "p1-audit-test-month-end"
+milestone = "m1-customer-platform"
+area = "platform"
+title = "platform: a test of the audit log that fails on the last day of some months"
+outcome = "A test of the audit log no longer stops every pull request on days such as 31 December."
+acceptance = [
+  "`test_the_earlier_clock_counts_and_a_tenant_must_be_bound` passes on every day of the year, also on those that the month six months before does not have",
+  "On every other day it still shows that the earlier of the two clocks decides",
+]
+prereqs = []
+
 
 # =========================================================================== M1.6 Production foundation
 
