@@ -10,7 +10,7 @@ from horizon.modules.tenancy.domain.errors import InvalidCorrection
 from horizon.modules.tenancy.domain.members import EMAIL
 
 ANOTHER_USER = "another user"
-_PEOPLE = frozenset({"user", "member"})  # what an audit event's target is when it is a person
+_PEOPLE = frozenset({"user", "member", "supplier_person"})  # what an audit event's target is when it is a person
 _NAME_LENGTH = 255  # the identity provider's limit
 _EMAIL_LENGTH = 254
 
@@ -58,7 +58,7 @@ def shown_event(event: Mapping[str, object], user_id: str, own_ids: Collection[s
     shown = dict(event)
     if shown["actor_id"] != user_id:
         shown.update(actor_id=None, ip=None, user_agent=None)
-        if shown["actor_type"] == "user":
+        if shown["actor_type"] in ("user", "supplier_user"):
             shown["actor_id"] = ANOTHER_USER
     if shown["target_type"] in _PEOPLE and shown["target_id"] not in own_ids:
         shown.update(target_id=ANOTHER_USER, details={})

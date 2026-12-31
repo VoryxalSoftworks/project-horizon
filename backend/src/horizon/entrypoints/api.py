@@ -75,6 +75,7 @@ from horizon.modules.inventory.http.transfers import router as transfers_router
 from horizon.modules.notifications import api as notifications
 from horizon.modules.planning import api as planning
 from horizon.modules.sop import api as sop
+from horizon.modules.suppliers import api as suppliers
 from horizon.modules.tenancy import api as tenancy
 from horizon.modules.webhooks import api as webhooks
 
@@ -357,6 +358,8 @@ def create_app(
     app.include_router(simulations_router(completed_run))
     app.include_router(simulation_router)
     app.include_router(calculations_router(planning.published_plan))
+    app.include_router(suppliers.router)
+    app.include_router(suppliers.copies_router(planning.last_published_plan))
     app.include_router(replenishment_router)
     app.include_router(transfers_router)
     app.include_router(supply_network_router)

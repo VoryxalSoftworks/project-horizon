@@ -57,9 +57,11 @@ def scan(root: Path, commits: str) -> None:
                    "-v", f"{config}:/repo/.gitleaks.toml:ro", GITLEAKS]
         where = "/repo"
     else:
-        raise NotSaved(f"there is no secret scanner. Install gitleaks, or start Docker and run `docker pull {GITLEAKS}`")
+        raise NotSaved(
+            f"there is no secret scanner. Install gitleaks, or start Docker and run `docker pull {GITLEAKS}`")
     config_there = ".gitleaks.toml" if where == "." else f"{where}/.gitleaks.toml"
-    done = run([*command, "git", where, "--no-banner", "--redact", "--config", config_there, f"--log-opts={commits}"], root)
+    done = run([*command, "git", where, "--no-banner", "--redact", "--config", config_there,
+                f"--log-opts={commits}"], root)
     said = done.stdout + done.stderr
     scanned = re.search(r"(\d+) commits scanned", said)
     if done.returncode != 0 or scanned is None or int(scanned[1]) == 0:

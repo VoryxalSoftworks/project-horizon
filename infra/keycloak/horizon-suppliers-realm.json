@@ -1,0 +1,528 @@
+{
+  "realm": "horizon-suppliers",
+  "displayName": "Horizon suppliers",
+  "enabled": true,
+  "sslRequired": "external",
+  "organizationsEnabled": false,
+  "registrationAllowed": false,
+  "resetPasswordAllowed": true,
+  "verifyEmail": true,
+  "rememberMe": false,
+  "loginWithEmailAllowed": true,
+  "registrationEmailAsUsername": true,
+  "duplicateEmailsAllowed": false,
+  "editUsernameAllowed": false,
+  "bruteForceProtected": true,
+  "permanentLockout": false,
+  "failureFactor": 5,
+  "waitIncrementSeconds": 60,
+  "maxFailureWaitSeconds": 900,
+  "maxDeltaTimeSeconds": 43200,
+  "defaultSignatureAlgorithm": "RS256",
+  "accessTokenLifespan": 270,
+  "accessCodeLifespan": 60,
+  "ssoSessionIdleTimeout": 1800,
+  "ssoSessionMaxLifespan": 36000,
+  "revokeRefreshToken": true,
+  "refreshTokenMaxReuse": 0,
+  "passwordPolicy": "length(12) and notUsername and notEmail and passwordHistory(3)",
+  "otpPolicyType": "totp",
+  "otpPolicyAlgorithm": "HmacSHA1",
+  "otpPolicyDigits": 6,
+  "otpPolicyPeriod": 30,
+  "otpPolicyLookAheadWindow": 1,
+  "webAuthnPolicyRpEntityName": "Horizon suppliers",
+  "webAuthnPolicyUserVerificationRequirement": "preferred",
+  "eventsEnabled": true,
+  "eventsExpiration": 2592000,
+  "adminEventsEnabled": true,
+  "adminEventsDetailsEnabled": false,
+  "smtpServer": {
+    "host": "${HORIZON_SMTP_HOST:mailpit}",
+    "port": "${HORIZON_SMTP_PORT:1025}",
+    "from": "${HORIZON_SMTP_FROM:no-reply@horizon.localhost}",
+    "fromDisplayName": "Horizon",
+    "auth": "${HORIZON_SMTP_AUTH:false}",
+    "user": "${HORIZON_SMTP_USER:}",
+    "password": "${HORIZON_SMTP_PASSWORD:}",
+    "starttls": "${HORIZON_SMTP_STARTTLS:false}",
+    "ssl": "${HORIZON_SMTP_SSL:false}"
+  },
+  "internationalizationEnabled": true,
+  "supportedLocales": [
+    "en",
+    "pt-BR",
+    "es"
+  ],
+  "defaultLocale": "pt-BR",
+  "localizationTexts": {
+    "pt-BR": {
+      "executeActionsSubject": "Seu convite para o portal de fornecedores do Horizon",
+      "executeActionsBody": "Olá,\n\nUm cliente convidou você para o portal de fornecedores do Horizon. Abra o link para confirmar seu e-mail e concluir seu acesso. O nome do cliente aparece no portal, depois que você entrar:\n\n{0}\n\nO link vale por {4} e só pode ser usado uma vez.\n\nSe você não esperava este convite, ignore esta mensagem.\n",
+      "executeActionsBodyHtml": "<p>Olá,</p><p>Um cliente convidou você para o portal de fornecedores do Horizon. Abra o link para confirmar seu e-mail e concluir seu acesso. O nome do cliente aparece no portal, depois que você entrar:</p><p><a href=\"{0}\">Concluir meu acesso</a></p><p>O link vale por {4} e só pode ser usado uma vez.</p><p>Se você não esperava este convite, ignore esta mensagem.</p>"
+    },
+    "en": {
+      "executeActionsSubject": "Your invitation to the Horizon supplier portal",
+      "executeActionsBody": "Hello,\n\nA customer invited you to the Horizon supplier portal. Open the link to confirm your e-mail and finish setting up your access. The portal names the customer once you are signed in:\n\n{0}\n\nThe link is valid for {4} and works only once.\n\nIf you did not expect this invitation, ignore this message.\n",
+      "executeActionsBodyHtml": "<p>Hello,</p><p>A customer invited you to the Horizon supplier portal. Open the link to confirm your e-mail and finish setting up your access. The portal names the customer once you are signed in:</p><p><a href=\"{0}\">Finish setting up my access</a></p><p>The link is valid for {4} and works only once.</p><p>If you did not expect this invitation, ignore this message.</p>"
+    },
+    "es": {
+      "executeActionsSubject": "Su invitación al portal de proveedores de Horizon",
+      "executeActionsBody": "Hola:\n\nUn cliente le invitó al portal de proveedores de Horizon. Abra el enlace para confirmar su correo y terminar de configurar su acceso. El nombre del cliente aparece en el portal, después de iniciar sesión:\n\n{0}\n\nEl enlace vale por {4} y solo se puede usar una vez.\n\nSi no esperaba esta invitación, ignore este mensaje.\n",
+      "executeActionsBodyHtml": "<p>Hola:</p><p>Un cliente le invitó al portal de proveedores de Horizon. Abra el enlace para confirmar su correo y terminar de configurar su acceso. El nombre del cliente aparece en el portal, después de iniciar sesión:</p><p><a href=\"{0}\">Terminar de configurar mi acceso</a></p><p>El enlace vale por {4} y solo se puede usar una vez.</p><p>Si no esperaba esta invitación, ignore este mensaje.</p>"
+    }
+  },
+  "roles": {},
+  "clients": [
+    {
+      "clientId": "horizon-portal",
+      "name": "Horizon supplier portal API",
+      "description": "The audience of suppliers' access tokens. It holds no role: what a person reads is in the database. It signs nobody in.",
+      "enabled": true,
+      "bearerOnly": true,
+      "publicClient": false,
+      "standardFlowEnabled": false,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "frontchannelLogout": false,
+      "protocol": "openid-connect"
+    },
+    {
+      "clientId": "horizon-portal-web",
+      "name": "Horizon supplier portal",
+      "enabled": true,
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "frontchannelLogout": true,
+      "protocol": "openid-connect",
+      "redirectUris": [
+        "http://localhost:5175/*",
+        "http://127.0.0.1:5175/*"
+      ],
+      "webOrigins": [
+        "+"
+      ],
+      "attributes": {
+        "pkce.code.challenge.method": "S256",
+        "post.logout.redirect.uris": "http://localhost:5175/*##http://127.0.0.1:5175/*",
+        "oauth2.device.authorization.grant.enabled": "false",
+        "oidc.ciba.grant.enabled": "false",
+        "use.refresh.tokens": "true"
+      },
+      "fullScopeAllowed": false,
+      "protocolMappers": [
+        {
+          "name": "audience horizon-portal",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.client.audience": "horizon-portal",
+            "access.token.claim": "true",
+            "id.token.claim": "false",
+            "introspection.token.claim": "true"
+          }
+        }
+      ],
+      "defaultClientScopes": [
+        "basic",
+        "acr",
+        "roles",
+        "web-origins"
+      ],
+      "optionalClientScopes": []
+    },
+    {
+      "clientId": "horizon-supplier-accounts",
+      "name": "Horizon suppliers' accounts",
+      "description": "Service account of the identity worker in this realm (ADR-0036): makes the accounts of suppliers' people, mails their link and deletes them. Its secret is set per environment.",
+      "enabled": true,
+      "publicClient": false,
+      "clientAuthenticatorType": "client-secret",
+      "standardFlowEnabled": false,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": true,
+      "frontchannelLogout": false,
+      "fullScopeAllowed": false,
+      "protocol": "openid-connect",
+      "attributes": {
+        "oauth2.device.authorization.grant.enabled": "false",
+        "oidc.ciba.grant.enabled": "false",
+        "use.refresh.tokens": "false"
+      },
+      "defaultClientScopes": [
+        "kc-admin-api"
+      ],
+      "optionalClientScopes": []
+    }
+  ],
+  "users": [
+    {
+      "username": "service-account-horizon-supplier-accounts",
+      "enabled": true,
+      "serviceAccountClientId": "horizon-supplier-accounts",
+      "clientRoles": {
+        "realm-management": [
+          "manage-users"
+        ]
+      }
+    }
+  ],
+  "scopeMappings": [],
+  "clientScopeMappings": {
+    "realm-management": [
+      {
+        "client": "horizon-supplier-accounts",
+        "roles": [
+          "manage-users"
+        ]
+      }
+    ]
+  },
+  "components": {
+    "org.keycloak.userprofile.UserProfileProvider": [
+      {
+        "providerId": "declarative-user-profile",
+        "config": {
+          "kc.user.profile.config": [
+            "{\"attributes\": [{\"name\": \"username\", \"displayName\": \"${username}\", \"validations\": {\"length\": {\"min\": 3, \"max\": 255}, \"username-prohibited-characters\": {}, \"up-username-not-idn-homograph\": {}}, \"permissions\": {\"view\": [\"admin\", \"user\"], \"edit\": [\"admin\"]}, \"multivalued\": false}, {\"name\": \"email\", \"displayName\": \"${email}\", \"validations\": {\"email\": {}, \"length\": {\"max\": 255}}, \"required\": {\"roles\": [\"user\"]}, \"permissions\": {\"view\": [\"admin\", \"user\"], \"edit\": [\"admin\"]}, \"multivalued\": false}], \"groups\": [{\"name\": \"user-metadata\", \"displayHeader\": \"User metadata\", \"displayDescription\": \"Attributes, which refer to user metadata\"}]}"
+          ]
+        }
+      }
+    ]
+  },
+  "browserFlow": "horizon browser",
+  "resetCredentialsFlow": "horizon reset credentials",
+  "authenticationFlows": [
+    {
+      "alias": "horizon browser",
+      "description": "Browser login: password, then the second factor of every account",
+      "providerId": "basic-flow",
+      "topLevel": true,
+      "builtIn": false,
+      "authenticationExecutions": [
+        {
+          "requirement": "ALTERNATIVE",
+          "priority": 10,
+          "userSetupAllowed": false,
+          "authenticator": "auth-cookie",
+          "authenticatorFlow": false
+        },
+        {
+          "requirement": "ALTERNATIVE",
+          "priority": 30,
+          "userSetupAllowed": false,
+          "flowAlias": "horizon browser forms",
+          "authenticatorFlow": true
+        }
+      ]
+    },
+    {
+      "alias": "horizon browser forms",
+      "description": "Username, password and the second factor",
+      "providerId": "basic-flow",
+      "topLevel": false,
+      "builtIn": false,
+      "authenticationExecutions": [
+        {
+          "requirement": "REQUIRED",
+          "priority": 10,
+          "userSetupAllowed": false,
+          "authenticator": "auth-username-password-form",
+          "authenticatorFlow": false
+        },
+        {
+          "requirement": "REQUIRED",
+          "priority": 20,
+          "userSetupAllowed": false,
+          "flowAlias": "horizon second factor",
+          "authenticatorFlow": true
+        }
+      ]
+    },
+    {
+      "alias": "horizon second factor",
+      "description": "Every local account: its WebAuthn key if it registered one, else OTP, which a user without it sets up now",
+      "providerId": "basic-flow",
+      "topLevel": false,
+      "builtIn": false,
+      "authenticationExecutions": [
+        {
+          "requirement": "CONDITIONAL",
+          "priority": 10,
+          "userSetupAllowed": false,
+          "flowAlias": "horizon security key",
+          "authenticatorFlow": true
+        },
+        {
+          "requirement": "CONDITIONAL",
+          "priority": 20,
+          "userSetupAllowed": false,
+          "flowAlias": "horizon one-time code",
+          "authenticatorFlow": true
+        }
+      ]
+    },
+    {
+      "alias": "horizon security key",
+      "description": "A user with a WebAuthn key gives it",
+      "providerId": "basic-flow",
+      "topLevel": false,
+      "builtIn": false,
+      "authenticationExecutions": [
+        {
+          "requirement": "REQUIRED",
+          "priority": 10,
+          "userSetupAllowed": false,
+          "authenticator": "conditional-user-configured",
+          "authenticatorFlow": false
+        },
+        {
+          "requirement": "REQUIRED",
+          "priority": 20,
+          "userSetupAllowed": false,
+          "authenticator": "webauthn-authenticator",
+          "authenticatorFlow": false
+        }
+      ]
+    },
+    {
+      "alias": "horizon one-time code",
+      "description": "Anyone who gave no key gives OTP; one without OTP sets it up (CONFIGURE_TOTP) before any token",
+      "providerId": "basic-flow",
+      "topLevel": false,
+      "builtIn": false,
+      "authenticationExecutions": [
+        {
+          "requirement": "REQUIRED",
+          "priority": 10,
+          "userSetupAllowed": false,
+          "authenticator": "conditional-sub-flow-executed",
+          "authenticatorFlow": false,
+          "authenticatorConfig": "no security key"
+        },
+        {
+          "requirement": "REQUIRED",
+          "priority": 20,
+          "userSetupAllowed": false,
+          "authenticator": "auth-otp-form",
+          "authenticatorFlow": false
+        }
+      ]
+    },
+    {
+      "alias": "horizon reset second factor",
+      "description": "The second factor the user already has, after the mailed link: a mailbox alone resets nothing, and an account without one (not enrolled, or federated) is refused",
+      "providerId": "basic-flow",
+      "topLevel": false,
+      "builtIn": false,
+      "authenticationExecutions": [
+        {
+          "requirement": "CONDITIONAL",
+          "priority": 10,
+          "userSetupAllowed": false,
+          "flowAlias": "horizon reset security key",
+          "authenticatorFlow": true
+        },
+        {
+          "requirement": "CONDITIONAL",
+          "priority": 20,
+          "userSetupAllowed": false,
+          "flowAlias": "horizon reset one-time code",
+          "authenticatorFlow": true
+        },
+        {
+          "requirement": "CONDITIONAL",
+          "priority": 30,
+          "userSetupAllowed": false,
+          "flowAlias": "horizon reset refused",
+          "authenticatorFlow": true
+        }
+      ]
+    },
+    {
+      "alias": "horizon reset security key",
+      "description": "A user with a WebAuthn key gives it (a flow is used in one place only)",
+      "providerId": "basic-flow",
+      "topLevel": false,
+      "builtIn": false,
+      "authenticationExecutions": [
+        {
+          "requirement": "REQUIRED",
+          "priority": 10,
+          "userSetupAllowed": false,
+          "authenticator": "conditional-user-configured",
+          "authenticatorFlow": false
+        },
+        {
+          "requirement": "REQUIRED",
+          "priority": 20,
+          "userSetupAllowed": false,
+          "authenticator": "webauthn-authenticator",
+          "authenticatorFlow": false
+        }
+      ]
+    },
+    {
+      "alias": "horizon reset one-time code",
+      "description": "A user with OTP and no key gives OTP; none is set up here",
+      "providerId": "basic-flow",
+      "topLevel": false,
+      "builtIn": false,
+      "authenticationExecutions": [
+        {
+          "requirement": "REQUIRED",
+          "priority": 10,
+          "userSetupAllowed": false,
+          "authenticator": "conditional-sub-flow-executed",
+          "authenticatorFlow": false,
+          "authenticatorConfig": "no reset security key"
+        },
+        {
+          "requirement": "REQUIRED",
+          "priority": 20,
+          "userSetupAllowed": false,
+          "authenticator": "conditional-user-configured",
+          "authenticatorFlow": false
+        },
+        {
+          "requirement": "REQUIRED",
+          "priority": 30,
+          "userSetupAllowed": false,
+          "authenticator": "auth-otp-form",
+          "authenticatorFlow": false
+        }
+      ]
+    },
+    {
+      "alias": "horizon reset refused",
+      "description": "A user who gave neither has no second factor: an operator resets such an account",
+      "providerId": "basic-flow",
+      "topLevel": false,
+      "builtIn": false,
+      "authenticationExecutions": [
+        {
+          "requirement": "REQUIRED",
+          "priority": 10,
+          "userSetupAllowed": false,
+          "authenticator": "conditional-sub-flow-executed",
+          "authenticatorFlow": false,
+          "authenticatorConfig": "no reset security key"
+        },
+        {
+          "requirement": "REQUIRED",
+          "priority": 20,
+          "userSetupAllowed": false,
+          "authenticator": "conditional-sub-flow-executed",
+          "authenticatorFlow": false,
+          "authenticatorConfig": "no reset one-time code"
+        },
+        {
+          "requirement": "REQUIRED",
+          "priority": 30,
+          "userSetupAllowed": false,
+          "authenticator": "deny-access-authenticator",
+          "authenticatorFlow": false
+        }
+      ]
+    },
+    {
+      "alias": "horizon reset credentials",
+      "description": "Forgotten password: the link mailed to the user, then the second factor, then the new password",
+      "providerId": "basic-flow",
+      "topLevel": true,
+      "builtIn": false,
+      "authenticationExecutions": [
+        {
+          "requirement": "REQUIRED",
+          "priority": 10,
+          "userSetupAllowed": false,
+          "authenticator": "reset-credentials-choose-user",
+          "authenticatorFlow": false
+        },
+        {
+          "requirement": "REQUIRED",
+          "priority": 20,
+          "userSetupAllowed": false,
+          "authenticator": "reset-credential-email",
+          "authenticatorFlow": false
+        },
+        {
+          "requirement": "REQUIRED",
+          "priority": 30,
+          "userSetupAllowed": false,
+          "flowAlias": "horizon reset second factor",
+          "authenticatorFlow": true
+        },
+        {
+          "requirement": "REQUIRED",
+          "priority": 40,
+          "userSetupAllowed": false,
+          "authenticator": "reset-password",
+          "authenticatorFlow": false
+        }
+      ]
+    }
+  ],
+  "authenticatorConfig": [
+    {
+      "alias": "no security key",
+      "config": {
+        "flow_to_check": "horizon security key",
+        "check_result": "not-executed"
+      }
+    },
+    {
+      "alias": "no reset security key",
+      "config": {
+        "flow_to_check": "horizon reset security key",
+        "check_result": "not-executed"
+      }
+    },
+    {
+      "alias": "no reset one-time code",
+      "config": {
+        "flow_to_check": "horizon reset one-time code",
+        "check_result": "not-executed"
+      }
+    }
+  ],
+  "requiredActions": [
+    {
+      "alias": "CONFIGURE_TOTP",
+      "name": "Configure OTP",
+      "providerId": "CONFIGURE_TOTP",
+      "enabled": true,
+      "defaultAction": false,
+      "priority": 10
+    },
+    {
+      "alias": "webauthn-register",
+      "name": "Webauthn Register",
+      "providerId": "webauthn-register",
+      "enabled": true,
+      "defaultAction": false,
+      "priority": 20
+    },
+    {
+      "alias": "UPDATE_PASSWORD",
+      "name": "Update Password",
+      "providerId": "UPDATE_PASSWORD",
+      "enabled": true,
+      "defaultAction": false,
+      "priority": 30
+    },
+    {
+      "alias": "VERIFY_EMAIL",
+      "name": "Verify Email",
+      "providerId": "VERIFY_EMAIL",
+      "enabled": true,
+      "defaultAction": false,
+      "priority": 40
+    }
+  ]
+}
