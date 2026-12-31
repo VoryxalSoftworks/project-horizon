@@ -131,7 +131,9 @@
 "planning.plan_versions(frozen_by)" = ["UPDATE"]
 "audit.events" = ["INSERT", "SELECT"]
 "identity.api_keys" = ["SELECT", "INSERT"]
-"identity.api_keys(revoked_at)" = ["UPDATE"]  # a key changes only by being revoked
+"identity.api_keys(revoked_at)" = ["UPDATE"]  # what a key may do never changes
+"identity.api_keys(last_used_at)" = ["UPDATE"]
+"identity.api_keys(reminded_days)" = ["UPDATE"]
 "identity.user_preferences" = ["SELECT", "INSERT"]
 "identity.user_preferences(locale)" = ["UPDATE"]
 "identity.user_preferences(updated_at)" = ["UPDATE"]

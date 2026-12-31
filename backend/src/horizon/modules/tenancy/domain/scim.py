@@ -78,6 +78,30 @@ class ScimUser:
         return self.person.active or self.refused is not None
 
 
+WAITING = "waiting"  # to be shut out, and it is not made yet
+
+
+@dataclass(frozen=True, slots=True)
+class PeopleCounts:
+    """How many people the directory lists, and how many it shut out who still have access, deleted ones included."""
+
+    active: int
+    inactive: int
+    with_access: int
+
+
+@dataclass(frozen=True, slots=True)
+class WithAccess:
+    """Somebody inactive or deleted at the directory who still has access."""
+
+    id: UUID
+    email: str | None = field(repr=False)
+    name: str | None = field(repr=False)
+    deleted: bool
+    asked_at: datetime
+    reason: str  # the code of what kept their access, or `WAITING`
+
+
 class Draft:
     """A person being changed, one attribute at a time. Names of attributes have no case (RFC 7643 §2.1)."""
 

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 
+import { useCan } from "../../../auth/AuthProvider";
 import { Card } from "../../../design-system";
 import { ApiError } from "../../../lib/apiError";
 import { Failure } from "../../../lib/Failure";
@@ -9,6 +10,7 @@ import { pause } from "../pause";
 import { readSso, type Read, type Sso } from "./api";
 import { ConnectionCard } from "./ConnectionCard";
 import { DomainsCard } from "./DomainsCard";
+import { ProvisioningCard } from "./ProvisioningCard";
 import { errorMessage } from "./words";
 
 /**
@@ -39,6 +41,7 @@ const isGone = (signal: AbortSignal) => signal.aborted;
 /** How people of the organization sign in through its own identity provider: domains, what to register, the connection. */
 export function SsoPage() {
   const intl = useIntl();
+  const can = useCan();
   const [read, setRead] = useState<Read>();
   const [failure, setFailure] = useState<string>();
   const [notice, setNotice] = useState<Notice>();
@@ -159,6 +162,11 @@ export function SsoPage() {
           <DomainsCard domains={read.sso.domains} busy={busy} onAsk={ask} onAdded={load} />
           <RegisterCard sso={read.sso} />
           <ConnectionCard read={read} busy={busy} onAsk={ask} />
+          {can("api_keys.manage") && can("users.manage") && (
+            <ProvisioningCard
+              domainProven={read.sso.domains.some(({ state }) => state === "proven")}
+            />
+          )}
         </>
       )}
     </div>

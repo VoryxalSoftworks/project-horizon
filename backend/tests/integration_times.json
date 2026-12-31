@@ -46,6 +46,7 @@
   "test_tenant_erasure_stores.py": 36,
   "test_demand_snapshots.py": 35,
   "test_support_isolation.py": 48,
+  "test_provisioning_overview.py": 35,
   "test_data_quality.py": 34,
   "test_inventory_policies.py": 34,
   "test_notifications.py": 34,

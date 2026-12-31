@@ -16,6 +16,7 @@ from horizon.core.outbox import Consumer, Event, first_delivery
 from horizon.core.permissions import Permission
 from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
+from horizon.modules.identity import api as identity
 from horizon.modules.notifications.domain.errors import NotificationNotFound
 from horizon.modules.notifications.domain.notices import (
     ALWAYS_TOLD,
@@ -50,7 +51,8 @@ def consumers(unit_of_work: UnitOfWork) -> Sequence[Consumer]:
     return [
         *runs,
         _comment_consumer(unit_of_work),
-        _sso_consumer(unit_of_work),
+        _ending_consumer(unit_of_work, tenancy.SSO_ENDING_TOPIC, NoticeKind.SSO_ENDING),
+        _ending_consumer(unit_of_work, identity.SCIM_KEY_ENDING_TOPIC, NoticeKind.SCIM_KEY_ENDING),
         _sop_deadline_consumer(unit_of_work),
         _review_deadline_consumer(unit_of_work),
         _purchases_consumer(unit_of_work),
@@ -100,7 +102,7 @@ def _comment_consumer(unit_of_work: UnitOfWork) -> Consumer:
     return consumer
 
 
-def _sso_consumer(unit_of_work: UnitOfWork) -> Consumer:
+def _ending_consumer(unit_of_work: UnitOfWork, topic: str, kind: NoticeKind) -> Consumer:
     """The event says how many days were left on its own day. The tenant admins are read now."""
 
     async def handle(context: TenantContext, event: Event) -> None:
@@ -109,10 +111,10 @@ def _sso_consumer(unit_of_work: UnitOfWork) -> Consumer:
             if not await first_delivery(connection, context, consumer, event):
                 return
             admins = await tenancy.active_tenant_admins(connection)
-            made = await _tell(connection, context, admins, NoticeKind.SSO_ENDING, About(), last_day.isoformat())
-        _log(NoticeKind.SSO_ENDING, made)
+            made = await _tell(connection, context, admins, kind, About(), last_day.isoformat())
+        _log(kind, made)
 
-    consumer = Consumer("notifications.on_sso_ending", tenancy.SSO_ENDING_TOPIC, handle)
+    consumer = Consumer(f"notifications.on_{kind.value}", topic, handle)
     return consumer
 
 
