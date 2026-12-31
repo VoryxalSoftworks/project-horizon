@@ -238,6 +238,25 @@ async def levels_and_stock(
     return pq.read_table(io.BytesIO(body))
 
 
+async def balances_outside_run(
+    serving: Serving, context: TenantContext, run_id: UUID, snapshot_id: UUID, first: str, last: str
+) -> pa.Table:
+    """The balances of the items from `first` to `last` at the locations where the run has no levels of them, such as a
+    centre that sells nothing itself."""
+    items = " AND item_code >= {first:String} AND item_code <= {last:String}"
+    amounts = ", ".join(f"b.{name} AS {name}" for name in _AMOUNTS)
+    sql = (
+        f"SELECT b.item_code AS item_code, b.location_code AS location_code, b.held AS held, {amounts} "  # noqa: S608
+        f"FROM ({_BALANCES} WHERE snapshot_id = {{snapshot:UUID}}{items}) AS b "
+        "LEFT JOIN (SELECT DISTINCT item_code, location_code, 1 AS planned FROM inventory_policies "
+        f"WHERE run_id = {{run:UUID}}{items}) AS p "
+        "ON b.item_code = p.item_code AND b.location_code = p.location_code WHERE p.planned = 0" + _SETTINGS
+    )
+    params: dict[str, Value] = {"run": run_id, "snapshot": snapshot_id, "first": first, "last": last}
+    body = await serving.clickhouse.parquet(await serving.identities.reader(context.tenant_id), sql, params)
+    return pq.read_table(io.BytesIO(body))
+
+
 async def _query(serving: Serving, context: TenantContext, sql: str, params: Mapping[str, Value]) -> list[Row]:
     try:
         return await query_serving(serving, context, sql + _SETTINGS, params)

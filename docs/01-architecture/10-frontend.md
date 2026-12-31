@@ -31,6 +31,7 @@
 apps/web/src/
 ├── app/              # shell, routing, providers
 ├── auth/             # sign-in, who is signed in
+├── excel/            # the add-in for Excel: pages of their own, outside the app and its router
 ├── features/
 │   ├── planning/     # grid, adjustments, comments, locks
 │   ├── forecasting/  # runs, accuracy, explanations
@@ -112,6 +113,7 @@ The purchases (`features/inventory`, #552) are at `/purchases`, for whoever has 
 - **Two people at once.** A request names the revisions on screen. When some changed, nothing is written: the screen shows what each one was and is, takes those out of the choice, and sends the others only when asked again.
 - **How an action ended** is said once, on the list where the person is. Another list or filter clears it. An answer that arrives later is announced there without taking the focus, and that list is read again, since the action may have changed it (#597).
 - **A lost answer:** the same request can be sent again. When the API then says that every suggestion is already as this person asked, the screen says that it is done. A release sends its `Idempotency-Key` again. Closing its dialog reads the list again, and a release of all keeps its key until an answer says what became of it, so that opening the dialog again cannot make a second one: when it was made, the screen says so, and that what was accepted since is still in the list.
+- **Automatic calculations** (#598). Every list says whether they start by themselves. Whoever may decide turns that on or off with one button, without a confirmation since it can be undone, and is told what each does; others only read it. After a change that the API refuses, or whose answer was lost, the setting is read again and what is saved is shown; when it cannot be read, the screen says that it is not known. The last change wins, since the API names no revision.
 - **Releases** are made from the accepted list, of the chosen ones or of all, after a confirmation that says it is for good. `/purchases/releases` lists them, the newest first, each with its file (`lib/ExportButton.tsx`, which the forecast review uses too).
 
 The policy simulations (`features/inventory`, #564) are at `/inventory/simulations`, for whoever has `data.read`; asking for one takes `inventory_policies.manage`. What they calculate is in [inventory §7](06-inventory-optimization.md#7-policy-simulation). None of the screens saves a policy.
@@ -147,6 +149,16 @@ The app signs users in at the environment's Keycloak ([security §2](08-multi-te
 | Content-Security-Policy | nginx sends it with every answer (`infra/docker/web/headers.inc`): scripts from the app's own files only, no framing, and requests only to the app's origin, the identity provider (`web.signIn.issuer`) and the object store (`web.objectStore.origin`). A screen that needs another origin changes the policy. The dev server sends none. |
 
 The issuer is the environment's, not the build's: the app reads it from `/config.json`, which the `web` chart renders from `web.signIn.issuer`. The dev server uses the local stack's Keycloak, unless the local API runs with a development tenant ([security §4.1](08-multi-tenancy-and-security.md#41-where-the-tenant-context-comes-from)); the production build has no such exception.
+
+**In Excel** (#143) the pane has a session of its own, with the same client. Office shows the pane in a frame or an embedded browser, where Keycloak's pages do not open, so the sign-in runs in a dialog of Office:
+
+- The pane makes the state, the nonce and the PKCE verifier, and opens `/excel/dialog.html`. That page goes to the environment's Keycloak and to no other address, and comes back with the code.
+- The dialog gives the code to the pane, which exchanges it. The code is of no use without the verifier, which never leaves the pane.
+- The tokens are in the pane's memory only: never in storage, in the workbook, in a message or in an address. So closing the pane ends its session, and opening it again needs the button, not always the password.
+- Somebody of several organizations chooses one in the same dialog. Somebody who signs in with their company's own provider types the company's code.
+- Signing out sends no ID token, since it would be in an address: Keycloak asks for a confirmation.
+
+`/excel/` loads Microsoft's Office.js, from Microsoft's address, which changes without notice and so has no integrity hash. It is on the app's origin, so it is trusted as the app's own code there. The Content-Security-Policy allows it under `/excel/` and nowhere else, and only the pane may be framed, by Office's addresses (`infra/docker/web/excel-origins.inc`).
 
 ### 2.2 The internal admin console
 

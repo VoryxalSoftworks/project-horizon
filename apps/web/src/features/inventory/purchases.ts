@@ -64,6 +64,16 @@ export async function readCalculations(): Promise<Calculations> {
   return { newest: items[0], completed: items.find(({ status }) => status === "completed") };
 }
 
+/** Whether a calculation starts by itself after a publication and after newer stock balances. */
+export async function readAutomatic(): Promise<boolean> {
+  return (await body(api.GET("/v1/inventory/replenishment-settings"))).automatic;
+}
+
+export async function saveAutomatic(automatic: boolean): Promise<boolean> {
+  const call = api.PUT("/v1/inventory/replenishment-settings", { body: { automatic } });
+  return (await body(call)).automatic;
+}
+
 /** A decision on several suggestions at once. */
 export type Decision = { kind: "accept" } | { kind: "reject"; reason: Reason } | { kind: "reopen" };
 

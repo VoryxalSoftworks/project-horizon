@@ -21,6 +21,7 @@ from test_helm_values import mounted_files, rendered
 ROOT = Path(__file__).resolve().parents[2]
 DOCKERFILE = (ROOT / "infra/docker/web.Dockerfile").read_text(encoding="utf-8")
 NGINX = (ROOT / "infra/docker/web/nginx.conf").read_text(encoding="utf-8")
+MANIFEST = (ROOT / "apps/web/public/excel/manifest.xml").read_text(encoding="utf-8")
 CONSOLE_DOCKERFILE = (ROOT / "infra/docker/console-web.Dockerfile").read_text(encoding="utf-8")
 CONSOLE_NGINX = (ROOT / "infra/docker/console-web/nginx.conf").read_text(encoding="utf-8")
 WEB_ROOT = "/usr/share/nginx/html"
@@ -36,6 +37,20 @@ REQUESTS = {
     "= /openapi.yaml": [("/openapi.yaml", 200)],
     "/": [("/", 200), ("/forecast-runs/1", 200)],
 }
+# What runs in Excel, whose policy is another (docs/04-operations/excel-add-in.md); the manifest has the app's.
+EXCEL_REQUESTS = {
+    "/excel/": [("/excel/", 200), ("/excel/index.html", 200), ("/excel/icon-32.png", 200), ("/excel/missing", 404)],
+    "= /excel/dialog.html": [("/excel/dialog.html", 200), ("/excel/dialog.html?code=a&state=b", 200)],
+}
+REQUESTS["= /excel/manifest.xml"] = [("/excel/manifest.xml", 200)]
+OFFICE_JS = "https://officeapis.public.onecdn.static.microsoft"
+OFFICE_PAGES = [
+    "https://*.officeapps.live.com",
+    "https://*.sharepoint.com",
+    "https://onedrive.live.com",
+    "https://*.office.com",
+    "https://*.cloud.microsoft",
+]
 CONSOLE_REQUESTS = {
     "= /healthz": [("/healthz", 200)],
     "= /readyz": [("/readyz", 200)],
@@ -106,6 +121,10 @@ def _serve(folder: Path, extra: dict[str, str], dockerfile: str = DOCKERFILE) ->
         f"{WEB_ROOT}/assets/app.js": "",
         f"{WEB_ROOT}/version.json": "{}",
         f"{WEB_ROOT}/openapi.yaml": "openapi: 3.1.0",
+        f"{WEB_ROOT}/excel/index.html": "",
+        f"{WEB_ROOT}/excel/dialog.html": "",
+        f"{WEB_ROOT}/excel/icon-32.png": "",
+        f"{WEB_ROOT}/excel/manifest.xml": MANIFEST,
     }
     for source, target in re.findall(r"^COPY (infra/\S+) (\S+)$", dockerfile, re.MULTILINE):
         files[target] = (ROOT / source).read_text(encoding="utf-8")
@@ -132,6 +151,11 @@ def _serve(folder: Path, extra: dict[str, str], dockerfile: str = DOCKERFILE) ->
                 headers.setdefault(name.lower(), []).append(value)
             return int(status.split()[1]), headers
 
+        def body(url: str, *headers_sent: str) -> str:
+            sent = [part for header in headers_sent for part in ("-H", header)]
+            return _docker("exec", container, "curl", "-s", *sent, f"http://127.0.0.1:8080{url}")
+
+        ask.body = body  # type: ignore[attr-defined]
         ask.log = lambda: _docker("logs", container)  # type: ignore[attr-defined]
         yield ask
     finally:
@@ -172,7 +196,7 @@ def _policy(headers: dict[str, list[str]]) -> dict[str, list[str]]:
     return {name: sources for name, *sources in directives}
 
 
-@pytest.mark.parametrize(("requests", "source"), ((REQUESTS, NGINX), (CONSOLE_REQUESTS, CONSOLE_NGINX)))
+@pytest.mark.parametrize(("requests", "source"), ((REQUESTS | EXCEL_REQUESTS, NGINX), (CONSOLE_REQUESTS, CONSOLE_NGINX)))
 def test_every_location_of_nginx_is_requested(requests: dict[str, object], source: str) -> None:
     assert set(requests) == set(re.findall(r"^\s*location (.+?) \{", source, re.MULTILINE))
 
@@ -190,6 +214,55 @@ def test_every_location_answers_with_the_environments_policy(deployed: Ask, url:
     assert policy["frame-ancestors"] == policy["base-uri"] == policy["object-src"] == ["'none'"]
     assert headers["x-content-type-options"] == ["nosniff"]
     assert headers["referrer-policy"] == ["strict-origin-when-cross-origin"]
+
+
+def test_only_excels_locations_name_microsofts_addresses() -> None:
+    """Without Docker: the files say it already, so that a wider policy elsewhere is seen where nginx does not run."""
+    for path in ("headers.inc", "csp-origins.inc"):
+        text = (ROOT / "infra/docker/web" / path).read_text(encoding="utf-8")
+        assert "microsoft" not in text and "office" not in text.lower()
+    locations = dict(re.findall(r"^    location (.+?) \{\n(.*?)^    \}", NGINX, re.MULTILINE | re.DOTALL))
+    assert set(locations) == set(REQUESTS | EXCEL_REQUESTS)
+    assert {name for name, text in locations.items() if "$excel_" in text} == set(EXCEL_REQUESTS)
+    assert {name for name, text in locations.items() if "$excel_frames" in text} == {"/excel/"}
+
+
+@needs_nginx
+@pytest.mark.parametrize(("url", "status"), [request for group in EXCEL_REQUESTS.values() for request in group])
+def test_only_the_pane_can_be_framed_and_only_by_office(deployed: Ask, url: str, status: int) -> None:
+    answered, headers = deployed(url)
+    policy = _policy(headers)
+
+    assert answered == status
+    assert policy == {
+        "default-src": ["'self'"],
+        "script-src": ["'self'", OFFICE_JS],  # still no inline script
+        "connect-src": ["'self'", PROVIDER],  # and no object store
+        "form-action": ["'none'"],
+        "base-uri": ["'none'"],
+        "object-src": ["'none'"],
+        "frame-ancestors": ["'none'"] if "dialog" in url else OFFICE_PAGES,
+    }
+    assert headers["x-content-type-options"] == ["nosniff"]
+    assert headers["referrer-policy"] == ["strict-origin-when-cross-origin"]
+
+
+@needs_nginx
+@pytest.mark.parametrize("url", ["/excel", "/Excel/", "/excel/../", "/excel/%2e%2e/plans", "//excel/..//", "/plans/excel/"])
+def test_an_address_beside_excels_has_the_apps_policy(deployed: Ask, url: str) -> None:
+    policy = _policy(deployed(url)[1])
+
+    assert policy["script-src"] == ["'self'"]
+    assert policy["frame-ancestors"] == ["'none'"]
+
+
+@needs_nginx
+def test_the_manifest_names_the_address_it_was_asked_at(deployed: Ask) -> None:
+    body = deployed.body("/excel/manifest.xml", "Host: acme.horizon.test")  # type: ignore[attr-defined]
+    _, headers = deployed("/excel/manifest.xml")
+
+    assert body == MANIFEST.replace("https://horizon.example", "https://acme.horizon.test").strip()
+    assert headers["content-type"] == ["application/xml"]
 
 
 @needs_nginx

@@ -22,7 +22,7 @@ Terms used across Horizon's product, code and documentation, with the Portuguese
 | Decision lag | Lag de decisão | Forecast lag that matters for decisions (often the lead time); used for model selection |
 | Demand sensing | Demand sensing | Short-term forecasting using recent signals (orders, POS) |
 | Disaggregation | Desagregação | Spreading an aggregate change to leaf cells |
-| DRP | DRP | Distribution requirements planning |
+| DRP | DRP | Distribution requirements planning: transfers between locations, and what their centres buy for them |
 | DQ | Qualidade de dados | Data quality checks and reports on ingested batches |
 | FVA | FVA / valor agregado da previsão | Forecast Value Added: change in accuracy caused by a process step or person |
 | Fill rate | Nível de atendimento (fill rate) | Share of demand served from stock |

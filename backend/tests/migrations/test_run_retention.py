@@ -432,6 +432,8 @@ def test_a_new_reference_to_a_run_or_a_plan_must_be_known_to_retention(migrated:
             "planning.plan_versions.based_on",
             "planning.plan_versions.run_id",
             "platform.grant_runs.first_run_id",  # a workflow's
+            "sop.cycles.plan_version_id",  # emptied with the plan
+            "sop.stage_moves.plan_version_id",  # kept: ids only
         }
         assert {row["t"] for row in references} == {
             "forecasting.exports > forecasting.runs",
@@ -452,6 +454,7 @@ def test_a_new_reference_to_a_run_or_a_plan_must_be_known_to_retention(migrated:
             "planning.plan_version_hierarchies > planning.plan_versions",
             "planning.plan_versions > forecasting.run_pins",
             "planning.plan_versions > planning.plan_versions",
+            "sop.cycles > planning.plan_versions",
         }
 
     asyncio.run(scenario())

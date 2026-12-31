@@ -9,15 +9,19 @@ export function suggestion(change: Partial<Suggestion> = {}): Suggestion {
   return {
     id: `id-${change.item_code ?? "P1"}`,
     calculation_id: CALCULATION,
+    kind: "purchase",
     state: "proposed",
     revision: 1,
     item_code: "P1",
     location_code: "L1",
+    source_location_code: null,
     order_date: "2026-12-28",
     lead_time_days: 10,
     expected_receipt: "2027-01-07",
     quantity: 96,
     suggested_quantity: 96,
+    requested_quantity: null,
+    limited_by: null,
     need: 77.78,
     minimum_order_quantity: 50,
     lot_multiple: 24,
@@ -48,6 +52,8 @@ export function calculation(change: Partial<Calculation> = {}): Calculation {
     order_date: "2026-12-28",
     balance_day: "2026-12-27",
     proposed: 3,
+    transfers: 0,
+    network_version: null,
     skipped: {},
     ...change,
   };
@@ -61,9 +67,12 @@ export interface Sent {
     quantity?: number;
     revision?: number;
     format?: string;
+    automatic?: boolean;
   };
   key: string | null;
 }
+
+const SETTINGS = "/inventory/replenishment-settings";
 
 /** What a page of the fake has. */
 export const PAGE = 100;
@@ -73,6 +82,10 @@ export class FakePurchases {
   rows: Suggestion[] = [];
   calculations: Calculation[] = [calculation()];
   releases: Release[] = [];
+  /** Whether calculations start by themselves. */
+  automatic = true;
+  /** Answers the reads of that instead of the API, while it is set. */
+  settingsRefused?: Response;
   /** Every request but the reads, in order. */
   sent: Sent[] = [];
   /** The queries of the reads of the list. */
@@ -109,6 +122,8 @@ export class FakePurchases {
       if (path === "/replenishment-calculations") return list(this.calculations);
       if (path === "/purchase-releases" && request.method === "GET") return list(this.releases);
       if (path === "/recommendations") return this.list(Object.fromEntries(searchParams));
+      if (path === SETTINGS && request.method === "GET")
+        return this.settingsRefused?.clone() ?? Response.json({ automatic: this.automatic });
       if (request.method === "GET") return apiFor(me)(request);
       this.sent.push({
         path,
@@ -139,6 +154,10 @@ export class FakePurchases {
   }
 
   private write({ path, body, key }: Sent, by: string): Response {
+    if (path === SETTINGS) {
+      this.automatic = body.automatic === true;
+      return Response.json({ automatic: this.automatic });
+    }
     const made = key === null ? undefined : this.made.get(key);
     if (made !== undefined)
       return Response.json(

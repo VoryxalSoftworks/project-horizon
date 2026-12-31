@@ -215,8 +215,9 @@ case "${1:-}" in
     # A tenant of its own: in the first one `check` has loaded the same extract and saved its columns.
     created="$(backend python -m horizon.entrypoints.admin create-tenant --slug "browser-$(date +%s)" --name "Browser")"
     tenant="$(sed -n 's/^tenant created: \([0-9a-f-]*\) .*/\1/p' <<<"$created")"
+    # A demand planner too: the browser test changes a plan from Excel, which takes consensus.edit.
     (cd backend/tests/core/http && uv run --project ../../.. --no-sync python keycloak_token.py \
-      --tenant "$tenant" --roles planning-admin --account-out "$work/account.env")
+      --tenant "$tenant" --roles planning-admin demand-planner --account-out "$work/account.env")
     beside console "$ns"  # before the next line, whose settings are for the other browser
     set -a; source "$work/account.env"; set +a
     # The object store's links name it as the cluster sees it (minio:9000); the runner has it on 9900.

@@ -60,6 +60,7 @@ from horizon.core.workflows.sample import SampleWorkflow, greet
 from horizon.modules.audit import api as audit
 from horizon.modules.billing import api as billing
 from horizon.modules.ingestion import api as ingestion
+from horizon.modules.inventory.application import automatic  # not its `api`, which needs the ml group
 from horizon.modules.notifications import api as notifications
 from horizon.modules.planning import api as planning
 from horizon.modules.tenancy import api as tenancy
@@ -147,7 +148,8 @@ class Registration:
 def _outbox_activities(resources: Resources) -> Sequence[Callable[..., Any]]:
     """The dispatcher's, with every consumer of outbox events: modules add theirs here as they gain them."""
     work = resources.unit_of_work
-    return dispatch_activities(work, [*notifications.consumers(work), *webhooks.consumers(work)])
+    consumers = [*notifications.consumers(work), *webhooks.consumers(work), *automatic.consumers(work)]
+    return dispatch_activities(work, consumers)
 
 
 def _billing_activities(resources: Resources) -> Sequence[Callable[..., Any]]:
@@ -165,6 +167,10 @@ def _billing_activities(resources: Resources) -> Sequence[Callable[..., Any]]:
 
     serving = Serving(clickhouse, identities)
     return billing.worker_activities(resources.unit_of_work, count, lake=resources.lake, serving=serving)
+
+
+def _clickhouse_users_activities(resources: Resources) -> Sequence[Callable[..., Any]]:
+    return tenancy.clickhouse_users_activities(resources.unit_of_work, resources.clickhouse, resources.identities)
 
 
 def _audit_activities(resources: Resources) -> Sequence[Callable[..., Any]]:
@@ -220,8 +226,10 @@ REGISTRY: dict[str, Registration] = {
         uses_clickhouse=False,
     ),
     billing.BILLING_TASK_QUEUE: Registration(
-        workflows=billing.WORKFLOWS,
-        activity_factories=[_billing_activities],
+        # And the ClickHouse users of a new tenant (ADR-0031): this worker holds the key of their passwords anyway, and
+        # its queue is never full of loads.
+        workflows=[*billing.WORKFLOWS, tenancy.ClickHouseUsersWorkflow],
+        activity_factories=[_billing_activities, _clickhouse_users_activities],
         max_concurrent_activities=COUNTS_AT_ONCE,
     ),
     # The audit worker (08 §10): a process of its own, as `audit_rt` and with the audit bucket's identity.

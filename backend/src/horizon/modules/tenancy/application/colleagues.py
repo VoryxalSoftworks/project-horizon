@@ -29,6 +29,12 @@ async def who_can(connection: AsyncConnection, user_ids: Collection[str], permis
     return frozenset(user_id for user_id, state, roles in found if _holds(state, roles, permission))
 
 
+async def members_who_can(connection: AsyncConnection, permission: Permission, *, limit: int) -> list[str]:
+    """The users who can use the permission today, at most `limit`, for the worker that tells them something."""
+    roles = [role for role in ROLES if permission in permissions_for([role])]
+    return await members_table.users_with_roles(connection, roles, limit)
+
+
 async def active_tenant_admins(connection: AsyncConnection) -> list[str]:
     """The users who are tenant admins today, for the worker that tells them something."""
     return await members_table.users_of_admins(connection)

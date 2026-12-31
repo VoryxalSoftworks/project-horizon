@@ -152,7 +152,10 @@ POSTGRESQL: Mapping[str, Retention] = {
     "inventory.purchase_releases": _BUSINESS,
     "inventory.recommendations": _BUSINESS,  # a proposal nobody decided on goes with the second calculation after it
     "inventory.replenishment_calculations": _BUSINESS,
+    "inventory.replenishment_automation": _CONFIGURATION,
     "inventory.segmentation_settings": _CONFIGURATION,
+    "inventory.supply_network_locations": _CONFIGURATION,
+    "inventory.supply_networks": _CONFIGURATION,
     "notifications.deliveries": Retention(
         RecordClass.PERSONAL, "With its notice", EnforcedBy.CASCADE, "notifications.notices"
     ),
@@ -196,6 +199,12 @@ POSTGRESQL: Mapping[str, Retention] = {
     ),
     "platform.idempotency_keys": Retention(RecordClass.TECHNICAL, "24 hours", EnforcedBy.WORKFLOW, "idempotency-purge"),
     "public.alembic_version": _NO_TENANT,
+    "sop.cycles": _BUSINESS,
+    "sop.stage_moves": Retention(RecordClass.BUSINESS, "With its cycle", EnforcedBy.CASCADE, "sop.stages"),
+    "sop.stage_owners": Retention(RecordClass.BUSINESS, "With its cycle", EnforcedBy.CASCADE, "sop.stages"),
+    "sop.stages": Retention(RecordClass.BUSINESS, "With its cycle", EnforcedBy.CASCADE, "sop.cycles"),
+    "sop.tasks": Retention(RecordClass.BUSINESS, "With its cycle", EnforcedBy.CASCADE, "sop.stages"),
+    "tenancy.clickhouse_users": _until_erased(RecordClass.TECHNICAL),
     "tenancy.closings": _ERASED,
     "tenancy.erasures": _ERASED,
     "tenancy.feature_flags": _CONFIGURATION,

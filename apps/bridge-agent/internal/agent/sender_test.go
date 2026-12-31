@@ -356,10 +356,8 @@ func TestTheRunningAgentSendsWhatWaitsBesideItsHeartbeats(t *testing.T) {
 	ctx, stop := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- s.Run(ctx) }()
-	for range 500 {
-		if s.taken() != "" {
-			break
-		}
+	// Not until the gateway took it: an agent that stops before it read the answer keeps the extract, for its next run.
+	for limit := time.Now().Add(30 * time.Second); s.waiting() != 0 && time.Now().Before(limit); {
 		time.Sleep(10 * time.Millisecond)
 	}
 	stop()

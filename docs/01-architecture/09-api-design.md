@@ -65,12 +65,15 @@ One API serves our own web app, customer integrations and partners. **The web ap
 │   ├── /{id}:copy                  (POST, a new version with its edits)
 │   ├── /{id}:submit, :reopen, :publish, :freeze (POST, custom methods)
 │   └── /{id}/scenarios
-├── /sop-cycles, /sop-cycles/{id}/stages, /tasks, /decisions
-├── /inventory/segmentation-settings, /inventory/policy-defaults, /inventory/policies
+├── /sop-cycles                       (:cancel), /sop-cycles/{id}/plan, …/stages/{stage} (:complete, :reopen), …/tasks (:complete, :reopen, :cancel)
+├── /decisions
+├── /inventory/segmentation-settings, /inventory/policy-defaults, /inventory/policies, /inventory/replenishment-settings
+├── /inventory/supply-network    (GET, PUT), /inventory/supply-network/versions, /versions/{version}
 ├── /policy-simulations, /policy-simulations/{id}
 ├── /replenishment-calculations, /replenishment-calculations/{id}
 ├── /recommendations             (GET; :accept, :reject, :reopen), /recommendations/{id}/quantity
 ├── /purchase-releases, /purchase-releases/{id}, /{id}/lines, /{id}/exports
+├── /transfer-releases, /transfer-releases/{id}, /{id}/lines, /{id}/exports
 ├── /accuracy:query
 ├── /metrics:query                  (POST, read-only query of the semantic layer)
 ├── /exports, /imports
@@ -83,7 +86,7 @@ One API serves our own web app, customer integrations and partners. **The web ap
 
 `GET /v1/me` answers who is signed in: the user id, their display name, the active tenant (id and name), their roles and the permissions those roles grant ([security §3](08-multi-tenancy-and-security.md#3-authorization)). It needs only a valid access token, whatever the roles. The name comes from the token, which carries it only when the web app signs in with the `profile` scope; without it, `display_name` is null. The answer describes only the token's user in the token's tenant, and is `404 tenant_not_found` when that tenant has no record. `locale` is the language the user chose in this tenant (`pt-BR`, `en` or `es-419`), null until they choose one. `PUT /v1/me/locale` with `{"locale": "en"}` saves it. It takes no user id: the user and the tenant are the token's. An API key has no language: its `locale` is null and the `PUT` answers `403 forbidden`.
 
-`GET /v1/notifications` lists the signed-in user's notifications in their active tenant, the newest first (`?unread=true` for the unread ones): the forecast runs they started or scheduled that finished (`run_completed`) or failed (`run_failed`), the comments on plans that mention or answer them and, for tenant admins, a certificate or client secret of the organization's sign-in that ends (`sso_ending`) and support access that is asked for or approved (`support_requested`, `support_opened`), for 90 days ([security §9.1](08-multi-tenancy-and-security.md#91-notifications)). `GET /v1/notifications/unread-count` counts the unread ones. `POST /v1/notifications/{id}:read` and `POST /v1/notifications:read-all` mark them read and answer `204`, also when they were read. `GET` and `PUT /v1/me/notification-preferences` say where the user wants each kind, `in_app` and by `mail`. A `PUT` leaves a kind it does not name as it is, and changes nothing that happened before. All need only a valid access token, take no user id, and answer `403 forbidden` to an API key.
+`GET /v1/notifications` lists the signed-in user's notifications in their active tenant, the newest first (`?unread=true` for the unread ones): the forecast runs they started or scheduled that finished (`run_completed`) or failed (`run_failed`), the comments on plans that mention or answer them, a deadline of theirs in an S&OP cycle or a demand review that is a day away or has passed (`deadline_soon`, `deadline_passed`) and, for tenant admins, a certificate or client secret of the organization's sign-in that ends (`sso_ending`), support access that is asked for or approved (`support_requested`, `support_opened`) and, for supply planners, new urgent purchase suggestions (`urgent_purchases`), for 90 days ([security §9.1](08-multi-tenancy-and-security.md#91-notifications)). `GET /v1/notifications/unread-count` counts the unread ones. `POST /v1/notifications/{id}:read` and `POST /v1/notifications:read-all` mark them read and answer `204`, also when they were read. `GET` and `PUT /v1/me/notification-preferences` say where the user wants each kind, `in_app` and by `mail`. A `PUT` leaves a kind it does not name as it is, and changes nothing that happened before. All need only a valid access token, take no user id, and answer `403 forbidden` to an API key.
 
 `GET /v1/feature-flags` answers every feature flag and whether it is on for the caller's tenant, for any role; the web app reads it at boot. `PUT /v1/feature-flags/{key}` with `{"enabled": true|false}` is a tenant admin's choice, only for a flag defined as a tenant's choice (`409 flag_not_tenant_choice` for one set per environment, or while the Horizon team decides it for the tenant; `404 flag_not_found` for an unknown key), and is audited as `feature_flag.changed` with the new state and the choice it replaces (`default` when the tenant had made none). How flags are defined: [development workflow §1](../03-engineering/development-workflow.md).
 
@@ -285,6 +288,23 @@ The contract declares them (`horizon.core.http.contract`). Each `/v1` operation 
 | `unknown_review_owner` | 422 | Nobody to own the review | `modules.planning.domain.errors` |
 | `demand_review_stale` | 409 | The plan changed since it was read | `modules.planning.domain.errors` |
 | `demand_review_open` | 409 | The demand review is not signed off | `modules.planning.domain.errors` |
+| `invalid_sop_cycle` | 422 | Invalid S&OP cycle | `modules.sop.domain.errors` |
+| `plan_in_sop_cycle` | 409 | Plan is in an S&OP cycle | `modules.planning.domain.errors` |
+| `sop_cycle_exists` | 409 | The month has a cycle already | `modules.sop.domain.errors` |
+| `sop_cycle_not_found` | 404 | S&OP cycle not found | `modules.sop.domain.errors` |
+| `sop_cycle_over` | 409 | The S&OP cycle is over | `modules.sop.domain.errors` |
+| `sop_error` | 400 | S&OP request rejected | `modules.sop.domain.errors` |
+| `sop_plan_changed` | 409 | The cycle's plan has changed | `modules.sop.domain.errors` |
+| `sop_plan_not_ready` | 409 | The cycle's plan is not in review | `modules.sop.domain.errors` |
+| `sop_plan_refused` | 409 | The cycle cannot take this plan | `modules.sop.domain.errors` |
+| `sop_stage_not_current` | 409 | It is not this stage's turn | `modules.sop.domain.errors` |
+| `sop_stage_not_passed` | 409 | The stage was not passed | `modules.sop.domain.errors` |
+| `sop_stage_passed` | 409 | The stage was passed | `modules.sop.domain.errors` |
+| `sop_task_not_found` | 404 | Task not found | `modules.sop.domain.errors` |
+| `sop_task_wrong_state` | 409 | The task is in another state | `modules.sop.domain.errors` |
+| `sop_tasks_open` | 409 | The stage has open tasks | `modules.sop.domain.errors` |
+| `too_many_sop_tasks` | 409 | The stage has too many tasks | `modules.sop.domain.errors` |
+| `unknown_sop_member` | 422 | Unknown member | `modules.sop.domain.errors` |
 | `scope_locked` | 409 | The scope is locked | `modules.planning.domain.errors` |
 | `too_many_locks` | 409 | Too many locks | `modules.planning.domain.errors` |
 | `plan_version_not_found` | 404 | Plan version not found | `modules.planning.domain.errors` |
@@ -357,6 +377,9 @@ The contract declares them (`horizon.core.http.contract`). Each `/v1` operation 
 | `calculation_not_found` | 404 | Calculation not found | `modules.inventory.domain.errors` |
 | `calculation_running` | 409 | Calculation running | `modules.inventory.domain.errors` |
 | `inventory_balances_old` | 409 | Old inventory balances | `modules.inventory.domain.errors` |
+| `invalid_supply_network` | 422 | Invalid supply network | `modules.inventory.domain.errors` |
+| `supply_network_conflict` | 409 | Supply network changed meanwhile | `modules.inventory.domain.errors` |
+| `supply_network_not_found` | 404 | Supply network version not found | `modules.inventory.domain.errors` |
 | `invalid_order_quantity` | 422 | Invalid order quantity | `modules.inventory.domain.errors` |
 | `invalid_simulation` | 422 | Invalid policy simulation | `modules.inventory.domain.errors` |
 | `nothing_to_release` | 409 | Nothing to release | `modules.inventory.domain.errors` |
@@ -469,6 +492,14 @@ Purchase suggestions (#46, [inventory §6](06-inventory-optimization.md#6-replen
 3. `PUT /v1/recommendations/{id}/quantity` changes a proposal; the new quantity keeps the MOQ and the lots (`422 invalid_order_quantity`). `POST /v1/recommendations:accept`, `:reject` (with a `reason`) and `:reopen` take up to 500 suggestions, each with the `revision` the caller saw: all change, or none (`409 recommendation_changed`, whose problem adds as `recommendations` those that changed since, as they are now; the quantity and a release that names suggestions answer the same way).
 4. `POST /v1/purchase-releases` hands the accepted suggestions over, or those it names, up to 50,000, and says how many are `left` (`409 nothing_to_release` when there are none). Send an `Idempotency-Key`. A suggestion is in one release only.
 5. An ERP reads `GET /v1/purchase-releases/{id}/lines`, by cursor, also with an API key that has `data.read`. Or `POST /v1/purchase-releases/{id}/exports` with a `format` makes a file, as the exports above; its `kind` is `release`, it has the `release_id`, and its `run_id` is null. Each line has `suggestion_id`, item, location, quantity, order date and expected receipt.
+6. A calculation also starts by itself after a publication and after newer stock balances (#553). `GET` and `PUT /v1/inventory/replenishment-settings` read and change that with `automatic`, true until the tenant turns it off.
+
+Transfers (#127, same section) use the same routes, with what a supply network adds:
+
+1. `GET /v1/inventory/supply-network` answers the whole network, and version 0 without locations until one is saved. `PUT` replaces it, with `inventory_policies.manage`: the `base_version` it was made from (`409 supply_network_conflict` when there is a newer one) and up to 5,000 `locations`. The answer has the new version, or the same one when nothing changed. `GET …/versions` lists them, and `…/versions/{version}` is one of them, whole.
+2. A calculation says the `network_version` it used and how many `transfers` it proposes, besides the purchases in `proposed`.
+3. `GET /v1/recommendations?kind=transfer` lists transfers, also narrowed by `source_location_code`. Without `kind` it lists purchases. A transfer has its `source_location_code`, the `requested_quantity`, and in `limited_by` what cut it: `source_stock`, `source_capacity` or `route_capacity`. Its quantity can be lowered and not raised (`422 invalid_order_quantity`).
+4. `/v1/transfer-releases` has the routes of `/v1/purchase-releases`, for transfers only. A suggestion of the other kind is `404 recommendation_not_found`, and a release of the other kind `404 release_not_found`. Lines and files also have `source_location_code`.
 
 Policy simulations (#128, [inventory §7](06-inventory-optimization.md#7-policy-simulation)) need `inventory_policies.manage`; any role reads them. They change no policy:
 
@@ -547,6 +578,15 @@ The demand review of a plan version ([planning engine §2.1](05-planning-engine.
 
 An API key can do none of this.
 
+S&OP cycles ([planning engine §7](05-planning-engine.md#7-sop-cycle), #45). It says who may do what, and what holds a stage:
+
+1. `POST /v1/sop-cycles` with `scope`, `month` (`2030-03`) and `stages`, each of the five with its `owners` and `due_at`, makes one. `GET /v1/sop-cycles` lists them, the newest first, by `scope` and `status`. `GET /v1/sop-cycles/{id}` has the stages, the tasks and the newest 50 passes and reopenings. Every route below answers this too.
+2. `PUT …/plan` with `plan_version_id` gives it its plan, and `PUT …/stages/{stage}` sets other owners or another deadline.
+3. `POST …/stages/{stage}:complete` passes the current stage; `publish`, the last one, publishes the plan. `POST …/stages/{stage}:reopen` with a `reason` goes back, and `POST …:cancel` ends the cycle.
+4. `POST …/tasks` with `stage`, `title`, `assignee` and, if wanted, `due_at` makes a task. `PATCH …/tasks/{task_id}` changes what it names. `:complete`, `:reopen` and `:cancel` move it.
+
+What changes the cycle, its plan or a stage takes the cycle's `ETag` in `If-Match`. A change of a task changes that `ETag` too, so an owner passes only a stage whose tasks they saw; the change itself needs no `If-Match`. An API key can do none of this: the answers have the addresses of people.
+
 Later: imports for agents and connectors with load modes (`full` / `incremental` / `append`) and multipart URLs for large files, and small pushes (≤ 10,000 rows) as JSON (`POST /v1/imports:inline`).
 
 ### 4.1 SCIM
@@ -616,7 +656,7 @@ Delivery is at least once, and events may come out of order. After a failure the
 | Server | `gone` | `topic`: the row was deleted |
 | Server | `error` | `topic`, `code`: `not_found`, `forbidden`, `too_many_topics` |
 
-- **States, not changes.** A message says how the row is, so one that is lost, late or repeated does no harm, and there is nothing to replay. `subscribe` is answered with the state now. `pace` is the seconds over which a client spreads its next read of the numbers.
+- **States, not changes.** A message says how the row is, so one that is lost, late or repeated does no harm, and there is nothing to replay. `subscribe` is answered with the state now, or `not_found`; `presence` comes only after the first state. `pace` is the seconds over which a client spreads its next read of the numbers.
 - **Who.** Users only: an API key is refused. The token is verified as for a route, and is the only source of the tenant. It is never in the URL. `subscribe` needs the topic's permission (`data.read`), and a row of another tenant is `not_found`.
 - **The socket ends with its token**, 5 minutes after it was issued at most, unless a newer one of the same user and tenant came. The time is checked before each message, and the permissions with each token. So whoever was removed or lost a role stops hearing as fast as they stop calling.
 - **Closing codes:** 4400 a message the protocol does not have; 4401 no valid token, or not any more; 4403 a token of somebody else, or that allows less; 4429 too many sockets or messages; 1013 come back later; 1009 a message that is too large.

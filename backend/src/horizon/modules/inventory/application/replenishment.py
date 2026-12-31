@@ -34,14 +34,12 @@ class PlanDemand:
         """The demand from the first day to `until`, for each item-location its own; negative for a day before it. A
         period partly inside counts for its share. Before the first period its daily rate goes on backwards, and past
         the last one the plan's average does."""
-        ends = np.cumsum(self.days)
+        return self.running().until(np.arange(len(until)), until)
+
+    def running(self) -> Running:
+        """The running totals, for callers that ask for many days."""
         totals = np.concatenate((np.zeros((len(self.values), 1)), np.cumsum(self.values, axis=1)), axis=1)
-        starts = np.concatenate(([0.0], ends))
-        place = np.clip(np.searchsorted(ends, until, side="right"), 0, len(self.days) - 1)
-        row = np.arange(len(until))
-        inside = totals[row, place] + (until - starts[place]) * self.values[row, place] / self.days[place]
-        past = totals[:, -1] + (until - ends[-1]) * totals[:, -1] / ends[-1]
-        return np.where(until > ends[-1], past, inside)
+        return Running(self, totals, np.concatenate(([0.0], np.cumsum(self.days))))
 
     def day_of(self, amount: Floats) -> Floats:
         """The first day by which the cumulative demand is `amount`; infinite when it never is."""
@@ -56,6 +54,22 @@ class PlanDemand:
             past = ends[-1] + (amount - totals[:, -1]) / (totals[:, -1] / ends[-1])
         found = np.where(amount > totals[:, -1], past, inside)
         return np.where(np.isfinite(found), found, np.inf)
+
+
+@dataclass(frozen=True, slots=True)
+class Running:
+    plan: PlanDemand
+    totals: Floats  # item-locations, the start of each period and the end of the last
+    starts: Floats  # the days of these
+
+    def until(self, row: npt.NDArray[np.int64], day: Floats) -> Floats:
+        """`PlanDemand.cumulative` of the item-locations `row`, each until its own `day`."""
+        last = self.starts[-1]
+        place = np.clip(np.searchsorted(self.starts[1:], day, side="right"), 0, len(self.plan.days) - 1)
+        rate = self.plan.values[row, place] / self.plan.days[place]
+        inside = self.totals[row, place] + (day - self.starts[place]) * rate
+        whole = self.totals[row, -1]
+        return np.where(day > last, whole + (day - last) * whole / last, inside)
 
 
 @dataclass(frozen=True, slots=True)
@@ -101,13 +115,8 @@ def orders(plan: PlanDemand, stock: Stock, policy: Policy, *, balance_day: float
     over_lead_time = plan.cumulative(today + policy.lead_time) - now
     over_both = plan.cumulative(today + policy.lead_time + policy.review) - now
 
-    told = ~np.isnan(stock.on_order)
-    coming = np.where(told, np.nan_to_num(stock.on_order) + stock.ours_shown, stock.ours_unshown)
-    held = stock.on_hand - np.nan_to_num(stock.allocated) - np.nan_to_num(stock.blocked)
-    position = held + np.nan_to_num(stock.in_transit) + coming - since_balance
-
-    scale = np.divide(over_both, policy.expected, out=np.ones(count), where=policy.expected > 0)
-    safety = policy.safety_stock * np.minimum(scale, MAX_SCALE)
+    position = position_of(stock) - since_balance
+    safety = scaled_safety_stock(policy, over_both)
     order_up_to = over_both + safety  # the run's own level is its expected demand and its safety stock
     reorder_point = over_lead_time + safety
 
@@ -126,6 +135,23 @@ def orders(plan: PlanDemand, stock: Stock, policy: Policy, *, balance_day: float
         proposed=needed & ~recently,
         recently=recently,
     )
+
+
+def position_of(stock: Stock) -> Floats:
+    """On the balance's day: what can be used, what is coming, and what was accepted here."""
+    told = ~np.isnan(stock.on_order)
+    coming = np.where(told, np.nan_to_num(stock.on_order) + stock.ours_shown, stock.ours_unshown)
+    return available(stock) + np.nan_to_num(stock.in_transit) + coming
+
+
+def available(stock: Stock) -> Floats:
+    return stock.on_hand - np.nan_to_num(stock.allocated) - np.nan_to_num(stock.blocked)
+
+
+def scaled_safety_stock(policy: Policy, over_both: Floats) -> Floats:
+    """The run's safety stock, at the plan's demand over the lead time and the review period."""
+    scale = np.divide(over_both, policy.expected, out=np.ones(len(over_both)), where=policy.expected > 0)
+    return policy.safety_stock * np.minimum(scale, MAX_SCALE)
 
 
 def rounded_up(need: Floats, minimum: Floats, lot: Floats) -> Floats:

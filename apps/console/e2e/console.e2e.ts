@@ -150,9 +150,9 @@ test("a platform admin signs in with a security key and changes a tenant's plan"
       await field(page, "tenants.slug").fill(slug);
       await button(page, "tenantRequests.review").click();
       await button(page, "tenantRequests.confirm").click();
-      // The provisioner looks every 5 seconds and the page every 3.
+      // The provisioner looks every 5 seconds, the scheduler that starts part of the work every 30, and the page every 3.
       await expect(page.getByText(texts["tenantRequests.now.done"])).toBeVisible({
-        timeout: 60_000,
+        timeout: 90_000,
       });
       await page.getByRole("link", { name: texts["tenantRequests.openTenant"] }).click();
       await expect(page.getByRole("region", { name: texts["plan.title"] })).toBeVisible();

@@ -95,6 +95,9 @@ def test_preferences_answer_every_kind(monkeypatch: pytest.MonkeyPatch) -> None:
             choice("comment_mention", in_app=True, mail=True),
             choice("comment_reply", in_app=True, mail=True),
             choice("sso_ending", in_app=True, mail=True),
+            choice("deadline_soon", in_app=True, mail=True),
+            choice("deadline_passed", in_app=True, mail=True),
+            choice("urgent_purchases", in_app=True, mail=True),
         ]  # and none of support access: nobody can switch those off
     }
 

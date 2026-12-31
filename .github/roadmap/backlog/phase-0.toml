@@ -2146,7 +2146,7 @@ area = "infra"
 title = "infra: the preview job of ci takes no longer than the other jobs"
 outcome = "A pull request does not wait for `preview` alone: the job takes no longer than the slowest of the others, with every check that it makes today."
 acceptance = [
-  "`preview` ends within 8 minutes in the median of five runs, measured before and after",
+  "`preview` takes no longer than the slowest `integration` part of the same run, in the median of five runs, measured before and after",
   "No check of the job is removed, and each still fails when what it checks is broken",
   "The minutes that GitHub bills for a run of `ci` do not rise",
   "What makes an image large or slow is written where the next person who adds a dependency reads it",
