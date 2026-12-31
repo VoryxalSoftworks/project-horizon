@@ -44,6 +44,12 @@ V1 = {
         "lot_multiple": ("float64", False),
         "source_location_code": ("string", False),
     },
+    "unit_conversions": {
+        "item_code": ("string", True),
+        "from_uom": ("string", True),
+        "to_uom": ("string", True),
+        "factor": ("float64", True),
+    },
     "hierarchy_levels": {"hierarchy": ("string", True), "level": ("int64", True), "level_name": ("string", True)},
     "hierarchy_nodes": {
         "hierarchy": ("string", True),

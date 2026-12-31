@@ -227,6 +227,7 @@
   "data.dataset.customers": "Clientes",
   "data.dataset.channels": "Canais de venda",
   "data.dataset.item_locations": "Itens por local",
+  "data.dataset.unit_conversions": "Conversões de unidades",
   "data.dataset.hierarchy_levels": "Hierarquia: níveis",
   "data.dataset.hierarchy_nodes": "Hierarquia: grupos",
   "data.dataset.hierarchy_leaves": "Hierarquia: membros",

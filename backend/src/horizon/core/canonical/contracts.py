@@ -33,6 +33,7 @@ STATES = tuple(sorted(STATE_CODES))
 MUNICIPALITY_CODE = r"[1-5][0-9]{6}"  # IBGE: the state's two digits, four more and a check digit
 MAX_LEVELS = 8
 MAX_DAYS = 3650.0  # the longest lead time or review period: ten years
+MIN_FACTOR, MAX_FACTOR = 1e-9, 1e9  # of a unit conversion, whose inverse is used too
 MIN_LOT = 0.000001  # above zero: quantities are rounded to six decimals
 
 
@@ -214,6 +215,26 @@ ITEM_LOCATIONS = DatasetContract(
     key=("item_code", "location_code"),
     references=("item_code", "location_code"),
 )
+UNIT_CONVERSIONS = DatasetContract(
+    "unit_conversions",
+    1,
+    "How much of one unit makes another, by item.",
+    (
+        _code("item_code", "Item"),
+        _code("from_uom", "Unit of measure, for example PAL"),
+        _code("to_uom", "The other unit, for example UN"),
+        Column(
+            "factor",
+            "float64",
+            True,
+            "How many `to_uom` one `from_uom` is, for example 480",
+            minimum=MIN_FACTOR,
+            maximum=MAX_FACTOR,
+        ),
+    ),
+    key=("item_code", "from_uom", "to_uom"),
+    references=("item_code",),
+)
 _HIERARCHY = Column("hierarchy", "string", True, "Which hierarchy", HIERARCHIES)
 HIERARCHY_LEVELS = DatasetContract(
     "hierarchy_levels",
@@ -301,6 +322,7 @@ MASTER_DATASETS = (
     CUSTOMERS,
     CHANNELS,
     ITEM_LOCATIONS,
+    UNIT_CONVERSIONS,
     HIERARCHY_LEVELS,
     HIERARCHY_NODES,
     HIERARCHY_LEAVES,

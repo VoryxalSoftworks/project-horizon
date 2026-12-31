@@ -1,6 +1,6 @@
-"""Commit validated master data batches into the catalog (on the worker): an entity or item-location batch as a full
-load of its dataset, or failed when the catalog refuses a row, and hierarchy batches as one set of levels, nodes and
-leaves."""
+"""Commit validated master data batches into the catalog (on the worker): an entity, item-location or unit conversion
+batch as a full load of its dataset, or failed when the catalog refuses a row, and hierarchy batches as one set of
+levels, nodes and leaves."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ import pyarrow as pa
 import pyarrow.compute as pc
 from sqlalchemy.ext.asyncio import AsyncConnection
 
-from horizon.core.canonical.contracts import CONTRACTS, ITEM_LOCATIONS
+from horizon.core.canonical.contracts import CONTRACTS, ITEM_LOCATIONS, UNIT_CONVERSIONS
 from horizon.core.lake import TenantLake
 from horizon.core.platform.object_storage import ObjectStorage
 from horizon.core.tenancy import TenantContext
@@ -29,6 +29,7 @@ from horizon.modules.catalog.api import (
     replace_hierarchies_in,
     replace_item_locations_in,
     replace_master_data_in,
+    replace_unit_conversions_in,
 )
 from horizon.modules.ingestion.application.quality import read_existing_batch
 from horizon.modules.ingestion.domain.quality import Severity
@@ -36,6 +37,10 @@ from horizon.modules.ingestion.domain.uploads import Batch, BatchStatus
 from horizon.modules.ingestion.infrastructure import history_tables, tables
 
 logger = logging.getLogger("horizon.ingestion")
+_VERSIONED = {  # datasets that are one table of versions, and name codes of others
+    ITEM_LOCATIONS.name: replace_item_locations_in,
+    UNIT_CONVERSIONS.name: replace_unit_conversions_in,
+}
 
 
 async def codes_missing(
@@ -63,9 +68,9 @@ async def add_missing(
 async def commit_master_batch(
     unit_of_work: UnitOfWork, storage: ObjectStorage, context: TenantContext, batch: Batch, *, actor: Actor
 ) -> Batch:
-    """Load `batch`, a validated batch of items, locations, customers, channels or item-locations, and mark it
-    `committed`. A batch with a row the catalog refuses is marked `failed` with why, in counts and row numbers, and
-    changes nothing.
+    """Load `batch`, a validated batch of items, locations, customers, channels, item-locations or unit conversions, and
+    mark it `committed`. A batch with a row the catalog refuses is marked `failed` with why, in counts and row numbers,
+    and changes nothing.
 
     The lock on the dataset, the batch's state, the catalog's rows with their history and the audit event are one
     transaction: of two loads one applies after the other, and a retry that finds the batch committed does
@@ -81,11 +86,9 @@ async def commit_master_batch(
         found = await read_existing_batch(conn, batch.id)
         if found.status is not BatchStatus.VALIDATED:  # another attempt committed it
             return found
-        if batch.dataset == ITEM_LOCATIONS.name:
+        if (replace_versions := _VERSIONED.get(batch.dataset)) is not None:
             placeholders = await add_missing(conn, context, candidates, batch_id=batch.id)
-            await replace_item_locations_in(
-                conn, context, rows, batch_id=batch.id, placeholders=placeholders, actor=actor
-            )
+            await replace_versions(conn, context, rows, batch_id=batch.id, placeholders=placeholders, actor=actor)
         else:
             await replace_master_data_in(conn, context, batch.dataset, rows, batch_id=batch.id, actor=actor)
         await tables.mark_committed(conn, batch.id)  # last: `finished_at` is after the versions it made

@@ -268,6 +268,7 @@ OTHER_COLUMNS: Mapping[str, tuple[str, ...]] = {
         "state",
         "municipality_code",
     ),
+    "catalog.unit_conversions": ("item_code", "from_uom", "to_uom"),
     "core.consumed_events": ("consumer",),
     "core.due_work": ("kind", "item_id"),
     "core.outbox": ("topic", "failure"),
@@ -332,7 +333,11 @@ OTHER_COLUMNS: Mapping[str, tuple[str, ...]] = {
     ),
     "inventory.replenishment_calculations": ("status", "error_code", "skipped"),
     "inventory.segmentation_settings": ("service_levels",),
-    "inventory.supply_network_locations": ("location_code", "source_location_code"),
+    "inventory.supply_network_locations": (
+        *("location_code", "source_location_code"),
+        *("supply_unit", "shipping_unit"),
+    ),
+    "inventory.unconverted_items": ("item_code", "unit", "uom"),
     "notifications.notices": ("kind", "scope", "sop_stage"),
     "notifications.preferences": ("kind",),
     "planning.adjustments": (
