@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[2]
 MODULE = ROOT / "infra/terraform/modules/aws-environment"
 TENANT_KEYS = (MODULE / "tenant_keys.tf").read_text(encoding="utf-8")
 PASSWORDS = (MODULE / "clickhouse_passwords.tf").read_text(encoding="utf-8")
-MAKERS = {"operator", "provisioner", "migrations"}  # what creates tenants or prepares their stores
+MAKERS = {"operator", "migrations"}  # the jobs that create tenants or prepare their stores
 SEAL = {"kms:GenerateDataKey"}
 USE = SEAL | {"kms:Decrypt"}
 # What each runtime's role may do with tenant keys (08 §4.3). The gateway starts workflows and opens no payload:
@@ -190,9 +190,12 @@ def test_a_role_that_creates_keys_is_none_that_uses_them() -> None:
 
     check = block(block(PASSWORDS, 'resource "aws_kms_key" "clickhouse_passwords"'), "precondition")
     users = "concat(local.tenant_key_users, local.tenant_key_sealers, local.tenant_key_lake)"
-    assert f"condition     = length(setintersection(local.tenant_makers, {users})) == 0" in check
+    assert f"condition     = length(setintersection(local.tenant_key_strangers, {users})) == 0" in check
     # Not skipped in silence while the roles that create keys are not named.
-    assert "condition     = var.tenant_key_roles == null || var.clickhouse_password_roles != null" in PASSWORDS
+    named = "(var.clickhouse_password_roles != null && var.provisioner_role != null)"
+    assert f"condition     = var.tenant_key_roles == null || {named}" in PASSWORDS
+    strangers = "concat(local.tenant_makers, var.provisioner_role == null ? [] : [var.provisioner_role])"
+    assert f"tenant_key_strangers = {strangers}" in PASSWORDS
     lists = re.findall(r"^  (tenant_key_\w+)\s+= var\.tenant_key_roles == null", TENANT_KEYS, re.MULTILINE)
     assert sorted(re.findall(r"local\.(tenant_key_\w+)", users)) == sorted(lists)  # every list of the keys' policy
 
@@ -218,6 +221,18 @@ def test_only_named_roles_make_the_macs_of_clickhouse_passwords() -> None:
     checked = re.search(r"for arn in concat\((.+)\) :", declared)
     assert checked and set(re.findall(r"clickhouse_password_roles\.(\w+)", checked.group(1))) == {"api", "workers"} | MAKERS
     assert re.search(r"^  default = null$", declared, re.MULTILINE) and "optional(" not in declared
+
+
+def test_the_provisioner_makes_no_clickhouse_password() -> None:
+    """The process that creates tenants reads none of them (#608)."""
+    document, _ = PASSWORDS.split('resource "aws_kms_key" "clickhouse_passwords"')
+    makers = document[document.index("clickhouse_password_makers =") : document.index('data "aws_iam_policy_document"')]
+    assert "provisioner_role" not in makers and "strangers" not in makers
+    refused = '!contains(local.clickhouse_password_makers, coalesce(var.provisioner_role, "none"))'
+    assert f"condition     = var.provisioner_role == null || {refused}" in PASSWORDS
+    for environment in ("dev", "staging", "production"):
+        text = (MODULE.parents[1] / "envs" / environment / "main.tf").read_text(encoding="utf-8")
+        assert re.search(r"^  provisioner_role += +var\.provisioner_role$", text, re.MULTILINE)
 
 
 def test_the_alias_of_the_password_key_is_not_a_tenants() -> None:

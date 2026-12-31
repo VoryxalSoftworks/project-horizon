@@ -21,4 +21,3 @@ provisioner:
     destinations:
       postgres: { cidrs: [172.16.0.0/12] }
       identityProvider: { port: 8080, cidrs: [172.16.0.0/12] }
-      clickhouse: { port: 8123, cidrs: [172.16.0.0/12] }

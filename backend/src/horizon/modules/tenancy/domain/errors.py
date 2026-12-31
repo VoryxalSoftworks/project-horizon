@@ -99,6 +99,10 @@ class TenantNotActive(TenancyError):
     title = "Tenant not active"
 
 
+class ClickHouseUsersNotMade(Exception):  # noqa: N818 - a wait that ended, which no route answers
+    """No worker made the tenant's ClickHouse users in time. They may still come."""
+
+
 class TenantNotClosed(TenancyError):
     """The tenant was never closed: there is nothing to reopen."""
 

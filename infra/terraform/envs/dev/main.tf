@@ -37,13 +37,18 @@ variable "tenant_key_roles" {
 variable "clickhouse_password_roles" {
   description = "IAM role ARNs of what makes the passwords of tenants' ClickHouse users. Until they are named, nothing signs in to ClickHouse and no tenant can be created."
   type = object({
-    api         = string
-    workers     = list(string)
-    operator    = string
-    provisioner = string
-    migrations  = string
+    api        = string
+    workers    = list(string)
+    operator   = string
+    migrations = string
   })
   default = null
+}
+
+variable "provisioner_role" {
+  description = "IAM role ARN of the provisioner of tenants, named with tenant_key_roles. It may be in no other list."
+  type        = string
+  default     = null
 }
 
 module "environment" {
@@ -58,6 +63,7 @@ module "environment" {
 
   tenant_key_roles          = var.tenant_key_roles
   clickhouse_password_roles = var.clickhouse_password_roles
+  provisioner_role          = var.provisioner_role
 }
 
 output "cluster_name" {
@@ -75,7 +81,7 @@ output "agent_plan_key" {
 }
 
 output "clickhouse_key" {
-  description = "HORIZON_CH_KEY of the api, the workers with ClickHouse, the operator job, the provisioner and the migration job."
+  description = "HORIZON_CH_KEY of the api, the workers with ClickHouse, the operator job and the migration job."
   value       = module.environment.clickhouse_key
 }
 

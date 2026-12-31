@@ -41,6 +41,7 @@
   "test_live_plans.py": 41,
   "test_inventory_balances.py": 40,
   "test_plan_demand_review.py": 40,
+  "test_tenant_users_workflow.py": 40,
   "test_last_tenant_admin.py": 36,
   "test_tenant_erasure_stores.py": 36,
   "test_demand_snapshots.py": 35,

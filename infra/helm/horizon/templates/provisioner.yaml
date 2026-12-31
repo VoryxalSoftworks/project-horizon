@@ -29,7 +29,7 @@ horizon.dev/environment: {{ .Values.global.environment | default "local" }}
 {{- end }}
 {{- if not (or $local $sandbox) }}
 {{- $_ := required "provisioner.roleArn is required on AWS: the workload role that creates tenants' keys" .Values.provisioner.roleArn }}
-{{- $_ := required "migrations.roleArn is required on AWS where the provisioner is on: the migration Job makes a password for ClickHouse" .Values.migrations.roleArn }}
+{{- $_ := required "migrations.roleArn is required on AWS where the provisioner is on: the migration Job makes passwords for ClickHouse" .Values.migrations.roleArn }}
 {{- end }}
 # On AWS its workload role trusts this account alone, so no other pod gets it: it creates tenants' keys and can use none.
 apiVersion: v1
@@ -62,12 +62,13 @@ spec:
       ports:
         - { protocol: UDP, port: 53 }
         - { protocol: TCP, port: 53 }
-    {{- /* What it cannot work without. Sandbox has no key service and no identities in ClickHouse yet (#166). */}}
+    {{- /* What it cannot work without. Sandbox has no key service yet (#166). ClickHouse is not here: a worker makes the
+           users of a tenant there (ADR-0031). */}}
     {{- $needed := list "postgres" "identityProvider" }}
     {{- if not $sandbox }}
-    {{- $needed = concat $needed (list "clickhouse" "keyService") }}
+    {{- $needed = concat $needed (list "keyService") }}
     {{- end }}
-    {{- range $destination := list "postgres" "identityProvider" "clickhouse" "keyService" "collector" }}
+    {{- range $destination := list "postgres" "identityProvider" "keyService" "collector" }}
     {{- $where := get $.Values.provisioner.network.destinations $destination }}
     {{- if and (not $local) (has $destination $needed) (not $where.cidrs) }}
     {{- fail (printf "provisioner.network.destinations.%s.cidrs is required in a deployed environment" $destination) }}
@@ -94,8 +95,7 @@ metadata:
 spec:
   # One: a request can wait for seconds, and two would only share the queue.
   replicas: 1
-  # The old version ends before the new one starts. In a rotation of ClickHouse's passwords, one that is left behind
-  # would make tenants that no runtime can read.
+  # The old version ends before the new one starts, so two versions never work on the same requests.
   strategy: { type: Recreate }
   selector:
     matchLabels: {{- include "horizon.provisioner.selector" . | nindent 6 }}
@@ -148,8 +148,6 @@ spec:
               value: provision_rt
             {{- $noKeyService := or $local $sandbox }}
             {{- $optional := dict
-                  "HORIZON_CH_CLUSTER" true "HORIZON_CH_DATABASE" true "HORIZON_CH_KEY" $sandbox
-                  "HORIZON_CH_PASSWORD_VERSION" true "HORIZON_CH_PROVISIONER_PASSWORD" $sandbox "HORIZON_CH_URL" $sandbox
                   "HORIZON_KEYCLOAK_PROVISIONER_SECRET" false "HORIZON_KEY_SERVICE" $noKeyService "HORIZON_KMS_REGION" true
                   "HORIZON_PG_DATABASE" true "HORIZON_PG_HOST" false "HORIZON_PG_PASSWORD" false "HORIZON_PG_PORT" true
                   "HORIZON_TENANT_KEY_POLICY" $noKeyService }}
@@ -159,8 +157,8 @@ spec:
                 secretKeyRef: { name: horizon-provisioner, key: {{ $key }}, optional: {{ $may }} }
             {{- end }}
           # Ready once it has looked for requests on the database (READY_FILE of horizon.entrypoints.provisioner), so a
-          # deploy whose Secret or role is wrong rolls back. It gets ready without Keycloak, ClickHouse and the key
-          # service: a request then says which one did not work. No liveness probe: a restart cures none of them, and
+          # deploy whose Secret or role is wrong rolls back. It gets ready without Keycloak, the key service
+          # and a worker: a request then says which one did not work. No liveness probe: a restart cures none of them, and
           # the alert ProvisionerStalled covers a stuck process.
           readinessProbe:
             exec: { command: ["test", "-f", "/tmp/horizon-provisioner-ready"] }

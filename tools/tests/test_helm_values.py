@@ -560,7 +560,8 @@ def test_migrations_run_as_a_pre_upgrade_hook_with_the_migration_role(env: str) 
     assert command and [line.strip().removeprefix("&& ") for line in command.group(1).splitlines()] == [
         "python -m horizon.entrypoints.clickhouse_migrate --wait-for-inserts",  # a failure here migrates nothing
         "alembic upgrade head",
-        "python -m horizon.entrypoints.clickhouse_migrate",
+        # Where the provisioner is on, also the user with which a worker makes the users of its tenants.
+        "python -m horizon.entrypoints.clickhouse_migrate" + (" --service-users" if env == "preview" else ""),
     ]
     assert command.group(1).count("&&") == 2
     api_image = re.search(r"^\s+image: (\S+)$", manifests[("Deployment", "horizon-api")], re.MULTILINE)

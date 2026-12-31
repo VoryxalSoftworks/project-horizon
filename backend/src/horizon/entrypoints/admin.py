@@ -61,7 +61,8 @@ per finding, as `<tenant> <day> <kind> [<event id>]`, and exits with 1 when it f
 fails is named on stderr, the others still run, and the command exits with 1. The audit worker does both every day
 for an enrolled tenant: creating a tenant enrols it, and `audit-enroll` does it for tenants made before.
 
-`clickhouse-identities` also creates or rotates the retention user, the one that deletes projection rows.
+`clickhouse-identities` also creates or rotates the two users that are no tenant's: the one that deletes projection rows
+and the one that makes the users of new tenants.
 
 Creating a tenant also enrols it in the daily comparison of its members (issue #511); `members-sync-enroll` does it for
 one whose creation stopped before that.
@@ -160,6 +161,7 @@ from horizon.core.clickhouse import (
     admin_credentials,
     provision_retention,
     provision_tenant,
+    provision_tenant_users_maker,
 )
 from horizon.core.database import create_database_engine
 from horizon.core.db_roles import ADMIN, API, AUDITOR, IDENTITY, OFFBOARD, SUBJECT
@@ -694,6 +696,7 @@ async def _provision(settings: Settings, tenant_ids: Sequence[UUID], *, keep_pre
         raise SettingsError("set HORIZON_CH_URL, HORIZON_CH_KEY, HORIZON_CH_ADMIN_USER and HORIZON_CH_ADMIN_PASSWORD")
     try:
         await provision_retention(clickhouse, admin, identities, keep_previous=keep_previous)
+        await provision_tenant_users_maker(clickhouse, admin, identities, keep_previous=keep_previous)
         for tenant_id in tenant_ids:
             await provision_tenant(clickhouse, admin, identities, tenant_id, keep_previous=keep_previous)
     finally:
