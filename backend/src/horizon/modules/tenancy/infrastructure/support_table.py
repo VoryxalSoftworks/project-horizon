@@ -5,6 +5,7 @@ is not allowed any more fails with a check violation."""
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import Any
 from uuid import UUID
 
@@ -136,3 +137,15 @@ async def take_step(connection: AsyncConnection, access_id: UUID, **step: object
     """Write one step of an access: `answer` with `answered_by` (and, for an approval, `list_version`), `ended_by_user`,
     `ended_by_platform`, `lapsed` or `reads`."""
     await connection.execute(update(accesses).where(accesses.c.id == access_id).values(**step))
+
+
+async def key_hashes(connection: AsyncConnection, access_id: UUID) -> Sequence[Row[Any]]:
+    """The hashes of the keys to ClickHouse that an open access will have: `what` each opens, `key_hash`, and from
+    `valid_from` to `valid_until`. Only `worker_rt` may ask (migration 20261231_2000_support_access_numbers)."""
+    return (await connection.execute(text("SELECT * FROM support.key_hashes(:access)"), {"access": access_id})).all()
+
+
+async def writer_login(connection: AsyncConnection) -> tuple[str, str] | None:
+    """The name and password of the ClickHouse user that inserts them; None before the migration job made it."""
+    row = (await connection.execute(text("SELECT login, password FROM support.writer_login()"))).one_or_none()
+    return None if row is None else (row.login, row.password)

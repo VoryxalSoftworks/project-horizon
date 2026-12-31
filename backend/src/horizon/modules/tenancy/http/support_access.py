@@ -48,7 +48,7 @@ class SupportApprovalIn(BaseModel):
         le=LIST_VERSION,
         description="The version of the list of what support may see that the admin was shown. 1: forecast runs, data "
         "loads and their quality reports. 2: also plan versions, forecast schedules, settings, agents, source "
-        "mappings, webhooks and their deliveries",
+        "mappings, webhooks and their deliveries. 3: also the numbers of forecasts and plans, of every series",
     )
 
 

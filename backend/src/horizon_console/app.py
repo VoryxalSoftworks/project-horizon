@@ -3,10 +3,10 @@
 Run it with `uvicorn horizon_console.app:app`, as the PostgreSQL role `console_rt`. It serves `/console/v1/*` plus its
 probes. It imports only `horizon.core` and the public files of tenancy, billing and audit (an import-linter contract).
 
-It reaches PostgreSQL and the signing keys of the platform admins' realm, and nothing else. Outside the local
-environments it refuses to start with a credential of another process, or as another database role: whoever takes this
-one over gets no Keycloak administrator, ClickHouse, lake, Temporal or grant key.
-"""
+It reaches PostgreSQL, the signing keys of the platform admins' realm and, for the numbers that a tenant lets support
+see, ClickHouse, for which it holds no credential (ADR-0034): PostgreSQL gives one with each recorded read. Outside
+the local environments it refuses to start with a credential of another process, or as another database role: whoever
+takes this one over gets no Keycloak administrator, ClickHouse, lake, Temporal or grant key."""
 
 from __future__ import annotations
 
@@ -18,6 +18,7 @@ import httpx
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
+from horizon.core.clickhouse import ClickHouse
 from horizon.core.database import create_database_engine
 from horizon.core.db_roles import CONSOLE
 from horizon.core.http.body_limit import BodyLimitMiddleware
@@ -31,6 +32,9 @@ from horizon.core.unit_of_work import UnitOfWork
 from horizon_console import flags, support, tenant_requests
 from horizon_console.identity import PlatformTokenVerifier
 from horizon_console.routes import PREFIX, router
+
+NUMBERS_TIMEOUT_SECONDS = 8.0  # the profile of the login ends a statement after 5
+NUMBERS_CONNECTIONS = 5  # as many queries as it may run at once
 
 # Settings that would let this process reach what it has no business with. `refuse_job_credentials` has the others.
 _NOT_ITS_OWN = (
@@ -87,6 +91,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     stack.push_async_callback(engine.dispose)
                     app.state.unit_of_work = UnitOfWork(engine)
                     checks["database"] = database_check(engine)
+                if settings.support_ch_url is not None:
+                    # No readiness check: without it the rest of the console works, and the numbers say what is wrong.
+                    clickhouse = ClickHouse(
+                        settings.support_ch_url,
+                        settings.ch_database,
+                        timeout_seconds=NUMBERS_TIMEOUT_SECONDS,
+                        max_connections=NUMBERS_CONNECTIONS,
+                    )
+                    stack.push_async_callback(clickhouse.aclose)
+                    app.state.numbers = clickhouse
                 if settings.platform_oidc_issuer is not None:
                     http = await stack.enter_async_context(httpx.AsyncClient(timeout=2.0))
                     verifier = PlatformTokenVerifier(
@@ -115,6 +129,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.settings = settings
     app.state.readiness_checks = None
     app.state.unit_of_work = None
+    app.state.numbers = None  # ClickHouse, for the reads of support_numbers
     app.state.token_verifier = None  # until then no token is accepted
     install_problem_handlers(app)
     install_contract(
