@@ -26,9 +26,16 @@ from horizon.modules.tenancy.domain.errors import (
     SupportAccessNotFound,
     SupportAccessWrongState,
     SupportReadsUsed,
+    SupportViewNotCovered,
     TenantNotActive,
 )
-from horizon.modules.tenancy.domain.support_access import MAX_READS, SupportAccess, SupportAccessState
+from horizon.modules.tenancy.domain.support_access import (
+    FIRST_LIST,
+    MAX_READS,
+    SINCE,
+    SupportAccess,
+    SupportAccessState,
+)
 from horizon.modules.tenancy.infrastructure import support_table as table
 
 _TARGET = "support_access"
@@ -122,7 +129,8 @@ async def record_read(
     """Write into the tenant's log that the platform admin reads `view`, or one item of it, and return the event's id.
     It is committed when this returns: a view answers only to a later transaction that names it. Raises
     `TenantNotFound`, `TenantNotActive`, `SupportAccessNotFound`, `SupportAccessWrongState` when the access is not open,
-    and `SupportReadsUsed`."""
+    `SupportViewNotCovered` when it was approved for a list without this view, and `SupportReadsUsed`. A read that is
+    refused is not recorded."""
     if (await get_tenant(unit_of_work, context)).status != ACTIVE:
         raise TenantNotActive("a tenant that is being closed cannot be looked at")
     async with _step(unit_of_work, context) as connection:
@@ -131,6 +139,8 @@ async def record_read(
             raise SupportAccessNotFound("no such support access of yours")
         if found.state is not SupportAccessState.OPEN:
             raise SupportAccessWrongState("the access is not open")
+        if found.list_version < SINCE[view]:
+            raise SupportViewNotCovered("the access was approved before this was on the list")
         if found.reads >= MAX_READS:
             raise SupportReadsUsed(f"an access has at most {MAX_READS} reads")
         await table.take_step(connection, access_id, reads=found.reads + 1)
@@ -164,9 +174,16 @@ async def _read_as_tenant(unit_of_work: UnitOfWork, context: TenantContext, acce
 
 
 async def answer(
-    unit_of_work: UnitOfWork, context: TenantContext, access_id: UUID, *, approve: bool, actor: Actor
+    unit_of_work: UnitOfWork,
+    context: TenantContext,
+    access_id: UUID,
+    *,
+    approve: bool,
+    actor: Actor,
+    list_version: int = FIRST_LIST,
 ) -> SupportAccess:
-    """A tenant admin approves or declines a request, once. Its time starts at the approval. Raises
+    """A tenant admin approves or declines a request, once. Its time starts at the approval, which is for the list of
+    things to see that the admin was shown, `list_version`: without one, for the first and shortest. Raises
     `SupportAccessNotFound`, or `SupportAccessWrongState` when it does not wait for an answer."""
     if actor.user_id is None:
         raise ValueError("only a user of the tenant answers")
@@ -174,15 +191,18 @@ async def answer(
         found = await _locked(connection, access_id, users=True)
         if found.state is not SupportAccessState.WAITING:
             raise SupportAccessWrongState("the request does not wait for an answer")
-        said = "approved" if approve else "declined"
-        await table.take_step(connection, access_id, answer=said, answered_by=actor.user_id)
+        if approve:
+            step: dict[str, object] = {"answer": "approved", "list_version": list_version}
+        else:
+            step = {"answer": "declined"}
+        await table.take_step(connection, access_id, answered_by=actor.user_id, **step)
         await record(
             connection,
             context.tenant_id,
             actor,
             "support_access.approved" if approve else "support_access.declined",
             target=(_TARGET, access_id),
-            details={"hours": found.hours} if approve else {},
+            details={"hours": found.hours, "list_version": list_version} if approve else {},
         )
     return await _read_as_tenant(unit_of_work, context, access_id)
 

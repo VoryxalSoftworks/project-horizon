@@ -2,7 +2,7 @@
 openapi: 3.1.0
 info:
   title: Horizon API
-  version: 0.45.0
+  version: 0.46.0
 paths:
   /v1/agents:
     post:
@@ -27198,9 +27198,11 @@ paths:
       tags:
       - tenancy
       summary: Approve Support Access
-      description: 'Let the person who asked look at the tenant''s forecast runs and data loads, read-only, from now on for the hours
+      description: 'Let the person who asked look at what the list names, read-only, from now on for the hours asked for. Name the
 
-        asked for. Each look is in the audit log, and any tenant admin can end it at once.'
+        `list_version` that the admin was shown: without it, the approval is for the first list. Each look is in the audit
+
+        log, and any tenant admin can end it at once.'
       operationId: approve_support_access_v1_support_accesses__access_id__approve_post
       parameters:
       - name: access_id
@@ -27210,6 +27212,14 @@ paths:
           type: string
           format: uuid
           title: Access Id
+      requestBody:
+        content:
+          application/json:
+            schema:
+              anyOf:
+              - $ref: '#/components/schemas/SupportApprovalIn'
+              - type: 'null'
+              title: Body
       responses:
         '200':
           description: Successful Response
@@ -39743,6 +39753,12 @@ components:
           type: integer
           title: Reads
           description: How often the Horizon team looked. Each time is in the audit log
+        list_version:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: List Version
+          description: 'Of an approved access: the version of the list of what support may see (`:approve`)'
       additionalProperties: false
       type: object
       required:
@@ -39759,6 +39775,7 @@ components:
       - ended_at
       - ended_by
       - reads
+      - list_version
       title: SupportAccessOut
     SupportAccessState:
       type: string
@@ -39770,6 +39787,18 @@ components:
       - unanswered
       - ended
       title: SupportAccessState
+    SupportApprovalIn:
+      properties:
+        list_version:
+          type: integer
+          maximum: 2.0
+          minimum: 1.0
+          title: List Version
+          description: 'The version of the list of what support may see that the admin was shown. 1: forecast runs, data loads and their quality reports. 2: also plan versions, forecast schedules, settings, agents, source mappings, webhooks and their deliveries'
+          default: 1
+      additionalProperties: false
+      type: object
+      title: SupportApprovalIn
     TaskChangeIn:
       properties:
         title:

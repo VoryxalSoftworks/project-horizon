@@ -107,10 +107,13 @@ A service of its own, for the Horizon team only ([ADR-0031](../02-adr/0031-platf
     ├── /feature-flags              (GET: every flag, whether it is on, who decided it, and the version of the platform's decision)
     │   └── /{key}                  (PUT, If-Match: on, off, or null to give the decision back)
     └── /support-accesses           (GET list, POST: ask, with a reason and hours; /{id}: GET, :end)
-        └── /{id}/forecast-runs, /{id}/forecast-runs/{run}, /{id}/data-loads, /{id}/quality-reports/{batch}
+        └── /{id}/                  (GET each: what support may look at)
+            ├── /forecast-runs, /forecast-runs/{id}, /data-loads, /quality-reports/{batch}
+            └── since version 2 of the list: /plan-versions, /forecast-schedules, /settings, /agents,
+                /source-mappings, /source-mappings/{id}/versions, /webhooks, /webhook-deliveries
 ```
 
-The reads under a support access ([security §2.3](08-multi-tenancy-and-security.md#23-support-access)) are the only ones that show a tenant's data. Each is a `GET` that first writes the read into the tenant's log, and answers `409 support_access_wrong_state` unless the caller's own access is open.
+The reads under a support access ([security §2.3](08-multi-tenancy-and-security.md#23-support-access)) are the only ones that show a tenant's data. Each is a `GET` that first writes the read into the tenant's log, and answers `409 support_access_wrong_state` unless the caller's own access is open. One that was approved for an earlier and shorter list answers `409 support_view_not_covered` for what is not on it, and writes nothing. The lists added in version 2 give at most 50 rows a page.
 
 **Feature flags of a tenant** (#549). The platform's decision wins over the tenant's choice, and that over the environment's default (`decide` in `tenancy/domain/flags.py`, which the API, the workers and the console all use). It holds for any flag, also one that a tenant may not choose. A tenant's own choice is never changed: it holds again once the decision is given back. The change is `platform_flag.changed` in the tenant's log, with the decision it replaced. A decision's version never starts again, so one that was given back is not the same as none.
 
@@ -251,6 +254,7 @@ The contract declares them (`horizon.core.http.contract`). Each `/v1` operation 
 | `support_access_wrong_state` | 409 | The support access is in another state | `modules.tenancy.domain.errors` |
 | `support_item_not_found` | 404 | Not found in the tenant | `horizon_console.support` |
 | `support_reads_used` | 409 | No reads left in this support access | `modules.tenancy.domain.errors` |
+| `support_view_not_covered` | 409 | Not on the list that was approved | `modules.tenancy.domain.errors` |
 | `schedule_limit_reached` | 409 | Forecast schedule limit reached | `modules.forecasting.domain.schedules` |
 | `invalid_schedule` | 422 | Forecast schedule is not valid | `modules.forecasting.domain.schedules` |
 | `export_too_large` | 422 | Export too large for XLSX | `modules.forecasting.domain.exports` |
@@ -473,7 +477,7 @@ Each answers `202` with a change and its `Location`. `GET /v1/member-changes/{id
 
 A tenant's sign-in through its own identity provider is set up with `sso.manage` ([security §2.1](08-multi-tenancy-and-security.md#21-sign-in-through-a-tenants-own-provider)), and made by the same worker. `GET /v1/sso` answers the domains, the connection, what to register at the provider and, as `ETag`, the connection's version. `POST /v1/sso/domains` adds a domain and answers the DNS record that proves it; `POST /v1/sso/domains/{id}:verify` looks it up; `DELETE /v1/sso/domains/{id}` removes it. `PUT /v1/sso/connection` with `If-Match` makes the connection exactly what it says, on or off. The last three answer `202`: `GET /v1/sso` says how each ended. A client secret goes in and never comes out.
 
-Support access is answered with `support_access.manage`, which only tenant admins have ([security §2.3](08-multi-tenancy-and-security.md#23-support-access)). `GET /v1/support-accesses` lists what the Horizon team asked for, the newest first, with its `state`: `waiting`, `open`, `declined`, `withdrawn`, `unanswered` or `ended`. `POST …/{id}:approve` and `:decline` answer one that waits, and `:end` ends an open one at once. Each works once; after that, or when somebody else was faster, it is `409 support_access_wrong_state`. The reads are the events `support_access.read` of `GET /v1/audit-events?target_id={id}`.
+Support access is answered with `support_access.manage`, which only tenant admins have ([security §2.3](08-multi-tenancy-and-security.md#23-support-access)). `GET /v1/support-accesses` lists what the Horizon team asked for, the newest first, with its `state`: `waiting`, `open`, `declined`, `withdrawn`, `unanswered` or `ended`. `POST …/{id}:approve` and `:decline` answer one that waits, and `:end` ends an open one at once. Each works once; after that, or when somebody else was faster, it is `409 support_access_wrong_state`. The reads are the events `support_access.read` of `GET /v1/audit-events?target_id={id}`. `:approve` takes `{"list_version": 2}`, the version of the list of what support may see that the screen showed. Without it the approval is for the first list. The answer has `list_version` once the access is approved.
 
 A forecast run that `failed` has an `error_code` too: `history_too_short`, `run_inputs_changed`, `run_outputs_invalid` or `model_weights_unavailable` of the table in §3.3, `run_timed_out`, `run_lost` when it stopped and nobody marked its end, or `run_failed` for anything else ([forecasting engine §12.1](04-forecasting-engine.md)). It is null for a run that failed before reasons were kept.
 

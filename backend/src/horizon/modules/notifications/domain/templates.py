@@ -111,16 +111,18 @@ TEMPLATES: dict[NoticeKind, dict[MailLanguage, Template]] = {
         "pt-BR": Template(
             "O suporte do Horizon pede acesso aos dados da sua empresa",
             "Olá,\n\n"
-            "A equipe do Horizon pediu para ver dados da sua empresa, só para leitura e por no máximo 4 horas. Nada "
-            "é mostrado antes que um administrador aprove. Veja o motivo e responda:\n\n"
+            "A equipe do Horizon pediu para ver previsões, cargas de dados, planos, agendamentos, configurações e "
+            "conexões da sua empresa, só para leitura e por no máximo 4 horas. Nada é mostrado antes que um "
+            "administrador aprove. Veja o motivo e responda:\n\n"
             "{link}\n\n"
             "Você recebeu este e-mail porque administra a sua empresa no Horizon. Este aviso não pode ser desligado.\n",
         ),
         "en": Template(
             "Horizon support asks for access to your company's data",
             "Hello,\n\n"
-            "The Horizon team asked to see data of your company, read-only and for at most 4 hours. Nothing is shown "
-            "before an administrator approves. See the reason and answer:\n\n"
+            "The Horizon team asked to see your company's forecasts, data loads, plans, schedules, settings and "
+            "connections, read-only and for at most 4 hours. Nothing is shown before an administrator approves. See "
+            "the reason and answer:\n\n"
             "{link}\n\n"
             "You received this e-mail because you are an administrator of your company in Horizon. This notice cannot "
             "be switched off.\n",
@@ -131,7 +133,8 @@ TEMPLATES: dict[NoticeKind, dict[MailLanguage, Template]] = {
             "O suporte do Horizon pode ver dados da sua empresa",
             "Olá,\n\n"
             "Um administrador da sua empresa aprovou o acesso da equipe do Horizon aos dados dela, só para leitura e "
-            "por no máximo 4 horas. Veja o que foi consultado, ou encerre o acesso:\n\n"
+            "por no máximo 4 horas. A tela mostra o que a aprovação cobre e o que foi consultado, e lá você pode "
+            "encerrar o acesso:\n\n"
             "{link}\n\n"
             "Você recebeu este e-mail porque administra a sua empresa no Horizon. Este aviso não pode ser desligado.\n",
         ),
@@ -139,7 +142,8 @@ TEMPLATES: dict[NoticeKind, dict[MailLanguage, Template]] = {
             "Horizon support can see data of your company",
             "Hello,\n\n"
             "An administrator of your company approved the Horizon team's access to its data, read-only and for at "
-            "most 4 hours. See what was looked at, or end the access:\n\n"
+            "most 4 hours. The screen shows what the approval covers and what was looked at, and there you can end "
+            "the access:\n\n"
             "{link}\n\n"
             "You received this e-mail because you are an administrator of your company in Horizon. This notice cannot "
             "be switched off.\n",
