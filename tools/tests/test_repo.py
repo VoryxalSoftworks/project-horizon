@@ -309,6 +309,17 @@ def test_claude_hooks_save_the_work() -> None:
             "uv", "run", "--no-project", "${CLAUDE_PROJECT_DIR}/tools/save_work.py", "--hook"]
 
 
+def test_each_issue_gets_a_session_that_closes_itself() -> None:
+    """Issue #639: as something to remember, "one issue per session" was not kept."""
+    claude, skill = read("CLAUDE.md"), read(".claude/skills/work/SKILL.md")
+    for part in ("One session for each issue", "`start_session`", "build none of them here", "At most two", "/work <number>"):
+        assert part in claude, part
+    close = skill.split("13. **Close.**")[1]
+    for condition in ("merged", "evidence is verified", "`git status --short` is empty", "follow-up is an issue",
+                      "never delete"):
+        assert condition in close, condition
+
+
 def test_every_agent_gets_the_runner_rule() -> None:
     command = "uv run --no-project tools/runner/enrol.py --auto"
     for path in ("AGENTS.md", ".claude/skills/work/SKILL.md"):

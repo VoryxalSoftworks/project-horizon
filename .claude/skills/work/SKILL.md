@@ -24,3 +24,8 @@ Run the loop for issue `$ARGUMENTS`. Post comments through stdin (`printf '/clai
 10. **PR.** `git push -u origin HEAD`, then open the PR, with `--draft` while the diff is still being reviewed (`ci` runs on drafts), from `.github/PULL_REQUEST_TEMPLATE.md` with `gh pr create --title "<type>(<scope>): <summary>" --body-file <file>`. Include `Closes #N` and the acceptance → test mapping.
 11. **Follow-ups.** Each out-of-scope finding becomes a `kind:work` issue mapped to the roadmap (work-management §2 "Every work item is on the roadmap"): file it with `--milestone "<title>"` and a body ending in `<!-- roadmap:<key> -->`, and add the matching entry to `.github/roadmap/backlog/items/<key>.toml` in this branch or a PR of its own.
 12. **Report.** Post a `/update` with the PR link. Tell the operator in 3 lines or fewer: the PR URL, the tier, and anything needing their eyes.
+13. **Close.** Stay until the PR is merged: fix what `ci` or a conflict asks for. Then check all of these:
+    - workbot has written that the completion evidence is verified, and the issue is closed;
+    - `git status --short` is empty, and no commit of the branch is missing from the merged PR;
+    - each follow-up is an issue, and no question to the operator is open.
+    If all hold, tell the operator in one line what was delivered, and archive this session (`archive_session` with `self`, in the desktop app). Archive, never delete: an archived session costs nothing and can be opened again. If one does not hold, stay and say which.
