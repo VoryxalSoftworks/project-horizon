@@ -1,5 +1,5 @@
 import { Link } from "@tanstack/react-router";
-import { useEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 import {
   Badge,
@@ -61,7 +61,7 @@ export function SupportCard({ tenantId, isActive }: SupportCardProps) {
   const mine = listed.some(
     ({ mine: own, state }) => own && (state === "waiting" || state === "open"),
   );
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (said !== undefined) notice.current?.focus();
   }, [said]);
 

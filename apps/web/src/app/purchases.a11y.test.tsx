@@ -1,5 +1,6 @@
 /** The purchase suggestions with the keyboard alone, and what a screen reader is told. `user-event` moves the focus and
  * presses controls as a browser does: a key does nothing on an element that is not a control. */
+import { focused } from "@horizon/web-kit/testing";
 import { configure, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -69,9 +70,7 @@ describe("the purchase suggestions without a mouse or a screen", LONG, () => {
     await user.keyboard("{Enter}");
     await screen.findByRole("dialog", { name: "Rejeitar 2 sugestões" });
     await user.keyboard("{Escape}"); // changed their mind: nothing is sent, and the place is kept
-    await waitFor(() => {
-      expect(screen.getByRole("button", { name: ptBR["purchases.reject"] })).toHaveFocus();
-    });
+    await focused(() => screen.getByRole("button", { name: ptBR["purchases.reject"] }));
     expect(shop.sent).toEqual([]);
 
     await user.keyboard("{Enter}");
@@ -111,15 +110,11 @@ describe("the purchase suggestions without a mouse or a screen", LONG, () => {
     await tabTo(user, "Mudar a quantidade: item P1, local L1");
     await user.keyboard("{Enter}");
     const field = await screen.findByLabelText(ptBR["purchases.column.quantity"]);
-    await waitFor(() => {
-      expect(field).toHaveFocus();
-    });
+    await focused(() => field);
     await user.keyboard("{Control>}a{/Control}120{Enter}");
     const changed = await screen.findByText(ptBR["purchases.done.quantity"]);
     expect(shop.rows[0]?.quantity).toBe(120);
-    await waitFor(() => {
-      expect(changed).toHaveFocus();
-    });
+    await focused(() => changed);
 
     await tabTo(user, box("P1"));
     await user.keyboard(" ");
@@ -135,9 +130,7 @@ describe("the purchase suggestions without a mouse or a screen", LONG, () => {
     await tabTo(user, "Confirmar: Liberar todas as aceitas");
     await user.keyboard("{Enter}");
     const released = await screen.findByText(/^Liberação feita com 1 linha\./);
-    await waitFor(() => {
-      expect(released).toHaveFocus();
-    });
+    await focused(() => released);
 
     await tabTo(user, ptBR["purchases.releases.download"]);
     const button = document.activeElement;
@@ -198,11 +191,7 @@ describe("the purchase suggestions without a mouse or a screen", LONG, () => {
     await user.keyboard("{Enter}");
     const notKnown = await screen.findByText(ptBR["purchases.automatic.notKnown"]);
     expect(notKnown.closest("[role=status]")).not.toBeNull();
-    await waitFor(() => {
-      expect(
-        screen.getByRole("heading", { name: ptBR["purchases.automatic.title"] }),
-      ).toHaveFocus();
-    });
+    await focused(() => screen.getByRole("heading", { name: ptBR["purchases.automatic.title"] }));
     expect(await axeViolations()).toEqual([]);
   });
 
@@ -213,9 +202,7 @@ describe("the purchase suggestions without a mouse or a screen", LONG, () => {
     shop.elsewhere("P1", { quantity: 120 });
     await user.click(screen.getByRole("button", { name: ptBR["purchases.accept"] }));
     const changes = await screen.findByRole("group", { name: ptBR["purchases.changed.title"] });
-    await waitFor(() => {
-      expect(screen.getByText(/^Nada foi gravado/).closest("[role=status]")).toHaveFocus();
-    });
+    await focused(() => screen.getByText(/^Nada foi gravado/).closest("[role=status]"));
     await user.tab();
     expect(changes).toHaveFocus();
     expect(changes).toHaveTextContent("Item P1, local L1 A quantidade agora é 120; era 96.");
@@ -238,9 +225,7 @@ describe("the purchase suggestions without a mouse or a screen", LONG, () => {
     const result = () => screen.getByText(/sugest(ão|ões) (aceita|rejeitada)s?\.$/);
     await user.click(screen.getByRole("checkbox", { name: box("P1") }));
     await user.click(screen.getByRole("button", { name: ptBR["purchases.accept"] }));
-    await waitFor(() => {
-      expect(result()).toHaveFocus();
-    });
+    await focused(() => result());
     await user.click(screen.getByRole("checkbox", { name: box("P2") }));
     await user.click(screen.getByRole("button", { name: ptBR["purchases.reject"] }));
     await user.selectOptions(await screen.findByLabelText(ptBR["purchases.reason"]), "other");

@@ -2,7 +2,7 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Session } from "@horizon/web-kit/session";
-import { axeViolations, fakeProvider, type FakeProvider } from "@horizon/web-kit/testing";
+import { axeViolations, fakeProvider, focused, type FakeProvider } from "@horizon/web-kit/testing";
 
 import type { ApiKey } from "../features/admin/apiKeys";
 import { LOCALE_STORAGE_KEY } from "../i18n/locales";
@@ -333,9 +333,7 @@ describe("the API keys screen", () => {
     click(revokeOf("ERP"));
     click(ptBR["admin.apiKeys.revoke"]);
     const done = await screen.findByText(/^ERP foi revogada\. .* 30 segundos/);
-    await waitFor(() => {
-      expect(done).toHaveFocus();
-    });
+    await focused(() => done);
     expect(sent).toEqual([{ method: "DELETE", path: "/api-keys/k-erp", body: undefined }]);
     await waitFor(async () => {
       expect(await rowOf("ERP")).toHaveTextContent(ptBR["admin.apiKeys.state.revoked"]);

@@ -1,5 +1,5 @@
 import { Link } from "@tanstack/react-router";
-import { useEffect, useRef, useState, type SyntheticEvent } from "react";
+import { type SyntheticEvent, useLayoutEffect, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 
 import { Button, Card, TextField } from "../../design-system";
@@ -50,7 +50,7 @@ export function PurchasesPage({ view, canManage, onView }: PurchasesPageProps) {
   const ended = useRef(false); // what the dialog was for has an outcome
   const said = useRef<HTMLDivElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (outcome === undefined) return;
     ended.current = true;
     // The rows, or the button, that had the focus are gone. On another list the person is doing something else, and

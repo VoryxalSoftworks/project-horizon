@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useId, useRef, useState } from "react";
+import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { useIntl } from "react-intl";
 import {
@@ -79,7 +79,7 @@ export function ApiKeysPage({ canReadMembers }: ApiKeysPageProps) {
     (read.kind === "ready" ? read.value : []).map(({ user_id: id, email }) => [id, email ?? id]),
   );
   const listed = keys.state === "loading" ? (keys.before ?? []) : keys.items;
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (revoked !== undefined) said.current?.focus(); // the form that had the focus is gone
   }, [revoked]);
 

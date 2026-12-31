@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 import { ActionForm, ApiError, useFormat } from "@horizon/web-kit/lib";
 import { Badge, Button, Card } from "@horizon/web-kit/design-system";
@@ -62,7 +62,7 @@ export function PlanHeader({
   const copyOpener = useRef<HTMLButtonElement>(null);
   const opener = useRef<HTMLElement>(null);
   const said = useRef<HTMLDivElement>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (notice !== undefined) said.current?.focus(); // what had the focus is gone
   }, [notice]);
 

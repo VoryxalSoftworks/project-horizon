@@ -9,7 +9,7 @@ What Horizon's web apps share ([10 Frontend §2](../../docs/01-architecture/10-f
 | `@horizon/web-kit/session` | The OIDC session ([10 Frontend §2.1](../../docs/01-architecture/10-frontend.md#21-sign-in-and-route-guards)). Each app makes one, for its client of its realm |
 | `@horizon/web-kit/i18n` | Which of an app's languages to use, and the choice of another. Each app has its own catalogues |
 | `@horizon/web-kit/lib` | Theme, formats, the reading of API answers and pages, and forms for one action |
-| `@horizon/web-kit/testing` | axe-core with the WCAG 2.2 A and AA rules, and `fakeProvider()`, a Keycloak behind `fetch` |
+| `@horizon/web-kit/testing` | axe-core with the WCAG 2.2 A and AA rules, `focused()`, which waits for the focus, and `fakeProvider()`, a Keycloak behind `fetch` |
 | `@horizon/web-kit/eslint` | The ESLint rules of both apps |
 
 The parts that show words of their own (`Failure`, `MoreButton`, `ActionForm`) take them from the app's catalogue: `common.close`, `common.loading`, `common.more`, `common.retry` and `common.shown`. An app without one of them does not type-check.

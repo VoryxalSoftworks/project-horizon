@@ -1,5 +1,5 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { axeViolations } from "@horizon/web-kit/testing";
+import { axeViolations, focused } from "@horizon/web-kit/testing";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { ACME, FakeService, openConsole, problem, PROFISSIONAL, ptBR } from "../../test/console";
@@ -63,9 +63,7 @@ describe("changing a tenant's plan and limits", () => {
     fireEvent.click(button("change.confirm"));
 
     await made();
-    await waitFor(() => {
-      expect(screen.getByText(ptBR["change.done"])).toHaveFocus();
-    });
+    await focused(() => screen.getByText(ptBR["change.done"]));
     expect(service.sent).toEqual([{ version: '"v1"', change: WANTED }]);
     expect(screen.getByText("300.000 (próprio do cliente)")).toBeInTheDocument();
     expect(screen.queryByRole("form")).toBeNull();
@@ -92,9 +90,7 @@ describe("changing a tenant's plan and limits", () => {
     fireEvent.click(button("change.confirm"));
 
     const alert = await screen.findByText(ptBR["change.error.conflict"]);
-    await waitFor(() => {
-      expect(alert).toHaveFocus();
-    });
+    await focused(() => alert);
     expect(service.plan).toEqual({ ...PROFISSIONAL, planner_seats_limit: 20 }); // not overwritten
     expect(comparison()).toEqual([
       [ptBR["change.seen"], ptBR["change.before"], ptBR["change.after"]],
@@ -292,8 +288,6 @@ describe("changing a tenant's plan and limits", () => {
   it("gives the focus back when the form is closed", async () => {
     await openForm();
     fireEvent.click(button("common.close"));
-    await waitFor(() => {
-      expect(button("change.open")).toHaveFocus();
-    });
+    await focused(() => button("change.open"));
   });
 });

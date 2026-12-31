@@ -1,5 +1,5 @@
 /** The dialogs of the edits: to check a new total before it is made, and to take an edit back. */
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 import { Button, Dialog, TextField } from "@horizon/web-kit/design-system";
 import { useFormat } from "@horizon/web-kit/lib";
@@ -205,7 +205,7 @@ export function TotalDialog({
   const changed = stale || meanwhile.length > 0;
   /** The newest edit that the warning was read for: choosing a rule does not lead away from the choices again. */
   const warned = useRef(0);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!changed || preview === undefined) return;
     const newest = Math.max(preview.seq, ...preview.others.map((one) => one.seq));
     if (asking.chosen && newest === warned.current) return;

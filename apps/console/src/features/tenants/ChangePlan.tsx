@@ -3,7 +3,7 @@
  * be. Only the comparison sends, and it names the version it was made from. When that is no longer the version there, it
  * compares again with what somebody else made of it.
  */
-import { useEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 import { Card, SelectField, TextField } from "@horizon/web-kit/design-system";
 import { ActionForm, useFormat } from "@horizon/web-kit/lib";
@@ -191,7 +191,7 @@ function Review({
   const { tenant, version } = read;
   const now = planOf(tenant);
   const conflict = stopped?.kind === "conflict" ? stopped : undefined;
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (conflict !== undefined) alert.current?.focus();
   }, [conflict]);
 
