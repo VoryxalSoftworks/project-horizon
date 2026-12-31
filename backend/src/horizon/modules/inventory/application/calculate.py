@@ -310,8 +310,7 @@ async def _drop_over_limits(
     if not accepted.num_rows:
         return {}
     rooms, unconverted = networks.less_accepted(network, accepted)
-    if unconverted.num_rows:
-        await _name(connection, context, calculation_id, unconverted)
+    await _name(connection, context, calculation_id, unconverted)
     factors = network.units.of(held).to_pydict()
     closed = [(room.source, room.location, None, -1.0) for room in rooms if room.quantity is None]  # not even zero fits
     left = [(room.source, room.location, room.unit, room.quantity) for room in rooms if room.quantity is not None]
@@ -325,6 +324,13 @@ async def _name(
     connection: AsyncConnection, context: TenantContext, calculation_id: UUID, unconverted: pa.Table
 ) -> None:
     """Keep these items and units with the calculation, and the item's own unit beside them."""
+    for start in range(0, unconverted.num_rows, INSERT_ROWS):
+        await _name_some(connection, context, calculation_id, unconverted.slice(start, INSERT_ROWS))
+
+
+async def _name_some(
+    connection: AsyncConnection, context: TenantContext, calculation_id: UUID, unconverted: pa.Table
+) -> None:
     items, units = ([str(one) for one in unconverted.column(name).to_pylist()] for name in networks.UNCONVERTED.names)
     own = await catalog.read_item_units_in(connection, sorted(set(items)))
     rows = [(item, unit, own.get(item)) for item, unit in zip(items, units, strict=True)]

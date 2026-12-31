@@ -398,6 +398,29 @@ async def also_from_the_hub(s: Shop) -> None:
     assert (await s.ask("PUT", "/inventory/policies", json={"policies": [times]})).status_code == 200
 
 
+def test_a_route_limit_in_kg_counts_what_was_accepted_before(linked: Run) -> None:
+    async def scenario(s: Shop) -> None:
+        await convert(s, "I1,UN,KG,2.5", "I2,KG,UN,2")
+        await also_from_the_hub(s)
+        centre, store = below("HUB", "L1")
+        await save(s, centre, {**store, "supply_limit": {"quantity": 1000, "days": 7, "unit": "KG"}})
+        await s.stock({("I1", "L1"): "0,,,,0", **PLENTY})
+        await s.calculated()
+        (row,) = (await transfers(s)).values()
+        assert (await s.decide("accept", row)).status_code == 200
+        await decided_on(s, TODAY)
+
+        moved = row["quantity"] * 2.5
+        tight = {"quantity": moved + 10, "days": 7, "unit": "KG"}
+        await save(s, centre, {**store, "supply_limit": tight}, base=1)
+        await s.stock({("I2", "L1"): "0,,,,0", **PLENTY})
+        await s.calculated()
+        (left,) = (await transfers(s)).values()
+        assert (left["item_code"], left["quantity"], left["limited_by"]) == ("I2", 20, "route_capacity")
+
+    linked(scenario)
+
+
 def test_a_limit_in_kg_counts_what_was_accepted_before(linked: Run) -> None:
     async def scenario(s: Shop) -> None:
         await convert(s, "I1,UN,KG,2.5", "I2,KG,UN,2")
@@ -558,6 +581,20 @@ def test_another_tenant_does_not_read_the_unconverted_items(linked: Run) -> None
                 await recommendations_table.insert_unconverted(
                     connection, s.grid.acme.tenant_id, uuid.UUID(made["id"]), [("I9", "KG", None)]
                 )
+
+    linked(scenario)
+
+
+def test_the_unconverted_items_are_read_by_page(linked: Run) -> None:
+    async def scenario(s: Shop) -> None:
+        centre, first, second = below("HUB", *STORES, shipping_limit={"quantity": 50, "days": 7, "unit": "KG"})
+        await save(s, centre, {**first, "supply_limit": {"quantity": 5, "days": 7, "unit": "PAL"}}, second)
+        await s.stock({**EMPTY, **PLENTY})
+        path = f"/replenishment-calculations/{(await s.calculated())['id']}/unconverted-items"
+        one = (await s.ask("GET", path, VIEWER, params={"limit": 1})).json()
+        two = (await s.ask("GET", path, VIEWER, params={"limit": 1, "cursor": one["next_cursor"]})).json()
+        assert [row["unit"] for page in (one, two) for row in page["items"]] == ["KG", "PAL"]
+        assert two["next_cursor"] is None
 
     linked(scenario)
 

@@ -24,7 +24,7 @@ const (
 var (
 	dates   = []string{"end_date", "launch_date", "period_start", "snapshot_date"}
 	numbers = []string{
-		"allocated", "blocked", "in_transit", "lead_time_days", "lead_time_deviation_days", "level", "lot_multiple",
+		"allocated", "blocked", "factor", "in_transit", "lead_time_days", "lead_time_deviation_days", "level", "lot_multiple",
 		"minimum_order_quantity", "on_hand", "on_order", "quantity", "review_days", "unit_cost", "unit_price", "value",
 	}
 )
