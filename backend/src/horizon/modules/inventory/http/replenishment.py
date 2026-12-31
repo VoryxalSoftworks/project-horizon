@@ -52,6 +52,7 @@ from horizon.modules.inventory.domain.recommendations import (
     Release,
     Seen,
     State,
+    UnconvertedItem,
 )
 from horizon.modules.inventory.workflows.replenishment_starter import start_replenishment
 
@@ -92,12 +93,24 @@ class CalculationOut(_Model):
     skipped: dict[str, int] | None = Field(
         description="The item-locations without a proposal, by reason: `enough_stock`, `ordered_recently`, "
         "`no_balance`, `no_longer_sold`, `no_lead_time`, `horizon_too_short`, `no_forecast`; and in a supply network "
-        "`source_out_of_stock`, `source_no_balance`, `over_capacity`, `supply_cycle`, `source_not_in_network`"
+        "`source_out_of_stock`, `source_no_balance`, `over_capacity`, `supply_cycle`, `source_not_in_network`, "
+        "`no_unit_conversion` (the item cannot be counted in the unit of a limit) and `limit_not_countable` (an "
+        "accepted transfer cannot, so what the limit leaves is unknown); `unconverted-items` names the items"
     )
 
     @classmethod
     def of(cls, one: Calculation) -> CalculationOut:
         return cls(**asdict(one))
+
+
+class UnconvertedItemOut(_Model):
+    item_code: str
+    uom: str | None = Field(description="The item's own unit; null when master data does not describe the item")
+    unit: str = Field(description="The unit of a limit, into which the item has no conversion")
+
+    @classmethod
+    def of(cls, one: UnconvertedItem) -> UnconvertedItemOut:
+        return cls(item_code=one.item_code, uom=one.uom, unit=one.unit)
 
 
 class RecommendationOut(_Model):
@@ -295,6 +308,17 @@ async def read_replenishment_calculation(
     calculation_id: UUID, identity: Identity, database: Database
 ) -> CalculationOut:
     return CalculationOut.of(await service.get_calculation(database, identity.tenant, calculation_id))
+
+
+@router.get("/replenishment-calculations/{calculation_id}/unconverted-items", dependencies=[READ])
+@raises(CalculationNotFound)
+async def list_unconverted_items(
+    calculation_id: UUID, identity: Identity, database: Database, page: Annotated[PageParams, Depends(page_params)]
+) -> CursorPage[UnconvertedItemOut]:
+    """The items that the calculation could not count in the unit of a limit, by code: the dataset `unit_conversions`
+    lacks them. They stay for the last two calculations that completed, as proposals do."""
+    found, cursor = await service.list_unconverted_items(database, identity.tenant, calculation_id, page)
+    return CursorPage(items=[UnconvertedItemOut.of(one) for one in found], next_cursor=cursor)
 
 
 @router.get("/recommendations", dependencies=[READ])

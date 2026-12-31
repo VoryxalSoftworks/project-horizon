@@ -13503,6 +13503,169 @@ paths:
       security:
       - bearerAuth: []
       x-permission: data.read
+  /v1/replenishment-calculations/{calculation_id}/unconverted-items:
+    get:
+      tags:
+      - inventory
+      summary: List Unconverted Items
+      description: 'The items that the calculation could not count in the unit of a limit, by code: the dataset `unit_conversions`
+
+        lacks them. They stay for the last two calculations that completed, as proposals do.'
+      operationId: list_unconverted_items_v1_replenishment_calculations__calculation_id__unconverted_items_get
+      parameters:
+      - name: calculation_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Calculation Id
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 1000
+          minimum: 1
+          default: 100
+          title: Limit
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            minLength: 1
+            maxLength: 1024
+          - type: 'null'
+          title: Cursor
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CursorPage_UnconvertedItemOut_'
+        '400':
+          description: Invalid cursor
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - invalid_cursor
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '404':
+          description: Calculation not found
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - calculation_not_found
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - validation_failed
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+      security:
+      - bearerAuth: []
+      x-permission: data.read
   /v1/recommendations:
     get:
       tags:
@@ -30248,7 +30411,7 @@ components:
             type: object
           - type: 'null'
           title: Skipped
-          description: 'The item-locations without a proposal, by reason: `enough_stock`, `ordered_recently`, `no_balance`, `no_longer_sold`, `no_lead_time`, `horizon_too_short`, `no_forecast`; and in a supply network `source_out_of_stock`, `source_no_balance`, `over_capacity`, `supply_cycle`, `source_not_in_network`'
+          description: 'The item-locations without a proposal, by reason: `enough_stock`, `ordered_recently`, `no_balance`, `no_longer_sold`, `no_lead_time`, `horizon_too_short`, `no_forecast`; and in a supply network `source_out_of_stock`, `source_no_balance`, `over_capacity`, `supply_cycle`, `source_not_in_network`, `no_unit_conversion` (the item cannot be counted in the unit of a limit) and `limit_not_countable` (an accepted transfer cannot, so what the limit leaves is unknown); `unconverted-items` names the items'
       additionalProperties: false
       type: object
       required:
@@ -31678,6 +31841,23 @@ components:
       - items
       - next_cursor
       title: CursorPage[TransferLine]
+    CursorPage_UnconvertedItemOut_:
+      properties:
+        items:
+          items:
+            $ref: '#/components/schemas/UnconvertedItemOut'
+          type: array
+          title: Items
+        next_cursor:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Next Cursor
+      type: object
+      required:
+      - items
+      - next_cursor
+      title: CursorPage[UnconvertedItemOut]
     CursorPage_UploadOut_:
       properties:
         items:
@@ -34524,12 +34704,21 @@ components:
           maximum: 1000000000000000.0
           exclusiveMinimum: 0.0
           title: Quantity
-          description: In the items' own units, added up
+          description: In `unit`
         days:
           type: integer
           maximum: 28.0
           minimum: 1.0
           title: Days
+        unit:
+          anyOf:
+          - type: string
+            maxLength: 64
+            minLength: 1
+            pattern: ^[^\s\x00](?:[^\x00]*[^\s\x00])?$
+          - type: 'null'
+          title: Unit
+          description: 'A unit of measure, for example KG, M3 or PAL: each item counts by its own unit or by its row of the dataset `unit_conversions`, and one without either gets no transfer under the limit. Without a unit the items'' own units are added up'
       additionalProperties: false
       type: object
       required:
@@ -39544,6 +39733,28 @@ components:
       - leaves
       title: TreeIn
       description: A whole hierarchy. Every node's parent is one level up, and every leaf is under a level-2 node.
+    UnconvertedItemOut:
+      properties:
+        item_code:
+          type: string
+          title: Item Code
+        uom:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Uom
+          description: The item's own unit; null when master data does not describe the item
+        unit:
+          type: string
+          title: Unit
+          description: The unit of a limit, into which the item has no conversion
+      additionalProperties: false
+      type: object
+      required:
+      - item_code
+      - uom
+      - unit
+      title: UnconvertedItemOut
     UndoIn:
       properties:
         reason:

@@ -22,8 +22,9 @@ SHOWN_CODES = 10  # codes that a refusal names
 
 @dataclass(frozen=True, slots=True)
 class Limit:
-    quantity: float  # the most that is sent, in the items' own units
+    quantity: float  # the most that is sent
     days: int  # within so many days, today included
+    unit: str | None = None  # of `quantity`; None: the items' own units, added up
 
 
 @dataclass(frozen=True, slots=True)

@@ -179,15 +179,14 @@ async def read_item_locations(unit_of_work: UnitOfWork, context: TenantContext, 
         return await item_locations.read(connection, context.tenant_id, before)
 
 
-async def read_unit_factors(
-    unit_of_work: UnitOfWork, context: TenantContext, units: Sequence[str], *, before: datetime
+async def read_unit_factors_in(
+    connection: AsyncConnection, context: TenantContext, units: Sequence[str], *, before: datetime
 ) -> pa.Table:
     """What one of an item's own unit is in each of `units`: `item_code`, `unit` and `factor`, by the conversions as
     the last load before `before` left them. 1 for its own unit; else the row from its unit; else the inverse of the
     row to it. An item without any of these has no row for the unit, and neither has a placeholder, whose unit nobody
     gave: a caller must not take it as zero."""
-    async with unit_of_work.transaction(context) as connection:
-        return await read_factors(connection, context.tenant_id, units, before)
+    return await read_factors(connection, context.tenant_id, units, before)
 
 
 async def read_item_units_in(connection: AsyncConnection, codes: Sequence[str]) -> dict[str, str]:

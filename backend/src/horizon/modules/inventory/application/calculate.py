@@ -1,4 +1,4 @@
-"""A purchase calculation (06-inventory-optimization §6, issues #46 and #127): the worker's side.
+"""A purchase calculation (06-inventory-optimization §6, issues #46, #127 and #576): the worker's side.
 
 It reads the plan's demand, the run's levels and the stock balances from ClickHouse, a block of items at a time, and
 adds a proposal for each item-location that needs a purchase now, or a transfer where the tenant's supply network says
@@ -51,7 +51,7 @@ DELETE_ROWS = 10_000
 NO_BALANCE, NOT_SOLD, RECENTLY, ENOUGH = "no_balance", "no_longer_sold", "ordered_recently", "enough_stock"
 # And in a supply network.
 CYCLE, OUTSIDE = "supply_cycle", "source_not_in_network"
-SOURCE_NO_BALANCE, SOURCE_OUT, OVER_CAPACITY = "source_no_balance", "source_out_of_stock", "over_capacity"
+SOURCE_NO_BALANCE, SOURCE_OUT = "source_no_balance", "source_out_of_stock"
 _EVENTS = uuid.UUID("0f6a3c1d-52b8-4e07-9d4a-7b1e5c8f2a63")  # namespace of the ids of the calculations' events
 _BELOW, _DAYS = 1_000_000, 999_999  # of `urgency`
 logger = logging.getLogger("horizon.inventory")
@@ -109,7 +109,13 @@ async def calculate(
             return 0
         return await table.delete_proposals_of(connection, calculation_id, DELETE_ROWS)
 
+    async def clean_unconverted(connection: AsyncConnection) -> int:
+        if not await table.still_ours(connection, calculation_id, attempt):
+            return 0
+        return await table.delete_unconverted_of(connection, calculation_id, DELETE_ROWS)
+
     await _delete(unit_of_work, context, clean, beat)
+    await _delete(unit_of_work, context, clean_unconverted, beat)
 
     balances = await forecasting.newest_balances(serving, context)
     if balances.old(today):
@@ -127,7 +133,7 @@ async def calculate(
     async with unit_of_work.transaction(context) as connection:
         ordered = await table.ordered(connection, balances.day)
         promised = await table.promised(connection, balances.day)
-        version, network = await networks.read_network(connection, known, today=today, since=since)
+        version, network = await networks.read_network(connection, context, known, today=today, since=since, before=now)
     terms = replace(terms, promised=promised, network=network)
     del known
 
@@ -161,12 +167,23 @@ async def calculate(
         if not await add(found.proposals):
             return
         beat()
-    if network is not None and waiting:
-        rows, none = await asyncio.to_thread(networks.under_limits, network, pa.concat_tables(waiting))
-        waiting.clear()
-        skipped[OVER_CAPACITY] += none
-        if not await add(rows):
-            return
+    held: pa.Array[Any] = pa.array([], pa.string())  # the items of the transfers that a limit touches
+    if network is not None:
+        unconverted = network.unconverted
+        if waiting:
+            found_limited = await asyncio.to_thread(networks.under_limits, network, pa.concat_tables(waiting))
+            waiting.clear()
+            skipped += found_limited.skipped
+            held = pc.unique(found_limited.transfers.column("item_code").combine_chunks())
+            unconverted = networks.distinct([unconverted, found_limited.unconverted])
+            if not await add(found_limited.transfers):
+                return
+        for start in range(0, unconverted.num_rows, INSERT_ROWS):
+            async with unit_of_work.transaction(context) as connection:
+                if not await table.still_ours(connection, calculation_id, attempt):
+                    return
+                await _name(connection, context, calculation_id, unconverted.slice(start, INSERT_ROWS))
+            beat()
     if not await forecasting.balances_are_there(serving, context, balances):
         raise ServingBusy("newer balances replaced these meanwhile; try again")
     done = await _complete(
@@ -174,13 +191,14 @@ async def calculate(
         context,
         (calculation_id, attempt, calculation.created_by),
         balances,
-        Found(proposed, skipped, version, () if network is None else network.rooms),
+        Found(proposed, skipped, version, network, held),
         since=since,
         today=today,
         actor=actor,
     )
     if done:
         await _delete(unit_of_work, context, lambda c: table.delete_old_proposals(c, DELETE_ROWS), beat)
+        await _delete(unit_of_work, context, lambda c: table.delete_old_unconverted(c, DELETE_ROWS), beat)
 
 
 @dataclass(frozen=True, slots=True)
@@ -190,7 +208,8 @@ class Found:
     proposed: Counter[str]  # by kind
     skipped: Counter[str]
     network_version: int | None
-    rooms: tuple[networks.Room, ...]
+    network: networks.Network | None
+    held: pa.Array[Any]  # the items of the transfers that a limit touches
 
 
 async def fail(
@@ -235,9 +254,9 @@ async def _complete(
         proposed, skipped = found.proposed.copy(), found.skipped.copy()
         dropped = {RECENTLY: await table.drop_accepted_meanwhile(connection, calculation_id, since)}
         if found.network_version is not None:
-            rooms = [(room.source, room.location, room.quantity) for room in found.rooms]
             dropped[SOURCE_OUT] = await table.drop_promised_meanwhile(connection, calculation_id, since)
-            dropped[OVER_CAPACITY] = await table.drop_over_limits(connection, calculation_id, since, rooms)
+        if found.network is not None and found.network.rooms:
+            dropped |= await _drop_over_limits(connection, context, calculation_id, found.network, found.held, since)
         for reason, gone in dropped.items():
             proposed.subtract(gone)
             skipped[reason] += gone.total()
@@ -276,6 +295,40 @@ async def _complete(
                 event_id = uuid.uuid5(_EVENTS, str(calculation_id))
                 await write_event(connection, context, event_id, URGENT_TOPIC, payload)
     return done
+
+
+async def _drop_over_limits(
+    connection: AsyncConnection,
+    context: TenantContext,
+    calculation_id: UUID,
+    network: networks.Network,
+    held: pa.Array[Any],
+    since: datetime,
+) -> dict[str, Counter[Kind]]:
+    """Take back what does not fit under a limit any more, for what was accepted since `since`."""
+    accepted = await table.sent(connection, network.by_item, since=since)
+    if not accepted.num_rows:
+        return {}
+    rooms, unconverted = networks.less_accepted(network, accepted)
+    if unconverted.num_rows:
+        await _name(connection, context, calculation_id, unconverted)
+    factors = network.units.of(held).to_pydict()
+    closed = [(room.source, room.location, None, -1.0) for room in rooms if room.quantity is None]  # not even zero fits
+    left = [(room.source, room.location, room.unit, room.quantity) for room in rooms if room.quantity is not None]
+    return {
+        networks.NOT_COUNTABLE: await table.drop_over_limits(connection, calculation_id, closed, factors),
+        networks.OVER_CAPACITY: await table.drop_over_limits(connection, calculation_id, left, factors),
+    }
+
+
+async def _name(
+    connection: AsyncConnection, context: TenantContext, calculation_id: UUID, unconverted: pa.Table
+) -> None:
+    """Keep these items and units with the calculation, and the item's own unit beside them."""
+    items, units = ([str(one) for one in unconverted.column(name).to_pylist()] for name in networks.UNCONVERTED.names)
+    own = await catalog.read_item_units_in(connection, sorted(set(items)))
+    rows = [(item, unit, own.get(item)) for item, unit in zip(items, units, strict=True)]
+    await table.insert_unconverted(connection, context.tenant_id, calculation_id, rows)
 
 
 async def _delete(

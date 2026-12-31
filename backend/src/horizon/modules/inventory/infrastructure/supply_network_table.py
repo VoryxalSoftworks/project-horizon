@@ -1,5 +1,5 @@
-"""`inventory.supply_networks` and `inventory.supply_network_locations` (migration 5f1c8e3a9d27), under the tenant's
-RLS. Rows are only inserted: a version never changes, and the last one counts."""
+"""`inventory.supply_networks` and `inventory.supply_network_locations` (migrations 5f1c8e3a9d27 and
+b83d5f0a2c71), under the tenant's RLS. Rows are only inserted: a version never changes, and the last one counts."""
 
 from __future__ import annotations
 
@@ -51,8 +51,10 @@ network_locations = Table(
     Column("source_location_code", Text),
     Column("supply_quantity", Float),
     Column("supply_days", SmallInteger),
+    Column("supply_unit", Text),
     Column("shipping_quantity", Float),
     Column("shipping_days", SmallInteger),
+    Column("shipping_unit", Text),
     Column("sells_directly", Boolean, nullable=False),
 )
 NEVER_SAVED = SupplyNetwork(0, None, None, ())
@@ -90,8 +92,10 @@ async def insert_network(
         "source_location_code": ("text", [one.source_location_code for one in locations]),
         "supply_quantity": ("float8", [one.supply_limit and one.supply_limit.quantity for one in locations]),
         "supply_days": ("smallint", [one.supply_limit and one.supply_limit.days for one in locations]),
+        "supply_unit": ("text", [one.supply_limit and one.supply_limit.unit for one in locations]),
         "shipping_quantity": ("float8", [one.shipping_limit and one.shipping_limit.quantity for one in locations]),
         "shipping_days": ("smallint", [one.shipping_limit and one.shipping_limit.days for one in locations]),
+        "shipping_unit": ("text", [one.shipping_limit and one.shipping_limit.unit for one in locations]),
         "sells_directly": ("boolean", [one.sells_directly for one in locations]),
     }
     statement = text(
@@ -120,7 +124,7 @@ async def list_versions(connection: AsyncConnection, page: PageParams) -> tuple[
 def _location(row: RowMapping) -> SuppliedLocation:
     def limit(name: str) -> Limit | None:
         quantity = row[f"{name}_quantity"]
-        return None if quantity is None else Limit(quantity, row[f"{name}_days"])
+        return None if quantity is None else Limit(quantity, row[f"{name}_days"], row[f"{name}_unit"])
 
     return SuppliedLocation(
         row["location_code"], row["source_location_code"], limit("supply"), limit("shipping"), row["sells_directly"]

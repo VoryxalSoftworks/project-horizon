@@ -54,11 +54,9 @@ def told(rows: list[dict[str, Any]]) -> list[tuple[object, ...]]:
 
 
 async def factors(context: TenantContext, *units: str, before: datetime | None = None) -> dict[tuple[str, str], float]:
-    async with runtime(WORKER) as (work, _):
-        if before is None:
-            async with work.transaction(context) as connection:
-                before = (await connection.execute(text("SELECT clock_timestamp()"))).scalar_one()
-        found = await catalog.read_unit_factors(work, context, units, before=before)
+    async with runtime(WORKER) as (work, _), work.transaction(context) as connection:
+        now = (await connection.execute(text("SELECT clock_timestamp()"))).scalar_one()
+        found = await catalog.read_unit_factors_in(connection, context, units, before=before or now)
     return {(row["item_code"], row["unit"]): row["factor"] for row in found.to_pylist()}
 
 

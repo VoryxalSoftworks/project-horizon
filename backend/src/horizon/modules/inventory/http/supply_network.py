@@ -37,6 +37,8 @@ from horizon.modules.inventory.domain.supply_network import (
 
 READ = Depends(require_permission(Permission.DATA_READ))
 Code = Annotated[str, Field(min_length=1, max_length=64)]
+# As the codes of a file: no whitespace around it, and no NUL.
+Unit = Annotated[str, Field(min_length=1, max_length=64, pattern=r"^[^\s\x00](?:[^\x00]*[^\s\x00])?$")]
 VersionNumber = Annotated[int, Path(ge=1, le=2**31 - 1)]
 
 router = api_router(tags=["inventory"])
@@ -49,15 +51,21 @@ class _Model(BaseModel):
 class LimitBody(_Model):
     """The most that may be sent in some days: transfers accepted in them, today included, and new ones."""
 
-    quantity: float = Field(gt=0, le=1e15, allow_inf_nan=False, description="In the items' own units, added up")
+    quantity: float = Field(gt=0, le=1e15, allow_inf_nan=False, description="In `unit`")
     days: int = Field(ge=1, le=MAX_LIMIT_DAYS)
+    unit: Unit | None = Field(
+        default=None,
+        description="A unit of measure, for example KG, M3 or PAL: each item counts by its own unit or by its row of "
+        "the dataset `unit_conversions`, and one without either gets no transfer under the limit. Without a unit the "
+        "items' own units are added up",
+    )
 
     @classmethod
     def of(cls, limit: Limit | None) -> LimitBody | None:
-        return None if limit is None else cls(quantity=limit.quantity, days=limit.days)
+        return None if limit is None else cls(quantity=limit.quantity, days=limit.days, unit=limit.unit)
 
     def limit(self) -> Limit:
-        return Limit(self.quantity, self.days)
+        return Limit(self.quantity, self.days, self.unit)
 
 
 class SuppliedLocationBody(_Model):

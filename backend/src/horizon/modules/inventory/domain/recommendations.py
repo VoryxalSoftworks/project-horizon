@@ -100,6 +100,15 @@ class Calculation:
 
 
 @dataclass(frozen=True, slots=True)
+class UnconvertedItem:
+    """An item that a calculation could not count in the unit of a limit."""
+
+    item_code: str
+    uom: str | None  # its own unit; None: master data does not describe the item
+    unit: str  # the limit's
+
+
+@dataclass(frozen=True, slots=True)
 class Recommendation:
     id: UUID
     calculation_id: UUID

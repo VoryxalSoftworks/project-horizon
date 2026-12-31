@@ -1389,6 +1389,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/replenishment-calculations/{calculation_id}/unconverted-items": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Unconverted Items
+         * @description The items that the calculation could not count in the unit of a limit, by code: the dataset `unit_conversions`
+         *     lacks them. They stay for the last two calculations that completed, as proposals do.
+         */
+        get: operations["list_unconverted_items_v1_replenishment_calculations__calculation_id__unconverted_items_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/recommendations": {
         parameters: {
             query?: never;
@@ -4006,7 +4027,7 @@ export interface components {
             network_version: number | null;
             /**
              * Skipped
-             * @description The item-locations without a proposal, by reason: `enough_stock`, `ordered_recently`, `no_balance`, `no_longer_sold`, `no_lead_time`, `horizon_too_short`, `no_forecast`; and in a supply network `source_out_of_stock`, `source_no_balance`, `over_capacity`, `supply_cycle`, `source_not_in_network`
+             * @description The item-locations without a proposal, by reason: `enough_stock`, `ordered_recently`, `no_balance`, `no_longer_sold`, `no_lead_time`, `horizon_too_short`, `no_forecast`; and in a supply network `source_out_of_stock`, `source_no_balance`, `over_capacity`, `supply_cycle`, `source_not_in_network`, `no_unit_conversion` (the item cannot be counted in the unit of a limit) and `limit_not_countable` (an accepted transfer cannot, so what the limit leaves is unknown); `unconverted-items` names the items
              */
             skipped: {
                 [key: string]: number;
@@ -4761,6 +4782,13 @@ export interface components {
         CursorPage_TransferLine_: {
             /** Items */
             items: components["schemas"]["TransferLine"][];
+            /** Next Cursor */
+            next_cursor: string | null;
+        };
+        /** CursorPage[UnconvertedItemOut] */
+        CursorPage_UnconvertedItemOut_: {
+            /** Items */
+            items: components["schemas"]["UnconvertedItemOut"][];
             /** Next Cursor */
             next_cursor: string | null;
         };
@@ -6547,11 +6575,16 @@ export interface components {
         LimitBody: {
             /**
              * Quantity
-             * @description In the items' own units, added up
+             * @description In `unit`
              */
             quantity: number;
             /** Days */
             days: number;
+            /**
+             * Unit
+             * @description A unit of measure, for example KG, M3 or PAL: each item counts by its own unit or by its row of the dataset `unit_conversions`, and one without either gets no transfer under the limit. Without a unit the items' own units are added up
+             */
+            unit?: string | null;
         };
         /**
          * LimitState
@@ -9675,6 +9708,21 @@ export interface components {
             nodes: components["schemas"]["NodeModel"][];
             /** Leaves */
             leaves: components["schemas"]["LeafModel"][];
+        };
+        /** UnconvertedItemOut */
+        UnconvertedItemOut: {
+            /** Item Code */
+            item_code: string;
+            /**
+             * Uom
+             * @description The item's own unit; null when master data does not describe the item
+             */
+            uom: string | null;
+            /**
+             * Unit
+             * @description The unit of a limit, into which the item has no conversion
+             */
+            unit: string;
         };
         /** UndoIn */
         UndoIn: {
@@ -21340,6 +21388,139 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CalculationOut"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "unauthenticated";
+                    };
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "forbidden";
+                    };
+                };
+            };
+            /** @description Calculation not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "calculation_not_found";
+                    };
+                };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "request_too_large";
+                    };
+                };
+            };
+            /** @description Request validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "validation_failed";
+                    };
+                };
+            };
+            /** @description Too many requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "rate_limited";
+                    };
+                };
+            };
+            /** @description Tenant context missing */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "tenant_context_missing";
+                    };
+                };
+            };
+            /** @description Identity provider unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "identity_unavailable";
+                    };
+                };
+            };
+        };
+    };
+    list_unconverted_items_v1_replenishment_calculations__calculation_id__unconverted_items_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string | null;
+            };
+            header?: never;
+            path: {
+                calculation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CursorPage_UnconvertedItemOut_"];
+                };
+            };
+            /** @description Invalid cursor */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "invalid_cursor";
+                    };
                 };
             };
             /** @description Authentication required */
