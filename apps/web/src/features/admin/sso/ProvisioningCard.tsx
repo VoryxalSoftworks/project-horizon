@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useId, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { useIntl } from "react-intl";
 import {
@@ -141,7 +141,7 @@ function Keys({ known, onChanged }: KeysProps) {
   const full = useId();
   const { keys, last_ended: ended } = known;
   const isFull = keys.length >= MOST_KEYS;
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (revoked !== undefined) said.current?.focus(); // the form that had the focus is gone
   }, [revoked]);
 

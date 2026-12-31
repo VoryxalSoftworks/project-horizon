@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 import { Button, Card } from "@horizon/web-kit/design-system";
 
@@ -14,7 +14,7 @@ export function MadeKey({ text, onClose }: MadeKeyProps) {
   const card = useRef<HTMLElement>(null);
   const label = useId();
   const warning = useId();
-  useEffect(() => {
+  useLayoutEffect(() => {
     card.current?.focus();
   }, []);
   useEffect(() => {
