@@ -228,6 +228,8 @@ The contract declares them (`horizon.core.http.contract`). Each `/v1` operation 
 | `invalid_parts` | 422 | Invalid parts | `modules.ingestion.domain.errors` |
 | `invalid_plan` | 422 | Invalid plan | `modules.billing.domain.usage` |
 | `invalid_run_request` | 422 | Invalid forecast run request | `modules.forecasting.domain.errors` |
+| `run_limit_reached` | 409 | Forecast run limit reached | `modules.forecasting.domain.errors` |
+| `too_many_series` | 422 | Too many series for a forecast run | `modules.forecasting.domain.errors` |
 | `invalid_slug` | 422 | Invalid slug | `modules.tenancy.domain.errors` |
 | `invalid_source_mapping` | 422 | Invalid source mapping | `modules.ingestion.domain.source_mappings` |
 | `invalid_tenant_name` | 422 | Invalid tenant name | `modules.tenancy.domain.errors` |
@@ -487,6 +489,8 @@ Request bodies are at most 1 MiB (`413 request_too_large`), checked before the b
 
 A forecast run starts with `POST /v1/forecast-runs` (`tenant-admin` or `planning-admin`, `Idempotency-Key`): the snapshot, optionally an inventory snapshot whose balances find stockouts ([forecasting §4.2](04-forecasting-engine.md#42-stockouts-found-from-inventory)), the scope, the as-of date, the horizon, the history window and the backtest's horizon, step, decision lag and origins, and optionally `pins`, the models chosen by hand ([forecasting §7](04-forecasting-engine.md#7-model-selection-and-ensembling); without the field the run has those of the scope's published run). It answers `202` with the run's id and `Location`. The worker turns the request into the run's manifest (the models, choice rule and method versions of its code) and registers the run, so `GET /v1/forecast-runs/{id}` answers `404` for the first seconds, then the run as `running`. A snapshot the tenant does not have is `404 demand_snapshot_not_found`, or `404 inventory_snapshot_not_found` for the inventory one, and settings that cannot make a run are `422`: the API checks everything the worker checks when it registers the run, so an accepted request becomes a run. The workflow starts before the request's transaction commits, so a start whose answer was lost may have started a run: a client that retries sends the same `Idempotency-Key`, and the same key with the same settings names the same run, even after the key has expired.
 
+Two caps of the environment hold at every start ([13 §5.3](13-hosting-substrates-and-sandbox.md#53-workload-limits)). A snapshot with more series than one run may have is `422 too_many_series`. While the tenant has as many runs that did not end as it may, another start is `409 run_limit_reached`. A run counts from its start, before a worker registers it, until it is completed, failed or cancelled. One that nobody marks stops counting 12 h 40 min after it was registered, or asked for when no worker registered it. A start repeated with its `Idempotency-Key` is never refused by either cap: it answers as the first did. When nobody counted the snapshot's series yet, the start is accepted and the worker counts them before it computes: the run may then end as `failed` with `too_many_series`.
+
 Master data is also managed one entity at a time ([data platform §2.5](02-data-platform.md#25-inventory-and-master-data)). `/v1/items`, `/v1/locations`, `/v1/customers` and `/v1/channels` have the same operations:
 
 1. `POST` adds an entity and answers its id. A code the tenant has, inactive and placeholder ones included, is `409 entity_exists`.
@@ -524,7 +528,7 @@ Support access is answered with `support_access.manage`, which only tenant admin
 
 A tenant has at most 500 suppliers in use, 20 people and 5 shares a supplier, 5,000 lines a copy and 100,000 lines in all shares together.
 
-A forecast run that `failed` has an `error_code` too: `history_too_short`, `run_inputs_changed`, `run_outputs_invalid` or `model_weights_unavailable` of the table in §3.3, `run_timed_out`, `run_lost` when it stopped and nobody marked its end, or `run_failed` for anything else ([forecasting engine §12.1](04-forecasting-engine.md)). It is null for a run that failed before reasons were kept.
+A forecast run that `failed` has an `error_code` too: `history_too_short`, `too_many_series`, `run_inputs_changed`, `run_outputs_invalid` or `model_weights_unavailable` of the table in §3.3, `run_timed_out`, `run_lost` when it stopped and nobody marked its end, or `run_failed` for anything else ([forecasting engine §12.1](04-forecasting-engine.md)). It is null for a run that failed before reasons were kept.
 
 Exports leave the same way, without passing through the API ([data platform §7](02-data-platform.md#7-data-exports-and-sharing)). Forecast run exports work like this:
 

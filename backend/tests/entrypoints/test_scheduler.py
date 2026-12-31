@@ -173,6 +173,14 @@ def test_a_grant_key_it_may_not_use_stops_it_before_a_tick(ready: Path, monkeypa
     assert not ready.exists()
 
 
+def test_it_refuses_to_start_without_the_caps_of_forecast_runs(
+    deployed: Callable[..., Settings], capsys: pytest.CaptureFixture[str]
+) -> None:
+    deployed(HORIZON_LIMITS_SERIES_PER_RUN="5000")
+    assert scheduler.main() == 2
+    assert "missing HORIZON_LIMITS_RUN_CONCURRENCY" in capsys.readouterr().err
+
+
 @pytest.mark.skipif(sys.platform == "win32", reason="Windows has no SIGTERM handlers")
 def test_a_stop_during_the_connection_is_heard(ready: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     async def connect(settings: Settings) -> Any:  # noqa: ANN401

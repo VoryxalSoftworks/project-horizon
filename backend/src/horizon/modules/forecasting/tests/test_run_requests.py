@@ -20,6 +20,7 @@ from horizon.modules.audit import api as audit
 from horizon.modules.forecasting.application import run_requests, runs
 from horizon.modules.forecasting.application.runs import RunSettings, manifest_of
 from horizon.modules.forecasting.domain.errors import InvalidRunRequest
+from horizon.modules.forecasting.domain.run_places import RunCaps, RunPlace
 from horizon.modules.forecasting.domain.runs import Pin, RunManifest, RunRequest, Stability
 from horizon.modules.forecasting.workflows import forecast_run
 from horizon.modules.forecasting.workflows.run_input import (
@@ -111,7 +112,7 @@ def test_the_worker_registers_a_request_with_the_models_of_its_environment(
     monkeypatch.setattr(forecast_run, "_tenant", lambda: TenantContext(uuid.uuid4()))
     monkeypatch.setattr(forecast_run, "_actor", lambda: audit.Actor.system("test"))
     asked: Any = SimpleNamespace(
-        run_id=str(uuid.uuid4()), manifest="", request=request_json(REQUEST), requested_by=None
+        run_id=str(uuid.uuid4()), manifest="", request=request_json(REQUEST), requested_by=None, max_series=0
     )
     made = forecast_run.ForecastActivities(None, None, "test", pretrained=on)  # type: ignore[arg-type]
     asyncio.run(made.register(asked))
@@ -177,17 +178,25 @@ def test_a_request_that_cannot_make_a_run_is_refused(change: dict[str, object]) 
 def test_a_run_is_started_for_the_user_who_asks(
     monkeypatch: pytest.MonkeyPatch, actor: audit.Actor, requested_by: str | None
 ) -> None:
+    started: list[tuple[uuid.UUID, str | None]] = []
+
     async def record(*_: object, **__: object) -> None: ...
 
-    async def start(_: TenantContext, __: RunRequest, run_id: uuid.UUID, user: str | None) -> uuid.UUID:
-        assert user == requested_by
-        return run_id
+    async def start(_: TenantContext, __: RunRequest, place: RunPlace, user: str | None) -> uuid.UUID:
+        started.append((place.run_id, user))
+        return place.run_id
+
+    async def in_place(_: object, __: object, run_id: uuid.UUID, caps: RunCaps, start: Any, **___: object) -> None:
+        await start(RunPlace(run_id, caps.series_per_run))
 
     monkeypatch.setattr(audit, "record", record)
-    acme, run_id, connection = TenantContext(uuid.uuid4()), uuid.uuid4(), object()
-    asked: Any = run_requests.request_run(connection, start, acme, REQUEST, run_id, actor=actor)  # type: ignore[arg-type]
+    monkeypatch.setattr(run_requests, "start_in_place", in_place)
+    acme, run_id = TenantContext(uuid.uuid4()), uuid.uuid4()
+    nothing: Any = object()  # the connection and the snapshot, which go through
+    asked: Any = run_requests.request_run(nothing, start, acme, REQUEST, run_id, nothing, RunCaps(1, 1), actor=actor)
 
-    assert asyncio.run(asked) == run_id
+    asyncio.run(asked)
+    assert started == [(run_id, requested_by)]
 
 
 def test_a_run_started_before_the_segments_goes_on_without_them() -> None:

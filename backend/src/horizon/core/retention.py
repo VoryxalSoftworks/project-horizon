@@ -128,6 +128,7 @@ POSTGRESQL: Mapping[str, Retention] = {
     "forecasting.run_pins": _PLAN,
     "forecasting.run_projections": _RUN,
     "forecasting.run_schedules": _CONFIGURATION,
+    "forecasting.run_starts": _until_erased(RecordClass.TECHNICAL),  # the next start deletes those of two days ago
     "forecasting.runs": _RUN,
     "identity.api_keys": _until_erased(RecordClass.EVIDENCE),
     "identity.user_preferences": _MEMBER,

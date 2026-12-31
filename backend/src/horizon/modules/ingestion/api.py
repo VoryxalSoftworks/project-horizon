@@ -77,7 +77,12 @@ from horizon.modules.ingestion.application.parts import (
 from horizon.modules.ingestion.application.placed import place_upload, record_placed_upload
 from horizon.modules.ingestion.application.plan_signer import PlanSigner, plan_signer_from_settings
 from horizon.modules.ingestion.application.quality import get_report, get_severity, list_series, set_severity
-from horizon.modules.ingestion.application.readiness import GrainReadiness, get_readiness
+from horizon.modules.ingestion.application.readiness import (
+    GrainReadiness,
+    get_readiness,
+    profile_snapshot,
+    series_count,
+)
 from horizon.modules.ingestion.application.serving import LoadedHistory, load_history
 from horizon.modules.ingestion.application.snapshots import (
     get_inventory_snapshot,
@@ -333,6 +338,8 @@ __all__ = [
     "find_mapping",
     "get_batch",
     "get_readiness",
+    "profile_snapshot",
+    "series_count",
     "get_severity",
     "get_inventory_snapshot",
     "get_report",

@@ -43,6 +43,7 @@ from horizon.modules.forecasting.application.comparison import comparable
 from horizon.modules.forecasting.application.forecast import ForecastInputs, forecast_series
 from horizon.modules.forecasting.application.pretrained import run_models
 from horizon.modules.forecasting.application.profiling import ProfilingInputs, profile_series
+from horizon.modules.forecasting.application.run_places import check_series
 from horizon.modules.forecasting.domain.errors import (
     ForecastingError,
     HistoryTooShort,
@@ -364,6 +365,29 @@ async def register_run(
             extra={"run_id": str(run_id), "recorded": run.code_version, "current": code_version},
         )
     return run
+
+
+async def refuse_too_many_series(
+    unit_of_work: UnitOfWork,
+    context: TenantContext,
+    run_id: UUID,
+    max_series: int,
+    *,
+    storage: ObjectStorage | None = None,
+) -> None:
+    """Raise `TooManySeries` for a run whose snapshot has more than `max_series` (0: a run started without the cap).
+    With `storage`, a snapshot that nobody counted is read and counted first, once: the count is kept."""
+    if not max_series:
+        return
+    run = await get_run(unit_of_work, context, run_id)
+    snapshot = await ingestion.get_snapshot(unit_of_work, context, run.snapshot_id)
+    async with unit_of_work.transaction(context) as connection:
+        settled = await check_series(connection, snapshot, max_series)
+    if settled or storage is None:
+        return
+    await ingestion.profile_snapshot(unit_of_work, storage, context, snapshot.batch_id)
+    async with unit_of_work.transaction(context) as connection:
+        await check_series(connection, snapshot, max_series)
 
 
 async def get_run(unit_of_work: UnitOfWork, context: TenantContext, run_id: UUID) -> RunRecord:

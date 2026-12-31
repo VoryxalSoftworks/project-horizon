@@ -6,6 +6,7 @@ data. Light, as `starter.py`: nothing here imports the `ml` group.
 
 from __future__ import annotations
 
+import logging
 from datetime import datetime, timedelta
 from typing import Literal
 from uuid import UUID
@@ -20,11 +21,15 @@ from horizon.core.workflows.conventions import workflow_id
 from horizon.core.workflows.runs import StartedRuns
 from horizon.modules.audit import api as audit
 from horizon.modules.forecasting.application.run_requests import check_snapshot, request_run
+from horizon.modules.forecasting.domain.errors import RunLimitReached
+from horizon.modules.forecasting.domain.run_places import RunCaps, RunPlace
 from horizon.modules.forecasting.domain.runs import RunRequest, RunStatus
 from horizon.modules.forecasting.infrastructure import runs_table
 from horizon.modules.forecasting.workflows.run_input import RUN_KIND
 from horizon.modules.forecasting.workflows.starter import start_forecast_run
 from horizon.modules.ingestion import api as ingestion
+
+logger = logging.getLogger("horizon.forecasting")
 
 SCOPE = "default"
 WEEK = timedelta(weeks=1)
@@ -35,11 +40,14 @@ MAX_WINDOW = 260  # weeks of history: five years
 
 
 class FirstRuns:
-    def __init__(self, unit_of_work: UnitOfWork, client: Client, grants: TenantGrants, runs: StartedRuns) -> None:
+    def __init__(
+        self, unit_of_work: UnitOfWork, client: Client, grants: TenantGrants, runs: StartedRuns, caps: RunCaps
+    ) -> None:
         self._unit_of_work = unit_of_work
         self._client = client
         self._grants = grants
         self._runs = runs
+        self._caps = caps
 
     async def progress(
         self, context: TenantContext, run_id: UUID, now: datetime
@@ -75,7 +83,8 @@ class FirstRuns:
         actor: audit.Actor,
     ) -> None:
         """Start the run on all the weekly history of the snapshot, from the week after its last one. Starting it again
-        starts nothing."""
+        starts nothing. Without a free place it starts nothing either: the run stays `absent`, and the caller asks
+        again."""
         window = (await ingestion.get_snapshot(self._unit_of_work, context, snapshot_id)).window
         if window is None:
             raise ValueError("the snapshot has no rows")
@@ -93,11 +102,14 @@ class FirstRuns:
             origins=ORIGINS,
         )
 
-        async def start(context: TenantContext, request: RunRequest, run_id: UUID, asked_by: str | None) -> UUID:
+        async def start(context: TenantContext, request: RunRequest, place: RunPlace, asked_by: str | None) -> UUID:
             return await start_forecast_run(
-                self._client, self._grants, self._runs, context, request, run_id=run_id, requested_by=asked_by
+                self._client, self._grants, self._runs, context, request, place, requested_by=asked_by
             )
 
-        await check_snapshot(self._unit_of_work, context, request)
-        async with self._unit_of_work.transaction(context) as connection:
-            await request_run(connection, start, context, request, run_id, actor=actor)
+        snapshot = await check_snapshot(self._unit_of_work, context, request)
+        try:
+            async with self._unit_of_work.transaction(context) as connection:
+                await request_run(connection, start, context, request, run_id, snapshot, self._caps, actor=actor)
+        except RunLimitReached:
+            logger.info("the first forecast run waits for a free place")

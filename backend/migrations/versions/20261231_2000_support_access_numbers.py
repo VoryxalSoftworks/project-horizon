@@ -13,7 +13,7 @@ database gives out (issue #596, ADR-0034).
   number of a series. `support.reading` is that of d7a4c2e81b56 with the two names.
 
 Revision ID: 4b9e2d7f6a35
-Revises: 7b2e9f4c6a18
+Revises: 6d2f8b4c1e97
 Create Date: 2026-12-31 20:00:00
 """
 
@@ -24,7 +24,7 @@ from alembic import op
 from horizon.core.tenant_tables import tenant_isolation_statements
 
 revision: str = "4b9e2d7f6a35"
-down_revision: str | Sequence[str] | None = "7b2e9f4c6a18"
+down_revision: str | Sequence[str] | None = "6d2f8b4c1e97"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

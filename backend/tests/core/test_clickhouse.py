@@ -160,10 +160,12 @@ def test_a_cluster_makes_replicated_tables_on_every_node_with_the_same_checksums
     tables = [s for m in cluster for s in m.statements if s.startswith("CREATE TABLE")]
     assert [m.sha256 for m in cluster] == [m.sha256 for m in one_node]
     merged = [s for s in tables if "ENGINE = Merge(horizon_x, " in s]  # no rows of their own to replicate
-    assert (len(tables), len(merged)) == (19, 3)
+    assert (len(tables), len(merged)) == (20, 3)
     assert all(" ON CLUSTER horizon\n" in s for s in tables)
     assert all("ENGINE = Replicated" in s for s in tables if s not in merged)
-    assert not any("ON CLUSTER" in s for m in cluster for s in m.statements if not s.startswith("CREATE TABLE"))
+    views = [s for m in cluster for s in m.statements if s.startswith("CREATE VIEW")]
+    assert all(" ON CLUSTER horizon\n" in s for s in views)
+    assert not any("ON CLUSTER" in s for m in cluster for s in m.statements if s not in tables and s not in views)
 
 
 def test_a_cluster_name_is_an_identifier() -> None:

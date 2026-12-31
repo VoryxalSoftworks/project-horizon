@@ -62,6 +62,7 @@ def test_every_clickhouse_column_that_can_hold_text_is_declared(clickhouse_datab
             rows = await clickhouse.query(
                 admin,
                 "SELECT table, name FROM system.columns WHERE database = {db:String} "
+                "AND table NOT IN (SELECT name FROM system.tables WHERE database = {db:String} AND engine = 'View') "
                 "AND match(type, 'String|JSON|Object|Dynamic|Variant|IPv[46]|Enum')",
                 {"db": clickhouse_database},
             )

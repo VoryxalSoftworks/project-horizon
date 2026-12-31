@@ -486,6 +486,7 @@ CLICKHOUSE_COLUMNS: Mapping[str, tuple[str, ...]] = {
     "plan_folds_by_code": _SERIES,
     "schema_migrations": ("name", "sha256"),
     "snapshot_files": ("source",),
+    "support_keys": ("what", "key_hash"),
 }
 
 

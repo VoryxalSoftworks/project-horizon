@@ -928,7 +928,8 @@ export interface paths {
          * Start Run
          * @description Start a forecast run of a committed snapshot. The run computes in the background: poll
          *     `GET /v1/forecast-runs/{id}` (404 until the worker registers it, then `running`, then `completed` or
-         *     `failed`, with its `error_code`). A request that can never make a run of its data is refused.
+         *     `failed`, with its `error_code`). A request that can never make a run of its data is refused, and so is one for
+         *     more series than a run may have, or while the tenant has as many unfinished runs as it may.
          */
         post: operations["start_run_v1_forecast_runs_post"];
         delete?: never;
@@ -8879,7 +8880,7 @@ export interface components {
             finished_at: string | null;
             /**
              * Error Code
-             * @description Why it failed: `history_too_short`, `run_timed_out`, `run_lost` (it stopped before its end and nobody marked it), `run_inputs_changed`, `run_outputs_invalid`, `model_weights_unavailable`, or `run_failed` for anything else. Null for a run that did not fail, or failed before reasons were kept
+             * @description Why it failed: `history_too_short`, `too_many_series`, `run_timed_out`, `run_lost` (it stopped before its end and nobody marked it), `run_inputs_changed`, `run_outputs_invalid`, `model_weights_unavailable`, or `run_failed` for anything else. Null for a run that did not fail, or failed before reasons were kept
              */
             error_code: string | null;
             /**
@@ -9070,7 +9071,7 @@ export interface components {
             finished_at: string | null;
             /**
              * Error Code
-             * @description Why it failed: `history_too_short`, `run_timed_out`, `run_lost` (it stopped before its end and nobody marked it), `run_inputs_changed`, `run_outputs_invalid`, `model_weights_unavailable`, or `run_failed` for anything else. Null for a run that did not fail, or failed before reasons were kept
+             * @description Why it failed: `history_too_short`, `too_many_series`, `run_timed_out`, `run_lost` (it stopped before its end and nobody marked it), `run_inputs_changed`, `run_outputs_invalid`, `model_weights_unavailable`, or `run_failed` for anything else. Null for a run that did not fail, or failed before reasons were kept
              */
             error_code: string | null;
             /**
@@ -18768,7 +18769,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Idempotency-Key in use */
+            /** @description Idempotency-Key in use; Forecast run limit reached */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -18776,7 +18777,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "idempotency_key_in_use";
+                        code?: "idempotency_key_in_use" | "run_limit_reached";
                     };
                 };
             };
@@ -18792,7 +18793,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Idempotency-Key reused with another request; Invalid forecast run request; Request validation failed */
+            /** @description Idempotency-Key reused with another request; Invalid forecast run request; Too many series for a forecast run; Request validation failed */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -18800,7 +18801,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "idempotency_key_reused" | "invalid_run_request" | "validation_failed";
+                        code?: "idempotency_key_reused" | "invalid_run_request" | "too_many_series" | "validation_failed";
                     };
                 };
             };

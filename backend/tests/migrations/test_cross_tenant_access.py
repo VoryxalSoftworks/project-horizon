@@ -1147,6 +1147,7 @@ def world(file_stack: Any) -> Iterator[tuple[World, asyncio.Runner]]:  # noqa: A
     """Built once for the file, on one event loop: the clients belong to it."""
     file_stack.monkeypatch.setattr(flags, "REGISTRY", (FLAG,))
     own_cache(file_stack.monkeypatch)
+    file_stack.monkeypatch.setenv("HORIZON_LIMITS_RUN_CONCURRENCY", "100")  # nobody ends the runs that the sweep starts
     with asyncio.Runner() as runner:
         opened = AsyncExitStack[Any]()
         try:
