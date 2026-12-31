@@ -4,6 +4,8 @@ test_support_numbers_isolation.py.
 
 Run `make up` first, then `pytest -m integration`."""
 
+# ci: about 140 s
+
 from __future__ import annotations
 
 import asyncio

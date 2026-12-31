@@ -33,7 +33,7 @@ class SupportKeysActivities:
                 "no tenant context: activities run behind TenantGrantInterceptor", non_retryable=True
             )
         if self._clickhouse is None:
-            raise ApplicationError("support's numbers are in ClickHouse; set HORIZON_CH_*", non_retryable=True)
+            return 0  # an environment without ClickHouse has no numbers to open
         try:
             return await copy_key_hashes(self._unit_of_work, self._clickhouse, context, UUID(arg.access_id))
         except SupportLoginMissing as error:

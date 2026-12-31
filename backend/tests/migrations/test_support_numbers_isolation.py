@@ -2,6 +2,8 @@
 #596, ADR-0034): what the store refuses whatever the console's code does. The tables and views come from its
 catalog, so one that is added later is attacked as it is."""
 
+# ci: about 60 s
+
 from __future__ import annotations
 
 import asyncio
