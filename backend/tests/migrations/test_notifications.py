@@ -177,8 +177,9 @@ def test_the_tables_take_every_kind_of_notice(migrated: str, tenants: list[Tenan
                 await tables.add_notice(
                     connection, w.acme.tenant_id, uuid7(), "ana", kind, about, scope, Channels(mail=False)
                 )
-        listed = {kind for kind, _ in await w.listed("ana")}
-        assert listed == {kind.value for kind in NoticeKind}
+        every = PageParams(limit=len(NoticeKind), cursor=None)
+        found, _ = await notices.list_notices(w.api, w.acme, "ana", every, unread=False)
+        assert {one.kind for one in found} == set(NoticeKind)
         chosen = {kind: Channels(mail=False) for kind in NoticeKind if kind not in ALWAYS_TOLD}
         assert await notices.set_channels(w.api, w.acme, "ana", chosen) == chosen
 
