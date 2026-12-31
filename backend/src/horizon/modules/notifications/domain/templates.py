@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from datetime import date
 from typing import Literal
 
-from horizon.modules.notifications.domain.notices import NoticeKind
+from horizon.modules.notifications.domain.notices import OF_A_DAY, NoticeKind
 
 MailLanguage = Literal["pt-BR", "en"]
 DEFAULT_LANGUAGE: MailLanguage = "pt-BR"
@@ -102,6 +102,27 @@ TEMPLATES: dict[NoticeKind, dict[MailLanguage, Template]] = {
             "The certificate or the client secret that connects Horizon to your company's identity provider is valid "
             "until {scope}. After that, the company's people may not be able to sign in. Enter the new one before that "
             "day:\n\n"
+            "{link}\n\n"
+            "You received this e-mail because you are an administrator of your company in Horizon.\n",
+        ),
+    },
+    # Its scope is the last day too. The key is not named.
+    NoticeKind.SCIM_KEY_ENDING: {
+        "pt-BR": Template(
+            "A chave do diretório da sua empresa no Horizon vai vencer",
+            "Olá,\n\n"
+            "A chave com que o diretório da sua empresa avisa o Horizon de quem entra e de quem sai vale até {scope}. "
+            "Depois disso, quem sair da empresa continua com acesso ao Horizon. Crie outra chave e cadastre no "
+            "diretório antes desse dia:\n\n"
+            "{link}\n\n"
+            "Você recebeu este e-mail porque administra a sua empresa no Horizon.\n",
+        ),
+        "en": Template(
+            "The key of your company's directory in Horizon is about to end",
+            "Hello,\n\n"
+            "The key with which your company's directory tells Horizon who joins and who leaves is valid until "
+            "{scope}. After that, whoever leaves the company keeps their access to Horizon. Make another key and set "
+            "it in the directory before that day:\n\n"
             "{link}\n\n"
             "You received this e-mail because you are an administrator of your company in Horizon.\n",
         ),
@@ -212,7 +233,7 @@ TEMPLATES: dict[NoticeKind, dict[MailLanguage, Template]] = {
 
 def shown(kind: NoticeKind, scope: str, language: MailLanguage) -> str:
     """A notice's scope as the mail says it: the day, when it is one."""
-    if kind is not NoticeKind.SSO_ENDING:
+    if kind not in OF_A_DAY:
         return scope
     day = date.fromisoformat(scope)
     return f"{day:%d/%m/%Y}" if language == "pt-BR" else f"{day:%B} {day.day}, {day.year}"

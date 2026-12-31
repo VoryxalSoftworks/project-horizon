@@ -1,4 +1,5 @@
-"""What a user is told, where, and how often its mail is tried (issues #115, #108, #546, #551, #553 and #45)."""
+"""What a user is told, where, and how often its mail is tried (issues #115, #108, #546, #551, #553, #45 and
+#592)."""
 
 from __future__ import annotations
 
@@ -21,10 +22,12 @@ class NoticeKind(StrEnum):
     DEADLINE_SOON = "deadline_soon"  # a day before: for the owners of an S&OP stage or a demand review, or an assignee
     DEADLINE_PASSED = "deadline_passed"  # and as it passes, while the stage, the review or the task is still open
     URGENT_PURCHASES = "urgent_purchases"  # a calculation has new urgent suggestions: for supply planners
+    SCIM_KEY_ENDING = "scim_key_ending"  # the key of the company's directory ends: for tenant admins
 
 
 # Kinds that nobody can switch off: an admin who did not see them could not say no to somebody looking at the data.
 ALWAYS_TOLD = frozenset({NoticeKind.SUPPORT_REQUESTED, NoticeKind.SUPPORT_OPENED})
+OF_A_DAY = frozenset({NoticeKind.SSO_ENDING, NoticeKind.SCIM_KEY_ENDING})  # their scope is the last day (ISO 8601)
 SUPPORT_SCOPE = "support"  # their scope: a notice has one, and these are of the whole tenant
 PURCHASES_SCOPE = "purchases"  # likewise: a purchase calculation is of the whole tenant
 
@@ -51,7 +54,7 @@ class Channels:
 class About:
     """What a notice is of: a forecast run, a comment on a plan version, an access of support, a purchase
     calculation, or the deadline of a stage or a task of an S&OP cycle or of the demand review of a plan version. Ids
-    only. None: the company's sign-in."""
+    only. None: the company's sign-in, or the key of its directory."""
 
     run_id: UUID | None = None
     plan_version_id: UUID | None = None

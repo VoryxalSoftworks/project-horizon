@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 from uuid import UUID
 
 from horizon.core.errors import HorizonError
@@ -21,6 +21,7 @@ GRANTABLE = frozenset({Permission.DATA_READ, Permission.DATA_INGEST, Permission.
 PROVISIONING = frozenset({Permission.SCIM_PROVISION})
 MAKES_PROVISIONING = frozenset({Permission.USERS_MANAGE, Permission.SSO_MANAGE})
 MAX_PROVISIONING = 2  # that work at a time: one replaces the other without a gap
+SOON = timedelta(days=30)
 
 
 @dataclass(frozen=True, slots=True)
@@ -34,6 +35,17 @@ class KeyInfo:
     created_at: datetime
     expires_at: datetime
     revoked_at: datetime | None
+    last_used_at: datetime | None = None  # kept for a provisioning key only
+
+
+@dataclass(frozen=True, slots=True)
+class ProvisioningKeys:
+    """The keys of the tenant's directory: those that work, the newest first, and the last one that ended when none
+    does."""
+
+    working: tuple[KeyInfo, ...]
+    last_ended: KeyInfo | None
+    last_called_at: datetime | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -68,6 +80,10 @@ class ApiKeyLimitReached(IdentityError):
     code = "api_key_limit_reached"
     status = 409
     title = "API key limit reached"
+
+
+def ends_soon(key: KeyInfo, now: datetime) -> bool:
+    return key.expires_at - now <= SOON
 
 
 def check_name(name: str) -> str:
