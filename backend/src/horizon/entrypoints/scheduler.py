@@ -72,6 +72,7 @@ from horizon.modules.inventory.workflows.automatic_starter import start_due_repl
 from horizon.modules.notifications import api as notifications
 from horizon.modules.planning import api as planning
 from horizon.modules.sop import api as sop
+from horizon.modules.suppliers import api as suppliers
 from horizon.modules.tenancy import api as tenancy
 from horizon.modules.trials import api as trials
 from horizon.modules.webhooks import api as webhooks
@@ -179,6 +180,14 @@ def starters(unit_of_work: UnitOfWork, client: Client, grants: TenantGrants) -> 
         del due_at  # the starter reads what is wanted
         return await start_due_replenishment(client, grants, runs, unit_of_work, context, item_id, now)
 
+    async def supplier_access(context: TenantContext, item_id: str, due_at: datetime, now: datetime) -> datetime | None:
+        del due_at  # the starter reads what is due
+        return await suppliers.start_due_access(client, grants, runs, unit_of_work, context, item_id, now)
+
+    async def supplier_copies(context: TenantContext, item_id: str, due_at: datetime, now: datetime) -> datetime | None:
+        del due_at  # likewise
+        return await suppliers.start_due_copies(client, grants, runs, unit_of_work, context, item_id, now)
+
     uploads = ingestion.TemporalStarter(client, grants, runs)
     sample_files = trials.TemporalSampleFiles(client, grants, runs)
     first_runs = FirstRuns(unit_of_work, client, grants, runs)
@@ -210,6 +219,8 @@ def starters(unit_of_work: UnitOfWork, client: Client, grants: TenantGrants) -> 
         tenancy.SUPPORT_KIND: support_access,
         trials.SAMPLE_KIND: sample_load,
         START_KIND: purchases,
+        suppliers.ACCESS_KIND: supplier_access,
+        suppliers.COPIES_KIND: supplier_copies,
         idempotency_purge.KIND: idempotency_purge.purge_starter(unit_of_work, client, grants),
         grant_runs_purge.KIND: grant_runs_purge.purge_starter(unit_of_work, client, grants),
         outbox_dispatch.KIND: outbox_dispatch.dispatch_starter(unit_of_work, client, grants),

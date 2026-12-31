@@ -12,7 +12,12 @@ def test_a_deployed_gateway_refuses_to_start_with_the_plan_key() -> None:
     settings = load_settings()
     create_app(settings, readiness_checks={})  # local: every process has the same defaults
 
-    others = ("keycloak_members_secret", "keycloak_provisioner_secret", "smtp_password")
+    others = (
+        "keycloak_members_secret",
+        "keycloak_provisioner_secret",
+        "keycloak_supplier_accounts_secret",
+        "smtp_password",
+    )
     deployed = {
         "environment": "production",
         **dict.fromkeys(others),

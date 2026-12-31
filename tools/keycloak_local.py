@@ -8,6 +8,8 @@
   refused, since `horizon-provisioner` reaches too much there and the admin API cannot set all of them.
 - The realm `horizon-platform` of infra/keycloak/horizon-platform-realm.json, imported when it is missing. Its address
   is http://localhost:8080, for this realm alone: a browser takes no security key from a page at an IP address (#548).
+- The realm `horizon-suppliers` of infra/keycloak/horizon-suppliers-realm.json (#145), imported when it is missing, with
+  the local secret of its client `horizon-supplier-accounts`.
 - The local secrets of the realm's confidential clients, `horizon-provisioner` and `horizon-members`.
 
 The realm file (infra/keycloak/horizon-realm.json) declares the clients without a secret, as every environment sets
@@ -30,7 +32,6 @@ from typing import Any
 from urllib.parse import SplitResult, urlsplit
 
 import httpx
-
 from horizon.core.settings import Settings, load_settings
 
 REALMS = Path(__file__).resolve().parents[1] / "infra/keycloak"
@@ -106,14 +107,36 @@ def bootstrap(settings: Settings, *, timeout: float = 30) -> None:
             _address_platform(http, urlsplit(base), name)
         for client_id, secret in secrets.items():
             assert secret is not None
-            client = _client(http, admin, client_id)
-            if client is None:
-                raise ValueError(f"the realm has no client {client_id}: re-import it")
-            if client.get("secret") != secret.get_secret_value():
-                client["secret"] = secret.get_secret_value()
-                http.put(
-                    f"{admin}/clients/{client['id']}", json=client
-                ).raise_for_status()
+            _set_secret(http, admin, client_id, secret.get_secret_value())
+        _suppliers(http, settings)
+
+
+def _suppliers(http: httpx.Client, settings: Settings) -> None:
+    """The realm of suppliers' people, and the secret of the client that makes their accounts."""
+    issuer, secret = (
+        settings.supplier_oidc_issuer,
+        settings.keycloak_supplier_accounts_secret,
+    )
+    if issuer is None or secret is None:
+        return
+    admin = f"/admin/realms/{issuer.rstrip('/').rpartition('/realms/')[2]}"
+    found = http.get(admin)
+    if found.status_code == 404:
+        body = realm_file(REALMS / "horizon-suppliers-realm.json")
+        http.post("/admin/realms", json=body).raise_for_status()
+    else:
+        found.raise_for_status()
+    client_id = settings.keycloak_supplier_accounts_client_id
+    _set_secret(http, admin, client_id, secret.get_secret_value())
+
+
+def _set_secret(http: httpx.Client, admin: str, client_id: str, secret: str) -> None:
+    client = _client(http, admin, client_id)
+    if client is None:
+        raise ValueError(f"the realm has no client {client_id}: re-import it")
+    if client.get("secret") != secret:
+        client["secret"] = secret
+        http.put(f"{admin}/clients/{client['id']}", json=client).raise_for_status()
 
 
 def _address_platform(

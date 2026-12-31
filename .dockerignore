@@ -5,6 +5,8 @@
 # The internal admin console (ADR-0031) is in its own two images only: infra/docker/console*.Dockerfile, each with an
 # ignore file of its own beside it, which Docker reads instead of this one.
 backend/src/horizon_console
+# The supplier portal (ADR-0036) has no image yet: until it has its own, it is in none.
+backend/src/horizon_portal
 !backend/migrations/**
 !package.json
 !pnpm-lock.yaml

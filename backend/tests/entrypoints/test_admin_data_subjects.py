@@ -24,8 +24,8 @@ EMAIL = "ana@example.test"
 def test_an_export_goes_to_a_new_file_and_nothing_of_it_is_printed(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
 ) -> None:
-    async def export(settings: Settings, user_id: UUID, reference: str) -> tenancy.Export:
-        assert (settings.pg_user, user_id, reference) == (SUBJECT, USER, "DSR-1")
+    async def export(settings: Settings, user_id: UUID, reference: str, realm: str) -> tenancy.Export:
+        assert (settings.pg_user, user_id, reference, realm) == (SUBJECT, USER, "DSR-1", "customers")
         return tenancy.Export({"user_id": USER, "account": {"email": EMAIL, "firstName": "Aná"}}, [TENANT])
 
     monkeypatch.setattr(admin, "_export_user", export)
@@ -53,8 +53,10 @@ def test_a_failed_export_leaves_no_file(monkeypatch: pytest.MonkeyPatch, tmp_pat
 def test_a_correction_is_read_from_a_file_and_only_its_fields_are_named(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
 ) -> None:
-    async def correct(settings: Settings, user_id: UUID, reference: str, correction: tenancy.Correction) -> list[UUID]:
-        assert (settings.pg_user, user_id, reference) == (SUBJECT, USER, "DSR-1")
+    async def correct(
+        settings: Settings, user_id: UUID, reference: str, correction: tenancy.Correction, realm: str
+    ) -> list[UUID]:
+        assert (settings.pg_user, user_id, reference, realm) == (SUBJECT, USER, "DSR-1", "customers")
         assert (correction.email, correction.first_name, correction.last_name) == (EMAIL, "Ana", None)
         return [TENANT]
 
@@ -94,9 +96,9 @@ def test_a_deletion_lists_what_is_kept_and_why(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
 ) -> None:
     async def delete(
-        settings: Settings, user_id: UUID, reference: str, email: str, *, leave_without_admin: bool
+        settings: Settings, user_id: UUID, reference: str, email: str, *, leave_without_admin: bool, realm: str
     ) -> tenancy.Deletion:
-        assert (settings.pg_user, user_id, reference) == (SUBJECT, USER, "DSR-1")
+        assert (settings.pg_user, user_id, reference, realm) == (SUBJECT, USER, "DSR-1", "customers")
         assert (email.strip(), leave_without_admin) == (EMAIL, True)
         return tenancy.Deletion([TENANT], deleted=4, cleared=1, without_admin=[TENANT])
 
@@ -124,3 +126,22 @@ def test_a_refused_deletion_exits_1_with_its_reason(
     address.write_text(EMAIL, encoding="utf-8")
     assert admin.main(["user-delete", *WHO, "--email-file", str(address)]) == 1
     assert f"{error.code}: {error}" in capsys.readouterr().err
+
+
+def test_a_suppliers_person_is_corrected_in_their_own_realm_and_has_no_name(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    asked = []
+
+    async def correct(*given: object) -> list[UUID]:
+        asked.append(given[-1])
+        return [TENANT]
+
+    monkeypatch.setattr(admin, "_correct_user", correct)
+    changes = tmp_path / "changes.json"
+    of_a_supplier = ["user-correct", *WHO, "--realm", "suppliers", "--changes", str(changes)]
+    changes.write_text(json.dumps({"email": EMAIL, "first_name": "Ana"}), encoding="utf-8")
+    assert admin.main(of_a_supplier) == 2 and asked == []
+    changes.write_text(json.dumps({"email": EMAIL}), encoding="utf-8")
+    assert admin.main(of_a_supplier) == 0 and asked == ["suppliers"]
+    assert EMAIL not in capsys.readouterr().out

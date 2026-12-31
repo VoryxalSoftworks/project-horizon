@@ -120,7 +120,8 @@ copy in the audit bucket (HORIZON_AUDIT_BUCKET), and the same command writes the
 It needs the settings of every store, the ClickHouse administrator's included, and the lake identity `offboard`.
 `user-export`, `user-correct` and `user-delete` answer a user who asks for their data, its correction or its deletion
 (ADR-0027, docs/04-operations/data-subject-requests.md), in Keycloak and in every tenant, with the database role
-`subject_rt`, which no running process holds either. Personal data goes in and out through files, never through the
+`subject_rt`, which no running process holds either. `--realm suppliers` is for a person of a supplier (ADR-0036), whose
+account the client `horizon-supplier-accounts` reaches. Personal data goes in and out through files, never through the
 command line or the output, which shells, job definitions and logs keep. `user-delete` cannot be undone.
 Every command here makes the context of a tenant it acts for with `horizon.core.operator.operator_context` (ADR-0021).
 
@@ -189,6 +190,7 @@ from horizon.modules.forecasting.application.run_retention import preview_runs
 from horizon.modules.forecasting.domain.errors import ForecastingError
 from horizon.modules.forecasting.workflows.retention_starter import start_redrive
 from horizon.modules.planning import api as planning
+from horizon.modules.suppliers import api as suppliers
 from horizon.modules.tenancy import api as tenancy
 from horizon.modules.trials import api as trials
 
@@ -200,6 +202,7 @@ _CLOSING = frozenset({"tenant-close", "tenant-reopen"})
 _ERASING = frozenset({"tenant-erase-preview", "tenant-erase", "tenant-certify"})
 # Commands that answer a data subject, with a database role of their own (ADR-0027).
 _SUBJECT = frozenset({"user-export", "user-correct", "user-delete"})
+CUSTOMERS, SUPPLIERS = "customers", "suppliers"  # the realms of a data subject's account
 _NEW_ADMIN = "make someone one with set-member-roles --role tenant-admin"
 _IDENTITY_TIMEOUT = 10.0  # seconds per call to Keycloak's admin API
 _INVOICE_WAIT = 600.0  # seconds for a customer's last invoices, which take a few: a worker may be starting
@@ -569,6 +572,11 @@ async def _erasure(
     try:
         async with httpx.AsyncClient(timeout=_IDENTITY_TIMEOUT) as http:
             directory = tenancy.KeycloakOrganizations.from_settings(settings, http)
+            supplier_accounts = (
+                None
+                if settings.keycloak_supplier_accounts_secret is None
+                else tenancy.KeycloakOrganizations.for_suppliers(settings, http)
+            )
             unit_of_work = UnitOfWork(engine)
 
             async def known_users() -> list[UUID]:
@@ -578,6 +586,7 @@ async def _erasure(
                 tenancy.ClickHouseStore(clickhouse, administrator, identities, context),
                 tenancy.LakeStore(storage, context),
                 tenancy.IdentityStore(directory, tenant_id, known_users),
+                suppliers.SupplierAccountStore(unit_of_work, context, supplier_accounts),
             ]
             workflows = tenancy.TemporalWorkflows(await connect(settings), context)
             yield unit_of_work, context, stores, workflows
@@ -632,7 +641,15 @@ async def _certify_tenant(settings: Settings, tenant_id: UUID, slug: str, refere
         bucket.close()
 
 
-async def _export_user(settings: Settings, user_id: UUID, reference: str) -> tenancy.Export:
+def _subjects(settings: Settings, http: httpx.AsyncClient, realm: str) -> tenancy.SubjectDirectory:
+    """Where the accounts of the realm are: the customers' users, or suppliers' people (ADR-0036)."""
+    customers = tenancy.KeycloakOrganizations.from_settings(settings, http)
+    if realm == CUSTOMERS:
+        return customers
+    return tenancy.SupplierSubjects(tenancy.KeycloakOrganizations.for_suppliers(settings, http), customers)
+
+
+async def _export_user(settings: Settings, user_id: UUID, reference: str, realm: str) -> tenancy.Export:
     engine = create_database_engine(settings)
     try:
         async with httpx.AsyncClient(timeout=_IDENTITY_TIMEOUT) as http:
@@ -641,15 +658,16 @@ async def _export_user(settings: Settings, user_id: UUID, reference: str) -> ten
                 user_id=user_id,
                 reference=reference,
                 actor=Actor.operator("user-export"),
-                directory=tenancy.KeycloakOrganizations.from_settings(settings, http),
+                directory=_subjects(settings, http, realm),
                 contexts=operator_context,
+                of_suppliers=realm != CUSTOMERS,
             )
     finally:
         await engine.dispose()
 
 
 async def _correct_user(
-    settings: Settings, user_id: UUID, reference: str, correction: tenancy.Correction
+    settings: Settings, user_id: UUID, reference: str, correction: tenancy.Correction, realm: str
 ) -> list[UUID]:
     engine = create_database_engine(settings)
     try:
@@ -660,15 +678,16 @@ async def _correct_user(
                 correction=correction,
                 reference=reference,
                 actor=Actor.operator("user-correct"),
-                directory=tenancy.KeycloakOrganizations.from_settings(settings, http),
+                directory=_subjects(settings, http, realm),
                 contexts=operator_context,
+                of_suppliers=realm != CUSTOMERS,
             )
     finally:
         await engine.dispose()
 
 
 async def _delete_user(
-    settings: Settings, user_id: UUID, reference: str, email: str, *, leave_without_admin: bool
+    settings: Settings, user_id: UUID, reference: str, email: str, *, leave_without_admin: bool, realm: str
 ) -> tenancy.Deletion:
     engine = create_database_engine(settings)
     try:
@@ -680,8 +699,9 @@ async def _delete_user(
                 reference=reference,
                 leave_without_admin=leave_without_admin,
                 actor=Actor.operator("user-delete"),
-                directory=tenancy.KeycloakOrganizations.from_settings(settings, http),
+                directory=_subjects(settings, http, realm),
                 contexts=operator_context,
+                of_suppliers=realm != CUSTOMERS,
             )
     finally:
         await engine.dispose()
@@ -936,7 +956,7 @@ def _subject_command(arguments: argparse.Namespace, settings: Settings) -> int:
         written = False
         try:
             with os.fdopen(output, "wb") as file:
-                made = asyncio.run(_export_user(settings, arguments.user, arguments.reference))
+                made = asyncio.run(_export_user(settings, arguments.user, arguments.reference, arguments.realm))
                 content = json.dumps(made.document, default=str, ensure_ascii=False, indent=2).encode()
                 file.write(content)
             written = True
@@ -953,7 +973,10 @@ def _subject_command(arguments: argparse.Namespace, settings: Settings) -> int:
         return 2
     if arguments.command == "user-correct":
         correction = tenancy.correction_of(values if isinstance(values, dict) else {})
-        tenants = asyncio.run(_correct_user(settings, arguments.user, arguments.reference, correction))
+        if arguments.realm == SUPPLIERS and correction.fields != ["email"]:
+            print("user-correct: a supplier's person has an address and no name", file=sys.stderr)
+            return 2
+        tenants = asyncio.run(_correct_user(settings, arguments.user, arguments.reference, correction, arguments.realm))
         print(f"corrected: {', '.join(correction.fields)}; audited in {len(tenants)} tenant(s)")
         return 0
     print("the user is locked out first; the deletion goes on about 6 minutes later", file=sys.stderr)
@@ -964,6 +987,7 @@ def _subject_command(arguments: argparse.Namespace, settings: Settings) -> int:
             arguments.reference,
             given,
             leave_without_admin=arguments.leave_without_admin,
+            realm=arguments.realm,
         )
     )
     print(
@@ -1162,6 +1186,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     for command in (export, correct, erase):
         command.add_argument("--user", type=UUID, required=True, help="the user's Keycloak id (`sub`)")
         command.add_argument("--reference", required=True, help="the id of the request in the register, no names")
+        command.add_argument(
+            "--realm",
+            choices=(CUSTOMERS, SUPPLIERS),
+            default=CUSTOMERS,
+            help="where the account is: a customer's user, or a person of a supplier (default: %(default)s)",
+        )
     seal = commands.add_parser("audit-seal", help="seal the tenants' closed audit days into locked digests")
     check = commands.add_parser("audit-check", help="compare a period of the tenants' audit log with its digests")
     due = commands.add_parser("audit-enroll", help="make tenants' daily audit seal and check due")

@@ -25,6 +25,7 @@ class ActorType(StrEnum):
     AGENT = "agent"  # id: the Bridge Agent's id, from its verified client certificate (#103)
     API_KEY = "api_key"  # id: the id of the API key that called (ADR-0024)
     PLATFORM_ADMIN = "platform_admin"  # id: the subject of a person of the Horizon team in their own realm (ADR-0031)
+    SUPPLIER_USER = "supplier_user"  # id: the subject of a supplier's person in their own realm (ADR-0036)
 
 
 @dataclass(frozen=True, slots=True)

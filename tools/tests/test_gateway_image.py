@@ -47,3 +47,13 @@ def test_no_other_image_ships_or_starts_the_admin_console() -> None:
         if not dockerfile.name.startswith("console"):
             assert "horizon_console" not in dockerfile.read_text(encoding="utf-8"), dockerfile.name
             assert not dockerfile.with_name(f"{dockerfile.name}.dockerignore").exists(), dockerfile.name
+
+
+def test_no_image_ships_the_supplier_portal() -> None:
+    """It is for people from outside (ADR-0036): it gets an image of its own, or none."""
+    context = (ROOT / ".dockerignore").read_text(encoding="utf-8").splitlines()
+
+    assert context.index("backend/src/horizon_portal") > context.index("!backend/src/**")
+    for each in (ROOT / "infra/docker").glob("*.Dockerfile*"):
+        text = each.read_text(encoding="utf-8")
+        assert "horizon_portal" not in text and "apps/portal" not in text, each.name

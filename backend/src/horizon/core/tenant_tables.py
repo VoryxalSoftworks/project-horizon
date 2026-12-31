@@ -49,10 +49,26 @@ _EXEMPT = (
     "ARRAY[" + ", ".join(f"'{name}'" for name in CROSS_TENANT_INDEX_COLUMNS) + "])"
 )
 
+# The second tenant table read across tenants (ADR-0036): which tenants let a supplier's person in. Its rows are
+# isolated as every table's, and one more policy shows the owner's functions the rows of the person that the transaction
+# names. It may be there only while the table holds these two ids, and with exactly this condition.
+PERSON_DIRECTORY = "suppliers.directory"
+PERSON_SETTING = "app.supplier_person"
+_PERSON_CONDITION = "(person_id = NULLIF(current_setting(''app.supplier_person''::text, true), ''''::text))"
+_PERSON_POLICY = (
+    f"(n.nspname || '.' || c.relname = '{PERSON_DIRECTORY}' AND p.polcmd = 'r' "  # noqa: S608 - module constants only
+    "AND p.polroles = ARRAY[(SELECT r.oid FROM pg_roles r WHERE r.rolname = 'horizon_owner')] "
+    f"AND pg_get_expr(p.polqual, p.polrelid) = '{_PERSON_CONDITION}' "
+    "AND (SELECT array_agg(a.attname || ' ' || format_type(a.atttypid, a.atttypmod) ORDER BY a.attname::text) "
+    "FROM pg_attribute a WHERE a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped) = "
+    "ARRAY['person_id text', 'tenant_id uuid'])"
+)
+
 # Tenant relations without proper isolation. Proper: a table (or partition) with RLS enabled and forced, the
 # `tenant_isolation` policy for every command and every role with exactly `_CONDITION`, and no other permissive
 # policy that could widen it (restrictive ones only narrow). Materialized views and foreign tables with a
-# `tenant_id` are always listed: they cannot be isolated this way. `CROSS_TENANT_INDEX` is the one exception.
+# `tenant_id` are always listed: they cannot be isolated this way. `CROSS_TENANT_INDEX` is exempt, and
+# `PERSON_DIRECTORY` may have its one policy more.
 UNISOLATED_TENANT_TABLES = f"""
 SELECT n.nspname || '.' || c.relname AS name
 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
@@ -66,7 +82,7 @@ WHERE c.relkind IN ('r', 'p', 'm', 'f')
                 AND p.polroles = '{{0}}'
                 AND pg_get_expr(p.polqual, p.polrelid) = '{_SQL_CONDITION}'
                 AND pg_get_expr(p.polwithcheck, p.polrelid) = '{_SQL_CONDITION}')
-    AND NOT EXISTS (SELECT FROM pg_policy p WHERE p.polrelid = c.oid AND p.polpermissive
+    AND NOT EXISTS (SELECT FROM pg_policy p WHERE p.polrelid = c.oid AND p.polpermissive AND NOT {_PERSON_POLICY}
                     AND (coalesce(pg_get_expr(p.polqual, p.polrelid), '{_SQL_CONDITION}') <> '{_SQL_CONDITION}'
                          OR coalesce(pg_get_expr(p.polwithcheck, p.polrelid), '{_SQL_CONDITION}')
                             <> '{_SQL_CONDITION}'))

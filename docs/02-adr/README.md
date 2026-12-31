@@ -21,7 +21,7 @@ Use [`template.md`](template.md). Number ADRs sequentially. Open them as pull re
 | [0013](0013-copilot-semantic-layer.md) | Copilot queries through a semantic layer, never raw SQL | Accepted | 2026-12-09 |
 | [0014](0014-separate-ingestion-gateway.md) | Run the Bridge ingestion gateway as a separate service | Accepted | 2026-12-10 |
 | [0015](0015-isolated-forecast-compute-per-run.md) | Isolated forecast compute: one tenant per Ray cluster, one cluster per run | Accepted | 2026-12-10 |
-| [0016](0016-tenant-context-and-least-privilege-credentials.md) | Mint tenant context in few places; least-privilege, tenant-bound credentials | Accepted, amended by 0021, 0024 and 0034 | 2026-12-10 |
+| [0016](0016-tenant-context-and-least-privilege-credentials.md) | Mint tenant context in few places; least-privilege, tenant-bound credentials | Accepted, amended by 0021, 0024, 0034 and 0036 | 2026-12-10 |
 | [0017](0017-zero-cost-sandbox-on-a-portable-platform-contract.md) | Make a zero-cost `sandbox` the first environment, built on a portable platform contract | Accepted | 2026-12-10 |
 | [0018](0018-reject-stale-plan-edits.md) | Reject stale absolute plan edits | Accepted, amended by 0025 | 2026-12-10 |
 | [0019](0019-merge-when-ready-workflow.md) | Squash-merge green pull requests by workflow | Accepted | 2026-12-12 |
@@ -41,3 +41,4 @@ Use [`template.md`](template.md). Number ADRs sequentially. Open them as pull re
 | [0033](0033-provision-people-over-scim.md) | Provision people over SCIM with a key that can only end and restore access | Accepted, amended by 0035 | 2026-12-29 |
 | [0034](0034-support-access-approved-by-the-tenant.md) | Open a tenant's data to support only through an approval that the database checks | Accepted | 2026-12-29 |
 | [0035](0035-take-roles-away-by-scim-groups.md) | Take roles away by SCIM groups, and leave giving them to the sign-in | Accepted | 2026-12-29 |
+| [0036](0036-let-suppliers-in-through-a-door-of-their-own.md) | Let suppliers in through a door of their own | Accepted | 2026-12-30 |
