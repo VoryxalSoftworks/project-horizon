@@ -64,6 +64,8 @@ from test_upload_routes import CSV, HeaderIdentity, mapping_body
 from horizon.core import live as hubs
 from horizon.core.cache import CachedResource
 from horizon.core.clickhouse import provision_tenant
+from horizon.core.clickhouse_support import ensure_support_users
+from horizon.core.database import create_database_engine
 from horizon.core.db_roles import ADMIN, CONSOLE, INGEST, WORKER, local_password
 from horizon.core.grants import TenantGrant, TenantGrants
 from horizon.core.http.conventions import calls
@@ -577,6 +579,11 @@ class World:
                 self.acme.tenant_id,
                 f"SELECT count() AS n FROM {name}",  # noqa: S608 - from the catalog
             )
+        found["clickhouse support_keys"] = await self.projections.clickhouse.query(  # which no user of a tenant reads
+            self.projections.admin,
+            "SELECT count() AS n FROM support_keys WHERE tenant_id = {tenant:UUID}",
+            {"tenant": self.acme.tenant_id},
+        )
         return found
 
 
@@ -598,6 +605,11 @@ async def build(stack: Any, opened: AsyncExitStack[Any]) -> World:  # noqa: ANN4
     projections = await opened.enter_async_context(serving())
     for tenant in (acme, globex):
         await provision_tenant(projections.clickhouse, projections.admin, projections.identities, tenant.tenant_id)
+    engine = create_database_engine(load_settings(local_database_role=ADMIN))
+    try:
+        await ensure_support_users(projections.clickhouse, projections.admin, engine)
+    finally:
+        await engine.dispose()
     work, storage = await opened.enter_async_context(runtime(WORKER))
     _, bucket = await opened.enter_async_context(runtime(ADMIN))
     settings = load_settings(local_database_role=ADMIN)
@@ -960,7 +972,8 @@ async def fill(world: World) -> None:
     # A support access in the state each step starts from, each asked for by a platform admin of its own.
     step = "POST /v1/support-accesses/{access_id}"
     async with runtime(CONSOLE) as (console, _):
-        for last in ("approve", "decline", "end"):
+        # One more stays open, whose keys the worker copies.
+        for last in ("keys", "approve", "decline", "end"):
             asker = Actor.platform_admin(f"before-{last}")
             made = await tenancy.ask_for_support_access(
                 console, acme, reason="Before the test of this step", hours=1, actor=asker
@@ -969,6 +982,11 @@ async def fill(world: World) -> None:
     # The one to end is opened; `approve` has a row of its own.
     opened = await api.http.request(
         "POST", f"/v1/support-accesses/{world.ids['access_id']}:approve", headers=dict(api.headers[acme])
+    )
+    assert opened.status_code == 200, opened.text
+    world.inputs["access_id"] = world.ids.pop(f"{step}:keys access_id")
+    opened = await api.http.request(
+        "POST", f"/v1/support-accesses/{world.inputs['access_id']}:approve", headers=dict(api.headers[acme])
     )
     assert opened.status_code == 200, opened.text
     # A webhook, and the delivery of an event to it that is due.
