@@ -1,0 +1,5 @@
+# The grants on tables that came after `privileges.toml`: a file for each, so that two branches do not conflict
+# (backend/migrations/README.md). Copy this one, name it after the schema and the table, and fill in the roles.
+#
+# [api_rt]
+# "schema.table" = ["SELECT", "INSERT"]

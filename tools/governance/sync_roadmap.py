@@ -3,6 +3,7 @@
 Sources (docs/03-engineering/work-management.md §2):
     .github/roadmap/roadmap.toml        phases and milestones
     .github/roadmap/backlog/phase-*.toml work items, read in file-name order
+    .github/roadmap/backlog/items/*.toml work items added since, a file for each, named after its key
 
 What it does, idempotently:
   - creates or updates one GitHub milestone per roadmap milestone (title, description, due date);
@@ -52,7 +53,33 @@ def load(roadmap_dir: pathlib.Path = ROADMAP_DIR) -> tuple[list[dict], list[dict
     items: list[dict] = []
     for path in sorted((roadmap_dir / "backlog").glob("phase-*.toml")):
         items += tomllib.loads(path.read_text(encoding="utf-8")).get("issue", [])
-    return roadmap["phase"], roadmap["milestone"], items
+    for path in sorted((roadmap_dir / "backlog" / "items").glob("*.toml")):
+        item = tomllib.loads(path.read_text(encoding="utf-8"))
+        if item.get("key") != path.stem:
+            raise SystemExit(f"{path.name}: its key is {item.get('key')!r}, and the file is named after the key")
+        items.append(item)
+    return roadmap["phase"], roadmap["milestone"], prerequisites_first(items)
+
+
+def prerequisites_first(items: list[dict]) -> list[dict]:
+    """In the order they came, but each behind its prerequisites, which can be in any file. One that is unknown, or that
+    waits for itself, changes nothing here: `validate` names it."""
+    by_key = {item["key"]: item for item in items}
+    done: set[int] = set()
+    found: list[dict] = []
+
+    def add(item: dict) -> None:
+        if id(item) in done:
+            return
+        done.add(id(item))
+        for key in item.get("prereqs", []):
+            if key in by_key:
+                add(by_key[key])
+        found.append(item)
+
+    for item in items:
+        add(item)
+    return found
 
 
 def validate(phases: list[dict], milestones: list[dict], items: list[dict]) -> None:

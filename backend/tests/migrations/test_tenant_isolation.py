@@ -4,12 +4,12 @@ local stack (08-multi-tenancy-and-security §4.2–4.4). Run `make up` first, th
 from __future__ import annotations
 
 import asyncio
-import tomllib
 import uuid
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 
 import asyncpg
+import declared_privileges
 import pytest
 
 from horizon.core.db_roles import API, OWNER, RUNTIME_GRANTS, RUNTIME_ROLES, WORKER
@@ -80,12 +80,23 @@ async def _grants(connect: Connect, database: str) -> dict[str, dict[str, set[st
 
 @pytest.mark.whole
 def test_runtime_grants_match_the_declared_matrix(migrated: str, connect: Connect) -> None:
-    declared = tomllib.loads((BACKEND / "migrations" / "privileges.toml").read_text(encoding="utf-8"))
+    declared = declared_privileges.declared()
 
     actual = asyncio.run(_grants(connect, migrated))
 
-    assert set(declared) == set(RUNTIME_ROLES), "privileges.toml lists every runtime role"
+    assert set(declared) == set(RUNTIME_ROLES), "the declared grants list every runtime role"
     assert actual == {role: {t: set(p) for t, p in declared[role].items()} for role in RUNTIME_ROLES}
+
+
+def test_a_grant_is_declared_once() -> None:
+    first = ("privileges.toml", {API: {"planning.comments": ["SELECT"]}})
+    later = ("new.toml", {API: {"planning.other": ["SELECT"]}, WORKER: {"planning.comments": ["SELECT"]}})
+    assert declared_privileges.joined([first, later])[API] == {
+        "planning.comments": ["SELECT"],
+        "planning.other": ["SELECT"],
+    }
+    with pytest.raises(ValueError, match=r"new\.toml declares again for api_rt: planning\.comments"):
+        declared_privileges.joined([first, ("new.toml", first[1])])
 
 
 def test_the_grant_check_sees_public_column_and_sequence_grants(migrated: str, connect: Connect) -> None:
