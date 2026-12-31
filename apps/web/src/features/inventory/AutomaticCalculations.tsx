@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef } from "react";
+import { useId, useLayoutEffect, useRef } from "react";
 import { useIntl } from "react-intl";
 
 import { Button } from "../../design-system";
@@ -16,7 +16,7 @@ export function AutomaticCalculations({ canManage }: { canManage: boolean }) {
   const about = useId();
   const heading = useRef<HTMLHeadingElement>(null);
   const unknown = outcome !== undefined && setting.kind === "failed";
-  useEffect(() => {
+  useLayoutEffect(() => {
     // The button that had the focus is gone with the state.
     if (unknown && document.activeElement === document.body) heading.current?.focus();
   }, [unknown]);

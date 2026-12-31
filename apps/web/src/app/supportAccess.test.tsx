@@ -2,7 +2,7 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { Session } from "@horizon/web-kit/session";
-import { axeViolations, fakeProvider, type FakeProvider } from "@horizon/web-kit/testing";
+import { axeViolations, fakeProvider, focused, type FakeProvider } from "@horizon/web-kit/testing";
 
 import type { SupportAccess } from "../features/admin/support/api";
 import { LOCALE_STORAGE_KEY } from "../i18n/locales";
@@ -133,9 +133,7 @@ describe("the support access screen", () => {
     await card("admin.support.waiting");
     fireEvent.click(button(ptBR["admin.support.approve"]));
     fireEvent.click(button(ptBR["common.close"]));
-    await waitFor(() => {
-      expect(button(ptBR["admin.support.approve"])).toHaveFocus();
-    });
+    await focused(() => button(ptBR["admin.support.approve"]));
     expect(sent).toEqual([]);
 
     fireEvent.click(button(ptBR["admin.support.approve"]));

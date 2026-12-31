@@ -1,5 +1,5 @@
 import { Link } from "@tanstack/react-router";
-import { Fragment, useEffect, useRef, useState } from "react";
+import { Fragment, useLayoutEffect, useRef, useState } from "react";
 import { useIntl, type IntlShape } from "react-intl";
 import { Badge, Button, Card, SelectField, TextField } from "@horizon/web-kit/design-system";
 import { Failure, MoreButton, useLoad, usePages } from "@horizon/web-kit/lib";
@@ -22,7 +22,7 @@ export function AuditPage({ filter, onFilter, canReadMembers }: AuditPageProps) 
   const results = useRef<HTMLHeadingElement>(null);
   const filters = JSON.stringify(filter);
   const shown = useRef(filters);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (shown.current === filters) return;
     shown.current = filters;
     results.current?.focus(); // what changed the filters, a button or a link, is drawn again

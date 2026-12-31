@@ -1434,6 +1434,21 @@ acceptance = [
 ]
 prereqs = []
 
+# #622
+[[issue]]
+key = "p1-web-focus-tests"
+milestone = "m1-customer-platform"
+area = "frontend"
+title = "web: tests of the focus that fail by chance"
+outcome = "A test that asks where the focus is no longer stops a pull request that did nothing wrong."
+acceptance = [
+  "The three tests below pass 50 times in a row on a busy machine, and the old ones fail there at least once",
+  "It is said, with evidence, whether a person who uses the keyboard can meet the same delay. If so, the screen is repaired and not only its test",
+  "Each test that asks for the focus right after something appears waits for it in one shared way, and a check or a written rule keeps new ones to it",
+  "A screen that never moves the focus still fails its test",
+]
+prereqs = []
+
 
 # =========================================================================== M1.6 Production foundation
 

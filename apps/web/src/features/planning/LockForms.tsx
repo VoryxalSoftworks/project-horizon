@@ -1,5 +1,5 @@
 /** The dialogs of the locks: to lock cells, and to take a lock away. */
-import { useEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 import { Button } from "@horizon/web-kit/design-system";
 import { useFormat } from "@horizon/web-kit/lib";
@@ -75,7 +75,7 @@ export function LockDialog({
   }));
   const warning = useRef<HTMLParagraphElement>(null);
   const changed = base.seen !== undefined;
-  useEffect(() => {
+  useLayoutEffect(() => {
     // What had the focus must not confirm, by a second press of Enter, what nobody read.
     if (changed) warning.current?.focus();
   }, [changed, base]);
