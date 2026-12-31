@@ -309,15 +309,23 @@ def test_claude_hooks_save_the_work() -> None:
             "uv", "run", "--no-project", "${CLAUDE_PROJECT_DIR}/tools/save_work.py", "--hook"]
 
 
-def test_each_issue_gets_a_session_that_closes_itself() -> None:
-    """Issue #639: as something to remember, "one issue per session" was not kept."""
+def test_each_issue_gets_a_session_and_the_ready_ones_are_archived_together() -> None:
+    """Issues #639, #642: as something to remember, "one issue per session" was not kept."""
     claude, skill = read("CLAUDE.md"), read(".claude/skills/work/SKILL.md")
-    for part in ("One session for each issue", "`start_session`", "build none of them here", "At most two", "/work <number>"):
+    for part in ("One session for each issue", "`start_session`", "build none of them here", "At most two", "/work <number>",
+                 "archived together, with one yes"):
         assert part in claude, part
     close = skill.split("13. **Close.**")[1]
     for condition in ("merged", "evidence is verified", "`git status --short` is empty", "follow-up is an issue",
-                      "never delete"):
+                      "ready to archive", "never delete"):
         assert condition in close, condition
+
+
+def test_long_conversations_are_compacted_early() -> None:
+    """Issue #642: each call sends the whole conversation again. Without a limit one session reached 665,000 tokens."""
+    settings = json.loads(read(".claude/settings.json"))
+    assert settings["autoCompactWindow"] == 300_000
+    assert "CLAUDE_CODE_AUTO_COMPACT_WINDOW" not in settings.get("env", {}), "it would win over a person's own choice"
 
 
 def test_every_agent_gets_the_runner_rule() -> None:

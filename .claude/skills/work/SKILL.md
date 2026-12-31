@@ -28,4 +28,4 @@ Run the loop for issue `$ARGUMENTS`. Post comments through stdin (`printf '/clai
     - workbot has written that the completion evidence is verified, and the issue is closed;
     - `git status --short` is empty, and no commit of the branch is missing from the merged PR;
     - each follow-up is an issue, and no question to the operator is open.
-    If all hold, tell the operator in one line what was delivered, and archive this session (`archive_session` with `self`, in the desktop app). Archive, never delete: an archived session costs nothing and can be opened again. If one does not hold, stay and say which.
+    If all hold, say in one line what was delivered, and "ready to archive". If another session started this one, stop there: it archives the ready ones together, with one yes (CLAUDE.md). Otherwise ask the operator, and on their yes call `archive_session` with `self`, in the desktop app. Archive, never delete: an archived session costs nothing and can be opened again. If one does not hold, stay and say which.

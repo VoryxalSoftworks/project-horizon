@@ -1,0 +1,15 @@
+# #642
+key = "p0-archive-together"
+milestone = "m0-local"
+area = "infra"
+title = "infra: sessions of delivered issues are archived together, with one yes"
+outcome = "The sessions of delivered issues leave the list together, with one yes, and none waits for a question of its own."
+acceptance = [
+  "The session of an issue that is delivered says that it is ready to be archived, and does not ask",
+  "The session that started them checks each one, names the ready ones in one list, and archives all of them on one yes",
+  "A session that still has something open is not in the list, and it is said why",
+  "A session without one that started it still asks for itself",
+  "A conversation is compacted as it nears 300,000 tokens, for everybody who works in this repository",
+]
+prereqs = []
+evidence = "merged-pr"
