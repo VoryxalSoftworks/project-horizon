@@ -178,10 +178,11 @@ def test_a_wrong_password_reads_nothing(clickhouse_database: str) -> None:
 
 def test_every_tenant_table_has_the_row_policy_and_refuses_other_tenants(clickhouse_database: str) -> None:
     async def scenario(s: Serving) -> None:
+        # `support_keys` and the views are of support access.
         tables = await s.clickhouse.query(
             s.admin,
             "SELECT name, create_table_query AS ddl FROM system.tables WHERE database = {db:String} "
-            "AND name != 'schema_migrations' AND engine != 'Merge'",
+            "AND name NOT IN ('schema_migrations', 'support_keys') AND engine NOT IN ('Merge', 'View')",
             {"db": clickhouse_database},
         )
         merged = await s.clickhouse.query(  # each reads tables below, under their policies
@@ -192,9 +193,19 @@ def test_every_tenant_table_has_the_row_policy_and_refuses_other_tenants(clickho
         policies = await s.clickhouse.query(
             s.admin,
             "SELECT table, short_name, is_restrictive, select_filter, apply_to_list FROM system.row_policies "
-            "WHERE database = {db:String}",
+            "WHERE database = {db:String} AND NOT startsWith(short_name, {db:String} || '_support_')",
             {"db": clickhouse_database},
         )
+        # Support's (test_support_numbers_isolation.py) are for its own two users, and widen nothing for a tenant's.
+        supports = await s.clickhouse.query(
+            s.admin,
+            "SELECT DISTINCT arrayJoin(apply_to_list) AS name FROM system.row_policies "
+            "WHERE database = {db:String} AND startsWith(short_name, {db:String} || '_support_')",
+            {"db": clickhouse_database},
+        )
+        assert {str(row["name"]) for row in supports} == {
+            f"{clickhouse_database}_support_{of}" for of in ("run", "plan")
+        }
         roles = {f"{clickhouse_database}_reader", f"{clickhouse_database}_batch"}
         tenant_filter = "tenant_id = toUUID(getSetting('SQL_tenant_id'))"
         restrictive = {
@@ -903,8 +914,11 @@ def test_the_user_that_the_provisioner_had_is_gone(clickhouse_database: str) -> 
     run_with_serving(scenario)
 
 
-def test_the_migration_makes_the_two_users_that_are_no_tenants(
-    clickhouse_database: str, monkeypatch: pytest.MonkeyPatch
+SUPPORT_USERS = ("support", "support_plan", "support_run", "support_writer")  # with those whose rights the views have
+
+
+def test_the_migration_makes_the_users_that_are_no_tenants(
+    migrated: str, clickhouse_database: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     async def names(s: Serving) -> None:
         rows = await s.clickhouse.query(
@@ -912,7 +926,9 @@ def test_the_migration_makes_the_two_users_that_are_no_tenants(
             "SELECT name FROM system.users WHERE startsWith(name, {db:String}) ORDER BY name",
             {"db": clickhouse_database},
         )
-        assert [row["name"] for row in rows] == [f"{clickhouse_database}_{of}" for of in ("retention", "tenant_users")]
+        assert [row["name"] for row in rows] == [
+            f"{clickhouse_database}_{of}" for of in ("retention", *SUPPORT_USERS, "tenant_users")
+        ]
         # Both sign in, each with its own password.
         database = clickhouse_database
         for credentials in (await s.identities.retention(database), await s.identities.tenant_users(database)):
@@ -929,7 +945,9 @@ def test_the_migration_makes_the_two_users_that_are_no_tenants(
     assert clickhouse_migrate.main([]) == 0  # both are there, so no password is derived
 
 
-def test_a_deploy_asks_for_the_two_users(clickhouse_database: str, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_deploy_asks_for_the_two_users(
+    migrated: str, clickhouse_database: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
     load = clickhouse_migrate.load_settings
     monkeypatch.setattr(
         clickhouse_migrate,
@@ -941,6 +959,7 @@ def test_a_deploy_asks_for_the_two_users(clickhouse_database: str, monkeypatch: 
         sql = "SELECT count() AS n FROM system.users WHERE startsWith(name, {db:String})"
         assert await s.clickhouse.query(s.admin, sql, {"db": clickhouse_database}) == [{"n": users}]
 
-    for arguments, users in (([], 0), (["--service-users"], 2)):  # the chart asks where the provisioner is on
+    # Those of support access are always made.
+    for arguments, users in (([], 4), (["--service-users"], 6)):  # the chart asks where the provisioner is on
         assert clickhouse_migrate.main(arguments) == 0
         run_with_serving(partial(count, users=users))

@@ -265,8 +265,7 @@ def test_a_read_that_cannot_be_recorded_reads_nothing(
 
         monkeypatch.setattr(store, "query", never)
         await support.fetch("REVOKE INSERT ON audit.events FROM console_rt")
-        with pytest.raises(Exception, match="permission denied|ProgrammingError"):
-            await support.ask("GET", path)
+        assert (await support.ask("GET", path)).status_code == 500
         await support.fetch("GRANT INSERT ON audit.events TO console_rt")
 
         # And when the code forgets the record, PostgreSQL gives no key.
@@ -391,6 +390,13 @@ def grid(file_stack: Any) -> Iterator[Run]:  # noqa: ANN401
             runner.run(stack.aclose())
 
 
+async def planned(g: Grid) -> Plan:
+    """A plan on a run of its own, loaded: another test may have replaced the published one."""
+    g.version = await g.plan(await g.run())
+    await g.load(g.version)
+    return await Plan.new(g)
+
+
 def codes(row: dict[str, Any]) -> tuple[str, ...]:
     return tuple(row["codes"][key] for key in (*KEYS.values(), "demand_type"))
 
@@ -421,7 +427,7 @@ def test_a_plans_rows_are_those_of_the_grid(grid: Run, monkeypatch: pytest.Monke
                 assert row["forecast"] == forecast
                 assert row["plan"] == pytest.approx(numbers, abs=1e-5)
 
-        plan = await Plan.new(g)
+        plan = await planned(g)
         await same(plan)
         await plan.edit("scale", 2)
         await plan.edit("delta", 70, ("location", 1, ["L1"]))
@@ -532,7 +538,7 @@ def test_a_plan_that_is_not_loaded_is_said_to_be_so_and_nothing_starts(
 @pytest.mark.slow
 def test_what_is_hidden_is_in_no_answer(grid: Run) -> None:
     async def scenario(g: Grid, support: Support) -> None:
-        plan = await Plan.new(g)
+        plan = await planned(g)
         await plan.edit("scale", 1.7)
         answer = await support.ask("POST", f"plan-versions/{plan.id}/numbers:query", json={"limit": 2})
         page = answer.json()

@@ -30,6 +30,11 @@ LOOKS = {
     f"{ACCESS}/{{access_id}}/source-mappings/{{mapping_id}}/versions",
     f"{ACCESS}/{{access_id}}/webhooks",
     f"{ACCESS}/{{access_id}}/webhook-deliveries",
+    f"{ACCESS}/{{access_id}}/forecast-runs/{{run_id}}/series/{{series_id}}",
+}
+TYPED = {  # somebody types codes, which go in the body and in no address
+    f"{ACCESS}/{{access_id}}/forecast-runs/{{run_id}}/series:find",
+    f"{ACCESS}/{{access_id}}/plan-versions/{{version_id}}/numbers:query",
 }
 
 
@@ -45,12 +50,12 @@ def _routes() -> dict[tuple[str, str], APIRoute]:
 
 def test_every_route_that_shows_a_tenants_data_records_the_read() -> None:
     routes = _routes()
-    looks = {path for (method, path), route in routes.items() if _reader in set(calls(route.dependant))}
+    looks = {key for key, route in routes.items() if _reader in set(calls(route.dependant))}
 
-    assert looks == LOOKS
-    for path in looks:
-        assert audited_actions(routes[("GET", path)].endpoint) == ("support_access.read",)
-    others = {key for key in routes if key[1] not in looks}
+    assert looks == {*(("GET", path) for path in LOOKS), *(("POST", path) for path in TYPED)}
+    for key in looks:
+        assert audited_actions(routes[key].endpoint) == ("support_access.read",)
+    others = set(routes) - looks
     assert others == {
         ("GET", ACCESS),
         ("POST", ACCESS),

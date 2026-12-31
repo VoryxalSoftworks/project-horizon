@@ -311,6 +311,7 @@ def test_a_key_dies_within_ten_seconds(stack: str, connect: Connect) -> None:
         now = datetime.now(UTC)
         ends = max(row["valid_until"] for row in rows)
         assert timedelta(minutes=59) < ends - now < timedelta(minutes=61)
+        assert not await as_worker(connect, stack, globex, "SELECT * FROM support.key_hashes($1)", access)
         by_hash = {row["key_hash"]: row for row in rows}
         assert len(by_hash) == len(rows)  # no key is good for two things or two slots
         for what in VIEWS:

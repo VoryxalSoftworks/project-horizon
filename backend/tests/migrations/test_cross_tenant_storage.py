@@ -334,6 +334,8 @@ DEFINERS = {
 FOR_EVERY_TENANT = {"audit.drop_expired_month"}
 # Whether the console may read a tenant's data, in a transaction that names a record of it: test_support_isolation.py.
 SUPPORT = {"support.reading"}
+# The keys to the numbers in ClickHouse: test_support_numbers_isolation.py attacks each.
+SUPPORT |= {"support.number_key", "support.key_hashes", "support.writer_login"}
 # They answer to a person whom the tenant let in, and `customers` and `has_customers` read the one directory by person:
 # test_supplier_isolation.py attacks each.
 SUPPLIERS = {

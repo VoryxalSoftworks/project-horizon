@@ -407,6 +407,11 @@ def test_the_views_show_only_the_listed_columns(migrated: str, connect: Connect)
             *("created_at", "run_version", "run_code", "run_database_code", "ran_at", "read_through"),
         ],
         "source_mapping_versions": ["mapping_id", "version", "created_at", "approved_at", "definition"],
+        "run_numbers": ["id", "snapshot_id", "horizon", "keys", "bucket", "loaded_at", "pruned_at"],
+        "plan_numbers": [
+            *("id", "run_id", "revision", "first_period", "periods", "bucket", "demand_types", "by_code", "loaded_at"),
+            *("failure_code", "failed_at", "applied_seq", "last_seq", "folded_seq", "failed_seqs"),
+        ],
         "webhooks": ["id", "host", "events", "created_at", "failing_since", "disabled_at"],
         "webhook_deliveries": [
             *("id", "webhook_id", "event_id", "event_type", "event_at", "status", "attempts", "next_attempt_at"),
@@ -437,6 +442,8 @@ def test_the_views_read_only_these_tables(migrated: str, connect: Connect) -> No
         *("ingestion.uploads", "ingestion.batches", "ingestion.dq_reports", "ingestion.dq_settings"),
         *("ingestion.agents", "ingestion.source_mappings", "ingestion.source_mapping_versions"),
         *("ingestion.source_mapping_runs", "planning.plan_versions", "planning.demand_reviews"),
+        *("ingestion.demand_snapshots", "forecasting.run_projections", "forecasting.pruned_projections"),
+        *("planning.grid_loads", "planning.grid_load_failures", "planning.adjustments", "planning.adjustment_folds"),
         *("inventory.segmentation_settings", "inventory.policies", "webhooks.endpoints", "webhooks.deliveries"),
     }
 

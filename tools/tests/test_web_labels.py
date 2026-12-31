@@ -127,9 +127,6 @@ OF_SUPPORT = {
     "support_access_exists",
     "support_reads_used",
     "support_view_not_covered",
-    "support_numbers_not_configured",
-    "support_numbers_opening",
-    "support_numbers_not_loaded",
 }
 # The line of the approval that names each view of the schema `support` (#595).
 SUPPORT_LINES = {
