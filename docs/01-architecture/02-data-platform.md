@@ -595,7 +595,6 @@ The first production cell is sized from the result of this test ([infrastructure
 | PostgreSQL: `suppliers.directory` | personal | While the person has access, or until the tenant is erased | erasure of the tenant (#462) |
 | PostgreSQL: `suppliers.people`, `tenancy.member_changes`, `tenancy.scim_users` | personal | Until the tenant is erased | erasure of the tenant (#462) |
 | PostgreSQL: `tenancy.closings`, `tenancy.erasures` | evidence | 5 years after the certificate of the tenant's erasure | database function `tenancy.expire_erased` |
-| PostgreSQL: `tenancy.member_changes`, `tenancy.scim_users` | personal | Until the tenant is erased | erasure of the tenant (#462) |
 | PostgreSQL: `tenancy.scim_group_changes` | technical | Until the change is made | process `horizon.entrypoints.worker` |
 | PostgreSQL: `tenancy.scim_group_members` | personal | While the user is in the group, or until the tenant is erased | erasure of the tenant (#462) |
 | PostgreSQL: `tenancy.tenant_requests` | evidence | 90 days after it ended | process `horizon.entrypoints.provisioner` |
