@@ -1,0 +1,15 @@
+# #634
+key = "p0-work-is-saved"
+milestone = "m0-local"
+area = "infra"
+title = "infra: work in progress is on GitHub, so that somebody else can go on with it"
+outcome = "Work on an issue is on GitHub from its first commit, and when somebody stops, another person goes on from there instead of beginning again."
+acceptance = [
+  "After each commit of an agent, and at the end of its turn, the branch of an issue is on GitHub as `wip/<number>-<slug>`, without a pull request and without starting `ci`",
+  "Nothing is sent before the new commits were scanned for secrets, and nothing at all when there is no scanner",
+  "It never writes to another branch, and never over commits that somebody else put there",
+  "When a claim expires or is released, workbot names the branch with the work so far, and removes it once the issue is closed",
+  "The `/work` skill goes on from such a branch when there is one",
+]
+prereqs = []
+evidence = "merged-pr"

@@ -168,6 +168,9 @@ class FakeGitHub(wb.GitHub):
             m = re.fullmatch(r"/git/commits/(\w+)", path)
             if m:
                 return self.commits[m.group(1)]
+            m = re.fullmatch(r"/git/matching-refs/(.+)", path)
+            if m:
+                return [{"ref": ref} for ref in self.refs if ref.startswith("refs/" + m.group(1))]
             if path == "/git/refs" and method == "POST":
                 if body["ref"] in self.refs:
                     raise wb.GitHubError(422, "Reference already exists")
@@ -450,6 +453,23 @@ def test_reminder_then_expiry_returns_issue_to_ready(gh):
     assert "refs/claims/issue-1" not in gh.refs
     assert "status:ready" in gh.label_names(1)
     assert "expired" in gh.comments_[1][-1]["body"] and "Ready" in gh.comments_[1][-1]["body"]
+
+
+def test_an_expired_claim_names_the_work_so_far_and_only_that_issues(gh):
+    gh.add_issue(1, body())
+    gh.refs |= {"refs/heads/wip/1-grid": "a", "refs/heads/wip/12-other": "b"}
+    claim(make_bot(gh), gh, 1, "alice", T0)
+    make_bot(gh, T0 + dt.timedelta(hours=48, minutes=1)).sweep()
+    said = gh.comments_[1][-1]["body"]
+    assert "wip/1-grid" in said and "goes on from there" in said and "wip/12" not in said
+
+
+def test_the_saved_work_goes_with_the_issue(gh):
+    gh.add_issue(1, body())
+    gh.refs |= {"refs/heads/wip/1-grid": "a", "refs/heads/wip/12-other": "b", "refs/heads/feat/1-grid": "c"}
+    bot = make_bot(gh)
+    bot.mark_done(gh.issues[1], None, "merged")
+    assert [ref for ref in gh.refs if ref.startswith("refs/heads/")] == ["refs/heads/wip/12-other", "refs/heads/feat/1-grid"]
 
 
 def test_valid_update_resets_deadline_invalid_does_not(gh):

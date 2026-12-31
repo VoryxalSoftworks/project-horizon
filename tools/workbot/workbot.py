@@ -808,6 +808,28 @@ class Bot:
         if comment:
             self.gh.react(comment["id"], "+1")
 
+    # ---- the work so far (tools/save_work.py) ----------------------------- #
+
+    def saved_work(self, number: int) -> list[str]:
+        """The branches that keep the work on an issue."""
+        try:
+            refs = self.gh.get(f"{self.gh.r}/git/matching-refs/heads/wip/{number}-")
+        except GitHubError:  # a comment without them is better than a claim that never ends
+            return []
+        return [ref["ref"].removeprefix("refs/heads/") for ref in refs or []]
+
+    def saved_note(self, number: int) -> str:
+        names = ", ".join(
+            f"[`{name}`](https://github.com/{self.gh.repo}/compare/{name})" for name in self.saved_work(number))
+        return f" The work so far is on {names}: whoever claims this goes on from there." if names else ""
+
+    def drop_saved_work(self, number: int) -> None:
+        for name in self.saved_work(number) if not self.dry_run else []:
+            try:
+                self.gh.delete(f"{self.gh.r}/git/refs/heads/{name}")
+            except GitHubError as exc:
+                self.say(f"#{number}: {name} stays: {exc}")
+
     def cmd_release(self, issue: dict, actor: str, reason: str, comment: dict | None) -> None:
         number = issue["number"]
         claim = self.read_claim(number)
@@ -818,7 +840,7 @@ class Bot:
             self.reply(number, comment, f"@{actor} only the owner (@{claim.owner}) or a maintainer can release this claim.")
             return
         why = reason or "no reason given"
-        self.release(issue, claim, state="released", note=f"Released by @{actor}: {why}")
+        self.release(issue, claim, state="released", note=f"Released by @{actor}: {why}.{self.saved_note(number)}")
 
     def release(self, issue: dict, claim: Claim, state: str, note: str) -> str | None:
         number = issue["number"]
@@ -1024,6 +1046,7 @@ class Bot:
                 self.write_card(number, claim, state="done", note=f"Completion evidence verified: {why}")
                 self.drop_lock(number)
             self.gh.comment(number, f"✅ **Completion evidence verified** — {why}. Dependent issues are being re-evaluated.")
+            self.drop_saved_work(number)
         self.set_status(issue, None)
 
     def on_reopened(self, issue: dict) -> None:
@@ -1285,7 +1308,8 @@ class Bot:
                 back = {"ready": "Ready", "in_review": "In review (merged, its evidence is missing)"}.get(
                     status or "", "Blocked (prerequisites not done)")
                 self.reply(number, None, f"⏰ @{claim.owner} your claim expired at {fmt_time(deadline)}{simulated}: "
-                                         f"no progress update since {since}. The issue is unassigned and back to **{back}**.")
+                                         f"no progress update since {since}. The issue is unassigned and back to **{back}**."
+                                         f"{self.saved_note(number)}")
                 continue
             if now >= deadline - dt.timedelta(hours=self.cfg.reminder_hours_before):
                 marker = f"{REMINDER_MARK}{iso(deadline)} -->"
