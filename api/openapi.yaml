@@ -2,7 +2,7 @@
 openapi: 3.1.0
 info:
   title: Horizon API
-  version: 0.46.0
+  version: 0.47.0
 paths:
   /v1/agents:
     post:
@@ -27052,6 +27052,244 @@ paths:
       security:
       - bearerAuth: []
       x-permission: scim.provision
+  /v1/provisioning/people:
+    get:
+      tags:
+      - tenancy
+      summary: Count Provisioned People
+      description: How many people the company's directory provisions, and how many of those it shut out still have access.
+      operationId: count_provisioned_people_v1_provisioning_people_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProvisionedPeopleOut'
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+      security:
+      - bearerAuth: []
+      x-permission: users.manage
+  /v1/provisioning/people/with-access:
+    get:
+      tags:
+      - tenancy
+      summary: List People With Access
+      description: 'Who is inactive or deleted at the company''s directory and still has access, with the reason. It cannot show
+
+        somebody whose address there is not the one they sign in with: no account is found for them.'
+      operationId: list_people_with_access_v1_provisioning_people_with_access_get
+      parameters:
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 1000
+          minimum: 1
+          default: 100
+          title: Limit
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            minLength: 1
+            maxLength: 1024
+          - type: 'null'
+          title: Cursor
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CursorPage_PersonWithAccessOut_'
+        '400':
+          description: Invalid cursor
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - invalid_cursor
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - validation_failed
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+      security:
+      - bearerAuth: []
+      x-permission: users.manage
   /v1/support-accesses:
     get:
       tags:
@@ -28235,6 +28473,103 @@ paths:
       security:
       - bearerAuth: []
       x-permission: api_keys.manage
+  /v1/provisioning/keys:
+    get:
+      tags:
+      - identity
+      summary: Read Provisioning Keys
+      description: 'The keys with which the company''s directory provisions people (SCIM), and when it last called. Never the keys
+
+        themselves.'
+      operationId: read_provisioning_keys_v1_provisioning_keys_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProvisioningKeysOut'
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+      security:
+      - bearerAuth: []
+      x-permission: api_keys.manage
   /v1/notifications:
     get:
       tags:
@@ -28244,9 +28579,11 @@ paths:
 
         scheduled that finished or failed, the comments on plans that mention or answer them and, for tenant admins,
 
-        a certificate or client secret of the organization''s sign-in that ends, and the Horizon team''s requests to see
+        a certificate or client secret of the organization''s sign-in or the key of its directory that ends, and the
 
-        the tenant''s data; and for supply planners, a purchase calculation with new urgent suggestions. Kept for 90 days.'
+        Horizon team''s requests to see the tenant''s data; and for supply planners, a purchase calculation with new urgent
+
+        suggestions. Kept for 90 days.'
       operationId: list_notifications_v1_notifications_get
       parameters:
       - name: unread
@@ -31838,6 +32175,23 @@ components:
       - items
       - next_cursor
       title: CursorPage[NotificationOut]
+    CursorPage_PersonWithAccessOut_:
+      properties:
+        items:
+          items:
+            $ref: '#/components/schemas/PersonWithAccessOut'
+          type: array
+          title: Items
+        next_cursor:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Next Cursor
+      type: object
+      required:
+      - items
+      - next_cursor
+      title: CursorPage[PersonWithAccessOut]
     CursorPage_PlanVersionOut_:
       properties:
         items:
@@ -36112,6 +36466,7 @@ components:
       - deadline_soon
       - deadline_passed
       - urgent_purchases
+      - scim_key_ending
       title: NoticeKind
       description: What happened. A kind is added with the event it comes from.
     NotificationOut:
@@ -36174,7 +36529,7 @@ components:
         scope:
           type: string
           title: Scope
-          description: The scope of the run, of the plan version or of the S&OP cycle. For `sso_ending`, the last day (ISO 8601); for `support_requested` and `support_opened`, `support`; for `urgent_purchases`, `purchases`
+          description: The scope of the run, of the plan version or of the S&OP cycle. For `sso_ending` and `scim_key_ending`, the last day (ISO 8601); for `support_requested` and `support_opened`, `support`; for `urgent_purchases`, `purchases`
         created_at:
           type: string
           format: date-time
@@ -36350,6 +36705,47 @@ components:
       - user_id
       - email
       title: PersonOut
+    PersonWithAccessOut:
+      properties:
+        id:
+          type: string
+          format: uuid
+          title: Id
+        email:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Email
+          description: Of the account, for somebody deleted at the directory; null once it is gone
+        name:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Name
+          description: As the directory sent it; null when it sent none, or deleted the person
+        deleted:
+          type: boolean
+          title: Deleted
+          description: Deleted at the directory, and not only inactive there
+        asked_at:
+          type: string
+          format: date-time
+          title: Asked At
+          description: When the directory asked for the end of their access
+        reason:
+          type: string
+          title: Reason
+          description: '`last_tenant_admin`: the last tenant admin with a Horizon account. `managed_member`: a member of another organization too. `waiting`: not made yet, which normally takes less than a minute'
+      additionalProperties: false
+      type: object
+      required:
+      - id
+      - email
+      - name
+      - deleted
+      - asked_at
+      - reason
+      title: PersonWithAccessOut
     PinModel:
       properties:
         model:
@@ -36786,7 +37182,7 @@ components:
           items:
             $ref: '#/components/schemas/Preference'
           type: array
-          maxItems: 8
+          maxItems: 9
           minItems: 1
           title: Preferences
       additionalProperties: false
@@ -37012,6 +37408,108 @@ components:
       - rule
       title: ProblemOut
       description: 'A rule the file broke: counts and row numbers (from 0, after the header), never values.'
+    ProvisionedPeopleOut:
+      properties:
+        provisioned:
+          type: integer
+          title: Provisioned
+          description: 'Whom the directory lists: at most 10000'
+        active:
+          type: integer
+          title: Active
+        inactive:
+          type: integer
+          title: Inactive
+        with_access:
+          type: integer
+          title: With Access
+          description: 'Who still has access, inactive or deleted at the directory: `GET /v1/provisioning/people/with-access` lists them'
+      additionalProperties: false
+      type: object
+      required:
+      - provisioned
+      - active
+      - inactive
+      - with_access
+      title: ProvisionedPeopleOut
+    ProvisioningKeyOut:
+      properties:
+        id:
+          type: string
+          format: uuid
+          title: Id
+        name:
+          type: string
+          title: Name
+        created_by:
+          type: string
+          title: Created By
+          description: The id of the user who made it
+        created_at:
+          type: string
+          format: date-time
+          title: Created At
+        expires_at:
+          type: string
+          format: date-time
+          title: Expires At
+        ends_soon:
+          type: boolean
+          title: Ends Soon
+          description: Within 30 days
+        revoked_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Revoked At
+          description: Null while it is not revoked
+        last_used_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Last Used At
+          description: When the directory last called with it, up to two minutes late; null before the first call
+      additionalProperties: false
+      type: object
+      required:
+      - id
+      - name
+      - created_by
+      - created_at
+      - expires_at
+      - ends_soon
+      - revoked_at
+      - last_used_at
+      title: ProvisioningKeyOut
+    ProvisioningKeysOut:
+      properties:
+        keys:
+          items:
+            $ref: '#/components/schemas/ProvisioningKeyOut'
+          type: array
+          title: Keys
+          description: 'The keys that work, the newest first: at most 2'
+        last_ended:
+          anyOf:
+          - $ref: '#/components/schemas/ProvisioningKeyOut'
+          - type: 'null'
+          description: When no key works, the one that ended or was revoked last
+        last_called_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Last Called At
+          description: When the directory last called, with whichever key; null when no call was recorded
+      additionalProperties: false
+      type: object
+      required:
+      - keys
+      - last_ended
+      - last_called_at
+      title: ProvisioningKeysOut
     QuantileOut:
       properties:
         level:

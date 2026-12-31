@@ -61,8 +61,9 @@ class NotificationOut(_Model):
         description="The purchase calculation with new urgent suggestions; null for the other kinds"
     )
     scope: str = Field(
-        description="The scope of the run, of the plan version or of the S&OP cycle. For `sso_ending`, the last day "
-        "(ISO 8601); for `support_requested` and `support_opened`, `support`; for `urgent_purchases`, `purchases`"
+        description="The scope of the run, of the plan version or of the S&OP cycle. For `sso_ending` and "
+        "`scim_key_ending`, the last day (ISO 8601); for `support_requested` and `support_opened`, `support`; for "
+        "`urgent_purchases`, `purchases`"
     )
     created_at: datetime
     read_at: datetime | None = Field(description="Null while it is unread")
@@ -108,8 +109,9 @@ async def list_notifications(
 ) -> CursorPage[NotificationOut]:
     """The signed-in user's notifications in their active tenant, the newest first: the forecast runs they started or
     scheduled that finished or failed, the comments on plans that mention or answer them and, for tenant admins,
-    a certificate or client secret of the organization's sign-in that ends, and the Horizon team's requests to see
-    the tenant's data; and for supply planners, a purchase calculation with new urgent suggestions. Kept for 90 days."""
+    a certificate or client secret of the organization's sign-in or the key of its directory that ends, and the
+    Horizon team's requests to see the tenant's data; and for supply planners, a purchase calculation with new urgent
+    suggestions. Kept for 90 days."""
     found, cursor = await notices.list_notices(database, identity.tenant, user_id, page, unread=unread)
     return CursorPage(
         items=[

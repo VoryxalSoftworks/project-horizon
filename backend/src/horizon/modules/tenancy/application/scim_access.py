@@ -116,7 +116,8 @@ async def look_again(
     unit_of_work: UnitOfWork, context: TenantContext, *, actor: Actor, directory: ScimDirectory
 ) -> int:
     """Once a day: shut out everybody inactive who has access all the same, and return how many were looked at. Their
-    account was made since, a tenant admin was the last one, or somebody enabled it by hand."""
+    account was made since, a tenant admin was the last one, or somebody enabled it by hand. Whoever lost their access
+    in another way meanwhile, removed or deactivated by hand, is no longer one who could not be shut out."""
     async with unit_of_work.transaction(context) as connection:
         if not await scim_table.anybody_inactive(connection):
             return 0
@@ -131,6 +132,7 @@ async def look_again(
             addresses=[each.email.lower() for each in enabled if each.email is not None],
             limit=AGAIN_AT_MOST,
         )
+        await scim_table.clear_refusals(connection, but=[str(each.id) for each in enabled])
     failed = await _changes(unit_of_work, context, organization, actor, directory).make(found)
     if failed is not None:
         raise failed

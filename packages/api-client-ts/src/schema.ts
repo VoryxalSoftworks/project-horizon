@@ -3137,6 +3137,47 @@ export interface paths {
         patch: operations["change_provisioned_group_v1_scim_v2_Groups__group_id__patch"];
         trace?: never;
     };
+    "/v1/provisioning/people": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Count Provisioned People
+         * @description How many people the company's directory provisions, and how many of those it shut out still have access.
+         */
+        get: operations["count_provisioned_people_v1_provisioning_people_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/provisioning/people/with-access": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List People With Access
+         * @description Who is inactive or deleted at the company's directory and still has access, with the reason. It cannot show
+         *     somebody whose address there is not the one they sign in with: no account is found for them.
+         */
+        get: operations["list_people_with_access_v1_provisioning_people_with_access_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/support-accesses": {
         parameters: {
             query?: never;
@@ -3305,6 +3346,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/provisioning/keys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read Provisioning Keys
+         * @description The keys with which the company's directory provisions people (SCIM), and when it last called. Never the keys
+         *     themselves.
+         */
+        get: operations["read_provisioning_keys_v1_provisioning_keys_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/notifications": {
         parameters: {
             query?: never;
@@ -3316,8 +3378,9 @@ export interface paths {
          * List Notifications
          * @description The signed-in user's notifications in their active tenant, the newest first: the forecast runs they started or
          *     scheduled that finished or failed, the comments on plans that mention or answer them and, for tenant admins,
-         *     a certificate or client secret of the organization's sign-in that ends, and the Horizon team's requests to see
-         *     the tenant's data; and for supply planners, a purchase calculation with new urgent suggestions. Kept for 90 days.
+         *     a certificate or client secret of the organization's sign-in or the key of its directory that ends, and the
+         *     Horizon team's requests to see the tenant's data; and for supply planners, a purchase calculation with new urgent
+         *     suggestions. Kept for 90 days.
          */
         get: operations["list_notifications_v1_notifications_get"];
         put?: never;
@@ -4752,6 +4815,13 @@ export interface components {
         CursorPage_NotificationOut_: {
             /** Items */
             items: components["schemas"]["NotificationOut"][];
+            /** Next Cursor */
+            next_cursor: string | null;
+        };
+        /** CursorPage[PersonWithAccessOut] */
+        CursorPage_PersonWithAccessOut_: {
+            /** Items */
+            items: components["schemas"]["PersonWithAccessOut"][];
             /** Next Cursor */
             next_cursor: string | null;
         };
@@ -7395,7 +7465,7 @@ export interface components {
          * @description What happened. A kind is added with the event it comes from.
          * @enum {string}
          */
-        NoticeKind: "run_completed" | "run_failed" | "comment_mention" | "comment_reply" | "sso_ending" | "support_requested" | "support_opened" | "deadline_soon" | "deadline_passed" | "urgent_purchases";
+        NoticeKind: "run_completed" | "run_failed" | "comment_mention" | "comment_reply" | "sso_ending" | "support_requested" | "support_opened" | "deadline_soon" | "deadline_passed" | "urgent_purchases" | "scim_key_ending";
         /** NotificationOut */
         NotificationOut: {
             /**
@@ -7442,7 +7512,7 @@ export interface components {
             calculation_id: string | null;
             /**
              * Scope
-             * @description The scope of the run, of the plan version or of the S&OP cycle. For `sso_ending`, the last day (ISO 8601); for `support_requested` and `support_opened`, `support`; for `urgent_purchases`, `purchases`
+             * @description The scope of the run, of the plan version or of the S&OP cycle. For `sso_ending` and `scim_key_ending`, the last day (ISO 8601); for `support_requested` and `support_opened`, `support`; for `urgent_purchases`, `purchases`
              */
             scope: string;
             /**
@@ -7535,6 +7605,40 @@ export interface components {
              * @description null for one who is no member of the tenant any more, or whose address only their identity provider has
              */
             email: string | null;
+        };
+        /** PersonWithAccessOut */
+        PersonWithAccessOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Email
+             * @description Of the account, for somebody deleted at the directory; null once it is gone
+             */
+            email: string | null;
+            /**
+             * Name
+             * @description As the directory sent it; null when it sent none, or deleted the person
+             */
+            name: string | null;
+            /**
+             * Deleted
+             * @description Deleted at the directory, and not only inactive there
+             */
+            deleted: boolean;
+            /**
+             * Asked At
+             * Format: date-time
+             * @description When the directory asked for the end of their access
+             */
+            asked_at: string;
+            /**
+             * Reason
+             * @description `last_tenant_admin`: the last tenant admin with a Horizon account. `managed_member`: a member of another organization too. `waiting`: not made yet, which normally takes less than a minute
+             */
+            reason: string;
         };
         /**
          * PinModel
@@ -7929,6 +8033,78 @@ export interface components {
             rows?: number | null;
             /** First Rows */
             first_rows?: number[];
+        };
+        /** ProvisionedPeopleOut */
+        ProvisionedPeopleOut: {
+            /**
+             * Provisioned
+             * @description Whom the directory lists: at most 10000
+             */
+            provisioned: number;
+            /** Active */
+            active: number;
+            /** Inactive */
+            inactive: number;
+            /**
+             * With Access
+             * @description Who still has access, inactive or deleted at the directory: `GET /v1/provisioning/people/with-access` lists them
+             */
+            with_access: number;
+        };
+        /** ProvisioningKeyOut */
+        ProvisioningKeyOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Name */
+            name: string;
+            /**
+             * Created By
+             * @description The id of the user who made it
+             */
+            created_by: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Expires At
+             * Format: date-time
+             */
+            expires_at: string;
+            /**
+             * Ends Soon
+             * @description Within 30 days
+             */
+            ends_soon: boolean;
+            /**
+             * Revoked At
+             * @description Null while it is not revoked
+             */
+            revoked_at: string | null;
+            /**
+             * Last Used At
+             * @description When the directory last called with it, up to two minutes late; null before the first call
+             */
+            last_used_at: string | null;
+        };
+        /** ProvisioningKeysOut */
+        ProvisioningKeysOut: {
+            /**
+             * Keys
+             * @description The keys that work, the newest first: at most 2
+             */
+            keys: components["schemas"]["ProvisioningKeyOut"][];
+            /** @description When no key works, the one that ended or was revoked last */
+            last_ended: components["schemas"]["ProvisioningKeyOut"] | null;
+            /**
+             * Last Called At
+             * @description When the directory last called, with whichever key; null when no call was recorded
+             */
+            last_called_at: string | null;
         };
         /** QuantileOut */
         QuantileOut: {
@@ -33964,6 +34140,217 @@ export interface operations {
             };
         };
     };
+    count_provisioned_people_v1_provisioning_people_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProvisionedPeopleOut"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "unauthenticated";
+                    };
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "forbidden";
+                    };
+                };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "request_too_large";
+                    };
+                };
+            };
+            /** @description Too many requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "rate_limited";
+                    };
+                };
+            };
+            /** @description Tenant context missing */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "tenant_context_missing";
+                    };
+                };
+            };
+            /** @description Identity provider unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "identity_unavailable";
+                    };
+                };
+            };
+        };
+    };
+    list_people_with_access_v1_provisioning_people_with_access_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CursorPage_PersonWithAccessOut_"];
+                };
+            };
+            /** @description Invalid cursor */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "invalid_cursor";
+                    };
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "unauthenticated";
+                    };
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "forbidden";
+                    };
+                };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "request_too_large";
+                    };
+                };
+            };
+            /** @description Request validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "validation_failed";
+                    };
+                };
+            };
+            /** @description Too many requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "rate_limited";
+                    };
+                };
+            };
+            /** @description Tenant context missing */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "tenant_context_missing";
+                    };
+                };
+            };
+            /** @description Identity provider unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "identity_unavailable";
+                    };
+                };
+            };
+        };
+    };
     list_support_accesses_v1_support_accesses_get: {
         parameters: {
             query?: {
@@ -34991,6 +35378,98 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
                         code?: "validation_failed";
+                    };
+                };
+            };
+            /** @description Too many requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "rate_limited";
+                    };
+                };
+            };
+            /** @description Tenant context missing */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "tenant_context_missing";
+                    };
+                };
+            };
+            /** @description Identity provider unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "identity_unavailable";
+                    };
+                };
+            };
+        };
+    };
+    read_provisioning_keys_v1_provisioning_keys_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProvisioningKeysOut"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "unauthenticated";
+                    };
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "forbidden";
+                    };
+                };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "request_too_large";
                     };
                 };
             };

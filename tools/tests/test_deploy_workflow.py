@@ -228,8 +228,10 @@ def test_the_preview_deploys_the_same_chart() -> None:
 
     assert re.search(r"helm upgrade --install horizon infra/helm/horizon\b", ci)
     assert "bash infra/scripts/smoke.sh horizon horizon preview" in ci
-    built = re.search(r"for role in ([\w -]+); do\n\s+start \"\$role\" docker build -f \"infra/docker/\$role\.Dockerfile\"", ci)
-    assert built and set(IMAGES) <= set(built[1].split())
+    assert "bash infra/scripts/preview-images.sh prepare ${{ github.sha }}" in ci
+    script = (ROOT / "infra/scripts/preview-images.sh").read_text(encoding="utf-8")
+    loaded = re.search(r"^loaded=\(([\w -]+)\)", script, re.MULTILINE)
+    assert loaded and set(IMAGES) == set(loaded[1].split())
 
 
 def test_every_role_chart_shares_the_same_conventions() -> None:

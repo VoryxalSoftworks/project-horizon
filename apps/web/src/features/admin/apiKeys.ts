@@ -12,7 +12,8 @@ export type NewApiKey = components["schemas"]["ApiKeyIn"];
 export type KeyPermission = NewApiKey["permissions"][number];
 export type KeyState = "active" | "expired" | "revoked";
 
-/** What this screen lets a key hold. The key of a company's directory (SCIM) is made through the API. */
+/** What this screen lets a key hold. The key of a company's directory (SCIM) is made on the
+ * company sign-in screen (sso/ProvisioningCard.tsx). */
 export const KEY_PERMISSIONS: readonly KeyPermission[] = [
   "data.read",
   "data.ingest",

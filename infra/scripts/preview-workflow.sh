@@ -5,18 +5,23 @@
 #   preview-workflow.sh services     start the services, migrate, create a tenant; needs no cluster, so both run at once
 #   preview-workflow.sh join         join the services to the cluster's network
 #   preview-workflow.sh network <ns>   the webhooks worker reaches the database, and not the cache (#510)
-#   preview-workflow.sh before <ns> <api-release>  a webhook, and a member whom the identity worker invites (#510)
-#   preview-workflow.sh check <ns> <api-release>   sign a planner of the tenant in, run the workflow through the API
-#   preview-workflow.sh schedule <ns> <api-release>   schedule that workflow's scope (#279), and stop one scheduler
-#   preview-workflow.sh browser <ns> the same path in a browser, in a tenant of its own (apps/web/e2e, #87)
-#   preview-workflow.sh console <ns> the internal admin console (#548, #571): what it reaches and what reaches it, then its
+#   preview-workflow.sh check <ns> <api-release>   a webhook (#510), then sign a planner of the tenant in and run the workflow
+#                                through the API, with `network` and `invitation` beside it
+#   preview-workflow.sh invitation   the identity worker invites a member (#510); `check` runs it, over its way to the API
+#   preview-workflow.sh schedule <ns> <api-release>   schedule that workflow's scope (#279), and stop one scheduler;
+#                                after `browser`, whose forecast would compete with the run for the processor (#609)
+#   preview-workflow.sh browser <ns> the same path in a browser, in a tenant of its own (apps/web/e2e, #87), with
+#                                `console-network` and `console` beside it
+#   preview-workflow.sh console-network <ns>  the console and the provisioner reach the database and not the cache, and no
+#                                other pod reaches the console (#571)
+#   preview-workflow.sh console <ns> the internal admin console (#548, #571): nothing of it at the public entry, then its
 #                                images in a browser with a virtual security key (apps/console/e2e), where it also asks
-#                                for a tenant that the provisioner creates (#589); after `browser`, which makes the
-#                                public entry
+#                                for a tenant that the provisioner creates (#589); `browser` runs it, once the public
+#                                entry is there
 #   preview-workflow.sh created <ns> <api-release> <slug>  that tenant is whole in every store, and a member of it signs
 #                                in to the API; `console` runs it
-#   preview-workflow.sh scheduled <ns> <api-release>  the scheduler that is left started the run; after `browser`, whose
-#                                time is most of the wait
+#   preview-workflow.sh scheduled <ns> <api-release>  the scheduler that is left started the run; last, since the
+#                                steps before it take most of the wait
 #   preview-workflow.sh queues <ns>  every queue with a worker of its own has finished a workflow (#510); after `check`
 #   preview-workflow.sh stopped <ns> <release>  the deploy's stop of two workers, and the upgrade that starts them (#510)
 #   preview-workflow.sh logs <ns>    the API's and the workers' logs, after a failure
@@ -33,16 +38,20 @@ compose() { docker compose -p "$project" -f infra/docker/compose.yaml "$@"; }
 first_scheduler() {
   kubectl -n "$1" get pod -l app.kubernetes.io/name=horizon-scheduler -o jsonpath='pod/{.items[0].metadata.name}'
 }
-# api_and_token <ns> <api-release> [role]: the API on port 18081 until the script ends, and a new user of the tenant,
-# a planner unless the role says otherwise, signed in now: the realm's access tokens last five minutes. The tenant is the
-# one of `services`, unless `tenant_file` names another.
+# api_and_token <ns> <api-release> [role]: `api`, then `token`.
+# api <ns> <api-release>: the API on port 18081 until the script ends.
+# token [role] [file]: a new user of the tenant, a planner unless the role says otherwise, signed in now: the realm's access
+# tokens last five minutes. The tenant is the one of `services`, unless `tenant_file` names another.
 tenant_file="$work/tenant"
-api_and_token() {
+api_and_token() { api "$1" "$2"; token "${3:-planning-admin}"; }
+api() {
   kubectl -n "$1" port-forward "svc/$2" 18081:80 >"$work/pf.log" 2>&1 &
-  pf=$!; trap 'kill $pf 2>/dev/null || true' EXIT
+  pf=$!; trap finish EXIT
   for _ in $(seq 1 30); do curl -fsS http://127.0.0.1:18081/healthz >/dev/null 2>&1 && break; sleep 1; done
+}
+token() {
   (cd backend/tests/core/http && uv run --project ../../.. --no-sync python keycloak_token.py \
-    --tenant "$(cat "$tenant_file")" --roles "${3:-planning-admin}" --out "$work/token")
+    --tenant "$(cat "$tenant_file")" --roles "${1:-planning-admin}" --out "${2:-$work/token}")
 }
 scheduled_start() {
   uv run --project backend --no-sync python backend/tests/migrations/scheduled_start.py "$1" \
@@ -64,6 +73,36 @@ else:
 ' "$3"
 }
 backend() { HORIZON_ENVIRONMENT=ci uv run --project backend --no-sync "$@"; }
+# beside <command> <arguments>: another command of this script in the background, for checks that mostly wait (#609).
+# joined: waits for them all, prints what each said, and fails when one failed. When the step fails first, `finish` still
+# prints them.
+declare -A besides=()  # command -> process
+beside() {
+  bash "$0" "$@" >"$work/$1.log" 2>&1 &
+  besides[$1]=$!; trap finish EXIT
+}
+joined() {
+  local code=0 name ended
+  for name in "${!besides[@]}"; do
+    ended=0
+    wait "${besides[$name]}" || ended=$?
+    unset "besides[$name]"
+    cat "$work/$name.log"
+    if [ "$ended" != 0 ]; then code=1; echo "::error::$name failed"; fi
+  done
+  return "$code"
+}
+finish() {
+  local code=$?
+  joined || true  # before the way to the API closes, which `invitation` uses
+  if [ -n "${pf:-}" ]; then kill "$pf" 2>/dev/null || true; fi
+  exit "$code"
+}
+# stage <name>: writes how long the stage before it took where preview-images.sh asks for it.
+stage() {
+  if [ -n "${stage_name:-}" ]; then echo "services:$stage_name $((SECONDS - stage_start))" >>"${HORIZON_PREVIEW_TIMES:-/dev/null}"; fi
+  stage_name="$1"; stage_start=$SECONDS
+}
 
 case "${1:-}" in
   cluster)
@@ -90,34 +129,48 @@ case "${1:-}" in
         exit 1
       fi
     done
+    stage pull
+    compose pull --quiet --policy missing "${services[@]}"
+    stage start
     compose up -d --wait "${services[@]}"
+    stage settings
     backend python -m horizon.entrypoints.db_roles
     backend python tools/lake_local.py
     backend python tools/keycloak_local.py  # the secret create-tenant manages organizations with
+    stage migrations
     (cd backend && HORIZON_ENVIRONMENT=ci uv run --no-sync alembic upgrade head)
     backend python -m horizon.entrypoints.clickhouse_migrate
+    stage tenant
     created="$(backend python -m horizon.entrypoints.admin create-tenant --slug preview --name "Preview")"
     echo "$created"
     sed -n 's/^tenant created: \([0-9a-f-]*\) .*/\1/p' <<<"$created" >"$work/tenant"
     backend python -m horizon.synthetic --profile tiny --out "$work/synthetic" --overwrite
+    stage end
     ;;
   network)
     reaches_the_database_only "$2" deploy/horizon-worker-webhooks "the webhooks worker"
     ;;
-  before)
-    api_and_token "$2" "$3" tenant-admin
-    uv run --project backend --no-sync python backend/tests/migrations/queues.py before \
-      --tenant "$(cat "$work/tenant")" --api-url http://127.0.0.1:18081 --token-file "$work/token"
+  invitation)
+    uv run --project backend --no-sync python backend/tests/migrations/queues.py invitation \
+      --tenant "$(cat "$work/tenant")" --api-url http://127.0.0.1:18081 --token-file "$work/admin-token"
     ;;
   check)
     ns="$2"; release="$3"
-    api_and_token "$ns" "$release"
+    beside network "$ns"
+    api "$ns" "$release"
+    # Before the run, which it is told about.
+    token tenant-admin "$work/admin-token"
+    uv run --project backend --no-sync python backend/tests/migrations/queues.py webhook \
+      --tenant "$(cat "$work/tenant")" --api-url http://127.0.0.1:18081 --token-file "$work/admin-token"
+    token
     # The planner is in the tenant's list of members, where the notifications worker finds the address of its mail.
     backend python -m horizon.entrypoints.admin members-sync --tenant "$(cat "$work/tenant")"
+    beside invitation  # after the sync, which would see a member who is half made
     # The pre-signed URLs name the storage as the cluster sees it (minio:9000); the runner reaches it on 9900.
     uv run --project backend --no-sync python backend/tests/migrations/workflow.py \
       --api-url http://127.0.0.1:18081 --token-file "$work/token" \
       --extract "$work/synthetic/erp/SD2.csv" --storage-address 127.0.0.1:9900
+    joined
     ;;
   schedule)
     ns="$2"; release="$3"
@@ -157,6 +210,7 @@ case "${1:-}" in
     ;;
   browser)
     ns="$2"
+    beside console-network "$ns"
     kubectl -n "$ns" apply -f infra/environments/preview/edge.yaml
     kubectl -n "$ns" rollout status deploy/edge --timeout=60s
     # A tenant of its own: in the first one `check` has loaded the same extract and saved its columns.
@@ -165,14 +219,15 @@ case "${1:-}" in
     # A demand planner too: the browser test changes a plan from Excel, which takes consensus.edit.
     (cd backend/tests/core/http && uv run --project ../../.. --no-sync python keycloak_token.py \
       --tenant "$tenant" --roles planning-admin demand-planner --account-out "$work/account.env")
+    beside console "$ns"  # before the next line, whose settings are for the other browser
     set -a; source "$work/account.env"; set +a
     # The object store's links name it as the cluster sees it (minio:9000); the runner has it on 9900.
     HORIZON_E2E_URL=http://127.0.0.1:5173 HORIZON_E2E_HOST_RULES="MAP minio:9000 127.0.0.1:9900" \
       HORIZON_E2E_EXTRACT="$work/synthetic/erp/SD2.csv" pnpm --filter @horizon/web run e2e
+    joined
     ;;
-  console)
+  console-network)
     ns="$2"
-    SECONDS=0
     address="$(kubectl -n "$ns" get pod -l app.kubernetes.io/name=horizon-console -o jsonpath='{.items[0].status.podIP}')"
     reaches_the_database_only "$ns" deploy/horizon-console "the console" -c service
     reaches_the_database_only "$ns" deploy/horizon-provisioner "the provisioner"
@@ -187,6 +242,10 @@ for port in (8080, 8000):
     sys.exit(f"another pod reached the console on port {port}")
 print("no other pod reaches the console")
 ' "$address"
+    ;;
+  console)
+    ns="$2"
+    SECONDS=0
     # The public entry (edge.yaml) has nothing of it: the first path is a page of the customers' app, the second no route.
     app="$(curl -sS -o /dev/null -w '%{http_code} %{content_type}' http://127.0.0.1:5173/console/v1/plans)"
     api="$(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:5173/api/console/v1/plans)"
@@ -242,7 +301,7 @@ print("no other pod reaches the console")
     rm -rf "$work"
     ;;
   *)
-    echo "usage: $0 cluster | services | join | network <namespace> | before <namespace> <api-release> | check <namespace> <api-release> | schedule <namespace> <api-release> | browser <namespace> | console <namespace> | created <namespace> <api-release> <slug> | scheduled <namespace> <api-release> | queues <namespace> | stopped <namespace> <release> | logs <namespace> | down" >&2
+    echo "usage: $0 cluster | services | join | network <namespace> | invitation | check <namespace> <api-release> | schedule <namespace> <api-release> | browser <namespace> | console-network <namespace> | console <namespace> | created <namespace> <api-release> <slug> | scheduled <namespace> <api-release> | queues <namespace> | stopped <namespace> <release> | logs <namespace> | down" >&2
     exit 2
     ;;
 esac
