@@ -52,7 +52,14 @@ async def filled(s: Serving, database: str) -> tuple[TenantContext, TenantContex
     for table in tables:
         for tenant in (acme, globex, acme, globex, globex, acme):
             assert await writes(s, table, await s.identities.batch(tenant), tenant)
-    return TenantContext(acme), TenantContext(globex), tables
+    for tenant in (acme, globex):  # the keys of support access, which no user of a tenant writes
+        await s.clickhouse.execute(
+            s.admin,
+            "INSERT INTO support_keys (tenant_id, access_id, key_hash, valid_until) "
+            "SELECT {t:UUID}, generateUUIDv4(), toString(number), now64(3) + toIntervalHour(4) FROM numbers(3)",
+            {"t": tenant},
+        )
+    return TenantContext(acme), TenantContext(globex), [*tables, "support_keys"]
 
 
 async def fingerprints(s: Serving, tables: list[str], tenant: TenantContext) -> dict[str, dict[str, object]]:
