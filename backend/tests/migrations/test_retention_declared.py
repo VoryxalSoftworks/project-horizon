@@ -40,7 +40,7 @@ WHERE c.relkind IN ('r', 'p', 'm', 'f') AND NOT c.relispartition
 DEFINERS = """
 SELECT n.nspname || '.' || p.proname AS name, p.prosrc AS body,
        ARRAY(SELECT r FROM unnest($1::text[]) r WHERE has_function_privilege(r, p.oid, 'EXECUTE')) AS roles
-FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE p.prosecdef AND p.prorettype <> 'trigger'::regtype
+FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE p.prosecdef
 """
 CASCADES = """
 SELECT conrelid::regclass::text AS child, confrelid::regclass::text AS parent
@@ -105,16 +105,16 @@ def test_every_table_is_declared(migrated: str, connect: Connect) -> None:
 
 
 async def _clickhouse_tables(database: str) -> dict[str, tuple[str, bool]]:
-    """Each table's engine, and whether the retention role may delete from it."""
+    """Each table's engine, whole, and whether the retention role may delete from it."""
     settings = load_settings(local_database_role=ADMIN)
     clickhouse, admin = ClickHouse.from_settings(settings), admin_credentials(settings)
     assert clickhouse is not None and admin is not None
     try:
         rows = await clickhouse.query(
             admin,
-            "SELECT t.name AS name, t.engine AS engine, t.name IN (SELECT table FROM system.grants "
+            "SELECT t.name AS name, t.engine_full AS engine, t.name IN (SELECT table FROM system.grants "
             "WHERE database = {db:String} AND role_name = {role:String} AND access_type = 'ALTER DELETE') AS deletes "
-            "FROM system.tables t WHERE t.database = {db:String}",
+            "FROM system.tables t WHERE t.database = {db:String} AND t.engine != 'View'",  # which holds no rows
             {"db": database, "role": f"{database}_retention"},
         )
         return {str(row["name"]): (str(row["engine"]), bool(int(str(row["deletes"])))) for row in rows}
@@ -130,7 +130,12 @@ def test_every_clickhouse_table_is_declared_and_what_deletes_it_may(clickhouse_d
     declared = dict(CLICKHOUSE)
     passes = by(declared, EnforcedBy.WORKFLOW)
     assert set(passes) == {name for name, (_, may_delete) in tables.items() if may_delete}
-    assert set(by(declared, EnforcedBy.VIEW)) == {name for name, (engine, _) in tables.items() if engine == "Merge"}
+    assert set(by(declared, EnforcedBy.VIEW)) == {
+        name for name, (engine, _) in tables.items() if engine.startswith("Merge(")
+    }
+    expiring = {name for name, (engine, _) in tables.items() if " TTL " in engine}
+    assert expiring == set(by(declared, EnforcedBy.TTL))
+    assert all(f"TTL toDateTime({column})" in tables[name][0] for name, column in by(declared, EnforcedBy.TTL).items())
     assert set(by(declared, EnforcedBy.NOBODY)) == {"schema_migrations"}
     assert set(passes.values()) <= scheduled_kinds()
     assert {name for name, kind in passes.items() if kind == "run-retention"} <= set(run_retention.TABLES)
@@ -154,6 +159,8 @@ def test_what_is_declared_enforces_it(migrated: str, connect: Connect) -> None:
         assert len(function["roles"]) == 1, f"{name} is for one role"
     for table, parent in by(declared, EnforcedBy.CASCADE).items():
         assert (table, parent) in {(row["child"], row["parent"]) for row in cascades}
+    for table, name in by(declared, EnforcedBy.TRIGGER).items():
+        assert deletes(functions[name]["body"], table) and not functions[name]["roles"]
     assert set(passes.values()) <= scheduled_kinds()
     assert {row["name"] for row in deletable} == set(passes)
     for table in by(declared, EnforcedBy.ERASURE):

@@ -3013,6 +3013,466 @@ paths:
                       - identity_unavailable
       security:
       - bearerAuth: []
+  /console/v1/tenants/{tenant_id}/support-accesses/{access_id}/forecast-runs/{run_id}/series:find:
+    post:
+      summary: Find A Series
+      description: 'The id of the run''s series with these codes, and whether the run''s numbers are loaded. The tenant''s log does not
+
+        get the codes.
+
+
+        Since version 3 of the list.'
+      operationId: find_a_series_console_v1_tenants__tenant_id__support_accesses__access_id__forecast_runs__run_id__series_find_post
+      parameters:
+      - name: run_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Run Id
+      - name: access_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Access Id
+      - name: tenant_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Tenant Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SupportSeriesQuery'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SupportSeriesFoundOut'
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '404':
+          description: Support access not found; Not found in the tenant; Tenant not found
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - support_access_not_found
+                      - support_item_not_found
+                      - tenant_not_found
+        '409':
+          description: The support access is in another state; The console does not reach the numbers; The numbers are being opened; No reads left in this support access; Not on the list that was approved; Tenant not active
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - support_access_wrong_state
+                      - support_numbers_not_configured
+                      - support_numbers_opening
+                      - support_reads_used
+                      - support_view_not_covered
+                      - tenant_not_active
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - validation_failed
+        '503':
+          description: Identity provider unavailable; Serving store busy
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+                      - serving_busy
+      security:
+      - bearerAuth: []
+  /console/v1/tenants/{tenant_id}/support-accesses/{access_id}/forecast-runs/{run_id}/series/{series_id}:
+    get:
+      summary: Look At A Series
+      description: 'One series of a run: its forecast with the range, and the history before it. Quantities, and no money.
+
+
+        Since version 3 of the list.'
+      operationId: look_at_a_series_console_v1_tenants__tenant_id__support_accesses__access_id__forecast_runs__run_id__series__series_id__get
+      parameters:
+      - name: run_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Run Id
+      - name: series_id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^[0-9]{1,20}$
+          title: Series Id
+      - name: access_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Access Id
+      - name: tenant_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Tenant Id
+      - name: before
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            format: date
+          - type: 'null'
+          description: Only the page of history before this day
+          title: Before
+        description: Only the page of history before this day
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SupportSeriesOut'
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '404':
+          description: Support access not found; Not found in the tenant; Tenant not found
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - support_access_not_found
+                      - support_item_not_found
+                      - tenant_not_found
+        '409':
+          description: The support access is in another state; The console does not reach the numbers; The numbers are not loaded; The numbers are being opened; No reads left in this support access; Not on the list that was approved; Tenant not active
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - support_access_wrong_state
+                      - support_numbers_not_configured
+                      - support_numbers_not_loaded
+                      - support_numbers_opening
+                      - support_reads_used
+                      - support_view_not_covered
+                      - tenant_not_active
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - validation_failed
+        '503':
+          description: Identity provider unavailable; Serving store busy
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+                      - serving_busy
+      security:
+      - bearerAuth: []
+  /console/v1/tenants/{tenant_id}/support-accesses/{access_id}/plan-versions/{version_id}/numbers:query:
+    post:
+      summary: Look At Plan Numbers
+      description: 'The rows of a plan, one for each series: the forecast and the plan''s number by period.
+
+
+        Since version 3 of the list.'
+      operationId: look_at_plan_numbers_console_v1_tenants__tenant_id__support_accesses__access_id__plan_versions__version_id__numbers_query_post
+      parameters:
+      - name: version_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Version Id
+      - name: access_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Access Id
+      - name: tenant_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Tenant Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SupportPlanNumbersQuery'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SupportPlanNumbersOut'
+        '400':
+          description: Invalid cursor
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - invalid_cursor
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '404':
+          description: Support access not found; Not found in the tenant; Tenant not found
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - support_access_not_found
+                      - support_item_not_found
+                      - tenant_not_found
+        '409':
+          description: The support access is in another state; The console does not reach the numbers; The numbers are being opened; No reads left in this support access; Not on the list that was approved; Tenant not active
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - support_access_wrong_state
+                      - support_numbers_not_configured
+                      - support_numbers_opening
+                      - support_reads_used
+                      - support_view_not_covered
+                      - tenant_not_active
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - validation_failed
+        '503':
+          description: Identity provider unavailable; Serving store busy
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+                      - serving_busy
+      security:
+      - bearerAuth: []
   /console/v1/tenant-requests:
     get:
       summary: List Tenant Requests
@@ -4042,6 +4502,33 @@ components:
       - last_seen_at
       - revoked_at
       title: SupportAgentOut
+    SupportCodes:
+      properties:
+        item_code:
+          type: string
+          title: Item Code
+        location_code:
+          type: string
+          title: Location Code
+        customer_code:
+          type: string
+          title: Customer Code
+        channel_code:
+          type: string
+          title: Channel Code
+        demand_type:
+          type: string
+          title: Demand Type
+      additionalProperties: false
+      type: object
+      required:
+      - item_code
+      - location_code
+      - customer_code
+      - channel_code
+      - demand_type
+      title: SupportCodes
+      description: Of a series, never a name. Empty where its grain has none.
     SupportDeliveryOut:
       properties:
         id:
@@ -4114,6 +4601,46 @@ components:
       - created_at
       - finished_at
       title: SupportDeliveryOut
+    SupportForecastPeriod:
+      properties:
+        period_start:
+          type: string
+          format: date
+          title: Period Start
+        forecast:
+          type: number
+          title: Forecast
+        quantiles:
+          items:
+            $ref: '#/components/schemas/SupportQuantile'
+          type: array
+          title: Quantiles
+          description: The range, the lowest level first
+      additionalProperties: false
+      type: object
+      required:
+      - period_start
+      - forecast
+      - quantiles
+      title: SupportForecastPeriod
+    SupportHistoryPeriod:
+      properties:
+        period_start:
+          type: string
+          format: date
+          title: Period Start
+        quantity:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Quantity
+          description: 'Null: nothing is known of this period, which is not a zero'
+      additionalProperties: false
+      type: object
+      required:
+      - period_start
+      - quantity
+      title: SupportHistoryPeriod
     SupportLoadOut:
       properties:
         id:
@@ -4338,6 +4865,121 @@ components:
       - approved_at
       - definition
       title: SupportMappingVersionOut
+    SupportPlanNumbersOut:
+      properties:
+        loaded_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Loaded At
+          description: 'Null: the plan is not loaded. Nothing loads it now; the customer opening it does'
+        failure_code:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Failure Code
+          description: Why its last load that failed for good did; it may have worked since
+        failed_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Failed At
+        pending:
+          type: boolean
+          title: Pending
+          description: Edits still wait to be applied, and are not in the numbers
+        periods:
+          items:
+            type: string
+            format: date
+          type: array
+          title: Periods
+          description: The first day of each
+        items:
+          items:
+            $ref: '#/components/schemas/SupportPlanRow'
+          type: array
+          title: Items
+          description: By their codes
+        next_cursor:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Next Cursor
+      additionalProperties: false
+      type: object
+      required:
+      - loaded_at
+      - failure_code
+      - failed_at
+      - pending
+      - periods
+      - items
+      - next_cursor
+      title: SupportPlanNumbersOut
+    SupportPlanNumbersQuery:
+      properties:
+        item_code:
+          anyOf:
+          - type: string
+            maxLength: 256
+            minLength: 1
+          - type: 'null'
+          title: Item Code
+          description: Only the series of this item
+        from_item:
+          anyOf:
+          - type: string
+            maxLength: 256
+            minLength: 1
+          - type: 'null'
+          title: From Item
+          description: Only the series of this item and those after it
+        cursor:
+          anyOf:
+          - type: string
+            maxLength: 1024
+            minLength: 1
+          - type: 'null'
+          title: Cursor
+        limit:
+          type: integer
+          maximum: 50.0
+          minimum: 1.0
+          title: Limit
+          default: 50
+      additionalProperties: false
+      type: object
+      title: SupportPlanNumbersQuery
+    SupportPlanRow:
+      properties:
+        series_id:
+          type: string
+          title: Series Id
+        codes:
+          $ref: '#/components/schemas/SupportCodes'
+        forecast:
+          items:
+            type: number
+          type: array
+          title: Forecast
+          description: Of the run that the plan was made of, by period
+        plan:
+          items:
+            type: number
+          type: array
+          title: Plan
+          description: The same with the edits of the plan
+      additionalProperties: false
+      type: object
+      required:
+      - series_id
+      - codes
+      - forecast
+      - plan
+      title: SupportPlanRow
     SupportPlanVersionOut:
       properties:
         id:
@@ -4478,6 +5120,20 @@ components:
       - totals
       - created_at
       title: SupportQualityOut
+    SupportQuantile:
+      properties:
+        level:
+          type: number
+          title: Level
+        value:
+          type: number
+          title: Value
+      additionalProperties: false
+      type: object
+      required:
+      - level
+      - value
+      title: SupportQuantile
     SupportRunDetailOut:
       properties:
         id:
@@ -4691,6 +5347,120 @@ components:
       - next_start_at
       - failed_starts
       title: SupportScheduleOut
+    SupportSeriesFoundOut:
+      properties:
+        loaded_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Loaded At
+          description: 'Null: the run''s numbers are not loaded, and nothing loads them now'
+        pruned_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Pruned At
+          description: When its numbers were deleted, some days after nothing used them
+        keys:
+          items:
+            type: string
+          type: array
+          title: Keys
+          description: Which codes the run's series have
+        series_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Series Id
+          description: 'Null: the run has no series with exactly these codes'
+      additionalProperties: false
+      type: object
+      required:
+      - loaded_at
+      - pruned_at
+      - keys
+      - series_id
+      title: SupportSeriesFoundOut
+    SupportSeriesOut:
+      properties:
+        codes:
+          anyOf:
+          - $ref: '#/components/schemas/SupportCodes'
+          - type: 'null'
+          description: Null on a page of older history, as `model`
+        model:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Model
+        bucket:
+          type: string
+          title: Bucket
+          description: 'day, week or month: how long a period is'
+        history:
+          items:
+            $ref: '#/components/schemas/SupportHistoryPeriod'
+          type: array
+          title: History
+          description: Quantities, by period; the oldest first
+        older_before:
+          anyOf:
+          - type: string
+            format: date
+          - type: 'null'
+          title: Older Before
+          description: '`before` for the page of older history; null: there is none'
+        forecast:
+          items:
+            $ref: '#/components/schemas/SupportForecastPeriod'
+          type: array
+          title: Forecast
+          description: Empty on a page of older history
+      additionalProperties: false
+      type: object
+      required:
+      - codes
+      - model
+      - bucket
+      - history
+      - older_before
+      - forecast
+      title: SupportSeriesOut
+    SupportSeriesQuery:
+      properties:
+        item_code:
+          type: string
+          maxLength: 256
+          title: Item Code
+        location_code:
+          type: string
+          maxLength: 256
+          title: Location Code
+          default: ''
+        customer_code:
+          type: string
+          maxLength: 256
+          title: Customer Code
+          default: ''
+        channel_code:
+          type: string
+          maxLength: 256
+          title: Channel Code
+          default: ''
+        demand_type:
+          type: string
+          maxLength: 256
+          title: Demand Type
+          description: order, shipment, invoice or pos; empty where the history has no types
+          default: ''
+      additionalProperties: false
+      type: object
+      required:
+      - item_code
+      title: SupportSeriesQuery
+      description: The codes of one series, all of them. In the body and never in an address, which logs keep.
     SupportSettingsOut:
       properties:
         referential_integrity:

@@ -1,0 +1,5 @@
+# The numbers of forecasts and plans for support (issue #596, ADR-0034): what is loaded. The numbers are in ClickHouse, and
+# no role has a grant on tenancy.support_seeds and tenancy.support_logins, from which the keys to them come.
+[console_rt]
+"support.run_numbers" = ["SELECT"]
+"support.plan_numbers" = ["SELECT"]

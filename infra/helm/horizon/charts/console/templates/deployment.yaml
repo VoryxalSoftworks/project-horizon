@@ -8,6 +8,9 @@
 {{- fail (printf "console.signIn.%s must be https:// in a deployed environment" $name) }}
 {{- end }}
 {{- end }}
+{{- if and (not $local) .Values.numbers.url (not (hasPrefix "https://" .Values.numbers.url)) }}
+{{- fail "console.numbers.url must be https:// in a deployed environment" }}
+{{- end }}
 {{- if and (not $local) (not .Values.webImage.digest) }}
 {{- fail "console.webImage.digest is required in a deployed environment" }}
 {{- end }}
@@ -87,6 +90,14 @@ spec:
             {{- end }}
             {{- with .Values.telemetry.endpoint }}
             - name: HORIZON_OTLP_ENDPOINT
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .Values.numbers.url }}
+            - name: HORIZON_SUPPORT_CH_URL
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .Values.numbers.database }}
+            - name: HORIZON_CH_DATABASE
               value: {{ . | quote }}
             {{- end }}
             - name: HORIZON_PG_POOL_SIZE

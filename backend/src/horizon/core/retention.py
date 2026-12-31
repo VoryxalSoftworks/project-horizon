@@ -28,6 +28,8 @@ class RecordClass(StrEnum):
 class EnforcedBy(StrEnum):
     FUNCTION = "database function"  # SECURITY DEFINER: the one way to delete it, for one runtime role
     WORKFLOW = "scheduled workflow"  # a kind of core.due_work
+    TRIGGER = "database trigger"  # when another row changes
+    TTL = "the table's TTL, by the column"
     CASCADE = "foreign key"  # goes with the row it belongs to
     VIEW = "no rows of its own: reads"  # other tables
     LIFECYCLE = "bucket lifecycle"  # a rule of infra/lake/retention.json
@@ -233,6 +235,13 @@ POSTGRESQL: Mapping[str, Retention] = {
     "tenancy.scim_groups": _CONFIGURATION,
     "tenancy.scim_users": _until_erased(RecordClass.PERSONAL),
     "tenancy.support_accesses": _until_erased(RecordClass.EVIDENCE),
+    "tenancy.support_logins": _NO_TENANT,
+    "tenancy.support_seeds": Retention(
+        RecordClass.TECHNICAL,
+        "Until the access ends, 4 hours at most",
+        EnforcedBy.TRIGGER,
+        "tenancy.support_access_seed",
+    ),
     "tenancy.sso_connections": _CONFIGURATION,
     "tenancy.sso_domains": _CONFIGURATION,
     "tenancy.tenant_requests": Retention(
@@ -315,6 +324,7 @@ CLICKHOUSE: Mapping[str, Retention] = {
     "plan_folds_by_code": _GRID_PLAN,
     "schema_migrations": _NO_TENANT,
     "snapshot_files": _PROJECTION,
+    "support_keys": Retention(RecordClass.TECHNICAL, "A day after the key's time", EnforcedBy.TTL, "valid_until"),
 }
 
 # Prefixes of the lake bucket, under `tenant={id}/` where `tenant=*/` says so, and of the audit bucket.

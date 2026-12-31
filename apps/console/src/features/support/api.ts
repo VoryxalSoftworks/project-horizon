@@ -18,6 +18,19 @@ export type SupportMapping = Schemas["SupportMappingOut"];
 export type SupportMappingVersion = Schemas["SupportMappingVersionOut"];
 export type SupportWebhook = Schemas["SupportWebhookOut"];
 export type SupportDelivery = Schemas["SupportDeliveryOut"];
+export type SupportCodes = Schemas["SupportCodes"];
+export type SupportSeriesFound = Schemas["SupportSeriesFoundOut"];
+export type SupportSeries = Schemas["SupportSeriesOut"];
+export type SupportPlanNumbers = Schemas["SupportPlanNumbersOut"];
+
+/** What names a series, in the order of the service. A grain without one of them leaves it empty. */
+export const CODES = [
+  "item_code",
+  "location_code",
+  "customer_code",
+  "channel_code",
+  "demand_type",
+] as const satisfies readonly (keyof SupportCodes)[];
 
 /** An access of a tenant, by their ids. */
 export interface AccessKey {
@@ -219,6 +232,62 @@ export function lookAtVersions(
           path: { ...of(key), mapping_id: mappingId },
           query: { ...query(cursor), limit: VERSIONS },
         },
+      },
+    ),
+  );
+}
+
+/** The id of the series with these codes. They go in the body: a log would keep an address. */
+export function findSeries(
+  api: ConsoleApi,
+  key: AccessKey,
+  runId: string,
+  codes: SupportCodes,
+): Promise<SupportSeriesFound> {
+  return body(
+    api.POST(
+      "/console/v1/tenants/{tenant_id}/support-accesses/{access_id}/forecast-runs/{run_id}/series:find",
+      { params: { path: { ...of(key), run_id: runId } }, body: codes },
+    ),
+  );
+}
+
+/** One series, or with `before` the page of its history that ends before that day. */
+export function lookAtSeries(
+  api: ConsoleApi,
+  key: AccessKey,
+  runId: string,
+  seriesId: string,
+  before?: string,
+): Promise<SupportSeries> {
+  return body(
+    api.GET(
+      "/console/v1/tenants/{tenant_id}/support-accesses/{access_id}/forecast-runs/{run_id}/series/{series_id}",
+      {
+        params: {
+          path: { ...of(key), run_id: runId, series_id: seriesId },
+          query: before === undefined ? {} : { before },
+        },
+      },
+    ),
+  );
+}
+
+/** The rows of a plan: of one item, or of an item and those after it. */
+export function lookAtPlanNumbers(
+  api: ConsoleApi,
+  key: AccessKey,
+  versionId: string,
+  { item, only }: { item: string; only: boolean },
+  cursor?: string,
+): Promise<SupportPlanNumbers> {
+  const from = item === "" ? {} : only ? { item_code: item } : { from_item: item };
+  return body(
+    api.POST(
+      "/console/v1/tenants/{tenant_id}/support-accesses/{access_id}/plan-versions/{version_id}/numbers:query",
+      {
+        params: { path: { ...of(key), version_id: versionId } },
+        body: { limit: PAGE, ...from, ...(cursor === undefined ? {} : { cursor }) },
       },
     ),
   );

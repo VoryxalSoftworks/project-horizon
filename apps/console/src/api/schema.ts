@@ -442,6 +442,73 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/console/v1/tenants/{tenant_id}/support-accesses/{access_id}/forecast-runs/{run_id}/series:find": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Find A Series
+         * @description The id of the run's series with these codes, and whether the run's numbers are loaded. The tenant's log does not
+         *     get the codes.
+         *
+         *     Since version 3 of the list.
+         */
+        post: operations["find_a_series_console_v1_tenants__tenant_id__support_accesses__access_id__forecast_runs__run_id__series_find_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/console/v1/tenants/{tenant_id}/support-accesses/{access_id}/forecast-runs/{run_id}/series/{series_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Look At A Series
+         * @description One series of a run: its forecast with the range, and the history before it. Quantities, and no money.
+         *
+         *     Since version 3 of the list.
+         */
+        get: operations["look_at_a_series_console_v1_tenants__tenant_id__support_accesses__access_id__forecast_runs__run_id__series__series_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/console/v1/tenants/{tenant_id}/support-accesses/{access_id}/plan-versions/{version_id}/numbers:query": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Look At Plan Numbers
+         * @description The rows of a plan, one for each series: the forecast and the plan's number by period.
+         *
+         *     Since version 3 of the list.
+         */
+        post: operations["look_at_plan_numbers_console_v1_tenants__tenant_id__support_accesses__access_id__plan_versions__version_id__numbers_query_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/console/v1/tenant-requests": {
         parameters: {
             query?: never;
@@ -911,6 +978,22 @@ export interface components {
             /** Revoked At */
             revoked_at: string | null;
         };
+        /**
+         * SupportCodes
+         * @description Of a series, never a name. Empty where its grain has none.
+         */
+        SupportCodes: {
+            /** Item Code */
+            item_code: string;
+            /** Location Code */
+            location_code: string;
+            /** Customer Code */
+            customer_code: string;
+            /** Channel Code */
+            channel_code: string;
+            /** Demand Type */
+            demand_type: string;
+        };
         /** SupportDeliveryOut */
         SupportDeliveryOut: {
             /**
@@ -961,6 +1044,34 @@ export interface components {
             created_at: string;
             /** Finished At */
             finished_at: string | null;
+        };
+        /** SupportForecastPeriod */
+        SupportForecastPeriod: {
+            /**
+             * Period Start
+             * Format: date
+             */
+            period_start: string;
+            /** Forecast */
+            forecast: number;
+            /**
+             * Quantiles
+             * @description The range, the lowest level first
+             */
+            quantiles: components["schemas"]["SupportQuantile"][];
+        };
+        /** SupportHistoryPeriod */
+        SupportHistoryPeriod: {
+            /**
+             * Period Start
+             * Format: date
+             */
+            period_start: string;
+            /**
+             * Quantity
+             * @description Null: nothing is known of this period, which is not a zero
+             */
+            quantity: number | null;
         };
         /** SupportLoadOut */
         SupportLoadOut: {
@@ -1103,6 +1214,74 @@ export interface components {
                 [key: string]: unknown;
             };
         };
+        /** SupportPlanNumbersOut */
+        SupportPlanNumbersOut: {
+            /**
+             * Loaded At
+             * @description Null: the plan is not loaded. Nothing loads it now; the customer opening it does
+             */
+            loaded_at: string | null;
+            /**
+             * Failure Code
+             * @description Why its last load that failed for good did; it may have worked since
+             */
+            failure_code: string | null;
+            /** Failed At */
+            failed_at: string | null;
+            /**
+             * Pending
+             * @description Edits still wait to be applied, and are not in the numbers
+             */
+            pending: boolean;
+            /**
+             * Periods
+             * @description The first day of each
+             */
+            periods: string[];
+            /**
+             * Items
+             * @description By their codes
+             */
+            items: components["schemas"]["SupportPlanRow"][];
+            /** Next Cursor */
+            next_cursor: string | null;
+        };
+        /** SupportPlanNumbersQuery */
+        SupportPlanNumbersQuery: {
+            /**
+             * Item Code
+             * @description Only the series of this item
+             */
+            item_code?: string | null;
+            /**
+             * From Item
+             * @description Only the series of this item and those after it
+             */
+            from_item?: string | null;
+            /** Cursor */
+            cursor?: string | null;
+            /**
+             * Limit
+             * @default 50
+             */
+            limit: number;
+        };
+        /** SupportPlanRow */
+        SupportPlanRow: {
+            /** Series Id */
+            series_id: string;
+            codes: components["schemas"]["SupportCodes"];
+            /**
+             * Forecast
+             * @description Of the run that the plan was made of, by period
+             */
+            forecast: number[];
+            /**
+             * Plan
+             * @description The same with the edits of the plan
+             */
+            plan: number[];
+        };
         /** SupportPlanVersionOut */
         SupportPlanVersionOut: {
             /**
@@ -1196,6 +1375,13 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+        };
+        /** SupportQuantile */
+        SupportQuantile: {
+            /** Level */
+            level: number;
+            /** Value */
+            value: number;
         };
         /** SupportRunDetailOut */
         SupportRunDetailOut: {
@@ -1346,6 +1532,85 @@ export interface components {
              * @description Starts that failed in a row, before any run was made
              */
             failed_starts: number | null;
+        };
+        /** SupportSeriesFoundOut */
+        SupportSeriesFoundOut: {
+            /**
+             * Loaded At
+             * @description Null: the run's numbers are not loaded, and nothing loads them now
+             */
+            loaded_at: string | null;
+            /**
+             * Pruned At
+             * @description When its numbers were deleted, some days after nothing used them
+             */
+            pruned_at: string | null;
+            /**
+             * Keys
+             * @description Which codes the run's series have
+             */
+            keys: string[];
+            /**
+             * Series Id
+             * @description Null: the run has no series with exactly these codes
+             */
+            series_id: string | null;
+        };
+        /** SupportSeriesOut */
+        SupportSeriesOut: {
+            /** @description Null on a page of older history, as `model` */
+            codes: components["schemas"]["SupportCodes"] | null;
+            /** Model */
+            model: string | null;
+            /**
+             * Bucket
+             * @description day, week or month: how long a period is
+             */
+            bucket: string;
+            /**
+             * History
+             * @description Quantities, by period; the oldest first
+             */
+            history: components["schemas"]["SupportHistoryPeriod"][];
+            /**
+             * Older Before
+             * @description `before` for the page of older history; null: there is none
+             */
+            older_before: string | null;
+            /**
+             * Forecast
+             * @description Empty on a page of older history
+             */
+            forecast: components["schemas"]["SupportForecastPeriod"][];
+        };
+        /**
+         * SupportSeriesQuery
+         * @description The codes of one series, all of them. In the body and never in an address, which logs keep.
+         */
+        SupportSeriesQuery: {
+            /** Item Code */
+            item_code: string;
+            /**
+             * Location Code
+             * @default
+             */
+            location_code: string;
+            /**
+             * Customer Code
+             * @default
+             */
+            customer_code: string;
+            /**
+             * Channel Code
+             * @default
+             */
+            channel_code: string;
+            /**
+             * Demand Type
+             * @description order, shipment, invoice or pos; empty where the history has no types
+             * @default
+             */
+            demand_type: string;
         };
         /**
          * SupportSettingsOut
@@ -4007,6 +4272,354 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
                         code?: "identity_unavailable";
+                    };
+                };
+            };
+        };
+    };
+    find_a_series_console_v1_tenants__tenant_id__support_accesses__access_id__forecast_runs__run_id__series_find_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: string;
+                access_id: string;
+                tenant_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SupportSeriesQuery"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SupportSeriesFoundOut"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "unauthenticated";
+                    };
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "forbidden";
+                    };
+                };
+            };
+            /** @description Support access not found; Not found in the tenant; Tenant not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "support_access_not_found" | "support_item_not_found" | "tenant_not_found";
+                    };
+                };
+            };
+            /** @description The support access is in another state; The console does not reach the numbers; The numbers are being opened; No reads left in this support access; Not on the list that was approved; Tenant not active */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "support_access_wrong_state" | "support_numbers_not_configured" | "support_numbers_opening" | "support_reads_used" | "support_view_not_covered" | "tenant_not_active";
+                    };
+                };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "request_too_large";
+                    };
+                };
+            };
+            /** @description Request validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "validation_failed";
+                    };
+                };
+            };
+            /** @description Identity provider unavailable; Serving store busy */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "identity_unavailable" | "serving_busy";
+                    };
+                };
+            };
+        };
+    };
+    look_at_a_series_console_v1_tenants__tenant_id__support_accesses__access_id__forecast_runs__run_id__series__series_id__get: {
+        parameters: {
+            query?: {
+                /** @description Only the page of history before this day */
+                before?: string | null;
+            };
+            header?: never;
+            path: {
+                run_id: string;
+                series_id: string;
+                access_id: string;
+                tenant_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SupportSeriesOut"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "unauthenticated";
+                    };
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "forbidden";
+                    };
+                };
+            };
+            /** @description Support access not found; Not found in the tenant; Tenant not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "support_access_not_found" | "support_item_not_found" | "tenant_not_found";
+                    };
+                };
+            };
+            /** @description The support access is in another state; The console does not reach the numbers; The numbers are not loaded; The numbers are being opened; No reads left in this support access; Not on the list that was approved; Tenant not active */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "support_access_wrong_state" | "support_numbers_not_configured" | "support_numbers_not_loaded" | "support_numbers_opening" | "support_reads_used" | "support_view_not_covered" | "tenant_not_active";
+                    };
+                };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "request_too_large";
+                    };
+                };
+            };
+            /** @description Request validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "validation_failed";
+                    };
+                };
+            };
+            /** @description Identity provider unavailable; Serving store busy */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "identity_unavailable" | "serving_busy";
+                    };
+                };
+            };
+        };
+    };
+    look_at_plan_numbers_console_v1_tenants__tenant_id__support_accesses__access_id__plan_versions__version_id__numbers_query_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                version_id: string;
+                access_id: string;
+                tenant_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SupportPlanNumbersQuery"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SupportPlanNumbersOut"];
+                };
+            };
+            /** @description Invalid cursor */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "invalid_cursor";
+                    };
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "unauthenticated";
+                    };
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "forbidden";
+                    };
+                };
+            };
+            /** @description Support access not found; Not found in the tenant; Tenant not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "support_access_not_found" | "support_item_not_found" | "tenant_not_found";
+                    };
+                };
+            };
+            /** @description The support access is in another state; The console does not reach the numbers; The numbers are being opened; No reads left in this support access; Not on the list that was approved; Tenant not active */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "support_access_wrong_state" | "support_numbers_not_configured" | "support_numbers_opening" | "support_reads_used" | "support_view_not_covered" | "tenant_not_active";
+                    };
+                };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "request_too_large";
+                    };
+                };
+            };
+            /** @description Request validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "validation_failed";
+                    };
+                };
+            };
+            /** @description Identity provider unavailable; Serving store busy */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "identity_unavailable" | "serving_busy";
                     };
                 };
             };

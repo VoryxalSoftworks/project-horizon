@@ -31,11 +31,13 @@ import {
   Json,
   Listed,
   Named,
+  NUMBERS_SINCE,
   Row,
   Time,
   useRefusal,
   type SectionProps,
 } from "./parts";
+import { RunNumbers } from "./Numbers";
 import { AccessState } from "./SupportCard";
 
 /** How often the page asks whether the access is still open. That reads nothing of the tenant's. */
@@ -143,7 +145,8 @@ export function LookPage(key: AccessKey) {
       </div>
     );
   const isOpen = canLook(access);
-  const covered = NAMES.filter((name) => SECTIONS[name].since <= (access.list_version ?? 0));
+  const covers = access.list_version ?? 0;
+  const covered = NAMES.filter((name) => SECTIONS[name].since <= covers);
   const Shown = section === undefined ? undefined : SECTIONS[section].Shown;
   return (
     <div className="flex max-w-6xl flex-col gap-4">
@@ -176,9 +179,7 @@ export function LookPage(key: AccessKey) {
               },
             )}
           </p>
-          {covered.length < NAMES.length && (
-            <p>{intl.formatMessage({ id: "support.earlierList" })}</p>
-          )}
+          {covers < NUMBERS_SINCE && <p>{intl.formatMessage({ id: "support.earlierList" })}</p>}
           <div className="flex flex-wrap gap-3">
             {covered.map((one) => (
               <Button
@@ -197,7 +198,12 @@ export function LookPage(key: AccessKey) {
             </Button>
           </div>
           {Shown !== undefined && (
-            <Shown key={section} access={{ tenantId, accessId }} onRefused={refused} />
+            <Shown
+              key={section}
+              access={{ tenantId, accessId }}
+              covers={covers}
+              onRefused={refused}
+            />
           )}
         </>
       )}
@@ -205,7 +211,8 @@ export function LookPage(key: AccessKey) {
   );
 }
 
-function Runs({ access, onRefused }: SectionProps) {
+function Runs(props: SectionProps) {
+  const { access, covers, onRefused } = props;
   const intl = useIntl();
   const { api } = useConsole();
   const { day } = useFormat();
@@ -251,9 +258,31 @@ function Runs({ access, onRefused }: SectionProps) {
               </dl>
             )}
           </Detail>
+          {covers >= NUMBERS_SINCE && <Numbers {...props} runId={run.id} />}
         </Row>
       ))}
     </Listed>
+  );
+}
+
+/** The numbers of a run, behind a button of their own: each look is an entry in the customer's log. */
+function Numbers(props: SectionProps & { runId: string }) {
+  const intl = useIntl();
+  const [isOpen, setIsOpen] = useState(false);
+  return (
+    <div className="flex flex-col items-start gap-3 pt-3">
+      <Button
+        size="sm"
+        variant="secondary"
+        aria-expanded={isOpen}
+        onClick={() => {
+          setIsOpen(!isOpen);
+        }}
+      >
+        {intl.formatMessage({ id: "support.numbers" })}
+      </Button>
+      {isOpen && <RunNumbers {...props} />}
+    </div>
   );
 }
 

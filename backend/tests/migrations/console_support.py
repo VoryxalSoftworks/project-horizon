@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 from collections.abc import AsyncIterator, Mapping
-from contextlib import asynccontextmanager
+from contextlib import aclosing, asynccontextmanager
 from typing import Any
 
 import httpx
 from organizations_support import InMemoryOrganizations, no_key
 
+from horizon.core.clickhouse import ClickHouse
 from horizon.core.database import create_database_engine
 from horizon.core.db_roles import API, CONSOLE
 from horizon.core.settings import load_settings
@@ -45,9 +46,16 @@ async def work_as(role: str) -> AsyncIterator[UnitOfWork]:
 
 @asynccontextmanager
 async def console(admin_id: str = ADMIN_ID) -> AsyncIterator[httpx.AsyncClient]:
-    app = create_app(load_settings(local_database_role=CONSOLE))
-    async with work_as(CONSOLE) as work, httpx.AsyncClient() as unused:
+    settings = load_settings(local_database_role=CONSOLE)
+    app = create_app(settings)
+    assert settings.support_ch_url is not None
+    async with (
+        work_as(CONSOLE) as work,
+        httpx.AsyncClient() as unused,
+        aclosing(ClickHouse(settings.support_ch_url, settings.ch_database)) as numbers,
+    ):
         app.state.unit_of_work = work
+        app.state.numbers = numbers
         verifier = app.state.token_verifier = _Verified(
             issuer="unused", audience="horizon-console", client_id="horizon-console-web", http=unused
         )

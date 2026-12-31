@@ -20,8 +20,9 @@ export const SEES = {
   settings: 2,
   connections: 2,
   webhooks: 2,
+  numbers: 3,
 } as const;
-export const LIST_VERSION = 2;
+export const LIST_VERSION = 3;
 
 const PAGE = 50;
 

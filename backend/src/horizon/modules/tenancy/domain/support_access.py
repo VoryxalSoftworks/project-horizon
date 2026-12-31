@@ -22,7 +22,6 @@ MAX_READS = 1000  # of one access
 # Whatever shows more, a view or a column, is a new version, here and in `support.reading` (a test compares the two).
 FIRST_LIST = 1  # of an approval that names none
 LIST_VERSION = 3  # the newest
-NUMBERS_LIST = 3  # the first with numbers, which are in ClickHouse
 SINCE = {  # each view, and the first version of the list that has it
     "forecast_runs": 1,
     "data_loads": 1,

@@ -237,9 +237,7 @@ def _since(*lists: Sequence[str]) -> str:
         f"WHEN what IN ({', '.join(repr(view) for view in views)}) THEN {version}"
         for version, views in enumerate(lists, start=1)
     )
-    return (
-        f"list smallint := CASE\n        {known}\n    END;  -- null, which nothing covers, for one it does not know"
-    )
+    return f"list smallint := CASE\n        {known}\n    END;  -- null, which nothing covers, for one it does not know"
 
 
 def _versions(newest: int) -> None:
