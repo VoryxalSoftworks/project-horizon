@@ -1,5 +1,5 @@
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { axeViolations } from "@horizon/web-kit/testing";
+import { fireEvent, screen, within } from "@testing-library/react";
+import { axeViolations, focused } from "@horizon/web-kit/testing";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { ACME, FakeService, flag, openConsole, problem, ptBR } from "../../test/console";
@@ -49,9 +49,7 @@ describe("deciding a flag for a tenant", () => {
     confirm();
 
     const said = await done();
-    await waitFor(() => {
-      expect(said).toHaveFocus();
-    });
+    await focused(() => said);
     expect(service.decided).toEqual([{ key: KEY, version: '"none"', enabled: false }]);
     expect(screen.queryByRole("form")).toBeNull();
     const row = screen.getByRole("rowheader", { name: new RegExp(KEY) }).closest("tr");
@@ -95,9 +93,7 @@ describe("deciding a flag for a tenant", () => {
     confirm();
 
     const alert = await screen.findByText(ptBR["flags.conflict"]);
-    await waitFor(() => {
-      expect(alert).toHaveFocus();
-    });
+    await focused(() => alert);
     expect(service.flags[1]?.platform).toBe(true); // not overwritten
     expect(comparison()).toEqual([
       [ptBR["change.seen"], ptBR["change.before"], ptBR["change.after"]],
@@ -191,8 +187,6 @@ describe("deciding a flag for a tenant", () => {
   it("gives the focus back to the flag's button when it is closed", async () => {
     await openChange();
     fireEvent.click(button("common.close"));
-    await waitFor(() => {
-      expect(screen.getByRole("button", { name: `Mudar ${KEY}` })).toHaveFocus();
-    });
+    await focused(() => screen.getByRole("button", { name: `Mudar ${KEY}` }));
   });
 });

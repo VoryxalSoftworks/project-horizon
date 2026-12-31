@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 
+import { focused } from "../../testing";
 import { SidePanel } from "./SidePanel";
 
 function Screen({ returned }: { returned: () => void }) {
@@ -37,9 +38,7 @@ describe("SidePanel", () => {
     render(<Screen returned={vi.fn()} />);
     const panel = screen.getByRole("dialog", { name: "Comentários" });
     expect(panel).toHaveAccessibleDescription("Bebidas");
-    await waitFor(() => {
-      expect(panel).toHaveFocus();
-    });
+    await focused(() => panel);
     const outside = screen.getByRole("button", { name: "Fora" }); // not hidden, as under a modal dialog
     fireEvent.pointerDown(outside);
     outside.focus();

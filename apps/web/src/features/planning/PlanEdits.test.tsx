@@ -3,7 +3,7 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Session } from "@horizon/web-kit/session";
-import { axeViolations, fakeProvider, type FakeProvider } from "@horizon/web-kit/testing";
+import { axeViolations, fakeProvider, focused, type FakeProvider } from "@horizon/web-kit/testing";
 
 import type { Me } from "../../auth/me";
 import { LOCALE_STORAGE_KEY } from "../../i18n/locales";
@@ -601,9 +601,7 @@ describe("how a total is shared", () => {
     apply(add({ value: 9000 }));
     await type("72000");
     const warning = await said("planning.edit.behind");
-    await waitFor(() => {
-      expect(warning).toHaveFocus();
-    });
+    await focused(() => warning);
     const equal = screen.getByRole("radio", { name: ptBR["planning.rule.equal"] });
     equal.focus();
     share("equal");
@@ -614,9 +612,7 @@ describe("how a total is shared", () => {
     apply(add({ value: 8000 })); // and one that nobody read
     share("proportional");
     await previewed(3);
-    await waitFor(() => {
-      expect(screen.getByText(ptBR["planning.edit.behind"])).toHaveFocus();
-    });
+    await focused(() => screen.getByText(ptBR["planning.edit.behind"]));
   });
 });
 
@@ -788,9 +784,7 @@ describe("the edits of a plan", () => {
     // Its button is gone, and the undo has one.
     expect(screen.queryByRole("button", { name: "Desfazer o ajuste 1" })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Desfazer o ajuste 2" })).toBeInTheDocument();
-    await waitFor(() => {
-      expect(screen.getByRole("region", { name: ptBR["planning.edits.title"] })).toHaveFocus();
-    });
+    await focused(() => screen.getByRole("region", { name: ptBR["planning.edits.title"] }));
   });
 
   it("shows a lock and its unlock, which are not undone", async () => {
@@ -840,9 +834,7 @@ describe("the edits of a plan", () => {
     expect(edits).toHaveLength(2);
     const [close] = shown.getAllByRole("button", { name: ptBR["common.close"] });
     if (close) fireEvent.click(close);
-    await waitFor(() => {
-      expect(button).toHaveFocus();
-    });
+    await focused(() => button);
   });
 });
 
@@ -926,14 +918,10 @@ describe("by keyboard, and what is said", () => {
     press("8");
     fireEvent.keyDown(await screen.findByRole("textbox"), { key: "Enter" });
     await checked();
-    await waitFor(() => {
-      expect(within(screen.getByRole("dialog")).getByRole("textbox")).toHaveFocus();
-    });
+    await focused(() => within(screen.getByRole("dialog")).getByRole("textbox"));
     fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
     await closed();
-    await waitFor(() => {
-      expect(grid()).toHaveFocus();
-    });
+    await focused(() => grid());
     expect(edited()).toEqual([]);
   });
 

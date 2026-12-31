@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { type ReactNode, useId, useLayoutEffect, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 
 import { useAccount } from "../../auth/AuthProvider";
@@ -310,7 +310,7 @@ function Adjusters({ adjusters }: { adjusters: Adjuster[] }) {
   const titleId = useId();
   const [all, setAll] = useState(false);
   const next = useRef<HTMLTableCellElement>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (all) next.current?.focus(); // the button that had the focus is gone
   }, [all]);
   const people = inOrder(adjusters, me.user_id);

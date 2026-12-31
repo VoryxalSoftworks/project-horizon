@@ -1,5 +1,5 @@
 import { Link } from "@tanstack/react-router";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 import { Badge, type BadgeTone, Button, Card } from "@horizon/web-kit/design-system";
 import { ActionForm, ApiError, Failure, MoreButton, useLoad, usePages } from "@horizon/web-kit/lib";
@@ -45,7 +45,7 @@ export function SupportAccessPage({ canReadMembers }: SupportAccessPageProps) {
       email ?? id,
     ]),
   );
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (said !== undefined) notice.current?.focus(); // what had the focus is gone, or moved to another list
   }, [said]);
 

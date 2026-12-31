@@ -1,4 +1,5 @@
 /** The purchase suggestions inside the app, against a synthetic API that decides as the real one does. */
+import { focused } from "@horizon/web-kit/testing";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
@@ -516,9 +517,7 @@ describe("how an action ended", () => {
     box("A1").focus();
     answer();
     const words = await says("1 sugestão aceita.");
-    await waitFor(() => {
-      expect(words).toHaveFocus();
-    });
+    await focused(() => words);
   });
 
   it("shows an answer on the way back to its list, without the choice that is gone", async () => {

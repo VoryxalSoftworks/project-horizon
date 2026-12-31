@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 
 import { Button } from "../design-system";
@@ -37,7 +37,7 @@ export function ActionForm({
   const intl = useIntl();
   const [sending, setSending] = useState(false);
   const form = useRef<HTMLFormElement>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     form.current?.focus();
   }, []);
   return (

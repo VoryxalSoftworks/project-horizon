@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 
 import { Card } from "../../../design-system";
@@ -96,7 +96,7 @@ export function SsoPage() {
   }, [follow, attempt]);
 
   const working = notice?.kind === "working";
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (working) said.current?.focus(); // the form that had the focus is gone
   }, [working]);
 

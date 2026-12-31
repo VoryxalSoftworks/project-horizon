@@ -1,5 +1,5 @@
 import { Link } from "@tanstack/react-router";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 import {
   Button,
@@ -101,7 +101,7 @@ function Form({ start, onAsked }: { start: Start; onAsked: (simulationId: string
       here.current = false;
     };
   }, []);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (checks > 0) form.current?.querySelector<HTMLElement>("[aria-invalid=true]")?.focus();
   }, [checks]);
 
