@@ -13,7 +13,8 @@ It settles, and stages:
 - new migrations of the branch: behind the last one of `main`, in their order, and with file names that sort after it.
 
 Every other conflict stays as git left it and is listed, with the places that still name an old parent or file. It
-wants a clean tree, makes no commit and pushes nothing: read `git diff --cached origin/main`, run the checks, then commit.
+wants a clean tree, makes no commit and pushes nothing: read `git diff --cached origin/main`, run the checks, then
+commit.
 """
 
 from __future__ import annotations
@@ -46,7 +47,8 @@ CONTRACTS = (
 GENERATED = {path for contract, _, client, _ in CONTRACTS for path in (contract, client) if path}
 _REVISION = re.compile(r'^(revision|down_revision)\b[^=\n]*= *"([0-9a-f]+)"', re.MULTILINE)
 _CONFLICT = re.compile(
-    r"^<{7} [^\n]*\n(?P<ours>.*?)^\|{7} [^\n]*\n(?P<base>.*?)^={7}\n(?P<theirs>.*?)^>{7} [^\n]*\n", re.MULTILINE | re.DOTALL
+    r"^<{7} [^\n]*\n(?P<ours>.*?)^\|{7} [^\n]*\n(?P<base>.*?)^={7}\n(?P<theirs>.*?)^>{7} [^\n]*\n",
+    re.MULTILINE | re.DOTALL,
 )
 _STAMP = re.compile(r"^(\d{8}_\d{4})_(.+\.py)$")
 
@@ -252,7 +254,10 @@ def settle_migrations(root: Path) -> list[str]:
 
 
 def generate(root: Path) -> None:
-    """The contracts from the code, and the clients from the contracts."""
+    """The contracts from the code, and the clients from the contracts. Those of `main` are right when the branch has no
+    code of its own that makes them."""
+    if not git(root, "diff", "--name-only", "MERGE_HEAD", "--", "backend/src"):
+        return
     for contract, module, client, package in CONTRACTS:
         if not (root / "backend/src" / (module.replace(".", "/") + ".py")).exists():
             continue
@@ -301,7 +306,11 @@ def join(root: Path, *, finish: bool = False) -> int:
         print("\nYours to resolve, then `git add` them and run this with --finish:")
         print("\n".join(f"  {path}" for path in left))
         return 1
-    generate(root)
+    try:
+        generate(root)
+    except (subprocess.CalledProcessError, OSError) as error:
+        raise RuntimeError(f"{error}\nThe merge is there, but the contracts were not made again. Install the packages "
+                           "(`uv sync --project backend --all-groups`, `corepack pnpm install`) and use --finish") from error
     print(f"\nJoined and staged. Read `git diff --cached {MAIN}`, run `tools/check.py --changed`, then commit.")
     return 0
 
