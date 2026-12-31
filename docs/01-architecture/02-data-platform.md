@@ -443,6 +443,7 @@ GROUP BY code ORDER BY code = '', code LIMIT {limit:UInt32}
 - **Months and quarters** are summed from the periods after the query, by the API. A week counts in the month it starts in.
 - **A series whose member is in no node** of the hierarchy version gets a row without a code, so the rows of every level add up to the same total.
 - **Latency.** `python -m horizon.benchmarks grid` times the routes on 200,000 series on the local stack and names the machine ([development workflow](../03-engineering/development-workflow.md#benchmarks)). CI does not judge the time: a test there fails when a query reads more than a row per series.
+- **What support reads** ([#596](https://github.com/VoryxalSoftworks/project-horizon/issues/596), [security §2.3](08-multi-tenancy-and-security.md#23-support-access)). Eleven views (`clickhouse_sql/0016_support.sql`) show the forecast, the history, and the series, edits and folds of plans to a key of `support_keys`. They have no names and no money, and are over single tables, never those of the engine `Merge`. The login has 5 seconds, 2 threads, 500 MB and 10,000 rows a query, and 5 queries at once for all of support, after the tenants' own. An access adds 5,760 hashes for its 4 hours, which go a day later by the table's TTL. A page of a plan takes the numbers and the edits as its export does.
 
 ### 4.4 Forecast retention (per run)
 
@@ -560,7 +561,7 @@ The first production cell is sized from the result of this test ([infrastructure
 <!-- retention -->
 | Where | Data class | Kept | Deleted by |
 |---|---|---|---|
-| PostgreSQL: `audit.dropped_months`, `audit.month_holds`, `public.alembic_version` | technical | Always | nothing: no tenant's data |
+| PostgreSQL: `audit.dropped_months`, `audit.month_holds`, `public.alembic_version`, `tenancy.support_logins` | technical | Always | nothing: no tenant's data |
 | PostgreSQL: `audit.events` | evidence | 5 years after its month; address and browser, 6 months after the event | database function `audit.drop_expired_month` |
 | PostgreSQL: `billing.invoice_lines` | evidence | With its invoice | foreign key `billing.invoices` |
 | PostgreSQL: `billing.invoices` | evidence | 5 years after the month it was due in | database function `billing.expire_usage` |
@@ -597,6 +598,7 @@ The first production cell is sized from the result of this test ([infrastructure
 | PostgreSQL: `tenancy.closings`, `tenancy.erasures` | evidence | 5 years after the certificate of the tenant's erasure | database function `tenancy.expire_erased` |
 | PostgreSQL: `tenancy.scim_group_changes` | technical | Until the change is made | process `horizon.entrypoints.worker` |
 | PostgreSQL: `tenancy.scim_group_members` | personal | While the user is in the group, or until the tenant is erased | erasure of the tenant (#462) |
+| PostgreSQL: `tenancy.support_seeds` | technical | Until the access ends, 4 hours at most | database trigger `tenancy.support_access_seed` |
 | PostgreSQL: `tenancy.tenant_requests` | evidence | 90 days after it ended | process `horizon.entrypoints.provisioner` |
 | PostgreSQL: `tenancy.tenants` | configuration | 5 years after the certificate of the tenant's erasure | database function `tenancy.expire_erased` |
 | PostgreSQL: `webhooks.deliveries` | technical | 90 days | scheduled workflow `webhook-delivery` |
@@ -608,6 +610,7 @@ The first production cell is sized from the result of this test ([infrastructure
 | ClickHouse: `plan_edits_all` | derived | As `plan_edits` and its table by code | no rows of its own: reads `plan_edits` |
 | ClickHouse: `plan_folds_all` | derived | As `plan_folds` and its table by code | no rows of its own: reads `plan_folds` |
 | ClickHouse: `schema_migrations` | technical | Always | nothing: no tenant's data |
+| ClickHouse: `support_keys` | technical | A day after the key's time | the table's TTL, by the column `valid_until` |
 | Buckets: `audit/` | evidence | 6 years | bucket lifecycle `audit_digests` |
 | Buckets: `benchmarks/public/`, `models/` | technical | Always | nothing: no tenant's data |
 | Buckets: `tenant=*/curated/` | business | The last 26 versions, and those in use | database function `ingestion.remove_demand_snapshots` |

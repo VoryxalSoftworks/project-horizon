@@ -140,8 +140,18 @@ async def _drop_clickhouse(clickhouse: ClickHouse, admin: Credentials, database:
         "UNION DISTINCT SELECT name FROM system.users WHERE startsWith(name, {support:String})",  # the views' two
         {"roles": roles, "support": f"{database}_support"},
     )
-    # First: a user whose rights a view has cannot be dropped before the view.
-    await clickhouse.execute(admin, f"DROP DATABASE IF EXISTS {database} SYNC", in_database=False)
+    # First: a user whose rights a view has cannot be dropped before the view. Waiting for the whole database would take
+    # half a minute.
+    views = await clickhouse.query(
+        admin,
+        "SELECT name FROM system.tables WHERE database = {db:String} AND engine = 'View'",
+        {"db": database},
+        in_database=False,
+    )
+    for row in views:
+        view = f"{database}.{identifier(str(row['name']))}"
+        await clickhouse.execute(admin, f"DROP VIEW IF EXISTS {view}", in_database=False)
+    await clickhouse.execute(admin, f"DROP DATABASE IF EXISTS {database}", in_database=False)
     for row in users:
         await clickhouse.execute(admin, f"DROP USER IF EXISTS {identifier(str(row['user_name']))}", in_database=False)
     policies = await clickhouse.query(
