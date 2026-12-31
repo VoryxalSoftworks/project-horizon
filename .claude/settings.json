@@ -124,6 +124,47 @@
               "--hook"
             ],
             "timeout": 30
+          },
+          {
+            "type": "command",
+            "if": "Bash(git commit *)",
+            "command": "uv",
+            "args": [
+              "run",
+              "--no-project",
+              "${CLAUDE_PROJECT_DIR}/tools/save_work.py",
+              "--hook"
+            ],
+            "timeout": 90
+          },
+          {
+            "type": "command",
+            "if": "PowerShell(git commit *)",
+            "command": "uv",
+            "args": [
+              "run",
+              "--no-project",
+              "${CLAUDE_PROJECT_DIR}/tools/save_work.py",
+              "--hook"
+            ],
+            "timeout": 90
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "uv",
+            "args": [
+              "run",
+              "--no-project",
+              "${CLAUDE_PROJECT_DIR}/tools/save_work.py",
+              "--hook"
+            ],
+            "timeout": 90
           }
         ]
       }

@@ -1,0 +1,16 @@
+# #639
+key = "p0-session-per-issue"
+milestone = "m0-local"
+area = "infra"
+title = "infra: each issue gets a session of its own, which closes itself when it is delivered"
+outcome = "Each issue is worked on in a session of its own that begins empty and closes itself once the issue is delivered, so nobody pays again and again for the conversation about the one before."
+acceptance = [
+  "Whoever asks an agent for issues gets one new session for each, without asking for it, and the session that was asked builds none of them",
+  "A new session gets the number of the issue and nothing else that the issue already says",
+  "No more than two sessions build at the same time on one PC; the next one starts when one ends",
+  "A session closes itself only once its pull request is merged, the evidence is verified and nothing is left on the PC alone. It is archived and not deleted, so it can be opened again",
+  "Questions, small things and talk about the process are not done in the session of an issue",
+  "Where an agent cannot start sessions, it says the command that does",
+]
+prereqs = []
+evidence = "merged-pr"
