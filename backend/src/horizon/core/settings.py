@@ -84,6 +84,7 @@ _LOCAL_DEFAULTS: dict[str, str] = {
     "smtp_port": "1025",
     "smtp_from": "no-reply@horizon.localhost",
     "ch_url": "http://127.0.0.1:8123",  # the Compose ClickHouse
+    "support_ch_url": "http://127.0.0.1:8123",  # the same one
     "ch_key": "local-clickhouse-passwords",  # a name only: the local key service derives its MAC key itself
     "audit_lock_days": "1",  # a laptop's audit digests stay locked a day, not five years: a volume reset clears them
 }
@@ -273,6 +274,9 @@ class Settings(BaseSettings):
     ch_admin_password: SecretStr | None = None
     ch_timeout_seconds: float = Field(default=30.0, gt=0, le=600)
     ch_max_connections: int = Field(default=32, gt=0, le=1_000)
+    # The admin console's ClickHouse (ADR-0034): an address and no credential, so it is not a part of the ones above.
+    # PostgreSQL gives the console a login for each read of an open support access. None: it shows no numbers.
+    support_ch_url: str | None = None
     # New rows of the grid's tables go to those ordered by code (02-data-platform §4.3). Off only while a cell that has
     # plans gets the first version that reads them.
     series_by_code: bool = True
@@ -451,6 +455,8 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def _clickhouse_complete(self) -> Settings:
+        if self.support_ch_url is not None and not self.is_local and not self.support_ch_url.startswith("https://"):
+            raise ValueError(f"{ENV_PREFIX}SUPPORT_CH_URL must be https:// outside the local environments")
         if self.ch_url is None:
             return self
         if self.ch_key is None or self.key_service is None:

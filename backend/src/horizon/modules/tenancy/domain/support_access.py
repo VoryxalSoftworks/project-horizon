@@ -11,6 +11,7 @@ from enum import StrEnum
 from uuid import UUID
 
 SUPPORT_KIND = "support-access"  # of core.due_work: when an access, or the wait for its answer, is over
+KEYS_KIND = "support-keys"  # and when the hashes of an access's keys are to be copied to ClickHouse
 REQUESTED_TOPIC = "tenancy.support_requested"
 OPENED_TOPIC = "tenancy.support_opened"
 MIN_REASON, MAX_REASON = 10, 500  # characters
@@ -20,7 +21,8 @@ MAX_READS = 1000  # of one access
 # What support may see is a list with a version, which an approval names: the one that the tenant admin's screen showed.
 # Whatever shows more, a view or a column, is a new version, here and in `support.reading` (a test compares the two).
 FIRST_LIST = 1  # of an approval that names none
-LIST_VERSION = 2  # the newest
+LIST_VERSION = 3  # the newest
+NUMBERS_LIST = 3  # the first with numbers, which are in ClickHouse
 SINCE = {  # each view, and the first version of the list that has it
     "forecast_runs": 1,
     "data_loads": 1,
@@ -33,6 +35,8 @@ SINCE = {  # each view, and the first version of the list that has it
     "source_mapping_versions": 2,
     "webhooks": 2,
     "webhook_deliveries": 2,
+    "run_numbers": 3,
+    "plan_numbers": 3,
 }
 
 

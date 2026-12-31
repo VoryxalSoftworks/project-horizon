@@ -17,7 +17,8 @@ One more user is not a tenant's: `<database>_retention`, role and profile of the
 projection rows (`clickhouse_sql/0003_retention.sql`). Row policies do not limit deletes, so only the worker's
 retention code holds it, and every delete it sends names its tenant (issue #281). Another is
 `<database>_tenant_users`, with which a worker makes the users of a new tenant (`clickhouse_sql/0015_tenant_users.sql`,
-ADR-0031): it creates users named `t_*`, changes none and reads nothing.
+ADR-0031): it creates users named `t_*`, changes none and reads nothing. The two of support access are in
+`horizon.core.clickhouse_support`: their passwords are not derived.
 
 Passwords are derived, never stored: `base64url(HMAC(key, user, version))`, made by the key service (KMS
 deployed) under `HORIZON_CH_KEY`. ClickHouse keeps only their SHA-256. A new `HORIZON_CH_PASSWORD_VERSION`, then
@@ -155,11 +156,17 @@ class ClickHouse:
         await self._http.aclose()
 
     async def query(
-        self, who: Credentials, sql: str, params: Mapping[str, Value] | None = None, *, in_database: bool = True
+        self,
+        who: Credentials,
+        sql: str,
+        params: Mapping[str, Value] | None = None,
+        settings: Mapping[str, str | int] | None = None,
+        *,
+        in_database: bool = True,
     ) -> list[Row]:
         """The rows of a `SELECT` (written without `FORMAT`). `in_database=False` as for `execute`."""
         response = await self._send(
-            who, f"{sql}\nFORMAT JSONEachRow", params, None, body_is_query=True, in_database=in_database
+            who, f"{sql}\nFORMAT JSONEachRow", params, settings, body_is_query=True, in_database=in_database
         )
         return [json.loads(line) for line in response.text.split("\n") if line]
 
@@ -413,7 +420,7 @@ async def provision_retention(
     database = clickhouse.database
     previous = identities.previous() if keep_previous else None
     current, older = await identities.retention(database), await previous.retention(database) if previous else None
-    await _provision_service(clickhouse, admin, current, older, f"PROFILE '{identifier(current.user)}'")
+    await provision_service(clickhouse, admin, current, older, f"PROFILE '{identifier(current.user)}'")
 
 
 async def provision_tenant_users_maker(
@@ -426,10 +433,10 @@ async def provision_tenant_users_maker(
         await identities.tenant_users(database),
         await previous.tenant_users(database) if previous else None,
     )
-    await _provision_service(clickhouse, admin, current, older, None)
+    await provision_service(clickhouse, admin, current, older, None)
 
 
-async def _provision_service(
+async def provision_service(
     clickhouse: ClickHouse, admin: Credentials, current: Credentials, previous: Credentials | None, settings: str | None
 ) -> None:
     """A user that is no tenant's, with the role of its own name."""

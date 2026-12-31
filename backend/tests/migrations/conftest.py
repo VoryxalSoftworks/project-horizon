@@ -131,17 +131,24 @@ def tenants(local_lake: None) -> Iterator[list[TenantContext]]:
 
 async def _drop_clickhouse(clickhouse: ClickHouse, admin: Credentials, database: str) -> None:
     """The database and everything named after it: its tenants' users, row policies, roles and profiles."""
-    roles = [f"{database}_{name}" for name in ("reader", "batch", "retention", "tenant_users")]
+    named = ("reader", "batch", "retention", "tenant_users", "support", "support_writer")
+    roles = [f"{database}_{name}" for name in named]
     users = await clickhouse.query(
         admin,
         "SELECT DISTINCT user_name FROM system.role_grants "
-        "WHERE granted_role_name IN {roles:Array(String)} AND user_name IS NOT NULL",
-        {"roles": roles},
+        "WHERE granted_role_name IN {roles:Array(String)} AND user_name IS NOT NULL "
+        "UNION DISTINCT SELECT name FROM system.users WHERE startsWith(name, {support:String})",  # the views' two
+        {"roles": roles, "support": f"{database}_support"},
     )
+    # First: a user whose rights a view has cannot be dropped before the view.
+    await clickhouse.execute(admin, f"DROP DATABASE IF EXISTS {database} SYNC", in_database=False)
     for row in users:
         await clickhouse.execute(admin, f"DROP USER IF EXISTS {identifier(str(row['user_name']))}", in_database=False)
     policies = await clickhouse.query(
-        admin, "SELECT short_name, table FROM system.row_policies WHERE database = {db:String}", {"db": database}
+        admin,
+        "SELECT short_name, table FROM system.row_policies WHERE database = {db:String}",
+        {"db": database},
+        in_database=False,
     )
     for row in policies:
         name, table = identifier(str(row["short_name"])), str(row["table"])
@@ -149,9 +156,9 @@ async def _drop_clickhouse(clickhouse: ClickHouse, admin: Credentials, database:
         await clickhouse.execute(admin, f"DROP ROW POLICY IF EXISTS {name} ON {database}.{table}", in_database=False)
     for role in roles:
         await clickhouse.execute(admin, f"DROP ROLE IF EXISTS {role}", in_database=False)
-    for profile in (f"{database}_interactive", f"{database}_batch", f"{database}_retention"):
+    for profile in ("interactive", "batch", "retention", "support", "support_writer"):
+        profile = f"{database}_{profile}"
         await clickhouse.execute(admin, f"DROP SETTINGS PROFILE IF EXISTS {profile}", in_database=False)
-    await clickhouse.execute(admin, f"DROP DATABASE IF EXISTS {database}", in_database=False)
 
 
 @contextmanager
