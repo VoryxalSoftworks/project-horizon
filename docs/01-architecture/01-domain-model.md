@@ -58,8 +58,8 @@ Every source system is mapped into one **canonical model**. Connectors are respo
 | `Channel` | `channel_code`, name | Retail, wholesale, e-commerce, export… |
 | `Supplier` | `supplier_code`, name, default lead time | For replenishment |
 | `ItemLocation` | item, location, sourcing (supplier / transfer source), lead time, MOQ, lot multiple, review period, shelf life | Planning parameters. Built: lead time, its standard deviation and review period ([#454](https://github.com/VoryxalSoftworks/project-horizon/issues/454)), MOQ and lot multiple ([#46](https://github.com/VoryxalSoftworks/project-horizon/issues/46)), the source where it is not the supply network's ([#127](https://github.com/VoryxalSoftworks/project-horizon/issues/127)) |
-| `SupplyNetwork` | version, and for each location its source, limits and whether it sells directly | Which location supplies which (`inventory.supply_networks`, [#127](https://github.com/VoryxalSoftworks/project-horizon/issues/127)). Immutable versions, at most 5 levels |
-| `UnitConversion` | item, from UoM, to UoM, factor | Units, boxes, pallets, kg, BRL |
+| `SupplyNetwork` | version, and for each location its source, limits, each in a unit, and whether it sells directly | Which location supplies which (`inventory.supply_networks`, [#127](https://github.com/VoryxalSoftworks/project-horizon/issues/127)). Immutable versions, at most 5 levels |
+| `UnitConversion` | item, from UoM, to UoM, factor | Units, boxes, pallets, kg. Loaded from a file (`catalog.unit_conversions`, [#576](https://github.com/VoryxalSoftworks/project-horizon/issues/576)) and used by the limits of the supply network |
 | `Calendar` | period definitions: ISO week, month, retail 4-4-5, fiscal | Per tenant |
 | `Event` | kind (holiday, promotion, campaign, closure, other), name, first and last day, locations (none: all) | A tenant's own events (`forecasting.events`). Brazilian national, state and municipal holidays are provided by the calendar ([forecasting engine §5.1](04-forecasting-engine.md#51-features-for-global-models)) |
 

@@ -33,12 +33,14 @@ from horizon.modules.inventory.domain.errors import (
 from horizon.modules.inventory.domain.recommendations import (
     MAX_RELEASED,
     Calculation,
+    CalculationStatus,
     Kind,
     Recommendation,
     RejectionReason,
     Release,
     Seen,
     State,
+    UnconvertedItem,
     check_quantity,
 )
 from horizon.modules.inventory.infrastructure import automation_table
@@ -94,6 +96,17 @@ async def list_calculations(
 ) -> tuple[list[Calculation], str | None]:
     async with unit_of_work.transaction(context) as connection:
         return await table.list_calculations(connection, page)
+
+
+async def list_unconverted_items(
+    unit_of_work: UnitOfWork, context: TenantContext, id_: UUID, page: PageParams
+) -> tuple[list[UnconvertedItem], str | None]:
+    """Those of a calculation that completed; none of another. Raises `CalculationNotFound`."""
+    calculation = await get_calculation(unit_of_work, context, id_)
+    if calculation.status is not CalculationStatus.COMPLETED:
+        return [], None
+    async with unit_of_work.transaction(context) as connection:
+        return await table.list_unconverted(connection, id_, page)
 
 
 async def list_recommendations(

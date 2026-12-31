@@ -110,6 +110,7 @@ POSTGRESQL: Mapping[str, Retention] = {
     "catalog.items_history": _BUSINESS,
     "catalog.locations": _BUSINESS,
     "catalog.locations_history": _BUSINESS,
+    "catalog.unit_conversions": _BUSINESS,
     "core.consumed_events": _EVENTS,
     "core.due_work": Retention(
         RecordClass.TECHNICAL, "While the work is due again", EnforcedBy.CASCADE, "tenancy.tenants"
@@ -156,6 +157,7 @@ POSTGRESQL: Mapping[str, Retention] = {
     "inventory.segmentation_settings": _CONFIGURATION,
     "inventory.supply_network_locations": _CONFIGURATION,
     "inventory.supply_networks": _CONFIGURATION,
+    "inventory.unconverted_items": _BUSINESS,  # they go as the proposals of their calculation do
     "notifications.deliveries": Retention(
         RecordClass.PERSONAL, "With its notice", EnforcedBy.CASCADE, "notifications.notices"
     ),

@@ -12,14 +12,14 @@ import pyarrow.compute as pc
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncConnection
 
-from horizon.core.canonical.contracts import CONTRACTS, HIERARCHIES, ITEM_LOCATIONS
+from horizon.core.canonical.contracts import CONTRACTS, HIERARCHIES
 from horizon.core.canonical.validation import arrow_schema, validate
 from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
 from horizon.modules.audit.api import Actor, record
 from horizon.modules.catalog.domain.errors import InvalidDataset, MasterDataRejected
 from horizon.modules.catalog.domain.hierarchy import check_hierarchy
-from horizon.modules.catalog.infrastructure import item_locations_table
+from horizon.modules.catalog.infrastructure.item_locations_table import item_locations
 from horizon.modules.catalog.infrastructure.master_tables import (
     ENTITY_TABLES,
     add_placeholders,
@@ -39,6 +39,8 @@ from horizon.modules.catalog.infrastructure.master_tables import (
     upsert_entities,
 )
 from horizon.modules.catalog.infrastructure.master_tables import read_unit_costs as read_costs
+from horizon.modules.catalog.infrastructure.unit_conversions_table import read_factors, read_units, unit_conversions
+from horizon.modules.catalog.infrastructure.versioned_dataset import VersionedDataset
 
 HIERARCHY_DATASETS = ("hierarchy_levels", "hierarchy_nodes", "hierarchy_leaves")
 
@@ -133,16 +135,38 @@ async def replace_item_locations_in(
     """A full load of the item-locations, in the caller's transaction, under `lock_master_data_in`: a version of every
     one that changed, and an inactive one of every one that is not among `rows`. The audit event also names the
     `placeholders` the caller added for it, by dataset. Raises InvalidDataset or MasterDataRejected."""
-    name = ITEM_LOCATIONS.name
-    check_contract(name, rows)
+    await _replace_versions(connection, context, item_locations, rows, batch_id, placeholders, actor)
+
+
+async def replace_unit_conversions_in(
+    connection: AsyncConnection,
+    context: TenantContext,
+    rows: pa.Table,
+    *,
+    batch_id: UUID,
+    placeholders: Mapping[str, int],
+    actor: Actor,
+) -> None:
+    """The same for the unit conversions."""
+    await _replace_versions(connection, context, unit_conversions, rows, batch_id, placeholders, actor)
+
+
+async def _replace_versions(
+    connection: AsyncConnection,
+    context: TenantContext,
+    dataset: VersionedDataset,
+    rows: pa.Table,
+    batch_id: UUID,
+    placeholders: Mapping[str, int],
+    actor: Actor,
+) -> None:
+    check_contract(dataset.name, rows)
     try:
-        written, deactivated = await item_locations_table.replace_item_locations(
-            connection, context.tenant_id, rows, batch_id=batch_id
-        )
+        written, deactivated = await dataset.replace(connection, context.tenant_id, rows, batch_id=batch_id)
     except DBAPIError as error:
         raise rejected(error) from None
-    details: dict[str, str | int | None] = {name: written, "deactivated": deactivated}
-    details |= {f"placeholders_{dataset}": count for dataset, count in placeholders.items()}
+    details: dict[str, str | int | None] = {dataset.name: written, "deactivated": deactivated}
+    details |= {f"placeholders_{name}": count for name, count in placeholders.items()}
     await record(
         connection, context.tenant_id, actor, "master_data.loaded", target=("batch", batch_id), details=details
     )
@@ -152,7 +176,22 @@ async def read_item_locations(unit_of_work: UnitOfWork, context: TenantContext, 
     """The tenant's item-locations as its last load before `before` left them, in the contract's shape. The same
     whenever it is asked."""
     async with unit_of_work.transaction(context) as connection:
-        return await item_locations_table.read_item_locations(connection, context.tenant_id, before)
+        return await item_locations.read(connection, context.tenant_id, before)
+
+
+async def read_unit_factors_in(
+    connection: AsyncConnection, context: TenantContext, units: Sequence[str], *, before: datetime
+) -> pa.Table:
+    """What one of an item's own unit is in each of `units`: `item_code`, `unit` and `factor`, by the conversions as
+    the last load before `before` left them. 1 for its own unit; else the row from its unit; else the inverse of the
+    row to it. An item without any of these has no row for the unit, and neither has a placeholder, whose unit nobody
+    gave: a caller must not take it as zero."""
+    return await read_factors(connection, context.tenant_id, units, before)
+
+
+async def read_item_units_in(connection: AsyncConnection, codes: Sequence[str]) -> dict[str, str]:
+    """The unit of measure of each of these items. A code that nobody described in master data is not there."""
+    return await read_units(connection, codes)
 
 
 async def find_missing_codes(

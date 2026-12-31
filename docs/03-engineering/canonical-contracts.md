@@ -44,7 +44,7 @@ A missing period is never zero. A `missing` row with a quantity is rejected, and
 The `catalog` module stores the master datasets in the `catalog` schema (`catalog.api.load_master_data`, `read_master_data`).
 
 - **Entities** (items, locations, customers, channels) are upserted by code. An entity's `id` never changes. A row whose values did not change is not rewritten, so a repeated load writes nothing and `updated_at` is the time of the last real change. Entities are never deleted. A load inserts new codes and updates the codes it sends; codes it leaves out stay as they are. `attributes` is stored as JSON (`jsonb`): keys come back sorted, and an empty object reads back as null.
-- **Item-locations** are loaded from an upload only (`replace_item_locations_in`, `read_item_locations`), into one table of versions, `catalog.item_locations` ([data platform §2.5](../01-architecture/02-data-platform.md)). The worker inserts and reads it; the API has no grant.
+- **Item-locations and unit conversions** are loaded from an upload only (`replace_item_locations_in`, `replace_unit_conversions_in`), each into one table of versions, `catalog.item_locations` and `catalog.unit_conversions` ([data platform §2.5](../01-architecture/02-data-platform.md)). The worker inserts and reads them; the API has no grant.
 - **Hierarchies:** each load that changes a hierarchy makes a new, immutable version, with its levels, nodes and leaves. A load whose tree equals the latest version (same SHA-256 of its sorted rows) keeps that version. Every leaf must name an entity the tenant has, in this load or an earlier one.
 - **Bulk writes:** each statement writes up to 10,000 rows from column arrays (`unnest`). Inside a hierarchy version, parents, levels and leaf nodes are checked by the loader before the insert (`check_hierarchy`), not by per-row foreign keys. On rows filled in the same transaction, the planner has no statistics, and a per-row key lookup scans the table. Measured on the local stack: 1,000,000 items with their product hierarchy load in about 30 s, reload unchanged in about 12 s and read back in about 7 s.
 - **Grants:**
@@ -133,6 +133,19 @@ Business key: `item_code` and `location_code`, unique in an upload. Both name ot
 | `minimum_order_quantity` | float64 | no | Smallest quantity of an order (0 or more) |
 | `lot_multiple` | float64 | no | An order is a whole number of lots of this quantity (1e-06 or more) |
 | `source_location_code` | string | no | The location that supplies the item, where it is not the supply network's; its own code for a supplier (code) |
+
+### `unit_conversions` v1
+
+How much of one unit makes another, by item. The limits of the supply network are counted with it ([inventory §6](../01-architecture/06-inventory-optimization.md#6-replenishment-suggestions-p2)).
+
+Business key: `item_code`, `from_uom` and `to_uom`, unique in an upload. `item_code` is checked as that of a fact. Units are compared as they are written: `KG` and `kg` are two. An item needs a row between its own `uom` and the unit, in either direction; rows are not chained.
+
+| Column | Type | Required | Notes |
+|---|---|---|---|
+| `item_code` | string | yes | Item (code) |
+| `from_uom` | string | yes | Unit of measure, for example PAL (code) |
+| `to_uom` | string | yes | The other unit, for example UN (code) |
+| `factor` | float64 | yes | How many `to_uom` one `from_uom` is, for example 480 (1e-09 to 1e+09) |
 
 ### `hierarchy_levels` v1
 

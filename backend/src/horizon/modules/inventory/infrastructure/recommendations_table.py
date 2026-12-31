@@ -1,6 +1,7 @@
-"""`inventory.replenishment_calculations`, `inventory.recommendations` and `inventory.purchase_releases` (migration
-4e9a7c2d5b81 and 5f1c8e3a9d27). Every function runs inside a tenant transaction. Decisions, releases and the end of a
-calculation take the tenant's lock first, so they happen one after the other."""
+"""`inventory.replenishment_calculations`, `inventory.recommendations`, `inventory.purchase_releases` and
+`inventory.unconverted_items` (migrations 4e9a7c2d5b81, 5f1c8e3a9d27 and b83d5f0a2c71). Every function runs inside a
+tenant transaction. Decisions, releases and the end of a calculation take the tenant's lock first, so they happen one
+after the other."""
 
 from __future__ import annotations
 
@@ -50,6 +51,7 @@ from horizon.modules.inventory.domain.recommendations import (
     RejectionReason,
     Release,
     State,
+    UnconvertedItem,
 )
 
 _metadata = MetaData(schema="inventory")
@@ -121,6 +123,15 @@ releases = Table(
     Column("created_at", DateTime(timezone=True), nullable=False),
     Column("created_by", Text, nullable=False),
     Column("lines", Integer, nullable=False),
+)
+unconverted_items = Table(
+    "unconverted_items",
+    _metadata,
+    Column("tenant_id", Uuid, primary_key=True),
+    Column("calculation_id", Uuid, primary_key=True),
+    Column("item_code", Text, primary_key=True),
+    Column("unit", Text, primary_key=True),
+    Column("uom", Text),
 )
 READ_ROWS = 50_000
 KEPT_CALCULATIONS = 2  # whose proposals stay: the newest, and the one that a planner may still have on screen
@@ -300,9 +311,13 @@ async def promised(connection: AsyncConnection, balance_day: date) -> pa.Table:
     return await _table(connection, _PROMISED, {"day": balance_day}, _PROMISED_SCHEMA)
 
 
-async def sent(connection: AsyncConnection, first: date, before: datetime) -> list[RowMapping]:
-    """What was accepted to be sent from the day `first` on, and before `before`, by source, location and day."""
-    return list((await connection.execute(_SENT, {"first": first, "before": before})).mappings())
+async def sent(
+    connection: AsyncConnection, by_item: Sequence[str], *, since: datetime, before: datetime | None = None
+) -> pa.Table:
+    """What was accepted to be sent since `since`, and before `before`, by source, location and day; and by item too
+    from the locations of `by_item`, where the others have an empty item."""
+    params = {"by_item": sorted(set(by_item)), "since": since, "before": before}
+    return await _table(connection, _SENT, params, _SENT_SCHEMA)
 
 
 async def _table(
@@ -357,13 +372,23 @@ _PROMISED_FIELDS: list[pa.Field[pa.DataType]] = [
 _PROMISED_SCHEMA = pa.schema(_PROMISED_FIELDS)
 _SENT = text(
     """
-    SELECT source_location_code, location_code, (decided_at AT TIME ZONE 'UTC')::date AS day, sum(quantity) AS quantity
+    SELECT source_location_code, location_code,
+        CASE WHEN source_location_code = ANY(CAST(:by_item AS text[])) THEN item_code ELSE '' END AS item_code,
+        (decided_at AT TIME ZONE 'UTC')::date AS day, sum(quantity) AS quantity
     FROM inventory.recommendations
-    WHERE kind = 'transfer' AND state IN ('accepted', 'exported')
-        AND decided_at >= CAST(:first AS date)::timestamp AT TIME ZONE 'UTC' AND decided_at < :before
-    GROUP BY source_location_code, location_code, day
+    WHERE kind = 'transfer' AND state IN ('accepted', 'exported') AND decided_at >= :since
+        AND decided_at < coalesce(CAST(:before AS timestamptz), 'infinity')
+    GROUP BY 1, 2, 3, 4
     """
 )
+_SENT_FIELDS: list[pa.Field[pa.DataType]] = [
+    pa.field("source_location_code", pa.string()),
+    pa.field("location_code", pa.string()),
+    pa.field("item_code", pa.string()),
+    pa.field("day", pa.date32()),
+    pa.field("quantity", pa.float64()),
+]
+_SENT_SCHEMA = pa.schema(_SENT_FIELDS)
 
 
 async def drop_accepted_meanwhile(connection: AsyncConnection, calculation_id: UUID, since: datetime) -> Counter[Kind]:
@@ -378,20 +403,24 @@ async def drop_promised_meanwhile(connection: AsyncConnection, calculation_id: U
 
 
 async def drop_over_limits(
-    connection: AsyncConnection, calculation_id: UUID, since: datetime, rooms: Sequence[tuple[str, str | None, float]]
+    connection: AsyncConnection,
+    calculation_id: UUID,
+    rooms: Sequence[tuple[str, str | None, str | None, float]],
+    factors: Mapping[str, list[Any]],
 ) -> Counter[Kind]:
-    """The same for what no longer fits under a limit, the least urgent first. `rooms` has what each limit left for
-    this calculation: of all that a location sends, or of what it sends to one. Nothing was accepted meanwhile: it only
-    looks that up."""
+    """The same for what does not fit under a limit, the least urgent first. `rooms` has what each limit leaves, of all
+    that a location sends or of what it sends to one: source, location, unit and quantity. `factors` has the columns
+    `item_code`, `unit` and `factor`, for the limits with a unit."""
     dropped: Counter[Kind] = Counter()
     for statement, some in (
-        (_OVER_CENTRE, [(source, "", room) for source, location, room in rooms if location is None]),
-        (_OVER_ROUTE, [(source, location, room) for source, location, room in rooms if location is not None]),
+        (_OVER_CENTRE, [room for room in rooms if room[1] is None]),
+        (_OVER_ROUTE, [room for room in rooms if room[1] is not None]),
     ):
         if some:
-            sources, locations, room = zip(*some, strict=True)
-            values = {"sources": list(sources), "locations": list(locations), "rooms": list(room)}
-            dropped += await _drop(connection, statement, {"since": since, "calculation": calculation_id, **values})
+            sources, locations, units, left = (list(values) for values in zip(*some, strict=True))
+            values = {"sources": sources, "locations": locations, "units": units, "rooms": left}
+            values |= {"items": factors["item_code"], "item_units": factors["unit"], "factors": factors["factor"]}
+            dropped += await _drop(connection, statement, {"calculation": calculation_id, **values})
     return dropped
 
 
@@ -429,21 +458,26 @@ def _over(same_route: str, by: str) -> TextClause:
     return text(
         f"""
         WITH room AS (
-            SELECT u.source, u.location, u.room - sum(o.quantity) AS room
-            FROM unnest(CAST(:sources AS text[]), CAST(:locations AS text[]), CAST(:rooms AS double precision[]))
-                AS u (source, location, room)
-            JOIN inventory.recommendations o ON o.source_location_code = u.source {same_route.format("o")}
-            WHERE o.kind = 'transfer' AND o.state IN ('accepted', 'exported') AND o.decided_at >= :since
-            GROUP BY u.source, u.location, u.room
-        ), each AS (
-            SELECT r.id, u.room, sum(r.quantity) OVER (
-                PARTITION BY {by} ORDER BY r.urgency, r.item_code, r.location_code) AS until
+            SELECT * FROM unnest(CAST(:sources AS text[]), CAST(:locations AS text[]), CAST(:units AS text[]),
+                CAST(:rooms AS double precision[])) AS u (source, location, unit, room)
+        ), known AS (
+            SELECT * FROM unnest(CAST(:items AS text[]), CAST(:item_units AS text[]),
+                CAST(:factors AS double precision[])) AS k (item_code, unit, factor)
+        ), counted AS (
+            SELECT r.id, r.urgency, r.item_code, r.source_location_code, r.location_code, r.quantity, u.room,
+                CASE WHEN u.unit IS NULL THEN 1 ELSE coalesce(k.factor, 'infinity') END AS factor
             FROM inventory.recommendations r
             JOIN room u ON r.source_location_code = u.source {same_route.format("r")}
+            LEFT JOIN known k ON k.item_code = r.item_code AND k.unit = u.unit
             WHERE r.kind = 'transfer' AND r.state = 'proposed' AND r.calculation_id = :calculation
+        ), each AS (
+            SELECT r.id, r.room + 0.000001 * least(greatest(r.factor, 1), 1e9) AS room,
+                sum(r.quantity * r.factor) OVER (
+                    PARTITION BY {by} ORDER BY r.urgency, r.item_code, r.location_code) AS until
+            FROM counted r
         ), gone AS (
             DELETE FROM inventory.recommendations r USING each
-            WHERE r.id = each.id AND r.state = 'proposed' AND each.until > each.room + 0.000001
+            WHERE r.id = each.id AND r.state = 'proposed' AND each.until > each.room
             RETURNING r.id, r.kind
         ) SELECT kind, count(*) FROM gone GROUP BY kind
         """  # noqa: S608 - constants
@@ -461,10 +495,65 @@ async def delete_proposals_of(connection: AsyncConnection, calculation_id: UUID,
 
 async def delete_old_proposals(connection: AsyncConnection, limit: int) -> int:
     """Up to `limit` proposals of the calculations before the last `KEPT_CALCULATIONS` that completed."""
+    return await _delete(connection, await _old_calculations(connection), limit)
+
+
+async def _old_calculations(connection: AsyncConnection) -> list[UUID]:
     kept = select(calculations.c.created_at).where(calculations.c.id.in_(_newest(KEPT_CALCULATIONS)))
     first = kept.order_by(calculations.c.created_at).limit(1).scalar_subquery()
     old = select(calculations.c.id).where(calculations.c.created_at < first, calculations.c.status != "running")
-    return await _delete(connection, list((await connection.execute(old)).scalars()), limit)
+    return list((await connection.execute(old)).scalars())
+
+
+async def insert_unconverted(
+    connection: AsyncConnection, tenant_id: UUID, calculation_id: UUID, rows: Sequence[tuple[str, str, str | None]]
+) -> None:
+    """Items that could not be counted in the unit of a limit: the item, that unit, and the item's own if it is known.
+    One that is there stays as it is."""
+    statement = text(
+        """
+        INSERT INTO inventory.unconverted_items (tenant_id, calculation_id, item_code, unit, uom)
+        SELECT CAST(:tenant_id AS uuid), CAST(:calculation_id AS uuid), u.*
+        FROM unnest(CAST(:items AS text[]), CAST(:units AS text[]), CAST(:uoms AS text[])) AS u
+        ON CONFLICT DO NOTHING
+        """
+    )
+    items, units, uoms = (list(values) for values in zip(*rows, strict=True))
+    values = {"items": items, "units": units, "uoms": uoms}
+    await connection.execute(statement, {"tenant_id": tenant_id, "calculation_id": calculation_id, **values})
+
+
+async def delete_unconverted_of(connection: AsyncConnection, calculation_id: UUID, limit: int) -> int:
+    """Up to `limit` of a calculation that starts again."""
+    return await _delete_unconverted(connection, [calculation_id], limit)
+
+
+async def delete_old_unconverted(connection: AsyncConnection, limit: int) -> int:
+    """Up to `limit` of the calculations whose proposals `delete_old_proposals` deletes."""
+    return await _delete_unconverted(connection, await _old_calculations(connection), limit)
+
+
+async def _delete_unconverted(connection: AsyncConnection, of: Sequence[UUID], limit: int) -> int:
+    statement = text(
+        "DELETE FROM inventory.unconverted_items WHERE ctid = ANY(ARRAY(SELECT ctid FROM inventory.unconverted_items "
+        "WHERE calculation_id = ANY(CAST(:of AS uuid[])) LIMIT :limit))"
+    )
+    return (await connection.execute(statement, {"of": list(of), "limit": limit})).rowcount
+
+
+async def list_unconverted(
+    connection: AsyncConnection, calculation_id: UUID, page: PageParams
+) -> tuple[list[UnconvertedItem], str | None]:
+    """By item and unit."""
+    table = unconverted_items.c
+    rows, cursor = await paginate(
+        connection,
+        select(table.item_code, table.uom, table.unit).where(table.calculation_id == calculation_id),
+        [table.item_code, table.unit],
+        page,
+        query_id=query_digest("unconverted-items", str(calculation_id)),
+    )
+    return [UnconvertedItem(row.item_code, row.uom, row.unit) for row in rows], cursor
 
 
 async def _plan_with_the_ids(connection: AsyncConnection) -> None:

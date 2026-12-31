@@ -70,7 +70,7 @@ One API serves our own web app, customer integrations and partners. **The web ap
 ├── /inventory/segmentation-settings, /inventory/policy-defaults, /inventory/policies, /inventory/replenishment-settings
 ├── /inventory/supply-network    (GET, PUT), /inventory/supply-network/versions, /versions/{version}
 ├── /policy-simulations, /policy-simulations/{id}
-├── /replenishment-calculations, /replenishment-calculations/{id}
+├── /replenishment-calculations, /replenishment-calculations/{id}, /{id}/unconverted-items
 ├── /recommendations             (GET; :accept, :reject, :reopen), /recommendations/{id}/quantity
 ├── /purchase-releases, /purchase-releases/{id}, /{id}/lines, /{id}/exports
 ├── /transfer-releases, /transfer-releases/{id}, /{id}/lines, /{id}/exports
@@ -497,7 +497,7 @@ Purchase suggestions (#46, [inventory §6](06-inventory-optimization.md#6-replen
 Transfers (#127, same section) use the same routes, with what a supply network adds:
 
 1. `GET /v1/inventory/supply-network` answers the whole network, and version 0 without locations until one is saved. `PUT` replaces it, with `inventory_policies.manage`: the `base_version` it was made from (`409 supply_network_conflict` when there is a newer one) and up to 5,000 `locations`. The answer has the new version, or the same one when nothing changed. `GET …/versions` lists them, and `…/versions/{version}` is one of them, whole.
-2. A calculation says the `network_version` it used and how many `transfers` it proposes, besides the purchases in `proposed`.
+2. A calculation says the `network_version` it used and how many `transfers` it proposes, besides the purchases in `proposed`. `GET …/{id}/unconverted-items` lists the items that it could not count in the `unit` of a limit.
 3. `GET /v1/recommendations?kind=transfer` lists transfers, also narrowed by `source_location_code`. Without `kind` it lists purchases. A transfer has its `source_location_code`, the `requested_quantity`, and in `limited_by` what cut it: `source_stock`, `source_capacity` or `route_capacity`. Its quantity can be lowered and not raised (`422 invalid_order_quantity`).
 4. `/v1/transfer-releases` has the routes of `/v1/purchase-releases`, for transfers only. A suggestion of the other kind is `404 recommendation_not_found`, and a release of the other kind `404 release_not_found`. Lines and files also have `source_location_code`.
 

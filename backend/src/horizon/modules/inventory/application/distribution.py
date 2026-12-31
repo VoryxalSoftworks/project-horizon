@@ -335,18 +335,29 @@ _AT_ONCE = 100_000  # transfers held as Python numbers
 
 
 def within_limits(
-    quantity: Floats, lot: Floats, first: Floats, centre: Ints, route: Ints, room: dict[int, float]
+    quantity: Floats,
+    lot: Floats,
+    first: Floats,
+    centre: Ints,
+    route: Ints,
+    room: dict[int, float],
+    takes: tuple[Floats, Floats] | None = None,
 ) -> tuple[Floats, npt.NDArray[np.int8]]:
     """What each transfer gets, the most urgent first, and which limit cut it (0: none). `centre` and `route` name the
-    limits of each, -1 without one, and `room` says what is left of each."""
+    limits of each, -1 without one, and `room` says what is left of each. `takes`: what one of each transfer's item is
+    in the unit of its centre's limit, and in that of its route's; without it, 1."""
+    each = np.ones(len(quantity))
+    by_centre, by_way = takes or (each, each)
     gets, cut = quantity.copy(), np.zeros(len(quantity), dtype=np.int8)
     left = {number: max(0.0, amount) for number, amount in room.items()}
     for start in range(0, len(quantity), _AT_ONCE):
         some = slice(start, start + _AT_ONCE)
-        rows = zip(*(values[some].tolist() for values in (quantity, lot, first, centre, route)), strict=True)
-        for place, (wanted, size, least, from_centre, by_route) in enumerate(rows, start):
-            at_centre = left[from_centre] if from_centre >= 0 else np.inf
-            on_route = left[by_route] if by_route >= 0 else np.inf
+        rows = zip(
+            *(values[some].tolist() for values in (quantity, lot, first, centre, route, by_centre, by_way)), strict=True
+        )
+        for place, (wanted, size, least, from_centre, by_route, in_centre, on_way) in enumerate(rows, start):
+            at_centre = left[from_centre] / in_centre if from_centre >= 0 else np.inf  # in the item's own unit
+            on_route = left[by_route] / on_way if by_route >= 0 else np.inf
             most = min(at_centre, on_route)
             given = wanted
             if wanted > most + _EXACT:
@@ -355,7 +366,7 @@ def within_limits(
                     given = 0.0
                 gets[place], cut[place] = given, BY_ROUTE if on_route < at_centre else BY_CENTRE
             if from_centre >= 0:
-                left[from_centre] = max(0.0, at_centre - given)
+                left[from_centre] = max(0.0, left[from_centre] - given * in_centre)
             if by_route >= 0:
-                left[by_route] = max(0.0, on_route - given)
+                left[by_route] = max(0.0, left[by_route] - given * on_way)
     return gets, cut

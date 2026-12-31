@@ -6,19 +6,20 @@ item-location, and applies the limits, which cross items, after the last block. 
 
 from __future__ import annotations
 
-from collections import defaultdict
+from collections import Counter
 from collections.abc import Sequence
-from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from dataclasses import dataclass, replace
+from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
 
 import numpy as np
 import numpy.typing as npt
 import pyarrow as pa
 import pyarrow.compute as pc
-from sqlalchemy import RowMapping
 from sqlalchemy.ext.asyncio import AsyncConnection
 
+from horizon.core.tenancy import TenantContext
+from horizon.modules.catalog import api as catalog
 from horizon.modules.inventory.application.blocks import KEYS, as_text, between, number, place_of
 from horizon.modules.inventory.application.distribution import (
     BY_CENTRE,
@@ -31,13 +32,18 @@ from horizon.modules.inventory.application.distribution import (
     within_limits,
 )
 from horizon.modules.inventory.application.replenishment import rounded_up
+from horizon.modules.inventory.application.units import Units
 from horizon.modules.inventory.domain.policies import REVIEW_DAYS, PolicyValues
 from horizon.modules.inventory.domain.recommendations import LimitedBy
-from horizon.modules.inventory.domain.supply_network import MAX_LIMIT_DAYS, Limit, SupplyNetwork
+from horizon.modules.inventory.domain.supply_network import MAX_LIMIT_DAYS, SupplyNetwork
 from horizon.modules.inventory.infrastructure import policies_table, supply_network_table
 from horizon.modules.inventory.infrastructure import recommendations_table as table
 
 NO_LEAD_TIME = "no_lead_time"  # as the run says it
+# Why a transfer that a limit touches is not proposed.
+OVER_CAPACITY, NO_CONVERSION, NOT_COUNTABLE = "over_capacity", "no_unit_conversion", "limit_not_countable"
+_UNCONVERTED: list[pa.Field[pa.DataType]] = [pa.field("item_code", pa.string()), pa.field("unit", pa.string())]
+UNCONVERTED = pa.schema(_UNCONVERTED)
 _TIMES = ["lead_time_days", "review_days"]
 
 
@@ -47,7 +53,17 @@ class Room:
 
     source: str
     location: str | None  # None: of all that the source sends
-    quantity: float
+    quantity: float | None  # None: what was accepted cannot be counted, so it leaves nothing
+    unit: str | None = None  # of the quantity; None: the items' own
+
+
+@dataclass(frozen=True, slots=True)
+class Limited:
+    """What the limits make of the transfers that they touch."""
+
+    transfers: pa.Table
+    skipped: Counter[str]
+    unconverted: pa.Table  # item_code and unit, each pair once
 
 
 @dataclass(frozen=True, slots=True)
@@ -61,13 +77,27 @@ class Network:
     loaded_times: pa.Table  # and what master data has
     defaults: PolicyValues
     rooms: tuple[Room, ...]
+    units: Units
+    unconverted: pa.Table  # as `Limited` has: of what was accepted
+
+    @property
+    def by_item(self) -> list[str]:
+        """The locations of which what they send is counted item by item."""
+        return sorted({room.source for room in self.rooms if room.unit is not None})
 
 
 async def read_network(
-    connection: AsyncConnection, known: pa.Table, *, today: date, since: datetime
+    connection: AsyncConnection,
+    context: TenantContext,
+    known: pa.Table,
+    *,
+    today: date,
+    since: datetime,
+    before: datetime,
 ) -> tuple[int | None, Network | None]:
     """The version of the tenant's network, and what a calculation needs of it; None without locations. `known` is
-    the item-locations of master data. `since`: what is accepted later is looked at when the calculation ends."""
+    the item-locations of master data. `since`: what is accepted later is looked at when the calculation ends.
+    `before`: the unit conversions are those of then."""
     saved = await supply_network_table.read_network(connection)
     if saved is None or not saved.version:
         return None, None
@@ -83,7 +113,15 @@ async def read_network(
     own_columns: list[Any] = list(zip(*own, strict=True)) or [[], [], [], []]
     kinds = (pa.string(), pa.string(), pa.float64(), pa.float64())
     loaded = known.filter(pc.is_in(known.column("location_code"), value_set=pa.array(centres, pa.string())))
-    sent = await table.sent(connection, today - timedelta(days=MAX_LIMIT_DAYS - 1), since)
+    rooms, days = _limits(saved)
+    named_units = sorted({room.unit for room in rooms if room.unit is not None})
+    units = Units()
+    if named_units:
+        units = Units(await catalog.read_unit_factors_in(connection, context, named_units, before=before))
+    first = datetime.combine(today - timedelta(days=MAX_LIMIT_DAYS - 1), time(), UTC)
+    by_item = [room.source for room in rooms if room.unit is not None]
+    sent = await table.sent(connection, by_item, since=first, before=since)
+    left, unconverted = less(rooms, sent, units, first=np.datetime64(today) - (days - 1))
     return saved.version, Network(
         version=saved.version,
         codes=pa.array(names, pa.string()),
@@ -95,30 +133,10 @@ async def read_network(
         ),
         loaded_times=loaded.select([*KEYS, *_TIMES]),
         defaults=await policies_table.read_defaults(connection),
-        rooms=rooms(saved, sent, today),
+        rooms=left,
+        units=units,
+        unconverted=unconverted,
     )
-
-
-def rooms(network: SupplyNetwork, sent: Sequence[RowMapping], today: date) -> tuple[Room, ...]:
-    """What was accepted in the days of each limit is taken off it."""
-    by_source: dict[str, list[tuple[date, float]]] = defaultdict(list)
-    by_route: dict[tuple[str, str], list[tuple[date, float]]] = defaultdict(list)
-    for row in sent:
-        by_source[row["source_location_code"]].append((row["day"], row["quantity"]))
-        by_route[row["source_location_code"], row["location_code"]].append((row["day"], row["quantity"]))
-
-    def left(limit: Limit, given: list[tuple[date, float]]) -> float:
-        first = today - timedelta(days=limit.days - 1)
-        return limit.quantity - sum(quantity for day, quantity in given if day >= first)
-
-    found = []
-    for one in network.locations:
-        code, source = one.location_code, one.source_location_code
-        if one.shipping_limit is not None:
-            found.append(Room(code, None, left(one.shipping_limit, by_source.get(code, []))))
-        if one.supply_limit is not None and source is not None:
-            found.append(Room(source, code, left(one.supply_limit, by_route.get((source, code), []))))
-    return tuple(found)
 
 
 def placed(network: Network, levels: pa.Table, outside: pa.Table) -> tuple[pa.Table, Tree, npt.NDArray[np.bool_]]:
@@ -206,20 +224,78 @@ def _centres(
 # ---- limits ------------------------------------------------------------------------------------------------ #
 
 
+def _limits(network: SupplyNetwork) -> tuple[list[Room], Ints]:
+    """Every limit whole, and its days."""
+    found, days = [], []
+    for one in network.locations:
+        code, source = one.location_code, one.source_location_code
+        if (shipping := one.shipping_limit) is not None:
+            found.append(Room(code, None, shipping.quantity, shipping.unit))
+            days.append(shipping.days)
+        if (supply := one.supply_limit) is not None and source is not None:
+            found.append(Room(source, code, supply.quantity, supply.unit))
+            days.append(supply.days)
+    return found, np.array(days, dtype=np.int64)
+
+
+def less(
+    rooms: Sequence[Room], sent: pa.Table, units: Units, *, first: npt.NDArray[np.datetime64] | None = None
+) -> tuple[tuple[Room, ...], pa.Table]:
+    """What each limit leaves once `sent`, the transfers accepted since the day `first` of each limit, is taken off it;
+    and the items of those whose quantities are unknown in its unit. Such a limit leaves nothing that can be counted."""
+    taken, quantity = np.zeros(len(rooms)), number(sent, "quantity")
+    day = sent.column("day").to_numpy().astype("datetime64[D]")
+    unconverted = []
+    for limit in _limits_of(rooms, sent):
+        rows = np.flatnonzero(limit >= 0)
+        if first is not None:
+            rows = rows[day[rows] >= first[limit[rows]]]
+        items, names = sent.column("item_code").take(rows), _units_of(rooms, limit[rows])
+        factor = units.factors(items, names)
+        np.add.at(taken, limit[rows], quantity[rows] * factor)
+        unconverted.append(_unknown(items, names, factor))
+    left = tuple(
+        replace(room, quantity=None if room.quantity is None or np.isnan(gone) else room.quantity - gone)
+        for room, gone in zip(rooms, taken.tolist(), strict=True)
+    )
+    return left, distinct(unconverted)
+
+
+def less_accepted(network: Network, accepted: pa.Table) -> tuple[list[Room], pa.Table]:
+    """The same of the network's rooms, of which only those that `accepted` changes, and had something left."""
+    left, unconverted = less(network.rooms, accepted, network.units)
+    changed = {number for limit in _limits_of(network.rooms, accepted) for number in np.unique(limit).tolist()} - {-1}
+    return [left[number] for number in sorted(changed) if network.rooms[number].quantity is not None], unconverted
+
+
 def limited(network: Network, transfers: pa.Table) -> npt.NDArray[np.bool_]:
     """Which of these a limit touches."""
-    centre, route, _ = _limits_of(network.rooms, transfers)
+    centre, route = _limits_of(network.rooms, transfers)
     return (centre >= 0) | (route >= 0)
 
 
-def under_limits(network: Network, transfers: pa.Table) -> tuple[pa.Table, int]:
-    """The transfers that limits touch, of all blocks, each with what it gets, and how many get nothing. The most
-    urgent first, then by item and location."""
+def under_limits(network: Network, transfers: pa.Table) -> Limited:
+    """The transfers that limits touch, of all blocks, each with what it gets. The most urgent first, then by item and
+    location. One whose item cannot be counted in the unit of its limit gets nothing, and neither does one under a
+    limit that what was accepted made unknown."""
     transfers = transfers.sort_by([(name, "ascending") for name in ("urgency", *KEYS)]).combine_chunks()
-    centre, route, left = _limits_of(network.rooms, transfers)
+    limits = _limits_of(network.rooms, transfers)
+    items = transfers.column("item_code")
+    names = [_units_of(network.rooms, limit) for limit in limits]
+    takes = [network.units.factors(items, name) for name in names]
+    unconverted = distinct([_unknown(items, name, factor) for name, factor in zip(names, takes, strict=True)])
+    unknown = np.isnan(takes[0]) | np.isnan(takes[1])
+    gone = np.array([room.quantity is None for room in network.rooms] + [False])  # the last one: without a limit
+    closed = ~unknown & (gone[limits[0]] | gone[limits[1]])
+    counted = ~unknown & ~closed
+    transfers = transfers.filter(pa.array(counted))
+    centre, route = (limit[counted] for limit in limits)
+    left = {number: room.quantity for number, room in enumerate(network.rooms) if room.quantity is not None}
+
     lot = number(transfers, "lot_multiple", 1.0)
     first = np.maximum(lot, rounded_up(np.zeros(len(lot)), number(transfers, "minimum_order_quantity"), lot))
-    gets, cut = within_limits(number(transfers, "quantity"), lot, first, centre, route, left)
+    each = takes[0][counted], takes[1][counted]
+    gets, cut = within_limits(number(transfers, "quantity"), lot, first, centre, route, left, each)
     why = transfers.column("limited_by").combine_chunks()
     for number_, limit in ((BY_CENTRE, LimitedBy.SOURCE_CAPACITY), (BY_ROUTE, LimitedBy.ROUTE_CAPACITY)):
         why = pc.if_else(pa.array(cut == number_), pa.scalar(limit.value, pa.string()), why)
@@ -230,12 +306,31 @@ def under_limits(network: Network, transfers: pa.Table) -> tuple[pa.Table, int]:
     ):
         transfers = transfers.set_column(transfers.column_names.index(name), name, values)
     some = gets > 0
-    return transfers.filter(pa.array(some)), int((~some).sum())
+    skipped = {OVER_CAPACITY: (~some).sum(), NO_CONVERSION: unknown.sum(), NOT_COUNTABLE: closed.sum()}
+    return Limited(
+        transfers.filter(pa.array(some)),
+        +Counter({reason: int(count) for reason, count in skipped.items()}),
+        unconverted,
+    )
 
 
-def _limits_of(limits: Sequence[Room], transfers: pa.Table) -> tuple[Ints, Ints, dict[int, float]]:
-    """The number of the centre's limit and of the route's for each transfer, -1 without one, and what each leaves."""
-    left = {number: one.quantity for number, one in enumerate(limits)}
+def distinct(unconverted: Sequence[pa.Table]) -> pa.Table:
+    """Each item and unit once."""
+    return pa.concat_tables([UNCONVERTED.empty_table(), *unconverted]).group_by(UNCONVERTED.names).aggregate([])
+
+
+def _unknown(items: Any, units: Any, factor: npt.NDArray[np.float64]) -> pa.Table:  # noqa: ANN401 - Arrow arrays
+    return pa.table([items, units], schema=UNCONVERTED).filter(pa.array(np.isnan(factor)))
+
+
+def _units_of(rooms: Sequence[Room], limit: Ints) -> pa.Array[Any]:
+    """The unit of each of these limits; null for -1, and for one in the items' own units."""
+    names: pa.Array[Any] = pa.array([*(room.unit for room in rooms), None], pa.string())
+    return names.take(np.where(limit < 0, len(rooms), limit))
+
+
+def _limits_of(limits: Sequence[Room], transfers: pa.Table) -> tuple[Ints, Ints]:
+    """The number of the centre's limit and of the route's for each transfer, -1 without one."""
     sources = transfers.column("source_location_code")
 
     def those(numbers: list[int], codes: list[str], of: Any) -> Ints:  # noqa: ANN401 - Arrow arrays
@@ -253,4 +348,4 @@ def _limits_of(limits: Sequence[Room], transfers: pa.Table) -> tuple[Ints, Ints,
         its_source: Any = pa.array([one.source for one in limits], pa.string())
         same: Any = pc.equal(its_source.take(pa.array(np.maximum(route, 0))), sources.combine_chunks())
         route = np.where(same.to_numpy(zero_copy_only=False), route, -1)
-    return centre, route, left
+    return centre, route

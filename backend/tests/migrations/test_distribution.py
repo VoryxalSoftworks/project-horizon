@@ -1,4 +1,4 @@
-"""Transfers in a supply network (issue #127), through the API, the worker and the stores: the shop of
+"""Transfers in a supply network (issues #127 and #576), through the API, the worker and the stores: the shop of
 `test_recommendations.py`, whose locations supply each other here. Run `make up` first, then `pytest -m integration`."""
 
 from __future__ import annotations
@@ -16,11 +16,22 @@ import pyarrow.csv as pacsv
 import pytest
 from alembic import command
 from local_database import connect_as
+from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 from test_forecast_exports import downloaded
 from test_master_data_commit import committed as committed_master
 from test_migrations import alembic_config
-from test_recommendations import BALANCE, TODAY, Run, Shop, built, shop, working  # noqa: F401 - the fixtures
+from test_placeholders import item, load
+from test_recommendations import (  # noqa: F401 - the fixtures
+    BALANCE,
+    ITEMS,
+    TODAY,
+    Run,
+    Shop,
+    built,
+    shop,
+    working,
+)
 from test_replenishment_automatic import Clockwork
 from test_upload_routes import until
 
@@ -39,6 +50,10 @@ SOURCES = ingestion.ColumnMapping(
     dataset="item_locations",
     columns={"item_code": "sku", "location_code": "site", "lot_multiple": "lot", "source_location_code": "from"},
 )
+CONVERSIONS = ingestion.ColumnMapping(
+    dataset="unit_conversions",
+    columns={"item_code": "sku", "from_uom": "of", "to_uom": "into", "factor": "times"},
+)
 LEAD, REVIEW = 14, 7  # of the stores, as `levels` says
 HUB_LEAD = 10
 
@@ -50,8 +65,9 @@ def linked(shop: Run) -> Run:  # noqa: F811 - the fixture
     async def empty(s: Shop) -> None:
         await s.grid.admin.execute(
             "TRUNCATE inventory.supply_networks, inventory.supply_network_locations, inventory.policies, "
-            "catalog.item_locations"
+            "catalog.item_locations, catalog.unit_conversions"
         )
+        await load(s.grid.acme, "items", *(item(code) for code in ITEMS))  # each in UN
         hub = {"location_code": "HUB", "name": "Centre", "location_type": "dc"}
         assert (await s.ask("POST", "/locations", TENANT_ADMIN, json=hub)).status_code in (201, 409)
         times = {"item_code": "I1", "location_code": "HUB", "lead_time_days": HUB_LEAD, "review_days": REVIEW}
@@ -79,6 +95,17 @@ async def transfers(s: Shop, state: str = "proposed", **params: Any) -> dict[str
     return {row["location_code"]: row for row in await s.listed(state, kind="transfer", **params)}
 
 
+async def convert(s: Shop, *lines: str) -> None:
+    """The whole file of conversions: item, unit, other unit, factor."""
+    await committed_master(s.grid.acme, "\n".join(["sku,of,into,times", *lines, ""]).encode(), CONVERSIONS)
+
+
+async def unconverted(s: Shop, made: dict[str, Any], **more: Any) -> list[tuple[str, str | None, str]]:  # noqa: ANN401
+    found = await s.ask("GET", f"/replenishment-calculations/{made['id']}/unconverted-items", VIEWER, **more)
+    assert found.status_code == 200, found.text
+    return [(row["item_code"], row["uom"], row["unit"]) for row in found.json()["items"]]
+
+
 def asks(s: Shop, place: str, days: int) -> int:
     """What an empty store asks for until so many days from now, in whole units."""
     over_both = s.demand("I1", place, TODAY, LEAD + REVIEW)
@@ -94,7 +121,7 @@ def test_each_save_is_a_version(linked: Run) -> None:
     async def scenario(s: Shop) -> None:
         never = (await s.ask("GET", NETWORK, VIEWER)).json()
         assert never == {"version": 0, "created_at": None, "created_by": None, "locations": []}
-        limit = {"quantity": 500.0, "days": 7}
+        limit = {"quantity": 500.0, "days": 7, "unit": "KG"}
         first = await save(s, *below("HUB", *STORES, shipping_limit=limit))
         assert first["version"] == 1
         assert [one["location_code"] for one in first["locations"]] == ["HUB", "L1", "L2"]
@@ -362,6 +389,226 @@ def test_a_limit_holds_for_what_is_accepted_meanwhile(linked: Run, monkeypatch: 
     linked(scenario)
 
 
+PLENTY = {("I1", "HUB"): "100000,,,,0", ("I2", "HUB"): "100000,,,,0"}
+
+
+async def also_from_the_hub(s: Shop) -> None:
+    """The time of the second item at HUB, as `linked` has it of the first."""
+    times = {"item_code": "I2", "location_code": "HUB", "lead_time_days": HUB_LEAD}
+    assert (await s.ask("PUT", "/inventory/policies", json={"policies": [times]})).status_code == 200
+
+
+def test_a_route_limit_in_kg_counts_what_was_accepted_before(linked: Run) -> None:
+    async def scenario(s: Shop) -> None:
+        await convert(s, "I1,UN,KG,2.5", "I2,KG,UN,2")
+        await also_from_the_hub(s)
+        centre, store = below("HUB", "L1")
+        await save(s, centre, {**store, "supply_limit": {"quantity": 1000, "days": 7, "unit": "KG"}})
+        await s.stock({("I1", "L1"): "0,,,,0", **PLENTY})
+        await s.calculated()
+        (row,) = (await transfers(s)).values()
+        assert (await s.decide("accept", row)).status_code == 200
+        await decided_on(s, TODAY)
+
+        moved = row["quantity"] * 2.5
+        tight = {"quantity": moved + 10, "days": 7, "unit": "KG"}
+        await save(s, centre, {**store, "supply_limit": tight}, base=1)
+        await s.stock({("I2", "L1"): "0,,,,0", **PLENTY})
+        await s.calculated()
+        (left,) = (await transfers(s)).values()
+        assert (left["item_code"], left["quantity"], left["limited_by"]) == ("I2", 20, "route_capacity")
+
+    linked(scenario)
+
+
+def test_a_limit_in_kg_counts_what_was_accepted_before(linked: Run) -> None:
+    async def scenario(s: Shop) -> None:
+        await convert(s, "I1,UN,KG,2.5", "I2,KG,UN,2")
+        await save(s, *below("HUB", *STORES, shipping_limit={"quantity": 50, "days": 7, "unit": "KG"}))
+        await s.stock({**EMPTY, **PLENTY})
+        await s.calculated()
+        found = await transfers(s)
+        assert sum(row["quantity"] for row in found.values()) == 20
+        row = next(iter(found.values()))
+        assert (await s.decide("accept", row)).status_code == 200
+        await decided_on(s, TODAY)
+
+        await also_from_the_hub(s)
+        await s.stock({("I2", "L1"): "0,,,,0", ("I2", "L2"): "0,,,,0", **PLENTY})
+        made = await s.calculated()
+        left = 50 - row["quantity"] * 2.5
+        found = await transfers(s)
+        assert {one["item_code"] for one in found.values()} <= {"I2"}
+        assert sum(one["quantity"] for one in found.values()) == left * 2  # half a kilo each
+        assert await unconverted(s, made) == []
+
+    linked(scenario)
+
+
+def test_a_limit_without_a_unit_counts_as_before(linked: Run) -> None:
+    """One saved before there were units: the items' own units are added up, whatever conversions say."""
+
+    async def scenario(s: Shop) -> None:
+        await convert(s, "I1,UN,KG,2.5")
+        saved = await save(s, *below("HUB", *STORES, shipping_limit={"quantity": 50, "days": 7}))
+        assert saved["locations"][0]["shipping_limit"] == {"quantity": 50, "days": 7, "unit": None}
+        await s.stock({**EMPTY, **PLENTY})
+        made = await s.calculated()
+        assert sum(row["quantity"] for row in (await transfers(s)).values()) == 50
+        assert await unconverted(s, made) == []
+
+    linked(scenario)
+
+
+@pytest.mark.parametrize("of", ["centre", "route"])
+def test_a_limit_in_kg_holds_for_what_is_accepted_meanwhile(
+    linked: Run, monkeypatch: pytest.MonkeyPatch, of: str
+) -> None:
+    """30 of the first item are the whole 60 kg. Counted as 30 kilos, some of the second one would still fit."""
+
+    async def scenario(s: Shop) -> None:
+        limit = {"quantity": 60, "days": 7, "unit": "KG"}
+        centre, store = below("HUB", "L1")
+        await save(
+            s,
+            *({**centre, "shipping_limit": limit}, store)
+            if of == "centre"
+            else (centre, {**store, "supply_limit": limit}),
+        )
+        await convert(s, "I1,UN,KG,2", "I2,UN,KG,0.5")
+        await also_from_the_hub(s)
+        await s.stock({("I1", "L1"): "0,,,,0", **PLENTY})
+        await s.calculated()
+        (row,) = (await transfers(s)).values()
+        assert row["quantity"] == 30
+        await s.stock({("I2", "L1"): "0,,,,0", **PLENTY})
+        made = await meanwhile(s, monkeypatch, row)
+        assert (made["transfers"], made["skipped"]["over_capacity"]) == (0, 1)
+
+    linked(scenario)
+
+
+def test_an_item_without_a_conversion_is_named_and_gets_no_transfer(linked: Run) -> None:
+    async def scenario(s: Shop) -> None:
+        await convert(s, "I1,UN,KG,2.5")
+        await also_from_the_hub(s)
+        await save(s, *below("HUB", *STORES, shipping_limit={"quantity": 50, "days": 7, "unit": "KG"}))
+        await s.stock({**EMPTY, ("I2", "L1"): "0,,,,0", ("I2", "L2"): "0,,,,0", **PLENTY})
+        made = await s.calculated()
+        found = await s.listed(kind="transfer")
+        assert {row["item_code"] for row in found} == {"I1"}
+        assert sum(row["quantity"] for row in found) == 20
+        assert made["skipped"]["no_unit_conversion"] == 2
+        assert await unconverted(s, made) == [("I2", "UN", "KG")]
+
+        await convert(s, "I1,UN,KG,2.5", "I2,UN,KG,0.5")
+        again = await s.calculated()
+        assert "no_unit_conversion" not in again["skipped"]
+        assert (await unconverted(s, again), await unconverted(s, made)) == ([], [("I2", "UN", "KG")])
+        await s.calculated()
+        assert await unconverted(s, made) == []  # it goes with the proposals of its calculation
+
+    linked(scenario)
+
+
+def test_an_accepted_transfer_without_a_conversion_closes_its_limit(linked: Run) -> None:
+    async def scenario(s: Shop) -> None:
+        await also_from_the_hub(s)
+        await save(s, *below("HUB", *STORES))
+        await s.stock({("I1", "L1"): "0,,,,0", **PLENTY})
+        await s.calculated()
+        (row,) = (await transfers(s)).values()
+        assert (await s.decide("accept", row)).status_code == 200
+        await decided_on(s, TODAY)
+
+        await convert(s, "I2,UN,KG,0.5")
+        await save(s, *below("HUB", *STORES, shipping_limit={"quantity": 100000, "days": 7, "unit": "KG"}), base=1)
+        await s.stock({("I2", "L2"): "0,,,,0", **PLENTY})
+        made = await s.calculated()
+        assert (made["transfers"], made["skipped"]["limit_not_countable"]) == (0, 1)
+        assert await unconverted(s, made) == [("I1", "UN", "KG")]
+        await convert(s, "I1,UN,KG,2", "I2,UN,KG,0.5")
+        assert (await s.calculated())["transfers"] == 1
+
+    linked(scenario)
+
+
+def test_one_accepted_meanwhile_without_a_conversion_closes_its_limit(
+    linked: Run, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def scenario(s: Shop) -> None:
+        await also_from_the_hub(s)
+        await save(s, *below("HUB", "L1"))
+        await s.stock({("I1", "L1"): "0,,,,0", **PLENTY})
+        await s.calculated()
+        (row,) = (await transfers(s)).values()
+        await convert(s, "I2,UN,KG,0.5")
+        await save(s, *below("HUB", "L1", shipping_limit={"quantity": 100000, "days": 7, "unit": "KG"}), base=1)
+        await s.stock({("I2", "L1"): "0,,,,0", **PLENTY})
+        made = await meanwhile(s, monkeypatch, row)
+        assert (made["transfers"], made["skipped"]["limit_not_countable"]) == (0, 1)
+        assert await unconverted(s, made) == [("I1", "UN", "KG")]
+
+    linked(scenario)
+
+
+def test_a_placeholder_item_has_no_known_unit(linked: Run) -> None:
+    """Its UN is made up, so it does not count as one, not even in a limit in UN."""
+
+    async def scenario(s: Shop) -> None:
+        await s.grid.admin.execute("UPDATE catalog.items SET placeholder = true WHERE item_code = 'I1'")
+        await save(s, *below("HUB", *STORES, shipping_limit={"quantity": 50, "days": 7, "unit": "UN"}))
+        await s.stock({**EMPTY, **PLENTY})
+        made = await s.calculated()
+        assert (made["transfers"], made["skipped"]["no_unit_conversion"]) == (0, 2)
+        assert await unconverted(s, made) == [("I1", None, "UN")]
+
+    linked(scenario)
+
+
+def test_another_tenant_does_not_read_the_unconverted_items(linked: Run) -> None:
+    async def scenario(s: Shop) -> None:
+        await save(s, *below("HUB", *STORES, shipping_limit={"quantity": 50, "days": 7, "unit": "KG"}))
+        await s.stock({**EMPTY, **PLENTY})
+        made = await s.calculated()
+        assert await unconverted(s, made) == [("I1", "UN", "KG")]
+        path = f"/replenishment-calculations/{made['id']}/unconverted-items"
+        assert (await s.ask("GET", path, tenant=s.grid.other)).status_code == 404
+        async with s.grid.work.transaction(s.grid.other) as connection:  # and the database does not give them
+            seen = await connection.execute(text("SELECT count(*) FROM inventory.unconverted_items"))
+            assert seen.scalar_one() == 0
+            with pytest.raises(DBAPIError, match="row-level security"):
+                await recommendations_table.insert_unconverted(
+                    connection, s.grid.acme.tenant_id, uuid.UUID(made["id"]), [("I9", "KG", None)]
+                )
+
+    linked(scenario)
+
+
+def test_the_unconverted_items_are_read_by_page(linked: Run) -> None:
+    async def scenario(s: Shop) -> None:
+        centre, first, second = below("HUB", *STORES, shipping_limit={"quantity": 50, "days": 7, "unit": "KG"})
+        await save(s, centre, {**first, "supply_limit": {"quantity": 5, "days": 7, "unit": "PAL"}}, second)
+        await s.stock({**EMPTY, **PLENTY})
+        path = f"/replenishment-calculations/{(await s.calculated())['id']}/unconverted-items"
+        one = (await s.ask("GET", path, VIEWER, params={"limit": 1})).json()
+        two = (await s.ask("GET", path, VIEWER, params={"limit": 1, "cursor": one["next_cursor"]})).json()
+        assert [row["unit"] for page in (one, two) for row in page["items"]] == ["KG", "PAL"]
+        assert two["next_cursor"] is None
+
+    linked(scenario)
+
+
+def test_a_unit_is_written_as_in_a_file(linked: Run) -> None:
+    async def scenario(s: Shop) -> None:
+        for unit in ("", " KG", "KG ", "K\x00G", "K" * 65):
+            locations = below("HUB", "L1", shipping_limit={"quantity": 5, "days": 7, "unit": unit})
+            refused = await s.ask("PUT", NETWORK, json={"base_version": 0, "locations": locations})
+            assert refused.status_code == 422, unit
+
+    linked(scenario)
+
+
 async def meanwhile(s: Shop, monkeypatch: pytest.MonkeyPatch, row: dict[str, Any]) -> dict[str, Any]:
     """A calculation during which `row` is accepted, after what is ordered and promised was read."""
     read = recommendations_table.promised
@@ -555,4 +802,30 @@ def test_a_downgrade_stops_while_there_is_a_transfer(migrated: str) -> None:
     command.upgrade(alembic_config(), "head")
     asyncio.run(suggested("transfer", "L2", 5.0))
     with pytest.raises(DBAPIError, match="recommendations_downgrade_check"):
+        command.downgrade(alembic_config(), before)
+
+
+def test_a_downgrade_stops_while_a_limit_has_a_unit(migrated: str) -> None:
+    """The version before would read its number as the items' own units."""
+
+    async def saved(unit: str | None) -> None:
+        admin = await connect_as(ADMIN, migrated)
+        try:
+            await admin.execute(
+                "WITH made AS (INSERT INTO inventory.supply_networks (tenant_id, version, created_by, locations) "
+                "VALUES (gen_random_uuid(), 1, 'x', 1) RETURNING tenant_id) "
+                "INSERT INTO inventory.supply_network_locations (tenant_id, version, location_code, "
+                "shipping_quantity, shipping_days, shipping_unit, sells_directly) "
+                "SELECT tenant_id, 1, 'HUB', 5, 7, $1, true FROM made",
+                unit,
+            )
+        finally:
+            await admin.close()
+
+    before = "b83d5f0a2c71-1"
+    asyncio.run(saved(None))
+    command.downgrade(alembic_config(), before)
+    command.upgrade(alembic_config(), "head")
+    asyncio.run(saved("KG"))
+    with pytest.raises(DBAPIError, match="supply_network_locations_downgrade_check"):
         command.downgrade(alembic_config(), before)

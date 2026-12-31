@@ -316,3 +316,17 @@ def test_a_route_and_a_centre_limit_hold_together() -> None:
     gets, cut = within_limits(quantity, lot, lot, centre, route, {0: 35, 1: 40})
     assert gets.tolist() == [30, 5, 0, 30]
     assert cut.tolist() == [0, BY_CENTRE, BY_CENTRE, 0]
+
+
+def test_centre_and_route_limits_in_different_units_hold_together() -> None:
+    """A centre may send 100 kg, and one of its routes 2 pallets. The first item weighs 2 kg and has 10 on a pallet, the
+    second 0.5 kg and 40, the third 4 kg, and it goes by another route."""
+    quantity, lot = np.array([15.0, 60.0, 30.0]), np.array([5.0, 10.0, 1.0])
+    centre, route = np.zeros(3, dtype=np.int64), np.array([1, 1, -1])
+    takes = np.array([2.0, 0.5, 4.0]), np.array([1 / 10, 1 / 40, 1.0])
+    gets, cut = within_limits(quantity, lot, lot, centre, route, {0: 100, 1: 2}, takes)
+    assert gets.tolist() == [15, 20, 15]  # 1.5 and 0.5 pallets; 30, 10 and 60 kg
+    assert cut.tolist() == [0, BY_ROUTE, BY_CENTRE]
+    gets, cut = within_limits(quantity, lot, lot, centre, route, {0: 34, 1: 2}, takes)
+    assert gets.tolist() == [15, 0, 1]  # a lot of the second is 5 kg, and 4 are left
+    assert cut.tolist() == [0, BY_CENTRE, BY_CENTRE]
