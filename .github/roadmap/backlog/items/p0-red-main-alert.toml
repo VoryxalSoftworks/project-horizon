@@ -1,0 +1,17 @@
+# #652
+key = "p0-red-main-alert"
+milestone = "m0-local"
+area = "infra"
+title = "infra: the quickstart passes on macOS, and a red main opens an issue"
+outcome = "The README quickstart passes on macOS again, and a workflow that turns red on `main` opens an issue instead of waiting for somebody to look."
+acceptance = [
+  "The `quickstart (macos-latest)` job passes on `main`, with no test skipped only to get there",
+  "Somebody who installs Horizon on a Mac finds in the README, or in the error itself, what LightGBM needs there",
+  "The tests of `infra/scripts/preview-images.sh` pass on macOS, which has no `timeout` command, and the script still stops a part that hangs in `ci`",
+  "When `ci`, `quickstart` or `CodeQL` fails on a push to `main`, an issue names the workflow, the failed jobs, the commit and the run. Later failures of the same workflow go to that issue while it is open",
+  "When the workflow passes on `main` again, the issue says so and is closed",
+  "A `deploy` that stops because its prerequisites are open does not open an issue",
+  "Tests cover the alert, and the docs say where a red `main` shows up",
+]
+prereqs = []
+evidence = "merged-pr"

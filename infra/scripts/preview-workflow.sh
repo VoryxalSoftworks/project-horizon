@@ -78,17 +78,18 @@ backend() { HORIZON_ENVIRONMENT=ci uv run --project backend --no-sync "$@"; }
 # beside <command> <arguments>: another command of this script in the background, for checks that mostly wait (#609).
 # joined: waits for them all, prints what each said, and fails when one failed. When the step fails first, `finish` still
 # prints them.
-declare -A besides=()  # command -> process
+besides=()  # "<process> <command>" each; bash 3.2 has no associative arrays (preview-images.sh says why that counts)
 beside() {
   bash "$0" "$@" >"$work/$1.log" 2>&1 &
-  besides[$1]=$!; trap finish EXIT
+  besides+=("$! $1"); trap finish EXIT
 }
 joined() {
-  local code=0 name ended
-  for name in "${!besides[@]}"; do
+  local code=0 name ended each waiting=(${besides[@]+"${besides[@]}"})
+  besides=()
+  for each in ${waiting[@]+"${waiting[@]}"}; do
+    name="${each#* }"
     ended=0
-    wait "${besides[$name]}" || ended=$?
-    unset "besides[$name]"
+    wait "${each%% *}" || ended=$?
     cat "$work/$name.log"
     if [ "$ended" != 0 ]; then code=1; echo "::error::$name failed"; fi
   done

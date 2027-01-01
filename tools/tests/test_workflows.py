@@ -39,7 +39,8 @@ PR_RUNNER = (
 CONTRIBUTOR_WORKFLOWS = {"ci.yml", "quickstart.yml"}
 # Short jobs that start no containers (issue #207): a second runner takes them, so they never wait behind CI.
 LIGHT_RUNNER = f"${{{{ {PRIVATE} && (vars.HORIZON_RUNNER_LIGHT || vars.HORIZON_RUNNER) || 'ubuntu-latest' }}}}"
-LIGHT_WORKFLOWS = {"workbot.yml", "workbot-sweep.yml", "roadmap-progress.yml", "ai-review.yml", "merge-when-ready.yml"}
+LIGHT_WORKFLOWS = {"workbot.yml", "workbot-sweep.yml", "roadmap-progress.yml", "ai-review.yml", "merge-when-ready.yml",
+                   "red-main.yml"}
 MATRIX_RUNNER = "${{ matrix.os }}"  # quickstart: its matrix picks the runner (see below)
 # The MSI of the Bridge Agent is built and installed on Windows (issue #327). The label is GitHub's own runner whatever the
 # visibility, so these jobs reach nobody's PC.
@@ -138,6 +139,16 @@ def test_quickstart_matrix_skips_hosted_only_os() -> None:
     fallback = expression.removeprefix(pcs)
     assert "horizon" not in fallback.lower()
     assert "ubuntu-latest" in fallback and "windows-latest" in fallback
+
+
+def test_macos_runs_after_the_merge_or_by_hand_and_never_on_a_pull_request() -> None:
+    """Its runners are scarce, so no pull request waits for one; a branch that needs a Mac asks for it (issue #652)."""
+    text = (ROOT / ".github" / "workflows" / "quickstart.yml").read_text(encoding="utf-8")
+    [matrix] = re.findall(r"^\s*os: (.+)$", text, re.MULTILINE)
+    by_hand, push, pull_request = matrix.split("vars.HORIZON_RUNNER))) || ")[1].split(" || ", 1)[0], *matrix.rsplit(" || ", 2)[1:]
+    assert by_hand == "github.event_name == 'workflow_dispatch' && fromJSON('[\"macos-latest\"]')"
+    assert "macos-latest" in push and "macos" not in pull_request
+    assert re.search(r"^  workflow_dispatch:$", text, re.MULTILINE)
 
 
 def runs_a_month(cron: str) -> int:

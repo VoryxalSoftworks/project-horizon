@@ -6,6 +6,8 @@
 #   preview-images.sh prepare <commit> every part below; ends when the last one has ended
 #   preview-images.sh summary          the time of each part and the size of each image, in the job's summary
 #   preview-images.sh part <name> <commit>  one part; `prepare` runs it
+# macOS runs the tests of this script with its own bash 3.2: no associative arrays, and an array that may be empty is read
+# as ${name[@]+"${name[@]}"}, as `set -u` refuses it there.
 # Run from the repository root. `prepare` needs uv, pnpm, kind and the backend's environment.
 set -euo pipefail
 images=(api worker gateway web console console-web)
@@ -39,7 +41,7 @@ run_part() {
       local libraries=()
       if [ "${RUNNER_ENVIRONMENT:-}" = self-hosted ]; then libraries=(--with-deps); fi
       pnpm install --frozen-lockfile --filter @horizon/web... --filter @horizon/console... --filter @horizon/portal...
-      pnpm --filter @horizon/web exec playwright install --only-shell "${libraries[@]}" chromium
+      pnpm --filter @horizon/web exec playwright install --only-shell ${libraries[@]+"${libraries[@]}"} chromium
       ;;
     load)  # each image as soon as it is built, one at a time
       needs cluster
@@ -56,7 +58,7 @@ run_part() {
             later+=("$role")
           fi
         done
-        waiting=("${later[@]}")
+        waiting=(${later[@]+"${later[@]}"})
         sleep 0.2
       done
       ;;
@@ -84,14 +86,29 @@ run_part() {
 }
 
 # start <part> <commit>: in the background, in a process of its own, with its output in a file and an end in every case.
+# The limit is kept here, as macOS has no `timeout`.
 start() {
-  local code=0 begun=$SECONDS
-  timeout --kill-after=10 "$limit" bash "$0" part "$1" "$2" >"$state/$1.log" 2>&1 || code=$?
+  local code=0 begun=$SECONDS process guard
+  set -m  # a process group for each of the two, so that what a part started is stopped with it
+  bash "$0" part "$1" "$2" >"$state/$1.log" 2>&1 &
+  process=$!
+  {
+    sleep "$limit"
+    touch "$state/$1.late"
+    kill -TERM -- "-$process"
+    sleep 10
+    kill -KILL -- "-$process"
+  } >/dev/null 2>&1 &
+  guard=$!
+  set +m
+  wait "$process" || code=$?
+  kill -TERM -- "-$guard" 2>/dev/null || true
+  if [ -e "$state/$1.late" ]; then kill -KILL -- "-$process" 2>/dev/null || true; fi  # what ignored the first signal
   if [ "$code" = 0 ]; then
     echo "$1 $((SECONDS - begun))" >>"$state/times"
     touch "$state/$1.done"
   else
-    if [ "$code" = 124 ] || [ "$code" = 137 ]; then echo "stopped: longer than $limit s" >>"$state/$1.log"; fi
+    if [ -e "$state/$1.late" ]; then echo "stopped: longer than $limit s" >>"$state/$1.log"; fi
     touch "$state/$1.failed"
   fi
 }

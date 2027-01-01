@@ -1,0 +1,49 @@
+name: red-main
+
+# When one of these workflows is red on `main`, one issue says so until it is green again (tools/red_main.py, issue #652).
+# Nobody waits for a push to `main` the way a pull request waits for its checks, so nobody sees that it failed.
+# `deploy` is not here: its gate stops it on purpose while the prerequisites of an environment are open.
+# It runs the default branch's code only, and the names in a run reach it through GitHub's API, never through a shell line.
+on:
+  workflow_run:
+    workflows: [ci, quickstart, CodeQL]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: read
+  actions: read
+  issues: write
+
+# One at a time for each workflow, so that two failures at once open one issue. A waiting run may be replaced by a newer
+# one: each looks at all the latest runs.
+concurrency:
+  group: red-main-${{ github.event.workflow_run.workflow_id }}
+  cancel-in-progress: false
+
+jobs:
+  issue:
+    # A pull request from a fork's `main` has that branch name too. `dynamic` is CodeQL's event for a push.
+    if: >-
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'dynamic')
+    runs-on: ${{ github.event.repository.private && (vars.HORIZON_RUNNER_LIGHT || vars.HORIZON_RUNNER) || 'ubuntu-latest' }}
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+          sparse-checkout: |
+            tools
+            .github/workbot.toml
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Open, add to or close the workflow's issue
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          WORKFLOW_ID: ${{ github.event.workflow_run.workflow_id }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+        run: python tools/red_main.py
