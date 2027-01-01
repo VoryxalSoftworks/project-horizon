@@ -246,10 +246,12 @@ describe("forecasts for several suppliers", () => {
     shop.copies = shop.copies.map((one) =>
       one.id === "c2"
         ? { ...one, status: "failed", error_code: "preparation_failed", periods: null, until: null }
-        : one,
+        : { ...one, missing: ["A-2"], missing_locations: ["L8", "L9"] },
     );
     await vi.advanceTimersByTimeAsync(OFTEN_MS);
     expect(await says(ptBR["suppliers.many.someFailed"])).toBeInTheDocument();
+    expect(screen.getByText("1 fora do plano")).toBeInTheDocument();
+    expect(screen.getByText("2 locais sem números")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Enviar 1 previsão" })).toBeInTheDocument();
   });
 

@@ -211,6 +211,23 @@ interface PreparedProps {
   onSent: (count: number) => void;
 }
 
+/** How much of what is shared the plan lacks: seen before anybody opens the numbers, which say what it is. */
+function Lacks({ copy }: { copy: Copy }) {
+  const intl = useIntl();
+  const lacks = [
+    ["suppliers.many.missing", copy.missing?.length ?? 0],
+    ["suppliers.many.missingLocations", copy.missing_locations?.length ?? 0],
+  ] as const;
+  return lacks.map(
+    ([words, count]) =>
+      count > 0 && (
+        <span key={words} className="block text-sm font-medium text-warning">
+          {intl.formatMessage({ id: words }, { count })}
+        </span>
+      ),
+  );
+}
+
 const COLUMNS = ["send", "supplier", "forecast", "status", "items", "periods", "numbers"] as const;
 
 /** What was prepared, each with its numbers to look at, until it is sent. */
@@ -309,6 +326,7 @@ function Prepared({ asked, names, onAgain, onLeave, onSent }: PreparedProps) {
                     </td>
                     <td className="py-2 pr-3 tabular-nums">
                       {copy !== undefined && canGo && number(itemsIn(copy, share))}
+                      {copy !== undefined && canGo && <Lacks copy={copy} />}
                     </td>
                     <td className="py-2 pr-3">
                       {copy?.until != null && (

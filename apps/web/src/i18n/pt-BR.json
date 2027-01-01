@@ -2005,6 +2005,8 @@
   "suppliers.many.column.items": "Itens",
   "suppliers.many.column.periods": "Períodos",
   "suppliers.many.column.numbers": "Números",
+  "suppliers.many.missing": "{count, plural, one {# fora do plano} other {# fora do plano}}",
+  "suppliers.many.missingLocations": "{count, plural, one {# local sem números} other {# locais sem números}}",
   "suppliers.many.sendThis": "Enviar {name} a {supplier}",
   "suppliers.many.look": "Conferir",
   "suppliers.many.lookAt": "Conferir {name} de {supplier}",

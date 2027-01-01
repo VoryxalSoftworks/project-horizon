@@ -2005,6 +2005,8 @@
   "suppliers.many.column.items": "Items",
   "suppliers.many.column.periods": "Periods",
   "suppliers.many.column.numbers": "Numbers",
+  "suppliers.many.missing": "{count, plural, one {# not in the plan} other {# not in the plan}}",
+  "suppliers.many.missingLocations": "{count, plural, one {# location without numbers} other {# locations without numbers}}",
   "suppliers.many.sendThis": "Send {name} to {supplier}",
   "suppliers.many.look": "Look",
   "suppliers.many.lookAt": "Look at {name} of {supplier}",
