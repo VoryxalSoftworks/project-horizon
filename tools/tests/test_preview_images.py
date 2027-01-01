@@ -5,6 +5,7 @@ job and shows its log, and no part starts before what it needs. `docker`, `kind`
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -27,7 +28,7 @@ STAND_IN = """#!/usr/bin/env bash
 call="$(basename "$0") $*"
 echo "$call" >>"$CALLS"
 if [ -n "${SLOW:-}" ] && [[ "$call" == *"$SLOW"* ]]; then sleep 1; fi
-if [ -n "${HANGS:-}" ] && [[ "$call" == *"$HANGS"* ]]; then sleep 60; fi
+if [ -n "${HANGS:-}" ] && [[ "$call" == *"$HANGS"* ]]; then (trap '' TERM; exec sleep 61.5) & wait; fi
 if [ -n "${FAILS:-}" ] && [[ "$call" == *"$FAILS"* ]]; then echo "broken on purpose: $FAILS" >&2; exit 1; fi
 if [ -n "${FAILS_TOO:-}" ] && [[ "$call" == *"$FAILS_TOO"* ]]; then echo "broken too: $FAILS_TOO" >&2; exit 1; fi
 if [[ "$call" == *"docker info"* ]]; then cat "$DRIVER"; fi
@@ -131,6 +132,27 @@ def test_a_part_that_hangs_ends_at_the_limit(preview: Preview, words: str) -> No
 
     assert code == 1 and "stopped: longer than 3 s" in said
     assert time.monotonic() - begun < 25
+
+
+def test_what_a_stopped_part_started_ends_with_it(preview: Preview) -> None:
+    """Also what ignores the first signal: a build or a cluster that goes on would take the runner from the next step."""
+    preview.run("prepare", "abc123", HANGS="infra/docker/worker.Dockerfile", HORIZON_PREVIEW_PART_LIMIT="2")
+    left = subprocess.run(["ps", "-A", "-o", "args"], capture_output=True, text=True, check=True).stdout
+
+    assert "sleep 61.5" not in left
+
+
+def test_a_part_that_ends_in_time_leaves_no_clock_behind(preview: Preview) -> None:
+    assert preview.run("prepare", "abc123", HORIZON_PREVIEW_PART_LIMIT="58.25")[0] == 0
+    left = subprocess.run(["ps", "-A", "-o", "args"], capture_output=True, text=True, check=True).stdout
+
+    assert "sleep 58.25" not in left
+
+
+def test_the_scripts_use_what_macos_has() -> None:
+    for name in ("preview-images.sh", "preview-workflow.sh"):
+        text = (SCRIPT.parent / name).read_text(encoding="utf-8")
+        assert not re.search(r"^\s*(timeout|mapfile|readarray) |(declare|local) -A", text, re.MULTILINE), name
 
 
 def test_what_needs_a_failed_part_does_not_run(preview: Preview) -> None:
