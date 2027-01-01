@@ -6,12 +6,14 @@ import { Failure, useFormat, useLoad } from "@horizon/web-kit/lib";
 
 import { usePortal } from "../../auth/SignIn";
 import { errorText } from "../../i18n/locales";
+import { usePageTitle } from "../../i18n/usePageTitle";
 import { openForecast } from "./api";
 import { ForecastLines } from "./ForecastLines";
 import { PeriodRange } from "./periods";
 
 /** One forecast that a customer sent: what it is, and its numbers. */
 export function ForecastPage({ customerId, id }: { customerId: string; id: string }) {
+  usePageTitle("forecast.title");
   const intl = useIntl();
   const { date } = useFormat();
   const { api } = usePortal();

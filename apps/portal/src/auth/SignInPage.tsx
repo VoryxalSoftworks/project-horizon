@@ -4,6 +4,7 @@ import type { SessionEnd, SignInFailure } from "@horizon/web-kit/session";
 
 import { NotAnOrder } from "../app/NotAnOrder";
 import type { MessageId } from "../i18n/locales";
+import { usePageTitle } from "../i18n/usePageTitle";
 
 export type SignInPageKind = "starting" | SignInFailure | SessionEnd;
 
@@ -37,6 +38,7 @@ const pages: Record<Exclude<SignInPageKind, "starting">, Page> = {
 export function SignInPage({ kind, onSignIn }: { kind: SignInPageKind; onSignIn: () => void }) {
   const intl = useIntl();
   const page = kind === "starting" ? undefined : pages[kind];
+  usePageTitle(page?.title ?? "auth.signIn");
   return (
     <main className="flex min-h-screen flex-col items-center justify-center gap-6 bg-surface p-6 text-fg">
       {page === undefined ? (

@@ -44,8 +44,11 @@ export function ForecastLines({
         }}
       />
     );
-  // The service gives no line of a forecast that was replaced or withdrawn, also between two pages.
-  if (more === undefined && !loadingMore && items.length < Math.max(forecast.lines, 1))
+  // None of its items was in the customer's plan.
+  if (forecast.lines === 0) return <p>{intl.formatMessage({ id: "lines.none" })}</p>;
+  // The service gives no line of a forecast that was replaced or withdrawn, or to whom may read it no more, also
+  // between two pages.
+  if (more === undefined && !loadingMore && items.length < forecast.lines)
     return <NoLongerSent customerId={customerId} />;
 
   // The page asked for, once it is here; until then the one before it stays.

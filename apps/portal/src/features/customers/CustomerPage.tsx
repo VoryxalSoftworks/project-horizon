@@ -6,12 +6,14 @@ import { Failure, useFormat, useLoad } from "@horizon/web-kit/lib";
 
 import { usePortal } from "../../auth/SignIn";
 import { errorText } from "../../i18n/locales";
+import { usePageTitle } from "../../i18n/usePageTitle";
 import { PeriodRange } from "../forecasts/periods";
 import { readSent, type Forecast } from "./api";
 import { Invitation } from "./Invitation";
 
 /** What one customer sent, the newest first; or its invitation, while that waits. */
 export function CustomerPage({ id }: { id: string }) {
+  usePageTitle("forecasts.title");
   const intl = useIntl();
   const { api } = usePortal();
   const [round, setRound] = useState(0);
@@ -39,7 +41,14 @@ export function CustomerPage({ id }: { id: string }) {
           <h1 className="text-2xl font-semibold">{loaded.value.customer.customer}</h1>
           {!loaded.value.customer.accepted ? (
             <Card>
-              <Invitation customer={loaded.value.customer} onAccepted={again} />
+              <Invitation
+                customer={loaded.value.customer}
+                onAccepted={() => {
+                  // The button goes away on the same address: the keyboard goes on from the page, as after a link.
+                  document.getElementById("main")?.focus();
+                  again();
+                }}
+              />
             </Card>
           ) : (
             <section aria-labelledby="sent" className="flex flex-col gap-3">

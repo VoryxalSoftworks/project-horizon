@@ -38,7 +38,7 @@ run_part() {
       # The browser that the pinned Playwright drives, without a window. A hosted runner has the libraries it needs.
       local libraries=()
       if [ "${RUNNER_ENVIRONMENT:-}" = self-hosted ]; then libraries=(--with-deps); fi
-      pnpm install --frozen-lockfile --filter @horizon/web... --filter @horizon/console...
+      pnpm install --frozen-lockfile --filter @horizon/web... --filter @horizon/console... --filter @horizon/portal...
       pnpm --filter @horizon/web exec playwright install --only-shell "${libraries[@]}" chromium
       ;;
     load)  # each image as soon as it is built, one at a time

@@ -9,32 +9,45 @@ import { createPortalRouter } from "./router";
 const NOBODY = "9a1b2c3d-0000-4000-8000-00000000dead";
 
 /** Each route of the app, as a person finds it: what it opens, and what it shows once it is there. */
-const PAGES: [route: string, path: string, shows: string][] = [
-  ["/", "/", "Acme Foods"],
-  ["/customers/$customerId", `/customers/${ACME}`, "Embalagens por semana"],
-  ["/customers/$customerId", `/customers/${GLOBEX}`, "Aceitar o convite de Globex"],
-  ["/customers/$customerId", `/customers/${NOBODY}`, ptBR["error.supplier_access_not_found"]],
+const PAGES: [route: string, path: string, shows: string, title: MessageId][] = [
+  ["/", "/", "Acme Foods", "customers.title"],
+  ["/customers/$customerId", `/customers/${ACME}`, "Embalagens por semana", "forecasts.title"],
+  [
+    "/customers/$customerId",
+    `/customers/${GLOBEX}`,
+    "Aceitar o convite de Globex",
+    "forecasts.title",
+  ],
+  [
+    "/customers/$customerId",
+    `/customers/${NOBODY}`,
+    ptBR["error.supplier_access_not_found"],
+    "forecasts.title",
+  ],
   [
     "/customers/$customerId/forecasts/$forecastId",
     `/customers/${ACME}/forecasts/${WEEKLY}`,
     "ITEM-200",
+    "forecast.title",
   ],
   [
     "/customers/$customerId/forecasts/$forecastId",
     `/customers/${ACME}/forecasts/${NOBODY}`,
     ptBR["error.supplier_copy_not_found"],
+    "forecast.title",
   ],
-  ["__root__", "/nowhere", ptBR["notFound.title"]],
+  ["__root__", "/nowhere", ptBR["notFound.title"], "notFound.title"],
 ];
 
 it.each(PAGES)(
-  "%s at %s says what the numbers are, and axe finds nothing",
-  async (_, path, shows) => {
+  "%s at %s says what the numbers are, has a title without names, and axe finds nothing",
+  async (_, path, shows, title) => {
     const service = new FakeService();
     service.customers.push(INVITATION);
     await openPortal(path, service);
     expect(await screen.findByText(shows)).toBeInTheDocument();
     expect(screen.getByText(ptBR.notAnOrder)).toBeInTheDocument();
+    expect(document.title).toBe(`${ptBR[title]} · Horizon`);
     expect(await axeViolations()).toEqual([]);
   },
 );

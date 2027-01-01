@@ -23,7 +23,7 @@ It takes the local stack with Keycloak (`make up`, `make migrate`).
 
 ## End-to-end test
 
-`e2e/portal.e2e.ts` goes from the first sign-in to the last page of a forecast, once in each language, and presses no mouse button: Tab has to reach each control. On each page of the portal it runs axe, with the contrast that the unit tests cannot measure. It makes the people in the local Keycloak and a tenant in the local database, and deletes both afterwards. It starts the service and the built app itself, so ports 8003 and 5175 must be free. CI runs it in the `preview` job.
+`e2e/portal.e2e.ts` goes from the first sign-in to the last page of a forecast, once in each language, and presses no mouse button: Tab has to reach each control. On each page that it goes through it runs axe, with the contrast that the unit tests cannot measure; they run axe on the others too, such as an address that does not exist. It makes the people in the local Keycloak and a tenant in the local database, and deletes both afterwards. It starts the service and the built app itself, so ports 8003 and 5175 must be free. CI runs it in the `preview` job.
 
 | Variable | Value |
 |---|---|

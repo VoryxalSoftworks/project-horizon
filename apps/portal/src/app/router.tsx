@@ -4,6 +4,7 @@ import { useIntl } from "react-intl";
 import { CustomerPage } from "../features/customers/CustomerPage";
 import { CustomersPage } from "../features/customers/CustomersPage";
 import { ForecastPage } from "../features/forecasts/ForecastPage";
+import { usePageTitle } from "../i18n/usePageTitle";
 import { Shell } from "./Shell";
 
 const root = createRootRoute({
@@ -40,6 +41,7 @@ const forecast = createRoute({
 });
 
 function NotFound() {
+  usePageTitle("notFound.title");
   const intl = useIntl();
   return (
     <div className="flex flex-col items-start gap-3">

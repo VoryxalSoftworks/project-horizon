@@ -71,8 +71,10 @@ describe("an invitation", () => {
     const { service } = await openPortal(`/customers/${GLOBEX}`, invited());
     const button = await accept();
     expect(service.asked).toEqual(["GET /portal/v1/customers"]); // no forecast is asked for
+    button.focus();
     fireEvent.click(button);
     expect(await screen.findByText("Embalagens por semana")).toBeInTheDocument();
+    expect(screen.getByRole("main")).toHaveFocus();
   });
 
   it("is sent once, and keeps the focus while it is", async () => {

@@ -65,11 +65,17 @@ function tenant(...args: string[]): string {
 /** As many people as asked, each with a password and no second factor yet, each of a supplier of its own. */
 export async function invite(count: number): Promise<World> {
   const admin = await administrator();
-  const accounts = await Promise.all(
-    Array.from({ length: count }, async () => {
+  const accounts: { email: string; password: string; url: string; id: string }[] = [];
+  const removeAccounts = async () => {
+    const again = await administrator(); // the first token lasts a minute
+    for (const { url } of accounts) await again(url, { method: "DELETE" });
+  };
+  let made: Made;
+  try {
+    while (accounts.length < count) {
       const email = `s-${randomBytes(6).toString("hex")}@supplier.example`;
       const password = randomBytes(18).toString("base64url");
-      const made = await admin(USERS, {
+      const answer = await admin(USERS, {
         method: "POST",
         body: JSON.stringify({
           username: email,
@@ -79,16 +85,9 @@ export async function invite(count: number): Promise<World> {
           credentials: [{ type: "password", value: password, temporary: false }],
         }),
       });
-      const url = made.headers.get("location") ?? "";
-      return { email, password, url, id: url.split("/").pop() ?? "" };
-    }),
-  );
-  const removeAccounts = async () => {
-    const again = await administrator(); // the first token lasts a minute
-    for (const { url } of accounts) await again(url, { method: "DELETE" });
-  };
-  let made: Made;
-  try {
+      const url = answer.headers.get("location") ?? "";
+      accounts.push({ email, password, url, id: url.split("/").pop() ?? "" });
+    }
     made = JSON.parse(tenant("make", ...accounts.map(({ id }) => id))) as Made;
   } catch (error) {
     await removeAccounts();
@@ -103,8 +102,11 @@ export async function invite(count: number): Promise<World> {
       return { email, password, sent };
     }),
     remove: async () => {
-      tenant("remove", made.tenant);
-      await removeAccounts();
+      try {
+        tenant("remove", made.tenant);
+      } finally {
+        await removeAccounts();
+      }
     },
   };
 }

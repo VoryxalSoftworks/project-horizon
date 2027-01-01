@@ -62,6 +62,15 @@ describe("a forecast", () => {
   });
 });
 
+it("says that a forecast has no numbers, and not that it was withdrawn", async () => {
+  const service = new FakeService();
+  service.forecasts = [forecast({ lines: 0 })];
+  service.lines = [];
+  await openPortal(PATH, service);
+  expect(await screen.findByText(ptBR["lines.none"])).toBeInTheDocument();
+  expect(screen.queryByText(ptBR["lines.gone"])).toBeNull();
+});
+
 describe("the pages of a forecast", () => {
   it("go to the last line and back, draw one page at a time, and keep the focus", async () => {
     const { service } = await openPortal(PATH);

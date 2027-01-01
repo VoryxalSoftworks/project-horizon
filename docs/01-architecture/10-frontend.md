@@ -192,9 +192,9 @@ The issuer is the environment's, not the build's: the app reads it from `/config
 - **Its client** is generated from the portal's own contract, `api/portal.openapi.yaml`. The app calls `/portal/v1` on its own origin.
 - **Every page says that the numbers are expected demand and not an order,** the sign-in and the error pages too: the line is in the frame around them.
 - **`/`** lists the customers that let the person in. An invitation that waits has its button there.
-- **`/customers/$customerId`** lists what the person's supplier reads from that customer, and **`/customers/$customerId/forecasts/$forecastId`** shows one: what it covers, when it was sent, and its lines. An address holds ids only, never the name of a customer, and so does the title of a page.
-- **The lines are a table** with a caption, row and column headers, and the item always in view. It shows 200 lines at a time, by cursor: a page takes the place of the one before, so the browser never holds more than that. A new page is announced, and the focus stays on the button that asked for it.
-- **A forecast can be replaced or withdrawn while it is read.** Its lines then come back empty. The app compares what it got with the number of lines that the forecast has, and takes the table away and says so, rather than show an end that is none.
+- **`/customers/$customerId`** lists what the person's supplier reads from that customer, and **`/customers/$customerId/forecasts/$forecastId`** shows one: what it covers, when it was sent, and its lines. An address holds ids only, and the title of a page says what kind of page it is: neither holds the name of a customer.
+- **The lines are a table** with a caption, row and column headers, and the item always in view. It shows 200 lines at a time, by cursor: a page takes the place of the one before, so the browser never draws more than that; going back asks for nothing again. A new page is announced, and the focus stays on the button that asked for it.
+- **A forecast can be replaced or withdrawn while it is read.** Its lines then come back empty, as they do when the access ends. The app compares what it got with the number of lines that the forecast has, and takes the table away and says so, rather than show an end that is none.
 - **Not deployed yet.** No image has it: its image and its address are `p3-cpfr-portal-deploy`, and a test fails when an image takes the app in before.
 - **The customer's side**, where a forecast is prepared and sent, is #650.
 

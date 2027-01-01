@@ -187,6 +187,7 @@ for (const [index, { locale, texts }] of LANGUAGES.entries())
         await expect(customers).toBeVisible();
         await expect(page.getByRole("link", { name: customer })).toBeVisible();
         await expect(accept).toBeHidden(); // it stays accepted
+        await accessible(page);
       });
 
       expect(refused).toEqual([]);

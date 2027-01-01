@@ -6,11 +6,13 @@ import { Failure, useFormat, useLoad } from "@horizon/web-kit/lib";
 
 import { usePortal } from "../../auth/SignIn";
 import { errorText } from "../../i18n/locales";
+import { usePageTitle } from "../../i18n/usePageTitle";
 import { listCustomers, type Customer } from "./api";
 import { Invitation } from "./Invitation";
 
 /** The customers that let the person in, after the invitations that wait for an answer. */
 export function CustomersPage() {
+  usePageTitle("customers.title");
   const intl = useIntl();
   const { api } = usePortal();
   const navigate = useNavigate();
