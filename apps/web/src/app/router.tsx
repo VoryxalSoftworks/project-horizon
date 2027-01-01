@@ -188,7 +188,14 @@ const runReviewRoute = createRoute({
   staticData: { openTo: "data.read" },
   component: function RunReviewRoute() {
     const runId = runReviewRoute.useParams({ select: (params: { runId: string }) => params.runId });
-    return <RunReviewPage runId={runId} canSimulate={useCan()("inventory_policies.manage")} />;
+    const can = useCan();
+    return (
+      <RunReviewPage
+        runId={runId}
+        canSimulate={can("inventory_policies.manage")}
+        canCancel={can("forecast_runs.start")}
+      />
+    );
   },
 });
 
