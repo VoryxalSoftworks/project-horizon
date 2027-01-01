@@ -1,0 +1,12 @@
+# #645
+key = "p0-usage-test-month"
+milestone = "m0-local"
+area = "infra"
+title = "test: the cross-tenant test passes in every month"
+outcome = "The checks pass in every month, and pull requests can merge again after the turn of the year."
+acceptance = [
+  "`test_no_route_reads_or_changes_another_tenants_data` passes whatever the current month is",
+  "`GET /v1/usage` is still tried with data of the other tenant that the route shows",
+]
+prereqs = []
+evidence = "merged-pr"
