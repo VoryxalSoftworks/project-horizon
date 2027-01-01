@@ -3681,8 +3681,8 @@ export interface paths {
          * @description The signed-in user's notifications in their active tenant, the newest first: the forecast runs they started or
          *     scheduled that finished or failed, a schedule of theirs whose forecast did not start for want of a free place,
          *     the comments on plans that mention or answer them and, for tenant admins, a certificate or client secret of
-         *     the organization's sign-in or the key of its directory that ends, and the Horizon team's requests to see the tenant's data; and
-         *     for supply planners, a purchase calculation with new urgent suggestions. Kept for 90 days.
+         *     the organization's sign-in or the key of its directory that ends, and the Horizon team's requests to see
+         *     the tenant's data; and for supply planners, a purchase calculation with new urgent suggestions. Kept for 90 days.
          */
         get: operations["list_notifications_v1_notifications_get"];
         put?: never;

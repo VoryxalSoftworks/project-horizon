@@ -31554,9 +31554,9 @@ paths:
 
         the comments on plans that mention or answer them and, for tenant admins, a certificate or client secret of
 
-        the organization''s sign-in or the key of its directory that ends, and the Horizon team''s requests to see the tenant''s data; and
+        the organization''s sign-in or the key of its directory that ends, and the Horizon team''s requests to see
 
-        for supply planners, a purchase calculation with new urgent suggestions. Kept for 90 days.'
+        the tenant''s data; and for supply planners, a purchase calculation with new urgent suggestions. Kept for 90 days.'
       operationId: list_notifications_v1_notifications_get
       parameters:
       - name: unread

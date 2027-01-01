@@ -66,7 +66,8 @@ TEMPLATES: dict[NoticeKind, dict[MailLanguage, Template]] = {
             "Your scheduled forecast did not start",
             "Hello,\n\n"
             'The scheduled forecast of the scope "{scope}" did not start, because your company\'s limit of forecasts '
-            "at the same time was taken until the schedule's next time. The schedule is still on. See the forecasts:\n\n"
+            "at the same time was taken until the schedule's next time. The schedule is still on. See the "
+            "forecasts:\n\n"
             "{link}\n\n"
             "You received this e-mail because you were the last to save this schedule in Horizon.\n",
         ),
