@@ -53,6 +53,7 @@ BACKEND_READS = (
     "docs/01-architecture/12-observability-and-reliability.md",
     "docs/03-engineering/canonical-contracts.md",
     "packages/semantic-model/*",
+    "tools/api_breaking.py",  # a step of the `backend` job
     "tools/keycloak_local.py",
     "tools/lake_local.py",
     "tools/new_module.py",

@@ -6,6 +6,8 @@
 It settles, and stages:
 
 - the contracts and their clients: made again from the code, once no other conflict is left;
+- the table of how long each store keeps its data: its rows are made again from `horizon.core.retention`, once no other
+  conflict is left. A conflict elsewhere in that document stays yours;
 - the version of the backend: that of `main`, one minor higher when the branch had moved it;
 - the table of test times and the catalogues of texts, when both sides added keys. A key that both changed stays
   yours to decide;
@@ -37,6 +39,7 @@ VERSIONS = "backend/migrations/versions"
 TIMES = "backend/tests/integration_times.json"
 CATALOGUE = re.compile(r"apps/[^/]+/src/i18n/[^/]+\.json")
 BACKLOG = re.compile(r"\.github/roadmap/backlog/[^/]+\.toml")
+RETENTION = "docs/01-architecture/02-data-platform.md"
 # Each contract with the module that writes it, its client and the package that generates that.
 CONTRACTS = (
     ("api/openapi.yaml", "horizon.entrypoints.openapi", "packages/api-client-ts/src/schema.ts",
@@ -50,6 +53,13 @@ _CONFLICT = re.compile(
     r"^<{7} [^\n]*\n(?P<ours>.*?)^\|{7} [^\n]*\n(?P<base>.*?)^={7}\n(?P<theirs>.*?)^>{7} [^\n]*\n",
     re.MULTILINE | re.DOTALL,
 )
+# The rows of the retention table: what is between its head and the closing marker.
+_ROWS = re.compile(
+    r"(?P<head>^<!-- retention -->\n\|[^\n]*\n\|[-|]+\n)(?P<rows>.*?)(?P<end>^<!-- /retention -->$)",
+    re.MULTILINE | re.DOTALL,
+)
+_ANY_CONFLICT = re.compile(r"^<{7} [^\n]*\n.*?^={7}\n(?P<theirs>.*?)^>{7} [^\n]*\n", re.MULTILINE | re.DOTALL)
+_MARK = re.compile(r"^(<{7}|\|{7}|={7}|>{7})( |$)", re.MULTILINE)
 _STAMP = re.compile(r"^(\d{8}_\d{4})_(.+\.py)$")
 
 
@@ -141,6 +151,52 @@ def settle_items(root: Path, path: str, base: str) -> bool:
     tomllib.loads(merged)
     settle(root, path, merged)
     return True
+
+
+# ---- the retention table ------------------------------------------------------------------------------------ #
+
+
+def with_rows_of_main(text: str) -> str | None:
+    """The document with the conflicts inside the rows of the table settled as `main` has them, until `generate`
+    makes the rows again. Any other conflict is as it was. None when there is none to settle there."""
+    found = _ROWS.search(text)
+    if found is None:
+        return None
+    rows = _ANY_CONFLICT.sub(lambda conflict: conflict["theirs"], found["rows"])
+    one_sided = _MARK.search(rows) is not None  # a conflict that begins or ends outside the rows
+    if rows == found["rows"] or one_sided or any(
+        not _MARK.match(line) and not line.startswith("|") for line in found["rows"].splitlines()
+    ):
+        return None
+    return text[: found.start("rows")] + rows + text[found.end("rows") :]
+
+
+def settle_rows(root: Path) -> bool:
+    """Whether the document has no conflict left. With one left it is not staged, so git still lists it."""
+    text = with_rows_of_main((root / RETENTION).read_text(encoding="utf-8"))
+    if text is None:
+        return False
+    if _MARK.search(text) is None:
+        settle(root, RETENTION, text)
+        return True
+    (root / RETENTION).write_text(text, encoding="utf-8", newline="\n")
+    return False
+
+
+def declared_rows(root: Path) -> list[list[str]]:
+    code = "import json; from horizon.core.retention import documented; print(json.dumps(documented()))"
+    done = subprocess.run(["uv", "run", "--project", "backend", "python", "-c", code], cwd=root, check=True,
+                          stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, encoding="utf-8")
+    return json.loads(done.stdout)
+
+
+def with_rows(text: str, rows: list[list[str]]) -> str:
+    """The document with these rows in the table, and the rest as it is."""
+    found = _ROWS.search(text)
+    if found is None:
+        raise RuntimeError(f"{RETENTION} has no retention table between its two markers: put it back and use --finish")
+    made = "".join(f"| {' | '.join(row)} |\n" for row in rows)
+    return text[: found.start("rows")] + made + text[found.end("rows") :]
 
 
 # ---- the version -------------------------------------------------------------------------------------------- #
@@ -254,10 +310,11 @@ def settle_migrations(root: Path) -> list[str]:
 
 
 def generate(root: Path) -> None:
-    """The contracts from the code, and the clients from the contracts. Those of `main` are right when the branch has no
-    code of its own that makes them."""
+    """The retention table and the contracts from the code, and the clients from the contracts. Those of `main` are
+    right when the branch has no code of its own that makes them."""
     if not git(root, "diff", "--name-only", "MERGE_HEAD", "--", "backend/src"):
         return
+    settle(root, RETENTION, with_rows((root / RETENTION).read_text(encoding="utf-8"), declared_rows(root)))
     for contract, module, client, package in CONTRACTS:
         if not (root / "backend/src" / (module.replace(".", "/") + ".py")).exists():
             continue
@@ -297,6 +354,8 @@ def join(root: Path, *, finish: bool = False) -> int:
                 git(root, "add", "--", path)
             elif (path == TIMES or CATALOGUE.fullmatch(path)) and settle_keys(root, path, base):
                 print(f"settled {path}")
+            elif path == RETENTION and settle_rows(root):
+                print(f"settled {path}")
             elif BACKLOG.fullmatch(path) and settle_items(root, path, base):
                 print(f"settled {path}")
         print(f"version {settle_version(root, base)}")
@@ -310,8 +369,8 @@ def join(root: Path, *, finish: bool = False) -> int:
         generate(root)
     except (subprocess.CalledProcessError, OSError) as error:
         raise RuntimeError(
-            f"{error}\nThe merge is there, but the contracts were not made again. Install the packages "
-            "(`uv sync --project backend --all-groups`, `corepack pnpm install`) and use --finish"
+            f"{error}\nThe merge is there, but the retention table and the contracts were not made again. "
+            "Install the packages (`uv sync --project backend --all-groups`, `corepack pnpm install`) and use --finish"
         ) from error
     print(f"\nJoined and staged. Read `git diff --cached {MAIN}`, run `tools/check.py --changed`, then commit.")
     return 0
