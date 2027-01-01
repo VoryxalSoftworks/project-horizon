@@ -58,12 +58,10 @@ async def _supplier(connection: asyncpg.Connection, tenant: UUID, person: str, n
         "now() + interval '6 months')",
         tenant, supplier, f"{supplier.hex}@supplier.example", person, PLANNER,
     )  # fmt: skip
+    await connection.execute("INSERT INTO suppliers.directory (tenant_id, person_id) VALUES ($1, $2)", tenant, person)
     await connection.execute(
-        "INSERT INTO suppliers.directory (tenant_id, person_id) VALUES ($1, $2)", tenant, person
-    )
-    await connection.execute(
-        "INSERT INTO suppliers.shares (tenant_id, id, supplier_id, name, scope, by_location, locations, periods, lines, "
-        "created_by) VALUES ($1, $2, $3, $4, 'default', true, '{CD-1}', $5, $6, $7)",
+        "INSERT INTO suppliers.shares (tenant_id, id, supplier_id, name, scope, by_location, locations, periods, "
+        "lines, created_by) VALUES ($1, $2, $3, $4, 'default', true, '{CD-1}', $5, $6, $7)",
         tenant, share, supplier, names["forecast"], PERIODS, LINES, PLANNER,
     )  # fmt: skip
     first = date(2027, 1, 4)
