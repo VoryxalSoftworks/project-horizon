@@ -27,6 +27,8 @@ interface Options {
   askedAt?: number;
   /** More runs that say where one is, such as the published one; they are not read again. */
   others?: readonly Run[];
+  /** The run was just asked to stop: it is read often again. */
+  isCancelling?: boolean;
 }
 
 /**
@@ -35,7 +37,7 @@ interface Options {
  */
 export function useFollowedRuns<T extends Run>(
   given: readonly T[],
-  { askedId, askedAt, others = [] }: Options = {},
+  { askedId, askedAt, others = [], isCancelling = false }: Options = {},
 ): Followed<T> {
   const [read, setRead] = useState<ReadonlyMap<string, RunReview>>(new Map());
   const [opened] = useState(() => Date.now());
@@ -84,7 +86,7 @@ export function useFollowedRuns<T extends Run>(
       current = false;
       clearTimeout(timer);
     };
-  }, [ids, waiting]);
+  }, [ids, waiting, isCancelling]);
 
   return { runs, asked, now, waited: now - (askedAt ?? opened) };
 }

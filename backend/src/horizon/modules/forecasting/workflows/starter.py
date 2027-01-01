@@ -18,7 +18,7 @@ from horizon.core.tenancy import TenantContext
 from horizon.core.workflows.conventions import is_running, start_tenant_workflow, workflow_id
 from horizon.core.workflows.runs import StartedRuns
 from horizon.modules.forecasting.domain.run_places import RunIsOver, RunPlace
-from horizon.modules.forecasting.domain.runs import RunManifest, RunRequest
+from horizon.modules.forecasting.domain.runs import RunManifest, RunNotRunning, RunRequest
 from horizon.modules.forecasting.workflows.run_input import (
     FORECAST_COMPUTE_QUEUE,
     FORECAST_TASK_QUEUE,
@@ -87,7 +87,15 @@ async def start_forecast_run(
 
 
 async def cancel_forecast_run(client: Client, context: TenantContext, run_id: UUID) -> None:
-    """Ask the run to stop. The workflow marks it `cancelled` unless it completed first. The id is built from the
-    caller's tenant, so a tenant cannot cancel another's run."""
+    """Ask the run to stop; asking again is the same request. The workflow marks it `cancelled` unless it completed
+    first. The id is built from the caller's tenant, so a tenant cannot cancel another's run. Raises `RunNotRunning`
+    when the run has no workflow any more."""
     handle = client.get_workflow_handle(workflow_id(str(context.tenant_id), RUN_KIND, str(run_id)))
-    await handle.cancel()
+    try:
+        await handle.cancel()
+    except RPCError as exc:
+        if exc.status is RPCStatusCode.NOT_FOUND:
+            raise RunNotRunning("the run has ended") from None
+        if exc.status in _UNREACHABLE:
+            raise WorkflowsUnavailable("background work cannot be reached now; try again") from None
+        raise

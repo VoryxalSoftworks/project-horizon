@@ -170,6 +170,7 @@ BODIES: dict[str, dict[str, Any]] = {
         "backtest": {"horizon": 4, "step": 4, "decision_lag": [2, 3], "origins": 3},
     },
     "POST /v1/forecast-runs/{run_id}/exports": {"kind": "holdout", "format": "csv"},
+    "POST /v1/forecast-runs/{run_id}:cancel": {},
     "POST /v1/hierarchies/{hierarchy}/versions": {
         "base_version": 0,
         "levels": [{"level": 1, "name": "SKU"}, {"level": 2, "name": "Brand"}],
@@ -1036,6 +1037,7 @@ async def fill(world: World) -> None:
     )["id"]
     await buy(world, ready[f"{move}:freeze plan_version_id"])
     await compare_policies(world)
+    await start_a_run(world)
     await share_with_suppliers(world)
     # An upload of acme's agent that still waits for its parts.
     gateway = next(surface for surface in world.surfaces if surface.name == "gateway")
@@ -1105,6 +1107,13 @@ async def buy(world: World, published: str) -> None:
     asked = await world.request(world.surfaces[0], route, world.acme)
     assert asked.status_code == 202, asked.text
     world.inputs |= {"calculation_id": asked.json()["id"], "error_code": "calculation_failed"}
+
+
+async def start_a_run(world: World) -> None:
+    """A run of acme that no worker registers, to cancel: the others have ended."""
+    asked = await world.request(world.surfaces[0], "POST /v1/forecast-runs", world.acme)
+    assert asked.status_code == 202, asked.text
+    world.ids["POST /v1/forecast-runs/{run_id}:cancel run_id"] = asked.json()["id"]
 
 
 async def compare_policies(world: World) -> None:

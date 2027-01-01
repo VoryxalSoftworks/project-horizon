@@ -5,6 +5,7 @@ import { Badge, Card } from "@horizon/web-kit/design-system";
 import { Failure, MoreButton, useFormat, usePages } from "@horizon/web-kit/lib";
 
 import { listRuns } from "./api";
+import { CancelRun, type Cancelled } from "./CancelRun";
 import { errorMessage, reasonMessage, stateMessage, stateTone } from "./messages";
 import { stateOf } from "./state";
 import { useFollowedRuns } from "./useFollowedRuns";
@@ -25,11 +26,15 @@ export function RunsPage({ started, startedAt, canStart }: RunsPageProps) {
   const { day, date } = useFormat();
   const [attempt, setAttempt] = useState(0);
   const pages = usePages((cursor) => listRuns(cursor), String(attempt));
+  const [cancelled, setCancelled] = useState<{ id: string; outcome: Cancelled }>();
+  const outcome = cancelled?.id === started ? cancelled?.outcome : undefined;
   const { runs, asked, now, waited } = useFollowedRuns(pages.items, {
     askedId: started,
     askedAt: startedAt,
+    isCancelling: outcome !== undefined,
   });
 
+  const isCancelSaid = outcome !== undefined && asked?.status !== "failed";
   const askedReason = reasonMessage(asked?.error_code ?? null);
 
   return (
@@ -44,7 +49,7 @@ export function RunsPage({ started, startedAt, canStart }: RunsPageProps) {
           </Link>
         )}
       </div>
-      {started !== undefined && pages.state !== "loading" && (
+      {started !== undefined && pages.state !== "loading" && !isCancelSaid && (
         <p role="status">
           {asked !== undefined
             ? intl.formatMessage(
@@ -56,6 +61,17 @@ export function RunsPage({ started, startedAt, canStart }: RunsPageProps) {
               })}{" "}
           {askedReason !== undefined && intl.formatMessage({ id: askedReason })}
         </p>
+      )}
+      {started !== undefined && pages.state !== "loading" && canStart && (
+        <CancelRun
+          key={started}
+          runId={started}
+          run={asked}
+          outcome={outcome}
+          onCancelled={(answer) => {
+            setCancelled({ id: started, outcome: answer });
+          }}
+        />
       )}
       {pages.state === "loading" && (
         <p role="status">{intl.formatMessage({ id: "review.loading" })}</p>

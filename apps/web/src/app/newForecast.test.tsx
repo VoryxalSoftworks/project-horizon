@@ -28,7 +28,8 @@ let data: Data[];
 let runs: Run[];
 let inventory: Inventory[];
 let sent: { body: RunRequest; key: string | null }[];
-let refusals: string[]; // the codes of the next answers to a start
+let refusals: string[]; // the codes of the next answers to a start or a cancellation
+let cancelled: string[]; // the runs asked to stop
 
 const balances = (change: Partial<Inventory> = {}): Inventory => ({
   id: "01a2a000-0000-7000-8000-0000000000bb",
@@ -59,6 +60,13 @@ function open(path = PATH, me = planner) {
     }
     if (pathname === "/api/v1/forecast-runs")
       return Response.json({ items: runs, next_cursor: null });
+    if (pathname.endsWith(":cancel") && request.method === "POST") {
+      const code = refusals.shift();
+      if (code !== undefined) return Response.json({ code }, { status: 409 });
+      const id = pathname.slice("/api/v1/forecast-runs/".length, -":cancel".length);
+      cancelled.push(id);
+      return Response.json({ id }, { status: 202 });
+    }
     const one = runs.find(({ id }) => pathname === `/api/v1/forecast-runs/${id}`);
     if (one !== undefined) return Response.json({ ...one, accuracy: null, projected: false });
     if (pathname.startsWith("/api/v1/forecast-runs/"))
@@ -86,6 +94,7 @@ beforeEach(() => {
   inventory = [];
   sent = [];
   refusals = [];
+  cancelled = [];
 });
 
 afterEach(() => {
@@ -541,5 +550,131 @@ describe("the list", () => {
     expect(alert).toHaveTextContent(NEW);
     expect(alert).not.toHaveTextContent("run_inputs_changed");
     expect(screen.getByText(ptBR["forecast.state.failed"])).toBeInTheDocument();
+  });
+
+  describe("cancelling", () => {
+    const offer = () => screen.findByRole("button", { name: ptBR["forecast.cancel"] });
+    const noOffer = () => {
+      expect(
+        screen.queryByRole("button", { name: ptBR["forecast.cancel"] }),
+      ).not.toBeInTheDocument();
+    };
+    const choose = async (choice: "forecast.cancel" | "forecast.cancel.keep") => {
+      const dialog = await screen.findByRole("dialog", { name: ptBR["forecast.cancel.ask"] });
+      fireEvent.click(within(dialog).getByRole("button", { name: ptBR[choice] }));
+    };
+
+    it("asks first, and shows on the run's page when it stopped", async () => {
+      runs = [started];
+      open(`/forecast-runs/${NEW}`);
+      const button = await offer();
+      fireEvent.click(button);
+      await screen.findByRole("dialog");
+      await waitFor(() => {
+        expect(screen.getByRole("button", { name: ptBR["forecast.cancel.keep"] })).toHaveFocus();
+      });
+      expect(await axeViolations()).toEqual([]);
+      await choose("forecast.cancel.keep");
+      await waitFor(() => {
+        expect(button).toHaveFocus();
+      });
+      expect(cancelled).toEqual([]);
+
+      fireEvent.click(button);
+      await choose("forecast.cancel");
+      const asked = await screen.findByText(ptBR["forecast.cancel.asked"]);
+      await waitFor(() => {
+        expect(asked).toHaveFocus();
+      });
+      expect(cancelled).toEqual([NEW]);
+      noOffer();
+
+      runs = [{ ...started, status: "cancelled" }];
+      await pass(OFTEN_MS);
+      expect(await screen.findByText(ptBR["forecast.cancel.done"])).toBeInTheDocument();
+      expect(screen.getByText(ptBR["forecast.state.cancelled"])).toBeInTheDocument();
+      expect(await axeViolations()).toEqual([]);
+    });
+
+    it("reads a run often again once it was asked to stop", async () => {
+      runs = [started];
+      open(`/forecast-runs/${NEW}`);
+      await offer();
+      await pass(6 * 60_000);
+      fireEvent.click(await offer());
+      await choose("forecast.cancel");
+      await screen.findByText(ptBR["forecast.cancel.asked"]);
+      runs = [{ ...started, status: "cancelled" }];
+      await pass(OFTEN_MS);
+      expect(await screen.findByText(ptBR["forecast.cancel.done"])).toBeInTheDocument();
+    });
+
+    it("says when the run completed before it could stop", async () => {
+      runs = [started];
+      open(`/forecast-runs/${NEW}`);
+      fireEvent.click(await offer());
+      runs = [{ ...started, status: "completed", finished_at: "2026-12-24T12:00:20Z" }];
+      await choose("forecast.cancel");
+      await pass(OFTEN_MS);
+      expect(await screen.findByText(ptBR["forecast.cancel.completed"])).toBeInTheDocument();
+    });
+
+    it("keeps the focus on the page when the run failed while the dialog asked", async () => {
+      runs = [started];
+      open(`/forecast-runs/${NEW}`);
+      fireEvent.click(await offer());
+      await screen.findByRole("dialog");
+      runs = [{ ...started, status: "failed", error_code: "run_failed" }];
+      await pass(OFTEN_MS);
+      await screen.findByText(ptBR["forecast.state.failed"]);
+      await choose("forecast.cancel.keep");
+      await waitFor(() => {
+        expect(document.querySelector("main")).toHaveFocus();
+      });
+    });
+
+    it("cancels a run just started that no worker has taken yet", async () => {
+      open(`/forecast-runs?started=${NEW}`);
+      await screen.findByText(ptBR["forecast.asked"]);
+      fireEvent.click(await offer());
+      await choose("forecast.cancel");
+      expect(await screen.findByText(ptBR["forecast.cancel.askedBeforeStart"])).toBeInTheDocument();
+      expect(cancelled).toEqual([NEW]);
+      await pass(LATE_MS);
+      expect(screen.queryByText(ptBR["forecast.askedLongAgo"])).not.toBeInTheDocument();
+      noOffer();
+    });
+
+    it("says when nothing was cancelled, and lets a failure be tried again", async () => {
+      runs = [started];
+      refusals = ["workflows_unavailable", "run_not_running"];
+      open(`/forecast-runs?started=${NEW}`);
+      await screen.findByText(/está em andamento/);
+      fireEvent.click(await offer());
+      await choose("forecast.cancel");
+      expect(await screen.findByRole("alert")).toHaveTextContent(
+        ptBR["forecast.cancel.unavailable"],
+      );
+      await choose("forecast.cancel");
+      expect(await screen.findByText(ptBR["forecast.cancel.ended"])).toBeInTheDocument();
+      expect(cancelled).toEqual([]);
+    });
+
+    it.each([`/forecast-runs/${NEW}`, `/forecast-runs?started=${NEW}`])(
+      "is only for who may start a run: %s",
+      async (path) => {
+        runs = [started];
+        open(path, meFixture({ roles: ["viewer"], permissions: ["data.read"] }));
+        await screen.findAllByText(ptBR["forecast.state.running"]);
+        noOffer();
+      },
+    );
+
+    it("is not offered on a run that ended", async () => {
+      runs = [listed({})];
+      open(`/forecast-runs/${review.id}`);
+      await screen.findByText(ptBR["forecast.state.published"]);
+      noOffer();
+    });
   });
 });

@@ -19,7 +19,7 @@ run_starts = Table(
     Column("tenant_id", Uuid, primary_key=True),
     Column("run_id", Uuid, primary_key=True),
     Column("requested_at", DateTime(timezone=True)),
-    Column("ended_at", DateTime(timezone=True)),  # only of a run that failed before it was registered
+    Column("ended_at", DateTime(timezone=True)),  # only of a run that ended before it was registered
 )
 _LOCK_WAIT = text("SELECT set_config('lock_timeout', :wait, true)")
 _LOCK_NOT_AVAILABLE = "55P03"
@@ -41,6 +41,13 @@ async def lock_starts(connection: AsyncConnection, tenant_id: UUID, wait: timede
     return True
 
 
+async def lock_run(connection: AsyncConnection, tenant_id: UUID, run_id: UUID) -> None:
+    """Hold the run until the transaction ends. Registering it and ending it each take this lock: a run that has no row
+    yet has none to lock."""
+    key = func.hashtextextended(f"forecasting.runs:{tenant_id}:{run_id}", 0)
+    await connection.execute(select(func.pg_advisory_xact_lock(key)))
+
+
 async def was_started(connection: AsyncConnection, run_id: UUID) -> bool:
     found = select(
         or_(
@@ -49,6 +56,13 @@ async def was_started(connection: AsyncConnection, run_id: UUID) -> bool:
         )
     )
     return bool((await connection.execute(found)).scalar_one())
+
+
+async def start_ended(connection: AsyncConnection, run_id: UUID) -> bool | None:
+    """Whether the run ended before a worker registered it; None for one that has no start here."""
+    query = select(run_starts.c.ended_at.is_not(None)).where(run_starts.c.run_id == run_id)
+    found: bool | None = (await connection.execute(query)).scalar_one_or_none()
+    return found
 
 
 async def unfinished_runs(connection: AsyncConnection) -> int:

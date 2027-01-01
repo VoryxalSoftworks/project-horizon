@@ -14,6 +14,7 @@ import {
   type RunReview,
   type Series,
 } from "./api";
+import { CancelRun, type Cancelled } from "./CancelRun";
 import { errorMessage, reasonMessage, stateMessage } from "./messages";
 import { stateOf, type RunState } from "./state";
 import { useFollowedRuns } from "./useFollowedRuns";
@@ -38,10 +39,16 @@ export interface RunReviewPageProps {
   runId: string;
   /** Whether the user may compare inventory policies on a run. */
   canSimulate?: boolean;
+  /** Whether the user may cancel a run: who may start one. */
+  canCancel?: boolean;
 }
 
 /** One run: its manifest and accuracy, a series picker, the series' fan chart and the export. */
-export function RunReviewPage({ runId, canSimulate = false }: RunReviewPageProps) {
+export function RunReviewPage({
+  runId,
+  canSimulate = false,
+  canCancel = false,
+}: RunReviewPageProps) {
   const intl = useIntl();
   const run = useLoad(() => getRun(runId), runId);
 
@@ -54,20 +61,38 @@ export function RunReviewPage({ runId, canSimulate = false }: RunReviewPageProps
       {run.kind === "failed" && (
         <p role="alert">{intl.formatMessage({ id: errorMessage(run.code) })}</p>
       )}
-      {run.kind === "ready" && <Followed run={run.value} canSimulate={canSimulate} />}
+      {run.kind === "ready" && (
+        <Followed key={runId} run={run.value} canSimulate={canSimulate} canCancel={canCancel} />
+      )}
     </div>
   );
 }
 
 /** The run as it is now: one under way updates by itself. */
-function Followed({ run, canSimulate }: { run: RunReview; canSimulate: boolean }) {
+function Followed({
+  run,
+  canSimulate,
+  canCancel,
+}: {
+  run: RunReview;
+  canSimulate: boolean;
+  canCancel: boolean;
+}) {
+  const [outcome, setOutcome] = useState<Cancelled>();
   const given = useMemo(() => [run], [run]);
   const scope = useLoad(() => runsOf(run.scope), run.scope); // when it cannot be read, the run speaks for itself
   const others = scope.kind === "ready" ? scope.value.filter(({ id }) => id !== run.id) : [];
-  const { runs, now } = useFollowedRuns(given, { others });
+  const { runs, now } = useFollowedRuns(given, { others, isCancelling: outcome !== undefined });
   const latest = runs[0] ?? run;
   const state = scope.kind === "loading" ? undefined : stateOf(latest, [latest, ...others], now);
-  return <Review run={latest} state={state} canSimulate={canSimulate} />;
+  return (
+    <>
+      {canCancel && (
+        <CancelRun runId={run.id} run={latest} outcome={outcome} onCancelled={setOutcome} />
+      )}
+      <Review run={latest} state={state} canSimulate={canSimulate} />
+    </>
+  );
 }
 
 /** Why the run failed and what to do about it. Only support can use most reasons, so those show the run's id. */

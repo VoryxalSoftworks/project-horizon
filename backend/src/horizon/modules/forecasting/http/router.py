@@ -11,7 +11,8 @@ the tenant's events for the calendar features (#98).
   as the tenant's reader: `409 run_not_projected` until they are loaded, `503 serving_unavailable` where
   ClickHouse is not configured.
 - Starting a run needs `tenant-admin` or `planning-admin`. The run appears in the run's reads once the worker
-  registers it, seconds later; `Idempotency-Key` makes a retried start return the same run.
+  registers it, seconds later; `Idempotency-Key` makes a retried start return the same run. The same roles cancel one
+  that has not ended.
 - The file never passes through the API: the download answers 307 to a link that lasts 60 seconds.
 - Planning admins and demand planners record and delete events; any role reads them.
 - This router imports nothing from the `ml` dependency group, which the API's image does not have: the API
@@ -91,6 +92,7 @@ from horizon.modules.forecasting.domain.runs import (
     RunAccuracy,
     RunNotCompleted,
     RunNotFound,
+    RunNotRunning,
     RunRequest,
     RunStatus,
 )
@@ -102,7 +104,7 @@ from horizon.modules.forecasting.domain.schedules import (
 )
 from horizon.modules.forecasting.workflows.export_starter import start_export
 from horizon.modules.forecasting.workflows.run_input import request_json
-from horizon.modules.forecasting.workflows.starter import start_forecast_run
+from horizon.modules.forecasting.workflows.starter import cancel_forecast_run, start_forecast_run
 from horizon.modules.ingestion.api import InventorySnapshotNotFound, SnapshotNotFound
 
 router = api_router(tags=["forecasting"])
@@ -137,7 +139,15 @@ def _run_caps(settings: RuntimeSettings) -> RunCaps:
     return caps_of(settings.limits)
 
 
+def _run_canceller(workflows: Workflows) -> run_requests.CancelRun:
+    async def cancel(context: TenantContext, run_id: UUID) -> None:
+        await cancel_forecast_run(workflows.client, context, run_id)
+
+    return cancel
+
+
 RunStarter = Annotated[run_requests.StartRun, Depends(_run_starter)]
+RunCanceller = Annotated[run_requests.CancelRun, Depends(_run_canceller)]
 Caps = Annotated[RunCaps, Depends(_run_caps)]
 _RUN_IDS = uuid.UUID("0b4f6c2e-1f9d-4c3a-9e4b-5a7d2c8e1f60")  # namespace of run ids made from Idempotency-Keys
 
@@ -331,6 +341,33 @@ async def start_run(
             return JSONResponse(out.model_dump(mode="json"), status_code=202, headers=location)
 
         return await idempotent.respond(connection, create)
+
+
+class RunCancelOut(_Model):
+    id: UUID
+
+
+@router.post(
+    "/forecast-runs/{run_id}:cancel",
+    status_code=202,
+    dependencies=[
+        Depends(require_permission(Permission.FORECAST_RUNS_START)),
+        Depends(not_idempotent("safe to repeat: a run that was asked to stop is asked again")),
+    ],
+)
+@audited("forecast_run.cancel_requested")
+@raises(RunNotFound, RunNotRunning)
+async def cancel_run(
+    run_id: UUID, identity: Identity, actor: Caller, database: Database, cancel: RunCanceller, response: Response
+) -> RunCancelOut:
+    """Ask a forecast run to stop, also one that `GET /v1/forecast-runs/{id}` does not show yet. The answer means asked,
+    not done: the run is `cancelled` a moment later, and the tenant may start another from then on. A run that completes
+    before the request reaches it stays `completed` and is published. One that no worker had registered never
+    appears."""
+    async with database.transaction(identity.tenant) as connection:
+        await run_requests.cancel_run(connection, cancel, identity.tenant, run_id, actor=actor)
+    response.headers["Location"] = f"/v1/forecast-runs/{run_id}"
+    return RunCancelOut(id=run_id)
 
 
 @router.post(

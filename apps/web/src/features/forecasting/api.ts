@@ -43,6 +43,13 @@ export async function startRun(request: RunRequest, key: string): Promise<string
   return (await body(api.POST("/v1/forecast-runs", { params, body: request }))).id;
 }
 
+/** Asks the run to stop: it is `cancelled` a moment later. */
+export async function cancelRun(runId: string): Promise<void> {
+  await body(
+    api.POST("/v1/forecast-runs/{run_id}:cancel", { params: { path: { run_id: runId } } }),
+  );
+}
+
 export function getRun(runId: string): Promise<RunReview> {
   return body(api.GET("/v1/forecast-runs/{run_id}", { params: { path: { run_id: runId } } }));
 }
