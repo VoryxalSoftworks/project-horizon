@@ -1391,7 +1391,7 @@
   "forecast.cancel.askedBeforeStart": "Cancelación solicitada. Si el pronóstico todavía no había empezado, no se ejecutará ni aparecerá en la lista.",
   "forecast.cancel.done": "El pronóstico fue cancelado, y el que todos ven no cambió.",
   "forecast.cancel.completed": "El pronóstico terminó antes de que se pudiera cancelar.",
-  "forecast.cancel.ended": "Este pronóstico ya había terminado. No se canceló nada.",
+  "forecast.cancel.ended": "Este pronóstico ya no se puede cancelar. No se cambió nada.",
   "forecast.cancel.unavailable": "No se pudo cancelar ahora. Intenta de nuevo en unos minutos.",
   "forecast.state.running": "En curso",
   "forecast.state.publishing": "Publicando",

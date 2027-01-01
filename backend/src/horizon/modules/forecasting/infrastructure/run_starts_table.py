@@ -19,7 +19,7 @@ run_starts = Table(
     Column("tenant_id", Uuid, primary_key=True),
     Column("run_id", Uuid, primary_key=True),
     Column("requested_at", DateTime(timezone=True)),
-    Column("ended_at", DateTime(timezone=True)),  # only of a run that failed before it was registered
+    Column("ended_at", DateTime(timezone=True)),  # only of a run that ended before it was registered
 )
 _LOCK_WAIT = text("SELECT set_config('lock_timeout', :wait, true)")
 _LOCK_NOT_AVAILABLE = "55P03"

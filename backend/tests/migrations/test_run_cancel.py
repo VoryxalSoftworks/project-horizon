@@ -12,9 +12,10 @@ from typing import Any
 
 import pytest
 from temporalio import activity
-from temporalio.client import Client, WorkflowFailureError
+from temporalio.api.enums.v1 import EventType
+from temporalio.client import Client, WorkflowFailureError, WorkflowHandle
 from temporalio.service import RPCError, RPCStatusCode
-from temporalio.worker import Worker
+from temporalio.worker import Replayer, Worker
 from test_backtest_runs import SETTINGS
 from test_forecast_runs import ACTOR, COMPUTE, RUN_SETTINGS, handle_of, manifest, with_worker
 from test_ingestion import grants, new_tenant, runtime
@@ -213,6 +214,17 @@ def held(at: str, *, done: bool) -> type[Held]:
     return type("HeldStep", (Held,), {"step": at, "after": done})
 
 
+async def heard_of_it(run: WorkflowHandle[Any, Any]) -> None:
+    """Returns once the workflow has worked on its cancellation."""
+    while True:
+        events = [event.event_type async for event in run.fetch_history_events()]
+        if EventType.EVENT_TYPE_WORKFLOW_EXECUTION_CANCEL_REQUESTED in events:
+            asked = events.index(EventType.EVENT_TYPE_WORKFLOW_EXECUTION_CANCEL_REQUESTED)
+            if EventType.EVENT_TYPE_WORKFLOW_TASK_COMPLETED in events[asked:]:
+                return
+        await asyncio.sleep(0.1)
+
+
 async def cancelled_at_the_step(
     client: Client,
     queue: str,
@@ -226,18 +238,21 @@ async def cancelled_at_the_step(
     """A run cancelled while its step is held, and what its workflow returned; None when it ended without a result. The
     step goes on once the workflow has ended, or with `release_first` while it waits."""
     run_id = uuid.uuid4()
+    run = handle_of(client, acme, run_id)
     await start(client, queue, work, acme, plan, run_id)
     await asyncio.wait_for(made.reached.wait(), 60)
     await forecasting.cancel_forecast_run(client, acme, run_id)
     if release_first:
-        await asyncio.sleep(1)  # the workflow hears of it first
+        await asyncio.wait_for(heard_of_it(run), 30)
         made.release.set()
     try:
-        published = await asyncio.wait_for(handle_of(client, acme, run_id).result(), 60)
+        published = await asyncio.wait_for(run.result(), 60)
     except WorkflowFailureError:
         published = None
     made.release.set()
     await asyncio.wait_for(made.left.wait(), 30)
+    replayer = Replayer(workflows=list(forecasting.WORKFLOWS), data_converter=client.data_converter)
+    await replayer.replay_workflow(await run.fetch_history())  # a worker that takes it over decides the same
     return run_id, published
 
 

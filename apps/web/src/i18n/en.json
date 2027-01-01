@@ -1391,7 +1391,7 @@
   "forecast.cancel.askedBeforeStart": "Cancellation requested. If the forecast had not started yet, it will not run or appear in the list.",
   "forecast.cancel.done": "The forecast was cancelled, and the one everyone sees has not changed.",
   "forecast.cancel.completed": "The forecast finished before it could be cancelled.",
-  "forecast.cancel.ended": "This forecast had already ended. Nothing was cancelled.",
+  "forecast.cancel.ended": "This forecast can no longer be cancelled. Nothing was changed.",
   "forecast.cancel.unavailable": "It could not be cancelled now. Try again in a few minutes.",
   "forecast.state.running": "Under way",
   "forecast.state.publishing": "Being published",

@@ -619,6 +619,20 @@ describe("the list", () => {
       expect(await screen.findByText(ptBR["forecast.cancel.completed"])).toBeInTheDocument();
     });
 
+    it("keeps the focus on the page when the run failed while the dialog asked", async () => {
+      runs = [started];
+      open(`/forecast-runs/${NEW}`);
+      fireEvent.click(await offer());
+      await screen.findByRole("dialog");
+      runs = [{ ...started, status: "failed", error_code: "run_failed" }];
+      await pass(OFTEN_MS);
+      await screen.findByText(ptBR["forecast.state.failed"]);
+      await choose("forecast.cancel.keep");
+      await waitFor(() => {
+        expect(document.querySelector("main")).toHaveFocus();
+      });
+    });
+
     it("cancels a run just started that no worker has taken yet", async () => {
       open(`/forecast-runs?started=${NEW}`);
       await screen.findByText(ptBR["forecast.asked"]);

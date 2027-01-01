@@ -8,7 +8,7 @@ import type { MessageId } from "../../i18n/locales";
 import { cancelRun, type Run } from "./api";
 import { errorMessage } from "./messages";
 
-/** What the API answered: it asked the forecast to stop, or the forecast had already ended. */
+/** What the API answered: it asked the forecast to stop, or there was nothing left to stop. */
 export type Cancelled = "asked" | "ended";
 
 interface CancelRunProps {
@@ -81,7 +81,7 @@ export function CancelRun({ runId, run, outcome, onCancelled }: CancelRunProps) 
         </Button>
       )}
       {said !== undefined && (
-        <p ref={result} role="status" tabIndex={-1}>
+        <p ref={result} role="status" tabIndex={-1} className="focus:outline-none">
           {intl.formatMessage({ id: said })}
         </p>
       )}
@@ -92,7 +92,8 @@ export function CancelRun({ runId, run, outcome, onCancelled }: CancelRunProps) 
         closeLabel={intl.formatMessage({ id: "common.close" })}
         initialFocus={keep}
         onReturnFocus={() => {
-          (button.current ?? result.current)?.focus();
+          // A run that failed meanwhile leaves neither: the page itself then.
+          (button.current ?? result.current ?? document.querySelector("main"))?.focus();
         }}
         onOpenChange={close}
       >
