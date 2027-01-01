@@ -253,14 +253,15 @@ def test_the_webhook_is_there_before_the_run_and_the_members_are_compared_before
     assert invited > order[1]
 
 
-def test_the_two_browsers_run_at_once_with_settings_of_their_own(preview: Preview, tmp_path: Path) -> None:
+def test_the_browsers_run_at_once_with_settings_of_their_own(preview: Preview, tmp_path: Path) -> None:
     code, said = _workflow(preview, tmp_path, "browser", "horizon", SLOW="@horizon/web run e2e")
 
     assert code == 0, said
     browsers = [call for call in preview.called() if "run e2e" in call]
-    assert sorted(browsers) == ["pnpm --filter @horizon/console run e2e", "pnpm --filter @horizon/web run e2e"]
+    assert sorted(browsers) == [f"pnpm --filter @horizon/{app} run e2e" for app in ("console", "portal", "web")]
     script = (ROOT / "infra/scripts/preview-workflow.sh").read_text(encoding="utf-8")
-    assert script.index('beside console "$ns"') < script.index('source "$work/account.env"')
+    for other in ('beside console "$ns"', "beside portal\n"):
+        assert script.index(other) < script.index('source "$work/account.env"')
 
 
 @pytest.mark.parametrize(
@@ -269,6 +270,7 @@ def test_the_two_browsers_run_at_once_with_settings_of_their_own(preview: Previe
         (("check", "horizon", "horizon-api"), "queues.py webhook", "exec deploy/horizon-worker-webhooks"),
         (("check", "horizon", "horizon-api"), "migrations/workflow.py", "queues.py invitation"),
         (("browser", "horizon"), "@horizon/web run e2e", "@horizon/console run e2e"),
+        (("browser", "horizon"), "@horizon/web run e2e", "@horizon/portal run e2e"),
         (("browser", "horizon"), "@horizon/web run e2e", "exec deploy/horizon-provisioner"),
     ],
 )
