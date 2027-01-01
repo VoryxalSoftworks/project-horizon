@@ -7,6 +7,7 @@
   "exports": {
     "./design-system": "./src/design-system/index.ts",
     "./eslint": "./eslint.base.js",
+    "./forecast": "./src/forecast/index.ts",
     "./i18n": "./src/i18n/index.ts",
     "./lib": "./src/lib/index.ts",
     "./session": "./src/session/index.ts",

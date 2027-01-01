@@ -1,11 +1,10 @@
 import { useId } from "react";
 import { useIntl } from "react-intl";
-import { cx, focusRing } from "@horizon/web-kit/design-system";
-import { useFormat } from "@horizon/web-kit/lib";
 
-import type { Forecast } from "../customers/api";
-import type { Line } from "./api";
-import { PeriodRange } from "./periods";
+import { cx, focusRing } from "../design-system";
+import { useFormat } from "../lib";
+import type { Forecast, Line } from "./forecast";
+import { PeriodRange } from "./PeriodRange";
 
 const head = "sticky top-0 z-10 border-b border-line bg-surface-raised px-3 py-2 font-medium";
 const cell = "border-b border-line-subtle px-3 py-2";
