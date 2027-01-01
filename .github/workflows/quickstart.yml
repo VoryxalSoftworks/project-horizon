@@ -53,7 +53,7 @@ jobs:
         # With HORIZON_RUNNER set (self-hosted, docs/04-operations/self-hosted-runner.md) only that Linux runner runs.
         os: ${{ github.event.repository.private && (vars.HORIZON_PR_RUNNERS != 'shared' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type != 'Bot' && github.event.sender.login == github.event.pull_request.user.login && fromJSON(format('["horizon-ci-{0}"]', github.event.pull_request.user.login)) || vars.HORIZON_RUNNER && fromJSON(format('["{0}"]', vars.HORIZON_RUNNER))) || github.event_name == 'workflow_dispatch' && fromJSON('["macos-latest"]') || github.event_name == 'push' && fromJSON(github.event.repository.private && '["ubuntu-latest"]' || '["macos-latest"]') || fromJSON('["ubuntu-latest", "windows-latest"]') }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    timeout-minutes: 30 # macOS and Windows take about 12
     defaults:
       run:
         shell: bash
