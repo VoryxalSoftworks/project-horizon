@@ -149,7 +149,21 @@ export interface CurrentCopies {
   coming?: Copy;
 }
 
-/** Reads from the newest copy back to the one that the supplier reads, which is seldom beyond the first page. */
+/** Shares in use as they are now, by id. One that is not there has ended. */
+export async function currentShares(ids: readonly string[]): Promise<Map<string, Share>> {
+  const wanted = new Set(ids);
+  const found = new Map<string, Share>();
+  let cursor: string | undefined;
+  do {
+    const page = await listShares(undefined, cursor);
+    for (const share of page.items) if (wanted.has(share.id)) found.set(share.id, share);
+    cursor = page.next_cursor ?? undefined;
+  } while (cursor !== undefined && found.size < wanted.size);
+  return found;
+}
+
+/** Reads from the newest copy back to the last that was sent, which is seldom beyond the first page. Preparing a copy
+ * closes those that wait, so nothing older than the last sent one is open. */
 export async function currentCopies(shareId: string): Promise<CurrentCopies> {
   const found: CurrentCopies = {};
   let cursor: string | undefined;
@@ -160,7 +174,7 @@ export async function currentCopies(shareId: string): Promise<CurrentCopies> {
     if (newest !== undefined && ["preparing", "ready", "failed"].includes(newest.status))
       found.coming = newest;
     found.open = page.items.find(({ status }) => status === "open");
-    if (found.open !== undefined) return found;
+    if (page.items.some(({ sent_at }) => sent_at !== null)) return found;
     cursor = page.next_cursor ?? undefined;
   }
   return found;

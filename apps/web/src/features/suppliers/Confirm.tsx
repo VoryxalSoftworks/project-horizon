@@ -13,7 +13,8 @@ export interface ConfirmProps {
   children: ReactNode;
   /** Does it. What it throws is shown, and the dialog stays. */
   onConfirm: () => Promise<void>;
-  onClose: () => void;
+  /** `isUnsure` after a failure: what the page shows may no longer hold. */
+  onClose: (isUnsure: boolean) => void;
   /** Gives the focus back. */
   onReturnFocus: () => void;
 }
@@ -45,7 +46,7 @@ export function Confirm({
     }
   };
   const close = () => {
-    if (!sending) onClose();
+    if (!sending) onClose(code !== undefined);
   };
   return (
     <Dialog

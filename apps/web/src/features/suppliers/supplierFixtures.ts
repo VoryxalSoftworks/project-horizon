@@ -171,8 +171,11 @@ export class FakeSuppliers {
   sent: Sent[] = [];
   /** The paths that were read. */
   asked: string[] = [];
-  /** Answers the next write instead of the API; or `lost`, which does what was asked and loses the answer. */
-  next?: Response | "lost";
+  /** Answers the next write instead of the API; or `lost`, which does what was asked and loses the answer; or `down`,
+   * after which no copy can be read either. */
+  next?: Response | "lost" | "down";
+  /** Whether the copies cannot be read. */
+  isDown = false;
   /** Whether a copy is prepared at once. */
   quick = true;
 
@@ -198,6 +201,8 @@ export class FakeSuppliers {
       const path = pathname.replace("/api/v1", "");
       if (request.method === "GET") {
         this.asked.push(path);
+        if (this.isDown && path.startsWith("/supplier-copies"))
+          throw new TypeError("no connection");
         return this.read(path, searchParams) ?? apiFor(me)(request);
       }
       const text = await request.clone().text();
@@ -213,7 +218,8 @@ export class FakeSuppliers {
       this.next = undefined;
       if (next instanceof Response) return next;
       const made = this.write(sent, me.user_id);
-      if (next === "lost") throw new TypeError("the answer was lost");
+      this.isDown = next === "down";
+      if (next !== undefined) throw new TypeError("the answer was lost");
       return made;
     };
   }

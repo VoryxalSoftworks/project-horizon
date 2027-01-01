@@ -18,7 +18,7 @@ export interface Written<T> {
 const linesOf = (text: string) =>
   text
     .split(/\r?\n/)
-    .map((line) => line.trim())
+    .map((line) => line.trimStart().replace(/[^\S\t]+$/, "")) // a tab at the end says that no code comes
     .filter((line) => line !== "");
 
 function firstRepeated(codes: readonly string[]): string | undefined {
@@ -41,7 +41,7 @@ export function readItems(text: string): Written<Item> {
 
 /** A location in each line. */
 export function readLocations(text: string): Written<string> {
-  const found = linesOf(text);
+  const found = linesOf(text).map((line) => line.trim());
   return { found, repeated: firstRepeated(found) };
 }
 

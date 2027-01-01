@@ -140,8 +140,9 @@ export function PeopleCard({ supplier }: { supplier: Supplier }) {
               ),
             );
           }}
-          onClose={() => {
+          onClose={(isUnsure) => {
             setEnding(undefined);
+            if (isUnsure) reload();
           }}
           onReturnFocus={() => {
             opener.current?.focus();

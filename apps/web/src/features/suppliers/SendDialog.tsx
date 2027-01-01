@@ -22,7 +22,8 @@ interface SendDialogProps {
   onSent: () => void;
   /** The API would not send them, since one is out of date. */
   onOutdated: () => void;
-  onClose: () => void;
+  /** `isUnsure` after a failure: some may have been sent. */
+  onClose: (isUnsure: boolean) => void;
   onReturnFocus: () => void;
 }
 
@@ -74,6 +75,7 @@ export function SendDialog({
               {": "}
               {copy.until !== null && <PeriodRange from={copy.periods?.[0]} until={copy.until} />}
             </p>
+            {copy.by_location && <p>{intl.formatMessage({ id: "suppliers.send.byLocation" })}</p>}
             {itemCodes !== undefined && (
               <p className="text-fg-muted wrap-anywhere">
                 {intl.formatMessage(

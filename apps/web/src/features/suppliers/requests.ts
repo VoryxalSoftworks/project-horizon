@@ -11,6 +11,9 @@ export const codeOf = (error: unknown): string =>
 /** No answer came, or none of the API's: it may have been done. */
 const isLost = (code: string) => code === "unreachable" || code === "unexpected";
 
+/** The first request with this key is still being done, so the key stays. */
+const isBeingDone = (code: string) => code === "idempotency_key_in_use";
+
 /** Makes the request with a key of its own. After an answer that was lost, the same content goes with the same key, so
  * it is done once. */
 export function useOnce(): <T>(
@@ -26,7 +29,8 @@ export function useOnce(): <T>(
       sent.current = undefined;
       return answer;
     } catch (error) {
-      if (!isLost(codeOf(error))) sent.current = undefined;
+      const code = codeOf(error);
+      if (!isLost(code) && !isBeingDone(code)) sent.current = undefined;
       throw error;
     }
   };
@@ -61,7 +65,7 @@ export function useAsking(): Asking {
 }
 
 /** Sends the copies, all or none. When the answer was lost, or says that they were sent before, the copies themselves
- * tell whether `reader` sent them. */
+ * tell whether `reader` sent them. When they cannot tell either, the code is `maybe_sent`. */
 export async function send(ids: readonly string[], reader: string): Promise<void> {
   try {
     await sendCopies([...ids]);
@@ -70,7 +74,8 @@ export async function send(ids: readonly string[], reader: string): Promise<void
     if (!isLost(code) && code !== "supplier_copy_wrong_state") throw error;
     for (const id of ids) {
       const copy = await getCopy(id).catch(() => undefined);
-      if (copy?.status !== "open" || copy.sent_by !== reader) throw error;
+      if (copy === undefined) throw new ApiError("maybe_sent");
+      if (copy.status !== "open" || copy.sent_by !== reader) throw error;
     }
   }
 }

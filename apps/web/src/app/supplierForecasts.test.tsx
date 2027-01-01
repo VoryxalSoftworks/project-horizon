@@ -156,6 +156,29 @@ describe("one forecast", () => {
     expect(writes()).toEqual(["/supplier-copies:send"]);
   });
 
+  it("does not say that it was not sent when nothing can tell", async () => {
+    shop.copies = [copy()];
+    open(ONE);
+    fireEvent.click(await screen.findByRole("button", { name: SEND }));
+    shop.next = "down";
+    await confirm("Enviar previsão");
+    expect(await says(ptBR["suppliers.error.maybe_sent"])).toBeInTheDocument();
+    await confirm(ptBR["suppliers.keep"]);
+    expect(await says(ptBR["suppliers.error.unreachable"])).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: SEND })).toBeNull();
+    shop.isDown = false;
+    press(ptBR["common.retry"]);
+    expect(await says(/^Enviada por você em/)).toBeInTheDocument();
+  });
+
+  it("names the supplier that the copy is for, whatever the address says", async () => {
+    shop.suppliers.push(supplier({ id: "s2", name: "Vidros Sul" }));
+    shop.copies = [copy()];
+    open("/suppliers/s2/forecasts/c1");
+    expect(await screen.findByRole("button", { name: SEND })).toBeInTheDocument();
+    expect(screen.queryByText(/Vidros Sul/)).toBeNull();
+  });
+
   it("says that somebody else sent it", async () => {
     shop.copies = [copy()];
     open(ONE);
@@ -163,6 +186,11 @@ describe("one forecast", () => {
     shop.copies = [copy({ ...OPEN, sent_by: "other" })];
     await confirm("Enviar previsão");
     expect(await says(ptBR["suppliers.error.supplier_copy_wrong_state"])).toBeInTheDocument();
+    await confirm(ptBR["suppliers.keep"]);
+    await waitFor(() => {
+      expect(screen.queryByRole("button", { name: SEND })).toBeNull();
+    });
+    expect(screen.getByRole("heading", { level: 1 })).toHaveFocus();
   });
 
   it("is withdrawn after the question", async () => {
@@ -232,6 +260,49 @@ describe("forecasts for several suppliers", () => {
     expect(screen.queryByRole("button", { name: /^Enviar \d previs/ })).toBeNull();
     press(ptBR["suppliers.many.again"]);
     expect(await screen.findByRole("button", { name: "Enviar 2 previsões" })).toBeInTheDocument();
+  });
+
+  it("keep out who was left out when they are prepared again, and what ended", async () => {
+    shop.suppliers.push(supplier({ id: "s3", code: "F-30", name: "Rolhas Norte" }));
+    shop.shares.push(share({ id: "h3", supplier_id: "s3", name: "Rolhas" }));
+    open("/suppliers/send");
+    fireEvent.click(await screen.findByRole("button", { name: "Marcar as 3 primeiras" }));
+    press("Preparar 3 previsões");
+    await says(ptBR["suppliers.many.ready"]);
+    expect(screen.getByRole("heading", { level: 1 })).toHaveFocus();
+    fireEvent.click(screen.getByRole("checkbox", { name: "Enviar Potes a Vidros Sul" }));
+    press("Enviar 2 previsões");
+    shop.next = refusal("supplier_copy_outdated");
+    await confirm("Enviar 2 previsões");
+    await says(ptBR["suppliers.many.outdated"]);
+    shop.shares = shop.shares.map((one) =>
+      one.id === "h3" ? { ...one, ended_at: "2027-01-01T12:00:00Z" } : one,
+    );
+    press(ptBR["suppliers.many.again"]);
+    expect(await says(/^1 previsão não é mais compartilhada/)).toHaveFocus();
+    expect(await screen.findByRole("button", { name: "Enviar 1 previsão" })).toBeInTheDocument();
+    expect(screen.getByRole("checkbox", { name: "Enviar Potes a Vidros Sul" })).not.toBeChecked();
+    expect(shop.sent.at(-1)?.body).toEqual({ share_ids: ["h1", "h2"] });
+  });
+
+  it("are shown as sent once they can be read again after a lost answer", async () => {
+    open("/suppliers/send");
+    await prepare();
+    press("Enviar 2 previsões");
+    shop.next = "down";
+    await confirm("Enviar 2 previsões");
+    expect(await says(ptBR["suppliers.error.maybe_sent"])).toBeInTheDocument();
+    await confirm(ptBR["suppliers.keep"]);
+    expect(await says(ptBR["suppliers.error.unreachable"])).toBeInTheDocument();
+    expect(screen.queryByText(/Nada foi enviado/)).toBeNull();
+    shop.isDown = false;
+    press(ptBR["common.retry"]);
+    expect(await says(ptBR["suppliers.many.someSent"])).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Enviar" })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
+    expect(screen.queryByRole("button", { name: ptBR["suppliers.many.again"] })).toBeNull();
   });
 
   it("wait for all to be prepared, and leave out what failed", async () => {

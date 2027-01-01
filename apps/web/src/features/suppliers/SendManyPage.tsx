@@ -5,7 +5,14 @@ import { Badge, Button, Card, cx, focusRing } from "@horizon/web-kit/design-syst
 import { PeriodRange } from "@horizon/web-kit/forecast";
 import { Failure, MoreButton, useFormat, useLoad, usePages } from "@horizon/web-kit/lib";
 
-import { getShare, listShares, listSuppliers, prepareCopies, type Copy, type Share } from "./api";
+import {
+  currentShares,
+  listShares,
+  listSuppliers,
+  prepareCopies,
+  type Copy,
+  type Share,
+} from "./api";
 import { isSettled, itemsIn } from "./copies";
 import { CopyLines } from "./CopyLines";
 import { COPY_TONES, copyFailure, supplierError } from "./messages";
@@ -27,7 +34,9 @@ interface Asked {
 export function SendManyPage() {
   const intl = useIntl();
   const [asked, setAsked] = useState<Asked[]>();
+  const [left, setLeft] = useState<ReadonlySet<string>>(new Set()); // the shares not to send now
   const [said, setSaid] = useState<string>();
+  const heading = useRef<HTMLHeadingElement>(null);
   const [round, setRound] = useState(0);
   const once = useOnce();
   const names = useLoad(
@@ -44,6 +53,21 @@ export function SendManyPage() {
         return copyId === undefined ? [] : [{ copyId, share }];
       }),
     );
+    heading.current?.focus(); // the button that was pressed goes
+  };
+  const choose = () => {
+    setAsked(undefined);
+    setLeft(new Set());
+    heading.current?.focus();
+  };
+  /** As the shares are now: what ended meanwhile is left out, and said. */
+  const prepareAgain = async (ids: readonly string[]) => {
+    const now = await currentShares(ids);
+    const shares = ids.flatMap((id) => now.get(id) ?? []);
+    if (shares.length > 0) await prepare(shares);
+    else choose();
+    const count = ids.length - shares.length;
+    if (count > 0) setSaid(intl.formatMessage({ id: "suppliers.many.ended" }, { count }));
   };
   return (
     <div className="flex max-w-6xl flex-col gap-4">
@@ -54,7 +78,7 @@ export function SendManyPage() {
       >
         {intl.formatMessage({ id: "suppliers.toList" })}
       </Link>
-      <h1 className="text-2xl font-semibold">
+      <h1 ref={heading} tabIndex={-1} className="text-2xl font-semibold focus:outline-none">
         {intl.formatMessage({ id: "suppliers.many.title" })}
       </h1>
       <p className="text-fg-muted">{intl.formatMessage({ id: "suppliers.many.about" })}</p>
@@ -79,12 +103,15 @@ export function SendManyPage() {
             key={asked[0]?.copyId}
             asked={asked}
             names={names.value}
-            onAgain={prepare}
+            left={left}
+            onLeft={setLeft}
+            onAgain={prepareAgain}
             onLeave={() => {
-              setAsked(undefined);
+              setSaid(undefined);
+              choose();
             }}
             onSent={(count) => {
-              setAsked(undefined);
+              choose();
               setSaid(intl.formatMessage({ id: "suppliers.send.sent" }, { count }));
               setRound(round + 1);
             }}
@@ -206,7 +233,11 @@ function Choice({ names, onPrepare }: ChoiceProps) {
 interface PreparedProps {
   asked: readonly Asked[];
   names: ReadonlyMap<string, string>;
-  onAgain: (shares: readonly Share[]) => Promise<void>;
+  /** The shares that are not to be sent. */
+  left: ReadonlySet<string>;
+  onLeft: (left: ReadonlySet<string>) => void;
+  /** Prepares these shares once more. */
+  onAgain: (shareIds: readonly string[]) => Promise<void>;
   onLeave: () => void;
   onSent: (count: number) => void;
 }
@@ -231,14 +262,14 @@ function Lacks({ copy }: { copy: Copy }) {
 const COLUMNS = ["send", "supplier", "forecast", "status", "items", "periods", "numbers"] as const;
 
 /** What was prepared, each with its numbers to look at, until it is sent. */
-function Prepared({ asked, names, onAgain, onLeave, onSent }: PreparedProps) {
+function Prepared({ asked, names, left, onLeft, onAgain, onLeave, onSent }: PreparedProps) {
   const intl = useIntl();
   const { number } = useFormat();
   const { copies, code, refresh } = useCopies(asked.map(({ copyId }) => copyId));
-  const [left, setLeft] = useState<ReadonlySet<string>>(new Set()); // those not to send
   const [looking, setLooking] = useState<string>();
   const [isSending, setIsSending] = useState(false);
   const [isOutdated, setIsOutdated] = useState(false);
+  const [isUnsure, setIsUnsure] = useState(false); // whether they were sent
   const button = useRef<HTMLButtonElement>(null);
   const again = useRef<HTMLButtonElement>(null);
   const preparing = useAsking();
@@ -246,34 +277,30 @@ function Prepared({ asked, names, onAgain, onLeave, onSent }: PreparedProps) {
   const rows = asked.map(({ copyId, share }) => {
     const copy = copies.get(copyId);
     // It was changed after this page read it, so what is known of its items is not what the copy has.
-    const isChanged = copy !== undefined && copy.share_revision !== share.revision;
+    const isChanged = copy?.status === "ready" && copy.share_revision !== share.revision;
     return { copyId, share, copy, isChanged, canGo: copy?.status === "ready" && !isChanged };
   });
   const done = rows.filter(({ copy }) => copy !== undefined && isSettled(copy)).length;
   const isReady = done === rows.length;
+  const unsent = rows.filter(({ copy }) => copy?.status !== "open");
+  const isSent = unsent.length < rows.length; // some are, though the answer was lost
+  const words = () => {
+    if (isSent) return "suppliers.many.someSent";
+    if (isReady) return "suppliers.many.ready";
+    return isUnsure ? "common.loading" : "suppliers.many.preparing";
+  };
   const nameOf = (share: Share) => names.get(share.supplier_id) ?? "";
-  const toSend = rows.flatMap(({ copyId, copy, share, canGo }): ToSend[] =>
-    copy !== undefined && canGo && !left.has(copyId)
+  const toSend = rows.flatMap(({ copy, share, canGo }): ToSend[] =>
+    copy !== undefined && canGo && !left.has(share.id)
       ? [{ copy, supplierName: nameOf(share), items: itemsIn(copy, share) }]
       : [],
   );
-  const hasProblem = isOutdated || (isReady && rows.some(({ canGo }) => !canGo));
-
-  const prepareAgain = async () => {
-    const shares: Share[] = [];
-    for (const { share, isChanged } of rows)
-      shares.push(isChanged || isOutdated ? (await getShare(share.id)).share : share);
-    await onAgain(shares);
-  };
+  const hasProblem = isOutdated || (isReady && unsent.some(({ canGo }) => !canGo));
 
   return (
     <Card title={intl.formatMessage({ id: "suppliers.many.prepared" })}>
       <div className="flex flex-col items-start gap-4">
-        <p role="status">
-          {intl.formatMessage({
-            id: isReady ? "suppliers.many.ready" : "suppliers.many.preparing",
-          })}
-        </p>
+        <p role="status">{intl.formatMessage({ id: words() })}</p>
         {!isReady && (
           <p className="text-fg-muted">
             {intl.formatMessage(
@@ -308,12 +335,12 @@ function Prepared({ asked, names, onAgain, onLeave, onSent }: PreparedProps) {
                         aria-label={intl.formatMessage({ id: "suppliers.many.sendThis" }, of)}
                         className={cx("accent-accent", focusRing)}
                         disabled={!canGo}
-                        checked={canGo && !left.has(copyId)}
+                        checked={canGo && !left.has(share.id)}
                         onChange={(event) => {
                           const next = new Set(left);
-                          if (event.target.checked) next.delete(copyId);
-                          else next.add(copyId);
-                          setLeft(next);
+                          if (event.target.checked) next.delete(share.id);
+                          else next.add(share.id);
+                          onLeft(next);
                         }}
                       />
                     </td>
@@ -387,7 +414,7 @@ function Prepared({ asked, names, onAgain, onLeave, onSent }: PreparedProps) {
               variant={isOutdated ? "primary" : "secondary"}
               aria-disabled={preparing.asking}
               onClick={() => {
-                preparing.ask(prepareAgain);
+                preparing.ask(() => onAgain(unsent.map(({ share }) => share.id)));
               }}
             >
               {intl.formatMessage({ id: "suppliers.many.again" })}
@@ -408,8 +435,11 @@ function Prepared({ asked, names, onAgain, onLeave, onSent }: PreparedProps) {
             setIsSending(false);
             setIsOutdated(true);
           }}
-          onClose={() => {
+          onClose={(failed) => {
             setIsSending(false);
+            if (!failed) return;
+            setIsUnsure(true);
+            refresh();
           }}
           onReturnFocus={() => {
             (button.current ?? again.current)?.focus();

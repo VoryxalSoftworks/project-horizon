@@ -1,5 +1,5 @@
 import { Link } from "@tanstack/react-router";
-import { useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 import { Badge, Button } from "@horizon/web-kit/design-system";
 import { Failure, useFormat, useLoad } from "@horizon/web-kit/lib";
@@ -55,11 +55,12 @@ export function CopyPage({
   const followed = useCopies([copyId]);
   const copy = followed.copies.get(copyId);
   const shareId = copy?.share_id;
+  const ofSupplier = copy?.supplier_id ?? supplierId; // the address may name another
   const around = useLoad<Around | undefined>(
     async () => {
       if (shareId === undefined) return undefined;
       const [supplier, { share }, addresses] = await Promise.all([
-        getSupplier(supplierId),
+        getSupplier(ofSupplier),
         getShare(shareId),
         canReadMembers ? memberAddresses().catch(() => undefined) : undefined,
       ]);
@@ -75,7 +76,7 @@ export function CopyPage({
     <div className="flex max-w-6xl flex-col gap-4">
       <Link
         to="/suppliers/$supplierId"
-        params={{ supplierId }}
+        params={{ supplierId: ofSupplier }}
         activeOptions={{ exact: true }}
         className="self-start text-sm text-accent underline"
       >
@@ -129,9 +130,10 @@ function CopyView({
   const [open, setOpen] = useState<"send" | "withdraw">();
   const [said, setSaid] = useState<string>();
   const [isRefused, setIsRefused] = useState(false); // the API said that it is out of date
+  const heading = useRef<HTMLHeadingElement>(null);
   const button = useRef<HTMLButtonElement>(null);
   const again = useRef<HTMLButtonElement>(null);
-  const isDone = useRef(false); // what was done is said, and has the focus
+  const focusTo = useRef<"button" | "heading" | "said">("button"); // once the question is closed
   const once = useOnce();
   const preparing = useAsking();
   const { status } = copy;
@@ -149,23 +151,40 @@ function CopyView({
     replaced: intl.formatMessage({ id: "suppliers.copy.replaced" }),
     withdrawn: intl.formatMessage({ id: "suppliers.copy.withdrawn" }),
   }[status];
+  useLayoutEffect(() => {
+    // The button that asked for this copy is gone, and had the focus.
+    if (document.activeElement === document.body) heading.current?.focus();
+  }, []);
   const ask = (what: "send" | "withdraw") => {
-    isDone.current = false;
+    focusTo.current = "button";
     setOpen(what);
   };
   const returnFocus = () => {
-    if (!isDone.current) (button.current ?? again.current)?.focus();
+    if (focusTo.current === "heading") heading.current?.focus();
+    if (focusTo.current === "button") (button.current ?? again.current)?.focus();
   };
   const done = (told: string) => {
-    isDone.current = true;
+    focusTo.current = "said"; // it takes the focus itself
     setOpen(undefined);
     setSaid(told);
+    onChanged();
+  };
+  const close = (isUnsure: boolean) => {
+    setOpen(undefined);
+    if (!isUnsure) return;
+    focusTo.current = "heading"; // the button may go once the copy is read again
     onChanged();
   };
   return (
     <>
       <header className="flex flex-col gap-1">
-        <h1 className="text-2xl font-semibold wrap-anywhere">{copy.name}</h1>
+        <h1
+          ref={heading}
+          tabIndex={-1}
+          className="text-2xl font-semibold wrap-anywhere focus:outline-none"
+        >
+          {copy.name}
+        </h1>
         <p className="wrap-anywhere">
           {supplier.name}{" "}
           <Badge tone={COPY_TONES[status]}>
@@ -257,9 +276,7 @@ function CopyView({
             setOpen(undefined);
             setIsRefused(true);
           }}
-          onClose={() => {
-            setOpen(undefined);
-          }}
+          onClose={close}
           onReturnFocus={returnFocus}
         />
       )}
@@ -272,9 +289,7 @@ function CopyView({
             await withdrawCopy(copy.id);
             done(intl.formatMessage({ id: "suppliers.copy.withdrawnSaid" }));
           }}
-          onClose={() => {
-            setOpen(undefined);
-          }}
+          onClose={close}
           onReturnFocus={returnFocus}
         >
           <p>{intl.formatMessage({ id: "suppliers.copy.withdrawAbout" })}</p>
