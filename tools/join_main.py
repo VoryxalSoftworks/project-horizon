@@ -45,7 +45,7 @@ CONTRACTS = (
     ("api/openapi.yaml", "horizon.entrypoints.openapi", "packages/api-client-ts/src/schema.ts",
      "packages/api-client-ts"),
     ("api/console.openapi.yaml", "horizon_console.openapi", "apps/console/src/api/schema.ts", "apps/console"),
-    ("api/portal.openapi.yaml", "horizon_portal.openapi", None, None),
+    ("api/portal.openapi.yaml", "horizon_portal.openapi", "apps/portal/src/api/schema.ts", "apps/portal"),
 )
 GENERATED = {path for contract, _, client, _ in CONTRACTS for path in (contract, client) if path}
 _REVISION = re.compile(r'^(revision|down_revision)\b[^=\n]*= *"([0-9a-f]+)"', re.MULTILINE)

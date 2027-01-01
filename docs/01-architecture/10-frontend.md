@@ -47,7 +47,9 @@ apps/web/src/
 
 apps/console/src/     # the internal admin console's app (§2.2): app, auth, features/{tenants,flags,tenant-requests}, api, i18n
 
-packages/web-kit/src/ # what the two apps share
+apps/portal/src/      # the supplier portal's app (§2.3): app, auth, features/{customers,forecasts}, api, i18n
+
+packages/web-kit/src/ # what the three apps share
 ├── design-system/    # tokens, components, their stories
 ├── session/          # the OIDC session: sign-in, tokens, sign-out
 ├── i18n/             # which language to use, and the choice of another
@@ -55,7 +57,7 @@ packages/web-kit/src/ # what the two apps share
 └── testing/          # the accessibility rules, and a Keycloak behind `fetch`
 ```
 
-Features import shared code from `@horizon/web-kit` and `lib`, never from each other (ESLint boundaries rule). What both apps need is in the package once; what only one needs stays in it.
+Features import shared code from `@horizon/web-kit` and `lib`, never from each other (ESLint boundaries rule). What two apps need is in the package once; what only one needs stays in it.
 
 The first feature screen is the forecast review (`features/forecasting`, #102): `/forecast-runs` lists the runs, and `/forecast-runs/$runId` shows a run's manifest, its error at the decision lag, a series picker and the series' fan chart, with the export. ECharts loads with the first chart, not with the app, and every chart also lists its numbers in a table.
 
@@ -182,6 +184,20 @@ The issuer is the environment's, not the build's: the app reads it from `/config
 - **Languages:** pt-BR and English, those of its realm. The rules of §5 hold for both.
 - **Content-Security-Policy:** scripts and requests to its own origin and the identity provider only. The end-to-end test runs the production build under it. It is not deployed yet: its image and its private address are the next part.
 
+### 2.3 The supplier portal
+
+`apps/portal` (#611) is the app of the [supplier portal](09-api-design.md#the-supplier-portal), for people of a customer's suppliers ([ADR-0036](../02-adr/0036-let-suppliers-in-through-a-door-of-their-own.md)). They are strangers to the product, so the app ships nothing of `apps/web` or `apps/console`. It shares the design system and the session through `packages/web-kit`.
+
+- **Sign-in** is that of §2.1, in the realm `horizon-suppliers`, as the client `horizon-portal-web`, with the scope `openid` alone: a password and a one-time code or a security key.
+- **Its client** is generated from the portal's own contract, `api/portal.openapi.yaml`. The app calls `/portal/v1` on its own origin.
+- **Every page says that the numbers are expected demand and not an order,** the sign-in and the error pages too: the line is in the frame around them.
+- **`/`** lists the customers that let the person in. An invitation that waits has its button there.
+- **`/customers/$customerId`** lists what the person's supplier reads from that customer, and **`/customers/$customerId/forecasts/$forecastId`** shows one: what it covers, when it was sent, and its lines. An address holds ids only, never the name of a customer, and so does the title of a page.
+- **The lines are a table** with a caption, row and column headers, and the item always in view. It shows 200 lines at a time, by cursor: a page takes the place of the one before, so the browser never holds more than that. A new page is announced, and the focus stays on the button that asked for it.
+- **A forecast can be replaced or withdrawn while it is read.** Its lines then come back empty. The app compares what it got with the number of lines that the forecast has, and takes the table away and says so, rather than show an end that is none.
+- **Not deployed yet.** No image has it: its image and its address are `p3-cpfr-portal-deploy`, and a test fails when an image takes the app in before.
+- **The customer's side**, where a forecast is prepared and sent, is #650.
+
 ## 3. The planning grid
 
 The grid is the most important screen.
@@ -293,7 +309,7 @@ Requirements and design of the whole grid, edits included:
 
 ## 6. Accessibility
 
-WCAG 2.2 AA for all non-grid screens of both apps; the grid supports full keyboard operation and screen-reader announcements for cell values and edit results. Colour is never the only carrier of meaning (patterns for locks, icons for exceptions). Colour palettes for charts are checked for colour-vision deficiency.
+WCAG 2.2 AA for all non-grid screens of the three apps; the grid supports full keyboard operation and screen-reader announcements for cell values and edit results. Colour is never the only carrier of meaning (patterns for locks, icons for exceptions). Colour palettes for charts are checked for colour-vision deficiency.
 
 ## 7. Delivery
 

@@ -118,5 +118,6 @@ A federated user is refused (`federated_user`): their second factor is their ide
 | `horizon-portal-web` | Public client, Authorization Code + PKCE S256. The portal refuses a token of any other client |
 | `horizon-supplier-accounts` | Confidential client, client credentials only, with `manage-users` of this realm: the identity worker makes, mails and deletes accounts with it. Its secret is `HORIZON_KEYCLOAK_SUPPLIER_ACCOUNTS_SECRET`, made as that of `horizon-members` and mounted only into that worker and the operator jobs that erase a tenant or answer a data subject |
 | Tokens and sessions | As the customers' realm: 270 s, 30 minutes idle, 10 hours at most |
+| Languages of its pages | pt-BR, en and es, by the browser's language |
 
-No deployed environment has this realm yet.
+**Where it sends people back to.** Port 5175 of this computer, where [`apps/portal`](../../apps/portal/README.md) runs, and nowhere else. No deployed environment has this realm yet.

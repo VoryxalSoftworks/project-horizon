@@ -1,6 +1,6 @@
 # @horizon/web-kit
 
-What Horizon's web apps share ([10 Frontend §2](../../docs/01-architecture/10-frontend.md#2-application-structure)): the customers' app, [`apps/web`](../../apps/web/README.md), and the internal admin console's, [`apps/console`](../../apps/console/README.md). The apps compile its source, so it has no build of its own. Something belongs here once both apps need it.
+What Horizon's web apps share ([10 Frontend §2](../../docs/01-architecture/10-frontend.md#2-application-structure)): the customers' app, [`apps/web`](../../apps/web/README.md), the internal admin console's, [`apps/console`](../../apps/console/README.md), and the supplier portal's, [`apps/portal`](../../apps/portal/README.md). The apps compile its source, so it has no build of its own. Something belongs here once two apps need it.
 
 | Import | Holds |
 |---|---|
@@ -10,7 +10,8 @@ What Horizon's web apps share ([10 Frontend §2](../../docs/01-architecture/10-f
 | `@horizon/web-kit/i18n` | Which of an app's languages to use, and the choice of another. Each app has its own catalogues |
 | `@horizon/web-kit/lib` | Theme, formats, the reading of API answers and pages, and forms for one action |
 | `@horizon/web-kit/testing` | axe-core with the WCAG 2.2 A and AA rules, `focused()`, which waits for the focus, and `fakeProvider()`, a Keycloak behind `fetch` |
-| `@horizon/web-kit/eslint` | The ESLint rules of both apps |
+| `@horizon/web-kit/testing/totp` | One-time codes for the end-to-end tests. It loads no browser code |
+| `@horizon/web-kit/eslint` | The ESLint rules of the apps |
 
 The parts that show words of their own (`Failure`, `MoreButton`, `ActionForm`) take them from the app's catalogue: `common.close`, `common.loading`, `common.more`, `common.retry` and `common.shown`. An app without one of them does not type-check.
 

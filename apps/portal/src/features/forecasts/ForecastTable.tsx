@@ -63,7 +63,7 @@ export function ForecastTable({ forecast, lines }: { forecast: Forecast; lines: 
                   </span>
                 )}
               </th>
-              <td className={cell}>{line.own_code ?? NONE}</td>
+              <td className={cx(cell, "whitespace-nowrap")}>{line.own_code ?? NONE}</td>
               {forecast.by_location && (
                 <td className={cell}>
                   {line.location_code ?? NONE}{" "}
