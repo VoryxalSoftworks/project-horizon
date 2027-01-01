@@ -227,6 +227,12 @@ def test_what_is_not_only_rows_is_left_to_a_person(conflict: str, rows: str) -> 
     assert join_main.with_rows_of_main(f"{HEAD}{rows}{conflict}<!-- /retention -->\n") is None
 
 
+def test_a_note_inside_the_table_is_not_lost() -> None:
+    text = f"{HEAD}| a | b |\n\nA note.\n<!-- /retention -->\n"
+    with pytest.raises(RuntimeError, match="move it out"):
+        join_main.with_rows(text, [["c", "d"]])
+
+
 def test_an_item_that_both_changed_stays_in_conflict(repo: Repo) -> None:
     repo.ours({BACKLOG: item("mine")})
     repo.theirs({BACKLOG: item("other")})

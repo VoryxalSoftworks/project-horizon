@@ -239,7 +239,7 @@ def test_without_docker_it_says_that_ci_compares_the_contracts(monkeypatch: pyte
 
     monkeypatch.setattr(check.subprocess, "run", stopped)
     assert check.run(check.API_BREAKING, ["uv"], ROOT, check.docker_runs) == "skipped"
-    assert asked == [["docker", "info"]]
+    assert [command[:2] for command in asked] == [["docker", "version"]]
     assert capsys.readouterr().out == "skip api-breaking: Docker is not running (CI runs it)\n"
 
     def missing(*_: object, **__: object) -> None:

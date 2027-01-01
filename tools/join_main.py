@@ -195,6 +195,9 @@ def with_rows(text: str, rows: list[list[str]]) -> str:
     found = _ROWS.search(text)
     if found is None:
         raise RuntimeError(f"{RETENTION} has no retention table between its two markers: put it back and use --finish")
+    if not all(line.startswith("|") for line in found["rows"].splitlines()):
+        raise RuntimeError(f"{RETENTION} has a text between the rows of the retention table and its closing marker: "
+                           "move it out and use --finish")
     made = "".join(f"| {' | '.join(row)} |\n" for row in rows)
     return text[: found.start("rows")] + made + text[found.end("rows") :]
 

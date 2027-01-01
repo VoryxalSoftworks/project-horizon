@@ -40,9 +40,20 @@ def contract_at(root: Path, commit: str) -> str | None:
     return git(root, "show", f"{sha}:{CONTRACT}")
 
 
+def where_it_left_main(root: Path) -> str:
+    """That commit, or the one of `main` being joined while that merge is not committed (tools/join_main.py)."""
+    joining = subprocess.run(["git", "rev-parse", "-q", "--verify", "MERGE_HEAD"], cwd=root, check=False,
+                             stdout=subprocess.PIPE, encoding="utf-8").stdout.strip()
+    if joining and git(root, "merge-base", "origin/main", joining).strip() == joining:
+        return joining
+    return git(root, "merge-base", "origin/main", "HEAD").strip()
+
+
 def docker_runs() -> bool:
     try:
-        return subprocess.run(["docker", "info"], check=False, capture_output=True, timeout=20).returncode == 0
+        # It asks the server: the client alone may answer `docker info`.
+        return subprocess.run(["docker", "version", "--format", "{{.Server.Version}}"], check=False,
+                              capture_output=True, timeout=20).returncode == 0
     except (OSError, subprocess.TimeoutExpired):
         return False
 
@@ -77,7 +88,7 @@ def main(argv: list[str]) -> int:
         print(__doc__, file=sys.stderr)
         return FAULT
     try:
-        return compare(ROOT, argv[0] if argv else git(ROOT, "merge-base", "origin/main", "HEAD").strip())
+        return compare(ROOT, argv[0] if argv else where_it_left_main(ROOT))
     except (OSError, subprocess.CalledProcessError) as error:
         print(f"the API contracts were not compared: {error}", file=sys.stderr)
         return FAULT

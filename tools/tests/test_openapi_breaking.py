@@ -139,3 +139,15 @@ def test_without_a_commit_it_is_where_the_branch_left_main(repo: Path, compared:
     (repo / api_breaking.CONTRACT).write_text("mine\n", encoding="utf-8")
     assert api_breaking.main([]) == 1
     assert compared == [("base é\n", "mine\n")]
+
+
+def test_while_main_is_being_joined_it_is_that_commit_of_main(repo: Path) -> None:
+    """The contract has the version of `main` by then, which would hide a break of the branch."""
+    git(repo, "commit", "-qam", "someone else's"), git(repo, "update-ref", "refs/remotes/origin/main", "main")
+    git(repo, "switch", "-qc", "work", "HEAD^")
+    (repo / "a").write_text("2", encoding="utf-8")
+    git(repo, "commit", "-qam", "work")
+    left = git(repo, "rev-parse", "HEAD^")
+    assert api_breaking.where_it_left_main(repo) == left
+    git(repo, "merge", "-q", "--no-commit", "--no-ff", "origin/main")
+    assert api_breaking.where_it_left_main(repo) == git(repo, "rev-parse", "origin/main") != left
