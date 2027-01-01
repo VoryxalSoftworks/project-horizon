@@ -36,6 +36,7 @@ apps/web/src/
 │   ├── planning/     # grid, adjustments, comments, locks
 │   ├── forecasting/  # runs, accuracy, explanations
 │   ├── inventory/    # policies, recommendations, frontier
+│   ├── suppliers/    # who they are, who comes in for them, the forecasts sent to them
 │   ├── sop/          # cycles, stages, decisions
 │   ├── data/         # connectors, imports, DQ reports, mapping wizard
 │   ├── copilot/      # side panel
@@ -53,6 +54,7 @@ packages/web-kit/src/ # what the three apps share
 ├── design-system/    # tokens, components, their stories
 ├── session/          # the OIDC session: sign-in, tokens, sign-out
 ├── i18n/             # which language to use, and the choice of another
+├── forecast/         # the table of a forecast for a supplier, the same for who sends it and who reads it
 ├── lib/              # theme, formats, the reading of API answers and pages, forms for one action
 └── testing/          # the accessibility rules, and a Keycloak behind `fetch`
 ```
@@ -130,6 +132,16 @@ The policy simulations (`features/inventory`, #564) are at `/inventory/simulatio
 - **The comparison** has tables only: all the measures in all, then a table for each measure by segment, always with a column for each policy and the current one first. Under each value is the difference that the API gives, which a screen reader hears in words. No colour says which is better: less stock and more service pull in opposite ways.
 - **Said on the page:** that the numbers compare policies and promise no service level, what was left out and why, and what has no unit cost. A value that is missing says why. No currency is named, since the API does not say which one it is.
 
+The suppliers (`features/suppliers`, #650) are the customer's side of the [supplier portal](#23-the-supplier-portal), at `/suppliers`, for whoever has `data.read`. `suppliers.manage` makes suppliers and lets their people in, and `supplier_shares.manage` decides what they get and sends it. Only the first sees the people, whose addresses the API gives to nobody else.
+
+- **A supplier's page** has each forecast that is shared with it: the copy that it reads, who sent it, how many people opened it, whether a newer plan is published, and the copy that waits to be sent. Who sent it is an address for whoever may read the members, and "you" or "someone else" for the others.
+- **What is shared** is written as codes, one in each line, so that a column of a spreadsheet can be pasted, with the supplier's own code beside. When the locations are shown one by one, the form warns that the supplier sees the demand of each. A change names the version that was read (`If-Match`).
+- **The preview is the supplier's own table** (`forecast/` of `packages/web-kit`), with the lines of the copy that will be sent, and not of the plan.
+- **The confirmation** repeats the supplier, the items and the periods, and says that what was read cannot be taken back. The focus starts on the button that sends nothing.
+- **A copy that is out of date** is not offered to be sent, and the page offers to prepare it again. The app compares the share and the last published plan; an edit of the plan is seen by the API alone, which refuses the sending (`supplier_copy_outdated`).
+- **A lost answer:** a sending is not repeated. The app reads the copies, and takes them as sent when they are open and this person sent them.
+- **Several at once** (`/suppliers/send`): up to 200 copies, sent together or not at all. The worker prepares them in order, so the app reads only the first that is not ready, every 2 s and every 15 s after two minutes, while the page is visible. The numbers of one are drawn at a time.
+
 The upload screens (`features/data`, #394) take a CSV or XLSX file to a loaded dataset: `/data/uploads` lists the uploads, `/data/uploads/new` sends one, and `/data/uploads/$uploadId` opens at the step the upload is at: its check, the columns to map, the load, its quality report ([data platform §2.2](02-data-platform.md#22-data-quality-rules)), or what to fix. Reading needs `data.read`; sending, mapping and loading need `data.ingest`.
 
 - The browser sends the file straight to the object store with the upload's link, and never the user's token. The store must allow the app's origin (CORS, #383).
@@ -196,7 +208,7 @@ The issuer is the environment's, not the build's: the app reads it from `/config
 - **The lines are a table** with a caption, row and column headers, and the item always in view. It shows 200 lines at a time, by cursor: a page takes the place of the one before, so the browser never draws more than that; going back asks for nothing again. A new page is announced, and the focus stays on the button that asked for it.
 - **A forecast can be replaced or withdrawn while it is read.** Its lines then come back empty, as they do when the access ends. The app compares what it got with the number of lines that the forecast has, and takes the table away and says so, rather than show an end that is none.
 - **Not deployed yet.** No image has it: its image and its address are `p3-cpfr-portal-deploy`, and a test fails when an image takes the app in before.
-- **The customer's side**, where a forecast is prepared and sent, is #650.
+- **The customer's side**, where a forecast is prepared and sent, is in `apps/web` (§2).
 
 ## 3. The planning grid
 

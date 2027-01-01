@@ -18,6 +18,7 @@ from horizon.core.canonical.contracts import CONTRACTS  # noqa: E402
 from horizon.core.auditing import ACTION  # noqa: E402
 from horizon.core.permissions import ROLES  # noqa: E402
 from horizon.modules.ingestion.domain.uploads import BatchStatus, Rejection, UploadStatus  # noqa: E402
+from horizon.modules.suppliers.domain.suppliers import CopyStatus, PersonState  # noqa: E402
 from horizon.modules.tenancy.domain.members import MemberState  # noqa: E402
 
 BACKEND = ROOT / "backend/src/horizon"
@@ -91,6 +92,18 @@ def test_the_web_app_has_words_for_roles_and_member_states() -> None:
     needed = {f"admin.role.{role}{what}" for role in ROLES for what in ("", ".about")}
 
     assert unlabelled(needed | {f"admin.state.{state.value}" for state in MemberState}) == set()
+
+
+def test_the_web_app_has_words_for_what_the_suppliers_screens_get() -> None:
+    """The states of a person and of a copy, and why something was refused (issue #650)."""
+    refused = set(re.findall(r'^    code = "(\w+)"', source("modules/suppliers/domain/errors.py"), re.MULTILINE))
+    assert {"supplier_copy_outdated", "invalid_supplier_share"} <= refused, "the scan finds the codes"
+    refused -= {"suppliers_error", "supplier_access_not_found"}  # the base of them, and the portal's own
+
+    needed = {f"suppliers.error.{code}" for code in refused}
+    needed |= {f"suppliers.people.state.{state.value}" for state in PersonState}
+    needed |= {f"suppliers.copy.status.{status.value}" for status in CopyStatus}
+    assert unlabelled(needed) == set()
 
 
 # Codes of the tenancy module that the members screen never gets, or that it words as another (features/admin/messages.ts).

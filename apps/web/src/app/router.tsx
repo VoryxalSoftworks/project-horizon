@@ -42,6 +42,11 @@ import { useUnreadCount } from "../features/notifications/useUnreadCount";
 import { PlanGridPage } from "../features/planning/PlanGridPage";
 import { PlansPage } from "../features/planning/PlansPage";
 import { searchOf } from "../features/planning/view";
+import { CopyPage } from "../features/suppliers/CopyPage";
+import { SendManyPage } from "../features/suppliers/SendManyPage";
+import { SharePage } from "../features/suppliers/SharePage";
+import { SupplierPage } from "../features/suppliers/SupplierPage";
+import { SuppliersPage } from "../features/suppliers/SuppliersPage";
 import type { MessageId } from "../i18n/locales";
 import { AccessDenied } from "./AccessDenied";
 import { AppShell, type NavItem } from "./AppShell";
@@ -70,6 +75,7 @@ export const navigation: readonly { to: string; labelId: MessageId }[] = [
   { to: "/plans", labelId: "planning.title" },
   { to: "/inventory", labelId: "inventory.nav" },
   { to: "/purchases", labelId: "purchases.nav" },
+  { to: "/suppliers", labelId: "suppliers.title" },
   { to: "/admin/members", labelId: "admin.nav" },
   { to: "/admin/sso", labelId: "admin.sso.nav" },
   { to: "/admin/api-keys", labelId: "admin.apiKeys.nav" },
@@ -391,6 +397,129 @@ const purchaseReleasesRoute = createRoute({
   component: ReleasesPage,
 });
 
+const suppliersRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/suppliers",
+  staticData: { openTo: "data.read" },
+  component: function SuppliersRoute() {
+    const navigate = suppliersRoute.useNavigate();
+    const can = useCan();
+    return (
+      <SuppliersPage
+        canLetIn={can("suppliers.manage")}
+        canShare={can("supplier_shares.manage")}
+        onMade={(supplierId) => {
+          void navigate({ to: "/suppliers/$supplierId", params: { supplierId } });
+        }}
+      />
+    );
+  },
+});
+
+const sendManyRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/suppliers/send",
+  staticData: { openTo: "supplier_shares.manage" },
+  component: SendManyPage,
+});
+
+const supplierRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/suppliers/$supplierId",
+  staticData: { openTo: "data.read" },
+  component: function SupplierRoute() {
+    const navigate = supplierRoute.useNavigate();
+    const supplierId = supplierRoute.useParams({
+      select: (params: { supplierId: string }) => params.supplierId,
+    });
+    const can = useCan();
+    return (
+      <SupplierPage
+        key={supplierId}
+        supplierId={supplierId}
+        canLetIn={can("suppliers.manage")}
+        canShare={can("supplier_shares.manage")}
+        canReadMembers={can("users.manage")}
+        onPrepared={(copyId) => {
+          void navigate({
+            to: "/suppliers/$supplierId/forecasts/$copyId",
+            params: { supplierId, copyId },
+          });
+        }}
+      />
+    );
+  },
+});
+
+const newShareRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/suppliers/$supplierId/shares/new",
+  staticData: { openTo: "supplier_shares.manage" },
+  component: function NewShareRoute() {
+    const navigate = newShareRoute.useNavigate();
+    const supplierId = newShareRoute.useParams({
+      select: (params: { supplierId: string }) => params.supplierId,
+    });
+    return (
+      <SharePage
+        supplierId={supplierId}
+        onSaved={() => {
+          void navigate({ to: "/suppliers/$supplierId", params: { supplierId } });
+        }}
+      />
+    );
+  },
+});
+
+const shareRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/suppliers/$supplierId/shares/$shareId",
+  staticData: { openTo: "supplier_shares.manage" },
+  component: function ShareRoute() {
+    const navigate = shareRoute.useNavigate();
+    const { supplierId, shareId } = shareRoute.useParams({
+      select: (params: { supplierId: string; shareId: string }) => params,
+    });
+    return (
+      <SharePage
+        supplierId={supplierId}
+        shareId={shareId}
+        onSaved={() => {
+          void navigate({ to: "/suppliers/$supplierId", params: { supplierId } });
+        }}
+      />
+    );
+  },
+});
+
+const copyRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/suppliers/$supplierId/forecasts/$copyId",
+  staticData: { openTo: "data.read" },
+  component: function CopyRoute() {
+    const navigate = copyRoute.useNavigate();
+    const { supplierId, copyId } = copyRoute.useParams({
+      select: (params: { supplierId: string; copyId: string }) => params,
+    });
+    const can = useCan();
+    return (
+      <CopyPage
+        key={copyId}
+        supplierId={supplierId}
+        copyId={copyId}
+        canShare={can("supplier_shares.manage")}
+        canReadMembers={can("users.manage")}
+        onPrepared={(next) => {
+          void navigate({
+            to: "/suppliers/$supplierId/forecasts/$copyId",
+            params: { supplierId, copyId: next },
+          });
+        }}
+      />
+    );
+  },
+});
+
 const membersRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/admin/members",
@@ -482,6 +611,12 @@ const routeTree = rootRoute.addChildren([
   simulationRoute,
   purchasesRoute,
   purchaseReleasesRoute,
+  suppliersRoute,
+  sendManyRoute,
+  supplierRoute,
+  newShareRoute,
+  shareRoute,
+  copyRoute,
   membersRoute,
   ssoRoute,
   apiKeysRoute,
