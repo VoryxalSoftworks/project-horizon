@@ -2,12 +2,12 @@ import { Link } from "@tanstack/react-router";
 import { useState } from "react";
 import { useIntl } from "react-intl";
 import { Card, cx, focusRing } from "@horizon/web-kit/design-system";
+import { PeriodRange } from "@horizon/web-kit/forecast";
 import { Failure, useFormat, useLoad } from "@horizon/web-kit/lib";
 
 import { usePortal } from "../../auth/SignIn";
 import { errorText } from "../../i18n/locales";
 import { usePageTitle } from "../../i18n/usePageTitle";
-import { PeriodRange } from "../forecasts/periods";
 import { readSent, type Forecast } from "./api";
 import { Invitation } from "./Invitation";
 

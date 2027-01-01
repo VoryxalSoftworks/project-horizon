@@ -9,6 +9,7 @@ What Horizon's web apps share ([10 Frontend §2](../../docs/01-architecture/10-f
 | `@horizon/web-kit/session` | The OIDC session ([10 Frontend §2.1](../../docs/01-architecture/10-frontend.md#21-sign-in-and-route-guards)). Each app makes one, for its client of its realm |
 | `@horizon/web-kit/i18n` | Which of an app's languages to use, and the choice of another. Each app has its own catalogues |
 | `@horizon/web-kit/lib` | Theme, formats, the reading of API answers and pages, and forms for one action |
+| `@horizon/web-kit/forecast` | The table of a forecast that a customer sends to a supplier, with its pages and periods. The supplier reads it in the portal, and the customer looks at it before sending. Only an app that imports it needs its words: `common.loading` and `lines.*` |
 | `@horizon/web-kit/testing` | axe-core with the WCAG 2.2 A and AA rules, `focused()`, which waits for the focus, and `fakeProvider()`, a Keycloak behind `fetch` |
 | `@horizon/web-kit/testing/totp` | One-time codes for the end-to-end tests. It loads no browser code |
 | `@horizon/web-kit/eslint` | The ESLint rules of the apps |

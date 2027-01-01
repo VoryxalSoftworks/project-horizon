@@ -2,14 +2,14 @@ import { Link } from "@tanstack/react-router";
 import { useState } from "react";
 import { useIntl } from "react-intl";
 import { cx, focusRing } from "@horizon/web-kit/design-system";
+import { ForecastLines, PeriodRange } from "@horizon/web-kit/forecast";
 import { Failure, useFormat, useLoad } from "@horizon/web-kit/lib";
 
 import { usePortal } from "../../auth/SignIn";
 import { errorText } from "../../i18n/locales";
 import { usePageTitle } from "../../i18n/usePageTitle";
-import { openForecast } from "./api";
-import { ForecastLines } from "./ForecastLines";
-import { PeriodRange } from "./periods";
+import { listLines, openForecast } from "./api";
+import { NoLongerSent } from "./NoLongerSent";
 
 /** One forecast that a customer sent: what it is, and its numbers. */
 export function ForecastPage({ customerId, id }: { customerId: string; id: string }) {
@@ -63,7 +63,12 @@ export function ForecastPage({ customerId, id }: { customerId: string; id: strin
               )}
             </p>
           </header>
-          <ForecastLines customerId={customerId} forecast={loaded.value.forecast} />
+          <ForecastLines
+            forecast={loaded.value.forecast}
+            list={(cursor) => listLines(api, customerId, id, cursor)}
+            errorText={errorText}
+            gone={<NoLongerSent customerId={customerId} />}
+          />
         </>
       )}
     </div>

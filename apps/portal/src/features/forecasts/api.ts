@@ -1,13 +1,11 @@
 /** What the page of one forecast asks: what it is, and its lines. */
+import { PAGE } from "@horizon/web-kit/forecast";
 import { body, type Page } from "@horizon/web-kit/lib";
 
 import type { PortalApi, Schemas } from "../../api/client";
 import { readCustomer, type Customer, type Forecast } from "../customers/api";
 
 export type Line = Schemas["LineOut"];
-
-/** Lines read at once, which are also the lines drawn at once. */
-export const PAGE = 200;
 
 /** Opens a forecast. The customer sees when each person did so for the first time. */
 export async function openForecast(

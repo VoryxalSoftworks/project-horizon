@@ -1,13 +1,9 @@
-import { Link } from "@tanstack/react-router";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useState, type ReactNode } from "react";
 import { useIntl } from "react-intl";
-import { Button, cx, focusRing } from "@horizon/web-kit/design-system";
-import { Failure, useFormat, usePages } from "@horizon/web-kit/lib";
 
-import { usePortal } from "../../auth/SignIn";
-import { errorText } from "../../i18n/locales";
-import type { Forecast } from "../customers/api";
-import { listLines, PAGE } from "./api";
+import { Button } from "../design-system";
+import { Failure, useFormat, usePages, type MessageId, type Page } from "../lib";
+import { PAGE, type Forecast, type Line } from "./forecast";
 import { ForecastTable } from "./ForecastTable";
 
 /**
@@ -15,21 +11,24 @@ import { ForecastTable } from "./ForecastTable";
  * more than `PAGE` rows, however long the forecast is.
  */
 export function ForecastLines({
-  customerId,
   forecast,
+  list,
+  errorText,
+  gone,
 }: {
-  customerId: string;
   forecast: Forecast;
+  /** Reads `PAGE` lines from a cursor on. */
+  list: (cursor?: string) => Promise<Page<Line>>;
+  /** The app's words for a code of its API. */
+  errorText: (code: string) => MessageId;
+  /** In the place of the table, when the service gives fewer lines than the forecast has. */
+  gone: ReactNode;
 }) {
   const intl = useIntl();
   const { number } = useFormat();
-  const { api } = usePortal();
   const [round, setRound] = useState(0);
   const [wanted, setWanted] = useState(0);
-  const pages = usePages(
-    (cursor) => listLines(api, customerId, forecast.id, cursor),
-    String(round),
-  );
+  const pages = usePages(list, String(round));
   const { items, more, loadingMore, code } = pages;
 
   if (pages.state === "loading")
@@ -48,8 +47,7 @@ export function ForecastLines({
   if (forecast.lines === 0) return <p>{intl.formatMessage({ id: "lines.none" })}</p>;
   // The service gives no line of a forecast that was replaced or withdrawn, or to whom may read it no more, also
   // between two pages.
-  if (more === undefined && !loadingMore && items.length < forecast.lines)
-    return <NoLongerSent customerId={customerId} />;
+  if (more === undefined && !loadingMore && items.length < forecast.lines) return gone;
 
   // The page asked for, once it is here; until then the one before it stays.
   const page = Math.min(wanted, Math.ceil(items.length / PAGE) - 1);
@@ -87,30 +85,6 @@ export function ForecastLines({
         </p>
         {code !== undefined && <p role="alert">{intl.formatMessage({ id: errorText(code) })}</p>}
       </div>
-    </div>
-  );
-}
-
-/** In the place of the table, whose numbers hold no more. It takes the focus, whose button is gone. */
-function NoLongerSent({ customerId }: { customerId: string }) {
-  const intl = useIntl();
-  const words = useRef<HTMLParagraphElement>(null);
-  useLayoutEffect(() => {
-    words.current?.focus();
-  }, []);
-  return (
-    <div className="flex flex-col items-start gap-3">
-      <p ref={words} role="alert" tabIndex={-1} className="focus:outline-none">
-        {intl.formatMessage({ id: "lines.gone" })}
-      </p>
-      <Link
-        to="/customers/$customerId"
-        params={{ customerId }}
-        activeOptions={{ exact: true }}
-        className={cx("rounded-control text-accent underline", focusRing)}
-      >
-        {intl.formatMessage({ id: "lines.goneBack" })}
-      </Link>
     </div>
   );
 }
