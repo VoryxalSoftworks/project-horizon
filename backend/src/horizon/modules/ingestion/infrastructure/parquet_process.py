@@ -207,14 +207,15 @@ class _Parts:
 
 def _limit_memory(allowed: int) -> None:
     """At most `allowed` bytes of address space more than now, and no core dump, which would hold the tenant's data.
-    Windows, where only development runs, has neither limit."""
+    Only development runs elsewhere: Windows has neither limit, and macOS refuses one on the address space."""
     if sys.platform == "win32":
         return
     import resource
 
-    pages = int(Path("/proc/self/statm").read_text(encoding="ascii").split()[0]) if sys.platform == "linux" else 0
-    limit = pages * resource.getpagesize() + allowed
-    resource.setrlimit(resource.RLIMIT_AS, (limit, limit))
+    if sys.platform == "linux":
+        pages = int(Path("/proc/self/statm").read_text(encoding="ascii").split()[0])
+        limit = pages * resource.getpagesize() + allowed
+        resource.setrlimit(resource.RLIMIT_AS, (limit, limit))
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
 
 

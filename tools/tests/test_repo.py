@@ -267,6 +267,12 @@ def test_quickstart_workflow_runs_readme_commands() -> None:
         assert cmd in wf, f"README command not exercised by quickstart.yml: {cmd}"
 
 
+def test_the_readme_says_what_a_mac_needs() -> None:
+    """LightGBM does not load there without OpenMP. The workflow installs what the README names, and nothing else."""
+    installs = re.findall(r"if: runner\.os == 'macOS'.*\n\s+run: (.+)", read(".github/workflows/quickstart.yml"))
+    assert installs == ["brew install libomp"] and f"`{installs[0]}`" in quickstart()
+
+
 # -- Locked installs ----------------------------------------------------------------------------------
 
 
