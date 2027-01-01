@@ -276,7 +276,8 @@ def test_paths_read_by_backend_tests_run_the_backend_jobs() -> None:
         named |= set(re.findall(rf"[\"']((?:{TOP_LEVEL})/[\w./-]+)[\"']", joined))
         named |= {f"tools/{module}.py" for module in re.findall(r"^\s*(?:from|import) (\w+)", text, re.MULTILINE)}
     named = {path for path in named if (ROOT / path).is_file()}
-    assert set(ci_scope.BACKEND_READS) - {"backend/src/*", "packages/semantic-model/*"} <= named, "the scan finds every known read"
+    known = {"backend/src/*", "packages/semantic-model/*", "tools/api_breaking.py"}  # the last is a step of the job
+    assert set(ci_scope.BACKEND_READS) - known <= named, "the scan finds every known read"
     assert {path for path in named if not BACKEND <= jobs(path)} == set()
 
 

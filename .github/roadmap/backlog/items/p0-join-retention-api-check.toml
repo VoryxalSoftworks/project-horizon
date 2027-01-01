@@ -1,0 +1,16 @@
+# #648
+key = "p0-join-retention-api-check"
+milestone = "m0-local"
+area = "infra"
+title = "infra: joins settle the retention table, and the local check sees a broken API"
+outcome = "Two pull requests that each add a table join without a conflict to read, and a change that breaks the API without moving its version is reported before the push, not only by `ci`."
+acceptance = [
+  "`tools/join_main.py` settles a conflict inside the retention table of `docs/01-architecture/02-data-platform.md`: the table is made again from what `horizon.core.retention` declares after the join",
+  "A conflict elsewhere in that document, or in `retention.py` itself, stays as git left it and is listed",
+  "`tools/check.py --changed` compares a changed API contract with the one where the branch left `main`, by the same rule as `ci`, and says how to move the version when it has to",
+  "`ci` and the local check share one definition of that comparison, so they cannot differ",
+  "Where the comparison cannot run (no Docker), the local check says that it was skipped and that `ci` runs it",
+  "Tests cover both, and the docs of the two commands say what they now do",
+]
+prereqs = []
+evidence = "merged-pr"

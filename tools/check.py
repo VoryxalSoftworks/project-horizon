@@ -16,6 +16,8 @@ one marked `slow` unless the branch changes its file: `ci` runs them all on the 
 Tests marked `whole` compare the whole project with a list, such as the tables that retention knows. A new table, queue
 or column fails them from afar, so any backend change runs them (issue #558). Those of the database need part of the
 local stack, and are skipped while it is not up.
+When the branch changes the API contract, it is also compared with the one where the branch left `origin/main`, as `ci`
+does (tools/api_breaking.py): a break fails unless the version moved. That needs Docker (issue #648).
 
 The checks run at the same time, `AT_ONCE` of them, and the last lines say which took longest.
 
@@ -39,6 +41,7 @@ from pathlib import Path, PurePosixPath
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import api_breaking  # noqa: E402
 import ci_scope  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -56,6 +59,7 @@ UNIT = ["uv", "run", "pytest", "-q", "-x", "--no-header"]
 QUICK = ["-m", "not integration and not slow"]
 CHANGED, TOUCHED = "changed tests", "touched tests"
 WHOLE, WHOLE_STACK = "whole-project tests", "whole-project tests of the stack"
+API_BREAKING = "api-breaking"
 WHOLE_MARK = "pytest.mark.whole"
 # What the marked integration tests reach, by the port that infra/docker/compose.yaml gives it here.
 STACK = {"postgres": 5432, "clickhouse": 8123, "minio": 9900, "temporal": 7233}
@@ -85,8 +89,13 @@ def stack_is_up(root: Path = ROOT) -> bool:
     return all(answers(port) for port in STACK.values())
 
 
+def docker_runs(root: Path = ROOT) -> bool:
+    return api_breaking.docker_runs()
+
+
 Guard = Callable[[Path], bool]
 START_STACK = f"`docker compose -f infra/docker/compose.yaml up -d --wait {' '.join(STACK)}` first (CI runs it)"
+WHY_NOT: dict[Guard, str] = {stack_is_up: START_STACK, docker_runs: "Docker is not running (CI runs it)"}
 
 CHECKS: dict[str, list[tuple[str, list[str], Path, Guard]]] = {
     "backend": [
@@ -123,7 +132,7 @@ CHECKS: dict[str, list[tuple[str, list[str], Path, Guard]]] = {
 def run(name: str, cmd: list[str], cwd: Path, guard: Guard) -> str:
     """Return 'ok', 'skipped' or 'failed'; print output only on failure."""
     if not guard(ROOT):
-        why = START_STACK if guard is stack_is_up else f"nothing to check yet ({guard.__name__} is false)"
+        why = WHY_NOT.get(guard, f"nothing to check yet ({guard.__name__} is false)")
         print(f"skip {name}: {why}")
         return "skipped"
     if shutil.which(cmd[0]) is None:
@@ -259,6 +268,9 @@ def only_changed(areas: list[str]) -> tuple[list[str], dict[str, list[tuple[str,
         whole = [(WHOLE, [*listed, "whole and not integration", *unit], BACKEND, always),
                  (WHOLE_STACK, [*listed, "whole", *stack], BACKEND, stack_is_up)]
         checks["backend"] = [*static, *((name, command, BACKEND, always) for name, command in chosen_tests), *whole]
+        if api_breaking.CONTRACT in changed:
+            checks["backend"].append((API_BREAKING, ["uv", "run", "--no-project", "python", "tools/api_breaking.py"],
+                                      ROOT, docker_runs))
     return chosen, checks
 
 

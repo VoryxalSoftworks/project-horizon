@@ -1,4 +1,4 @@
-"""`tools/check.py --changed`: only the checks that a branch's changes touch (issues #380, #411 and #527)."""
+"""`tools/check.py --changed`: only the checks that a branch's changes touch (issues #380, #411, #527 and #648)."""
 
 from __future__ import annotations
 
@@ -217,6 +217,36 @@ def test_the_ports_are_those_of_the_stack() -> None:
     for name, port in check.STACK.items():
         block = re.search(rf"^  {name}:\n(?:    .*\n|\s*\n|  +#.*\n)+", compose, re.M)
         assert block and f"127.0.0.1:{port}:" in block[0], name
+
+
+def test_a_changed_contract_is_compared_as_ci_does(ran: list, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(check, "without_own_version", lambda changed: changed)
+    monkeypatch.setattr(check, "touched_tests", lambda changed: [])
+    monkeypatch.setattr(check, "changed_files", lambda: [f"{SRC}/unused.py"])
+    assert check.main(["--changed"]) == 0
+    assert check.API_BREAKING not in dict(ran)
+    monkeypatch.setattr(check, "changed_files", lambda: ["api/openapi.yaml"])
+    assert check.main(["--changed"]) == 0
+    assert dict(ran)[check.API_BREAKING] == ["uv", "run", "--no-project", "python", "tools/api_breaking.py"]
+
+
+def test_without_docker_it_says_that_ci_compares_the_contracts(monkeypatch: pytest.MonkeyPatch, capsys) -> None:
+    asked: list[list[str]] = []
+
+    def stopped(command: list[str], **_: object) -> subprocess.CompletedProcess[bytes]:
+        asked.append(command)
+        return subprocess.CompletedProcess(command, 1)
+
+    monkeypatch.setattr(check.subprocess, "run", stopped)
+    assert check.run(check.API_BREAKING, ["uv"], ROOT, check.docker_runs) == "skipped"
+    assert [command[:2] for command in asked] == [["docker", "version"]]
+    assert capsys.readouterr().out == "skip api-breaking: Docker is not running (CI runs it)\n"
+
+    def missing(*_: object, **__: object) -> None:
+        raise FileNotFoundError("docker")
+
+    monkeypatch.setattr(check.subprocess, "run", missing)
+    assert not check.docker_runs()
 
 
 def test_a_changed_slow_test_file_runs_whole(ran: list, monkeypatch: pytest.MonkeyPatch, capsys) -> None:

@@ -18,6 +18,8 @@ import join_main  # noqa: E402
 
 TEXTS = "apps/web/src/i18n/en.json"
 BACKLOG = ".github/roadmap/backlog/phase-0.toml"
+DECLARATION = "backend/src/horizon/core/retention.py"
+HEAD = "# Data\n\nAbove.\n\n<!-- retention -->\n| Where | Kept |\n|---|---|\n"
 
 
 def git(root: Path, *args: str) -> str:
@@ -38,6 +40,26 @@ def item(key: str) -> str:
     return f'[[issue]]\nkey = "{key}"\nprereqs = []\n'
 
 
+def declaration(*lines: str) -> str:
+    """Stands for the module: a line for each way to keep, with lines between them that git needs to join two edits."""
+    return "\n\n\n\n".join(lines) + "\n"
+
+
+def document(*rows: str, above: str = "Above.", below: str = "Below.") -> str:
+    table = "".join(f"| {row} |\n" for row in rows)
+    return HEAD.replace("Above.", above) + table + f"<!-- /retention -->\n\n## Next\n\nMore.\n\n{below}\n"
+
+
+def rows_of(root: Path) -> list[list[str]]:
+    """What `documented()` gives: one row for all that is kept alike."""
+    alike: dict[str, list[str]] = {}
+    for line in (root / DECLARATION).read_text(encoding="utf-8").split("\n"):
+        if line:
+            name, kept = line.split(": ")
+            alike.setdefault(kept, []).append(f"`{name}`")
+    return [[", ".join(names), kept] for kept, names in alike.items()]
+
+
 class Repo:
     def __init__(self, folder: Path) -> None:
         self.origin, self.root = folder / "origin", folder / "clone"
@@ -51,6 +73,8 @@ class Repo:
             f"{join_main.VERSIONS}/20260101_0900_first.py": migration("aaa1", None),
             "notes.md": "one\n",
             BACKLOG: item("first"),
+            DECLARATION: declaration("a: always", "m: a year"),
+            join_main.RETENTION: document("`a` | always", "`m` | a year"),
         })
         git(folder, "clone", "-q", "-c", "core.autocrlf=false", str(self.origin), str(self.root))
         self.name(self.root)
@@ -80,7 +104,7 @@ class Repo:
 
 @pytest.fixture
 def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Repo:
-    monkeypatch.setattr(join_main, "generate", lambda root: None)  # needs the backend and pnpm
+    monkeypatch.setattr(join_main, "declared_rows", rows_of)  # needs the backend. No module here writes a contract
     return Repo(tmp_path)
 
 
@@ -142,6 +166,71 @@ def test_items_added_to_the_backlog_by_both_are_all_there(repo: Repo) -> None:
 
     assert join_main.join(repo.root) == 0
     assert [each["key"] for each in tomllib.loads(repo.read(BACKLOG))["issue"]] == ["first", "other", "mine"]
+
+
+MINE = (declaration("mine: always", "a: always", "m: a year"), "`mine`, `a` | always")
+OTHER = (declaration("a: always", "m: a year", "other: always"), "`a`, `other` | always")
+BOTH = ("`mine`, `a`, `other` | always", "`m` | a year")
+
+
+@pytest.mark.parametrize("style", ["merge", "diff3", "zdiff3"])
+def test_the_retention_table_is_made_again_from_the_declaration(repo: Repo, style: str) -> None:
+    git(repo.root, "config", "merge.conflictstyle", style)
+    repo.ours({DECLARATION: MINE[0], join_main.RETENTION: document(MINE[1], "`m` | a year", above="Ours.")})
+    repo.theirs({DECLARATION: OTHER[0], join_main.RETENTION: document(OTHER[1], "`m` | a year", below="Theirs.")})
+
+    assert join_main.join(repo.root) == 0
+    assert repo.read(join_main.RETENTION) == document(*BOTH, above="Ours.", below="Theirs.")
+    assert git(repo.root, "diff", "--name-only") == ""  # all of it is staged
+
+
+def test_a_conflict_elsewhere_in_the_document_stays(repo: Repo, capsys: pytest.CaptureFixture[str]) -> None:
+    repo.ours({DECLARATION: MINE[0], join_main.RETENTION: document(MINE[1], "`m` | a year", below="Ours.")})
+    repo.theirs({DECLARATION: OTHER[0], join_main.RETENTION: document(OTHER[1], "`m` | a year", below="Theirs.")})
+
+    assert join_main.join(repo.root) == 1
+    assert join_main.unmerged(repo.root) == [join_main.RETENTION]
+    assert f"  {join_main.RETENTION}" in capsys.readouterr().out
+    left = repo.read(join_main.RETENTION)
+    assert left.count("<<<<<<<") == 1 and "Ours.\n" in left and "Theirs.\n" in left
+    assert left.index("<<<<<<<") > left.index("<!-- /retention -->")
+
+    resolved = document(OTHER[1], "`m` | a year", below="Ours and theirs.")
+    join_main.settle(repo.root, join_main.RETENTION, resolved)
+    assert join_main.join(repo.root, finish=True) == 0
+    assert repo.read(join_main.RETENTION) == document(*BOTH, below="Ours and theirs.")
+
+
+def test_a_conflict_in_the_declaration_stays_and_the_table_waits_for_it(repo: Repo) -> None:
+    repo.ours({DECLARATION: declaration("a: always", "mine: always", "m: a year"),
+               join_main.RETENTION: document("`a`, `mine` | always", "`m` | a year")})
+    repo.theirs({DECLARATION: declaration("a: always", "other: always", "m: a year"),
+                 join_main.RETENTION: document("`a`, `other` | always", "`m` | a year")})
+
+    assert join_main.join(repo.root) == 1
+    assert join_main.unmerged(repo.root) == [DECLARATION] and "<<<<<<<" in repo.read(DECLARATION)
+
+    join_main.settle(repo.root, DECLARATION, declaration("a: always", "mine: always", "other: always", "m: a year"))
+    assert join_main.join(repo.root, finish=True) == 0
+    assert repo.read(join_main.RETENTION) == document("`a`, `mine`, `other` | always", "`m` | a year")
+
+
+@pytest.mark.parametrize(
+    ("conflict", "rows"),
+    [
+        ("<<<<<<< HEAD\n| a |\n=======\n| b |\n<!-- /retention -->\nText.\n>>>>>>> main\n", ""),  # it goes past the end
+        ("<<<<<<< HEAD\n| a |\nA note.\n=======\n| b |\n>>>>>>> main\n", ""),  # text of a person in the table
+        ("", "| a |\n"),
+    ],
+)
+def test_what_is_not_only_rows_is_left_to_a_person(conflict: str, rows: str) -> None:
+    assert join_main.with_rows_of_main(f"{HEAD}{rows}{conflict}<!-- /retention -->\n") is None
+
+
+def test_a_note_inside_the_table_is_not_lost() -> None:
+    text = f"{HEAD}| a | b |\n\nA note.\n<!-- /retention -->\n"
+    with pytest.raises(RuntimeError, match="move it out"):
+        join_main.with_rows(text, [["c", "d"]])
 
 
 def test_an_item_that_both_changed_stays_in_conflict(repo: Repo) -> None:
@@ -214,6 +303,10 @@ def test_the_files_it_knows_are_there() -> None:
     root = Path(__file__).resolve().parents[2]
     for path in (join_main.VERSION, join_main.VERSIONS, join_main.TIMES):
         assert (root / path).exists(), path
+    text = (root / join_main.RETENTION).read_text(encoding="utf-8")
+    listed = text.split("<!-- retention -->\n")[1].split("<!-- /retention -->")[0].splitlines()[2:]
+    rows = [[cell.strip() for cell in line.strip("|").split("|")] for line in listed]
+    assert len(rows) > 10 and join_main.with_rows(text, rows) == text, "written as it is today"
     for contract, module, client, package in join_main.CONTRACTS[:2]:
         assert (root / contract).exists() and (root / "backend/src" / (module.replace(".", "/") + ".py")).exists()
         assert client is not None and package is not None and (root / client).exists()
