@@ -267,7 +267,7 @@ USER_DATA: tuple[UserData, ...] = (
     UserData(
         "core.outbox",
         ("payload",),
-        "The id of who asked for a run or a purchase calculation, until its notice is made",
+        "The id of who asked for a run or a purchase calculation, or saved a schedule, until its notice is made",
         "payload ->> 'requested_by' = :user",
         (),
         OnDeletion.KEEP,

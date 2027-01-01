@@ -19,7 +19,7 @@ const hasNoScope = (kind: Notification["kind"]) => isSupport(kind) || kind === "
 const isEnding = (kind: Notification["kind"]) =>
   kind === "sso_ending" || kind === "scim_key_ending";
 
-/** What a notification opens: its forecast run, its plan or the comment on it, the plans when the cycle whose deadline it
+/** What a notification opens: its forecast run, the forecasts when a scheduled one did not start, its plan or the comment on it, the plans when the cycle whose deadline it
  * is has none yet, the settings of the company's sign-in and its directory, the accesses of the Horizon team, or
  * the purchase suggestions. */
 const targetOf = ({
@@ -34,15 +34,17 @@ const targetOf = ({
       ? ({ to: "/admin/sso" } as const)
       : kind === "urgent_purchases"
         ? ({ to: "/purchases" } as const)
-        : runId !== null
-          ? ({ to: "/forecast-runs/$runId", params: { runId } } as const)
-          : planId === null
-            ? ({ to: "/plans" } as const)
-            : ({
-                to: "/plans/$planId",
-                params: { planId },
-                search: { comment: comment ?? undefined },
-              } as const);
+        : kind === "schedule_missed"
+          ? ({ to: "/forecast-runs" } as const)
+          : runId !== null
+            ? ({ to: "/forecast-runs/$runId", params: { runId } } as const)
+            : planId === null
+              ? ({ to: "/plans" } as const)
+              : ({
+                  to: "/plans/$planId",
+                  params: { planId },
+                  search: { comment: comment ?? undefined },
+                } as const);
 
 export interface NotificationsPageProps {
   /** A notification was marked read: the unread count changed. */

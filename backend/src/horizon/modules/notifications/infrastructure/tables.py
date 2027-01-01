@@ -89,6 +89,7 @@ def _about(row: Any) -> About:  # noqa: ANN401 - a row of any query that has the
         sop_task_id=row.sop_task_id,
         calculation_id=row.calculation_id,
         support=row.kind in ALWAYS_TOLD,
+        schedule=row.kind == NoticeKind.SCHEDULE_MISSED,
     )
 
 
