@@ -21,6 +21,7 @@ ONE, OTHER = UUID(int=1), UUID(int=2)
         (About(plan_version_id=ONE, sop_cycle_id=OTHER, sop_stage="supply"), f"/plans/{ONE}"),
         (About(sop_cycle_id=OTHER, sop_stage="demand", sop_task_id=ONE), "/plans"),  # the cycle has no plan yet
         (About(), "/admin/sso"),
+        (About(schedule=True), "/forecast-runs"),  # its forecast did not start: there is no run
         (About(support=True), "/admin/support-access"),
     ],
 )

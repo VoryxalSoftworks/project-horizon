@@ -13,6 +13,7 @@ from collections.abc import Awaitable, Callable
 from datetime import datetime, timedelta
 
 from horizon.core.http.pagination import PageParams
+from horizon.core.outbox import write_event
 from horizon.core.recurrence import Recurrence
 from horizon.core.schedules import StartLater, drop_due, put_due
 from horizon.core.tenancy import TenantContext
@@ -25,11 +26,13 @@ from horizon.modules.forecasting.domain.run_places import WAIT_FOR_PLACE, RunCap
 from horizon.modules.forecasting.domain.runs import SCOPE, RunManifest, compared_with
 from horizon.modules.forecasting.domain.schedules import (
     MAX_SCHEDULES,
+    MISSED_TOPIC,
     SCHEDULE_KIND,
     InvalidSchedule,
     RunSchedule,
     ScheduleLimitReached,
     ScheduleNotFound,
+    missed_event_id,
     period_start,
     scheduled_run_id,
 )
@@ -128,8 +131,9 @@ async def start_scheduled_run(
     data, say: same snapshots, same as-of date), or when `due_at` is not one of the schedule's due times.
 
     While the tenant has no free place (`start_in_place`), the start waits (`StartLater`) and takes the newest snapshot
-    when it is looked at again. It is given up, and recorded, when the schedule's next due time comes first. A snapshot
-    past the series cap is the worker's to refuse, so that the run is there as failed and `saved_by` is told."""
+    when it is looked at again. It is given up when the schedule's next due time comes first: the audit log has it, and
+    `saved_by` is told, once however often the same due time is given up. A snapshot past the series cap is
+    the worker's to refuse, so that the run is there as failed and `saved_by` is told."""
     async with unit_of_work.transaction(context) as connection:
         schedule = await schedules_table.get_schedule(connection, scope)
         published = await runs_table.published_run_id(connection, scope)
@@ -184,13 +188,16 @@ async def start_scheduled_run(
             raise StartLater(WAIT_FOR_PLACE) from None
         logger.warning("scheduled forecast run given up: no place was free", extra={"scope": scope})
         async with unit_of_work.transaction(context) as connection:
-            await audit.record(
-                connection,
-                context.tenant_id,
-                _SCHEDULER,
-                "forecast_schedule.missed",
-                target=(SCHEDULE, scope),
-                details={"due_at": due_at.isoformat()},
-            )
+            event_id = missed_event_id(context.tenant_id, scope, due_at)
+            payload = {"scope": scope, "requested_by": schedule.saved_by}
+            if await write_event(connection, context, event_id, MISSED_TOPIC, payload):  # not by an earlier pass
+                await audit.record(
+                    connection,
+                    context.tenant_id,
+                    _SCHEDULER,
+                    "forecast_schedule.missed",
+                    target=(SCHEDULE, scope),
+                    details={"due_at": due_at.isoformat()},
+                )
         return newest_due(schedule.recurrence, due_at, now)
     return following

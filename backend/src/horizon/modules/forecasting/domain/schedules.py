@@ -18,6 +18,7 @@ from horizon.core.recurrence import Recurrence
 from horizon.modules.forecasting.domain.errors import ForecastingError
 
 SCHEDULE_KIND = "forecast-run"  # the kind of its rows in core.due_work
+MISSED_TOPIC = "forecasting.schedule_missed"  # the outbox event of a start that was given up
 _RUN_IDS = uuid.UUID("6f1d2c3e-8a47-4b5e-9c61-2d7f0e4a9b38")  # the namespace of scheduled run ids
 
 
@@ -33,12 +34,17 @@ class RunSchedule:
     recurrence: Recurrence
     paused: bool
     updated_at: datetime
-    saved_by: str | None = None  # the user who last saved it, told how its runs end
+    saved_by: str | None = None  # the user who last saved it, told how its runs end, and of a start given up
 
 
 def scheduled_run_id(tenant_id: UUID, scope: str, due_at: datetime) -> UUID:
     """The run of `scope` due at `due_at`: one id per due time, the same id when the start is repeated."""
     return uuid.uuid5(_RUN_IDS, f"{tenant_id}:{scope}:{due_at.isoformat()}")
+
+
+def missed_event_id(tenant_id: UUID, scope: str, due_at: datetime) -> UUID:
+    """The event of the start given up at `due_at`: one id per due time, so that giving it up again adds none."""
+    return uuid.uuid5(_RUN_IDS, f"{MISSED_TOPIC}:{tenant_id}:{scope}:{due_at.isoformat()}")
 
 
 def period_start(day: date, bucket: Bucket) -> date:

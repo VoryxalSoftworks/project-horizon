@@ -20,6 +20,7 @@ from horizon.modules.identity import api as identity
 from horizon.modules.notifications.domain.errors import NotificationNotFound
 from horizon.modules.notifications.domain.notices import (
     ALWAYS_TOLD,
+    MISSED_TOPIC,
     MOST_TOLD,
     PURCHASES_SCOPE,
     SUPPORT_SCOPE,
@@ -50,6 +51,7 @@ def consumers(unit_of_work: UnitOfWork) -> Sequence[Consumer]:
     )
     return [
         *runs,
+        _consumer(unit_of_work, MISSED_TOPIC, NoticeKind.SCHEDULE_MISSED),
         _comment_consumer(unit_of_work),
         _ending_consumer(unit_of_work, tenancy.SSO_ENDING_TOPIC, NoticeKind.SSO_ENDING),
         _ending_consumer(unit_of_work, identity.SCIM_KEY_ENDING_TOPIC, NoticeKind.SCIM_KEY_ENDING),
@@ -61,14 +63,17 @@ def consumers(unit_of_work: UnitOfWork) -> Sequence[Consumer]:
 
 
 def _consumer(unit_of_work: UnitOfWork, topic: str, kind: NoticeKind) -> Consumer:
+    """Tells the one user that the event names: of their run, or of their schedule's start that made none."""
+
     async def handle(context: TenantContext, event: Event) -> None:
         user_id = event.payload.get("requested_by")
-        if not user_id:  # an API key's run, or an event from before users were kept
+        if not user_id:  # an API key's run or schedule, or an event from before users were kept
             return
         async with unit_of_work.transaction(context) as connection:
             if not await first_delivery(connection, context, consumer, event):
                 return
-            about = About(run_id=UUID(str(event.payload["run_id"])))
+            missed = kind is NoticeKind.SCHEDULE_MISSED
+            about = About(schedule=True) if missed else About(run_id=UUID(str(event.payload["run_id"])))
             made = await _tell(connection, context, [str(user_id)], kind, about, str(event.payload["scope"]))
         _log(kind, made)
 

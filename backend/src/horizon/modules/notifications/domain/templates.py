@@ -51,6 +51,27 @@ TEMPLATES: dict[NoticeKind, dict[MailLanguage, Template]] = {
             "You received this e-mail because you started or scheduled this forecast in Horizon.\n",
         ),
     },
+    # No run was made, and the mail does not say whose runs had the places.
+    NoticeKind.SCHEDULE_MISSED: {
+        "pt-BR": Template(
+            "Sua previsão agendada não começou",
+            "Olá,\n\n"
+            'A previsão agendada do escopo "{scope}" não começou, porque o limite de previsões ao mesmo tempo da sua '
+            "empresa estava ocupado até o horário seguinte do agendamento. O agendamento continua valendo. Veja as "
+            "previsões:\n\n"
+            "{link}\n\n"
+            "Você recebeu este e-mail porque foi a última pessoa a salvar este agendamento no Horizon.\n",
+        ),
+        "en": Template(
+            "Your scheduled forecast did not start",
+            "Hello,\n\n"
+            'The scheduled forecast of the scope "{scope}" did not start, because your company\'s limit of forecasts '
+            "at the same time was taken until the schedule's next time. The schedule is still on. See the "
+            "forecasts:\n\n"
+            "{link}\n\n"
+            "You received this e-mail because you were the last to save this schedule in Horizon.\n",
+        ),
+    },
     # Nothing of the comment: no text, product, number or name.
     NoticeKind.COMMENT_MENTION: {
         "pt-BR": Template(
