@@ -40,6 +40,7 @@ from horizon.modules.notifications.application.delivery import Outcome
 from horizon.modules.notifications.domain.notices import (
     ALWAYS_TOLD,
     MAX_ATTEMPTS,
+    MISSED_TOPIC,
     RETENTION,
     URGENT_TOPIC,
     About,
@@ -106,12 +107,18 @@ class World:
         consumers = notifications.consumers(self.work)
         async with self.work.transaction(self.acme) as connection:
             named = "calculation_id" if topic == URGENT_TOPIC else "run_id"
-            payload = {named: str(run_id), "scope": "default", "requested_by": user}
+            payload = {"scope": "default", "requested_by": user}
+            if topic != MISSED_TOPIC:  # which has no run
+                payload[named] = str(run_id)
             await write_event(connection, self.acme, event_id, topic, payload)
         for _ in range(times):
             assert await deliver_event(self.work, self.acme, event_id, consumers)
             await self.change("UPDATE core.outbox SET dispatched_at = NULL WHERE event_id = :id", id=event_id)
         return run_id
+
+    async def miss(self, user: str | None, *, times: int = 1) -> None:
+        """A scheduled start of `user` is given up: its event, delivered `times` times."""
+        await self.happen(user, MISSED_TOPIC, times=times)
 
     async def send(self) -> list[Outcome]:
         """One attempt at every mail of acme that is due."""
@@ -163,6 +170,7 @@ OF_KIND: dict[NoticeKind, tuple[About, str]] = {
     NoticeKind.SUPPORT_OPENED: (About(support=True), "support"),
     NoticeKind.DEADLINE_SOON: (About(sop_cycle_id=uuid.uuid4(), sop_stage="demand_review"), "default"),
     NoticeKind.DEADLINE_PASSED: (About(plan_version_id=uuid.uuid4()), "default"),
+    NoticeKind.SCHEDULE_MISSED: (About(schedule=True), "default"),
     NoticeKind.URGENT_PURCHASES: (About(calculation_id=uuid.uuid4()), "purchases"),
 }
 
@@ -212,6 +220,54 @@ def test_a_run_without_a_user_tells_nobody(migrated: str, tenants: list[TenantCo
     async def scenario(w: World) -> None:
         await w.happen(None)  # an API key's
         assert await w.log() == []
+
+    in_world(tenants, scenario)
+
+
+def test_who_saved_a_schedule_is_told_once_that_its_forecast_did_not_start(
+    migrated: str, tenants: list[TenantContext]
+) -> None:
+    """Where they want that kind; of no run, and with no name."""
+
+    async def scenario(w: World) -> None:
+        for user in ("ana", "bruno", "caio", "davi"):
+            await w.member(user)
+        for user, channels in (
+            ("bruno", Channels(mail=False)),
+            ("caio", Channels(in_app=False)),
+            ("davi", Channels(in_app=False, mail=False)),
+        ):
+            await notices.set_channels(w.api, w.acme, user, {NoticeKind.SCHEDULE_MISSED: channels})
+        await w.miss("ana", times=3)  # the dispatcher delivers at least once
+        [notice] = (await notices.list_notices(w.api, w.acme, "ana", PAGE, unread=True))[0]
+        assert (notice.kind, notice.about, notice.scope) == (
+            NoticeKind.SCHEDULE_MISSED,
+            About(schedule=True),
+            "default",
+        )
+        for user in ("bruno", "caio", "davi", None):  # None: an API key saved it
+            await w.miss(user)
+        assert [len(await w.listed(user)) for user in ("ana", "bruno", "caio", "davi")] == [1, 1, 0, 0]
+        assert await w.listed("ana", w.globex) == []
+
+        assert await w.send() == [Outcome.SENT] * 2
+        assert sorted(mail.to for mail in w.mailer.sent) == ["ana@example.test", "caio@example.test"]
+        mail = w.mailer.sent[0]
+        assert mail.subject == "Sua previsão agendada não começou"
+        assert '"default"' in mail.body and f"{WEB}/forecast-runs\n" in mail.body
+
+    in_world(tenants, scenario)
+
+
+def test_nobody_is_mailed_of_the_schedule_of_somebody_who_left(migrated: str, tenants: list[TenantContext]) -> None:
+    async def scenario(w: World) -> None:
+        await w.member("ana", roles=["tenant-admin"])
+        await w.member("bruno", state="disabled")
+        for user in ("bruno", "removed"):
+            await w.miss(user)
+        assert await w.send() == [Outcome.SKIPPED] * 2
+        assert w.mailer.tried == []
+        assert await w.listed("ana") == []
 
     in_world(tenants, scenario)
 

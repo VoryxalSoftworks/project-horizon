@@ -182,6 +182,28 @@ describe("the notices of support access", () => {
   );
 });
 
+describe("the notice that a scheduled forecast did not start", () => {
+  it("names the scope and opens the list of forecasts", async () => {
+    list = [notification({ kind: "schedule_missed", run_id: null, scope: "demand-weekly" })];
+    open("/notifications");
+    const link = await screen.findByRole("link", {
+      name: `${ptBR["notifications.kind.schedule_missed"]}: demand-weekly`,
+    });
+    expect(link).toHaveAttribute("href", "/forecast-runs");
+  });
+
+  it("has a preference for whoever gets those of a run", async () => {
+    preferences = [...preferences, { kind: "schedule_missed", in_app: true, mail: true }];
+    open("/notifications/preferences");
+    await screen.findByRole("group", { name: ptBR["notifications.kind.schedule_missed"] });
+    fireEvent.click(box("schedule_missed", "mail"));
+    save();
+    await waitFor(() => {
+      expect(preferences).toContainEqual({ kind: "schedule_missed", in_app: true, mail: false });
+    });
+  });
+});
+
 describe("the notices of a deadline", () => {
   it.each([
     ["plan-1", "/plans/plan-1"],

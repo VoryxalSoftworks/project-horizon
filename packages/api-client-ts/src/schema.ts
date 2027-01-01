@@ -3702,10 +3702,10 @@ export interface paths {
         /**
          * List Notifications
          * @description The signed-in user's notifications in their active tenant, the newest first: the forecast runs they started or
-         *     scheduled that finished or failed, the comments on plans that mention or answer them and, for tenant admins,
-         *     a certificate or client secret of the organization's sign-in or the key of its directory that ends, and the
-         *     Horizon team's requests to see the tenant's data; and for supply planners, a purchase calculation with new urgent
-         *     suggestions. Kept for 90 days.
+         *     scheduled that finished or failed, a schedule of theirs whose forecast did not start for want of a free place,
+         *     the comments on plans that mention or answer them and, for tenant admins, a certificate or client secret of
+         *     the organization's sign-in or the key of its directory that ends, and the Horizon team's requests to see
+         *     the tenant's data; and for supply planners, a purchase calculation with new urgent suggestions. Kept for 90 days.
          */
         get: operations["list_notifications_v1_notifications_get"];
         put?: never;
@@ -7885,7 +7885,7 @@ export interface components {
          * @description What happened. A kind is added with the event it comes from.
          * @enum {string}
          */
-        NoticeKind: "run_completed" | "run_failed" | "comment_mention" | "comment_reply" | "sso_ending" | "support_requested" | "support_opened" | "deadline_soon" | "deadline_passed" | "urgent_purchases" | "scim_key_ending";
+        NoticeKind: "run_completed" | "run_failed" | "comment_mention" | "comment_reply" | "sso_ending" | "support_requested" | "support_opened" | "deadline_soon" | "deadline_passed" | "urgent_purchases" | "scim_key_ending" | "schedule_missed";
         /** NotificationOut */
         NotificationOut: {
             /**
@@ -7932,7 +7932,7 @@ export interface components {
             calculation_id: string | null;
             /**
              * Scope
-             * @description The scope of the run, of the plan version or of the S&OP cycle. For `sso_ending` and `scim_key_ending`, the last day (ISO 8601); for `support_requested` and `support_opened`, `support`; for `urgent_purchases`, `purchases`
+             * @description The scope of the run, the forecast schedule, the plan version or the S&OP cycle. For `sso_ending` and `scim_key_ending`, the last day (ISO 8601); for `support_requested` and `support_opened`, `support`; for `urgent_purchases`, `purchases`
              */
             scope: string;
             /**

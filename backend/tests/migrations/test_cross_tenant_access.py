@@ -105,6 +105,7 @@ PUBLISHED_EVENT = "0197f2f4-0000-7000-8000-000000000133"
 KIND = "cross-tenant"  # the kind of the workflows the activities run in here
 TENANT_KEY = re.compile(r"t:\{[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\}:")
 FAR = datetime(2099, 1, 1, tzinfo=UTC)
+DAY = "2026-12-01"  # the day the jobs record; a route that shows the current month is asked for this one
 
 # What each route with a request body is asked, by method and path. `{name}` is one of acme's ids (`World.ids`): a
 # body that names one is an attack like a path that does.
@@ -314,6 +315,7 @@ QUERIES: dict[str, dict[str, str]] = {
     "GET /v1/supplier-copies": {"share_id": "{share_id}"},
     "GET /v1/webhook-deliveries": {"webhook_id": "{webhook_id}"},
     "GET /v1/plan-versions/{plan_version_id}/people": {"q": "ze"},
+    "GET /v1/usage": {"month": DAY[:7]},
 }
 # Ids that the request above cannot name besides, and the test that sends another tenant's.
 TRIED_APART = {
@@ -820,7 +822,7 @@ async def fill(world: World) -> None:
     ticket = await ask("POST /v1/uploads", 201, {**UPLOAD, "size": len(sales)})
     world.ids |= {"upload_id": ticket["upload_id"], "dataset": "demand_history", "scope": "default", "key": FLAG.key}
     assert await asyncio.to_thread(http_put, ticket["url"], sales, ticket["headers"]) == 200
-    world.inputs |= {"upload_id": ticket["upload_id"], "day": "2026-12-01", "now": FAR.isoformat(), "subject": "x"}
+    world.inputs |= {"upload_id": ticket["upload_id"], "day": DAY, "now": FAR.isoformat(), "subject": "x"}
     await ask("POST /v1/uploads/{upload_id}:complete", 202)
     assert await run("ingestion.inspect") == "inspected"
     world.ids["mapping_id"] = (await ask("PUT /v1/uploads/{upload_id}/mappings/{dataset}", 200))["id"]

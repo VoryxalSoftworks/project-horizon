@@ -2,7 +2,7 @@
 openapi: 3.1.0
 info:
   title: Horizon API
-  version: 0.49.0
+  version: 0.50.0
 paths:
   /v1/agents:
     post:
@@ -31699,13 +31699,13 @@ paths:
       summary: List Notifications
       description: 'The signed-in user''s notifications in their active tenant, the newest first: the forecast runs they started or
 
-        scheduled that finished or failed, the comments on plans that mention or answer them and, for tenant admins,
+        scheduled that finished or failed, a schedule of theirs whose forecast did not start for want of a free place,
 
-        a certificate or client secret of the organization''s sign-in or the key of its directory that ends, and the
+        the comments on plans that mention or answer them and, for tenant admins, a certificate or client secret of
 
-        Horizon team''s requests to see the tenant''s data; and for supply planners, a purchase calculation with new urgent
+        the organization''s sign-in or the key of its directory that ends, and the Horizon team''s requests to see
 
-        suggestions. Kept for 90 days.'
+        the tenant''s data; and for supply planners, a purchase calculation with new urgent suggestions. Kept for 90 days.'
       operationId: list_notifications_v1_notifications_get
       parameters:
       - name: unread
@@ -39769,6 +39769,7 @@ components:
       - deadline_passed
       - urgent_purchases
       - scim_key_ending
+      - schedule_missed
       title: NoticeKind
       description: What happened. A kind is added with the event it comes from.
     NotificationOut:
@@ -39831,7 +39832,7 @@ components:
         scope:
           type: string
           title: Scope
-          description: The scope of the run, of the plan version or of the S&OP cycle. For `sso_ending` and `scim_key_ending`, the last day (ISO 8601); for `support_requested` and `support_opened`, `support`; for `urgent_purchases`, `purchases`
+          description: The scope of the run, the forecast schedule, the plan version or the S&OP cycle. For `sso_ending` and `scim_key_ending`, the last day (ISO 8601); for `support_requested` and `support_opened`, `support`; for `urgent_purchases`, `purchases`
         created_at:
           type: string
           format: date-time
@@ -40495,7 +40496,7 @@ components:
           items:
             $ref: '#/components/schemas/Preference'
           type: array
-          maxItems: 9
+          maxItems: 10
           minItems: 1
           title: Preferences
       additionalProperties: false

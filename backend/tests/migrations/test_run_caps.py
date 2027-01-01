@@ -22,7 +22,7 @@ from test_inventory_snapshots import body as balances
 from test_inventory_snapshots import committed as committed_inventory
 from test_run_start import body as start_body
 from test_run_start import snapshot_of
-from test_schedules import FIRST_DUE, Scheduling, scheduling
+from test_schedules import FIRST_DUE, MONDAYS, NOW, Scheduling, scheduling
 from test_upload_routes import Api, with_api
 
 from horizon.core.db_roles import API, WORKER
@@ -36,16 +36,17 @@ from horizon.core.unit_of_work import UnitOfWork
 from horizon.core.workflows.runs import StartedRuns
 from horizon.modules.audit import api as audit
 from horizon.modules.forecasting import api as forecasting
-from horizon.modules.forecasting.application import run_places, runs
+from horizon.modules.forecasting.application import run_places, runs, schedules
 from horizon.modules.forecasting.application.run_requests import request_run
 from horizon.modules.forecasting.domain.errors import RunLimitReached, TooManySeries
 from horizon.modules.forecasting.domain.run_places import STARTS_KEPT, WAIT_FOR_PLACE, RunCaps, RunPlace
 from horizon.modules.forecasting.domain.runs import RUN_LIFETIME, RunRequest, RunStatus
-from horizon.modules.forecasting.domain.schedules import SCHEDULE_KIND, scheduled_run_id
+from horizon.modules.forecasting.domain.schedules import MISSED_TOPIC, SCHEDULE_KIND, scheduled_run_id
 from horizon.modules.forecasting.infrastructure import run_starts_table
 from horizon.modules.forecasting.workflows import first_run
 from horizon.modules.forecasting.workflows.forecast_run import ForecastActivities
 from horizon.modules.ingestion import api as ingestion
+from horizon.modules.notifications.domain import notices
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("local_lake")]
 
@@ -501,6 +502,15 @@ async def missed(s: Scheduling) -> list[Any]:
     return found
 
 
+async def told(s: Scheduling) -> list[dict[str, Any]]:
+    """The events that tell of a start given up."""
+    async with s.work.transaction(s.acme) as connection:  # the API's role may not read a payload
+        found = await connection.execute(
+            text("SELECT payload FROM core.outbox WHERE topic = :topic"), {"topic": MISSED_TOPIC}
+        )
+        return list(found.scalars())
+
+
 def test_a_scheduled_start_waits_for_a_place(migrated: str, tenants: list[TenantContext]) -> None:
     async def scenario(s: Scheduling) -> None:
         await s.save()
@@ -519,7 +529,7 @@ def test_a_scheduled_start_waits_for_a_place(migrated: str, tenants: list[Tenant
         [(_, plan, run_id)] = s.started.runs
         assert run_id == scheduled_run_id(s.acme.tenant_id, "default", FIRST_DUE)
         assert (plan.snapshot_id, plan.as_of.isoformat()) == (newer.id, "2026-12-14")
-        assert await missed(s) == []
+        assert await missed(s) == [] and await told(s) == []
 
     scheduling(tenants, scenario)
 
@@ -563,12 +573,43 @@ def test_a_scheduled_start_that_never_got_a_place_is_recorded(
         assert row["due_at"] == following
         [event] = await missed(s)
         assert (event.target_id, event.details) == ("default", {"due_at": FIRST_DUE.isoformat()})
+        assert await told(s) == [{"scope": "default", "requested_by": None}]  # no user saved it here
 
         await runs.end_run(s.work, s.acme, running, RunStatus.CANCELLED, actor=ACTOR)
         await s.tick(following + timedelta(hours=1))
         assert [run_id for *_, run_id in s.started.runs] == [scheduled_run_id(s.acme.tenant_id, "default", following)]
 
     scheduling(tenants, scenario)
+
+
+def test_who_last_saved_the_schedule_is_told_once_however_often_it_is_given_up(
+    migrated: str, tenants: list[TenantContext]
+) -> None:
+    """The scheduler may die between giving a start up and recording that the row is done: it is taken again."""
+
+    async def scenario(s: Scheduling) -> None:
+        for user in ("ana", "bruno"):
+            await schedules.save_schedule(
+                s.api_work, s.acme, "default", MONDAYS, paused=False, actor=audit.Actor.user(user), now=NOW
+            )
+        await another_runs(s)
+        give_up = s.kinds()[SCHEDULE_KIND]
+        following = FIRST_DUE + timedelta(days=7)
+        async with s.work.transaction(s.acme) as connection:  # it still runs a week later, on the test's clock
+            await connection.execute(text("UPDATE forecasting.runs SET created_at = now() WHERE status = 'running'"))
+        for late in (timedelta(0), timedelta(minutes=5)):
+            assert await give_up(s.acme, "default", FIRST_DUE, following + late) == following
+        assert await told(s) == [{"scope": "default", "requested_by": "bruno"}]
+        assert len(await missed(s)) == 1
+
+        await give_up(s.acme, "default", following, following + timedelta(days=7))  # another start, another notice
+        assert (len(await told(s)), len(await missed(s))) == (2, 2)
+
+    scheduling(tenants, scenario)
+
+
+def test_the_notifications_module_knows_the_event_by_its_name() -> None:
+    assert notices.MISSED_TOPIC == MISSED_TOPIC
 
 
 def test_after_days_without_a_scheduler_the_newest_due_time_waits(migrated: str, tenants: list[TenantContext]) -> None:

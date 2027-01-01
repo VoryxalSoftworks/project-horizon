@@ -182,7 +182,7 @@ Where the caps on forecast runs hold (#284):
 | Cap | What it counts | Start through the API, or of the sample data | Scheduled start |
 |---|---|---|---|
 | `HORIZON_LIMITS_SERIES_PER_RUN` | Every series of the run's demand snapshot, from the count that PostgreSQL has of it (`ingestion.dq_readiness`) | Refused, `422 too_many_series` | The run is registered and fails with `too_many_series` before it computes, so whoever saved the schedule is told |
-| `HORIZON_LIMITS_RUN_CONCURRENCY` | The tenant's runs that did not end, those that no worker registered yet included; never another tenant's | Refused, `409 run_limit_reached`; the sample's load asks again | Waits, and is looked at again every 15 minutes. When the schedule's next due time comes first it is given up, with `forecast_schedule.missed` in the audit log |
+| `HORIZON_LIMITS_RUN_CONCURRENCY` | The tenant's runs that did not end, those that no worker registered yet included; never another tenant's | Refused, `409 run_limit_reached`; the sample's load asks again | Waits, and is looked at again every 15 minutes. When the schedule's next due time comes first it is given up, with `forecast_schedule.missed` in the audit log and a notice to who last saved the schedule |
 
 - The worker checks the series of every run again, with the cap that its start carried. It counts a snapshot that nobody counted, once.
 - `run_concurrency` is per tenant. What an environment computes at once is its number of compute workers, one run each.
