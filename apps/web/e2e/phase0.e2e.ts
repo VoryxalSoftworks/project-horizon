@@ -12,7 +12,7 @@ import { expect, test, type Page } from "@playwright/test";
 import texts from "../src/i18n/pt-BR.json" with { type: "json" };
 import { account, required } from "./environment.ts";
 import { changeAPlanFromExcel } from "./excel.ts";
-import { totp } from "./totp.ts";
+import { totp } from "@horizon/web-kit/testing/totp";
 
 /** The columns of the extract (SD2, horizon.synthetic.erp_export) by the data they hold. */
 const COLUMNS = {

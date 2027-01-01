@@ -12,7 +12,8 @@
     "./session": "./src/session/index.ts",
     "./styles.css": "./src/styles.css",
     "./testing": "./src/testing/index.ts",
-    "./testing/setup": "./src/testing/setup.ts"
+    "./testing/setup": "./src/testing/setup.ts",
+    "./testing/totp": "./src/testing/totp.ts"
   },
   "engines": {
     "node": ">=24"
