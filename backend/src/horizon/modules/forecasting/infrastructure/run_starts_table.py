@@ -41,6 +41,13 @@ async def lock_starts(connection: AsyncConnection, tenant_id: UUID, wait: timede
     return True
 
 
+async def lock_run(connection: AsyncConnection, tenant_id: UUID, run_id: UUID) -> None:
+    """Hold the run until the transaction ends. Registering it and ending it each take this lock: a run that has no row
+    yet has none to lock."""
+    key = func.hashtextextended(f"forecasting.runs:{tenant_id}:{run_id}", 0)
+    await connection.execute(select(func.pg_advisory_xact_lock(key)))
+
+
 async def was_started(connection: AsyncConnection, run_id: UUID) -> bool:
     found = select(
         or_(
@@ -49,6 +56,13 @@ async def was_started(connection: AsyncConnection, run_id: UUID) -> bool:
         )
     )
     return bool((await connection.execute(found)).scalar_one())
+
+
+async def start_ended(connection: AsyncConnection, run_id: UUID) -> bool | None:
+    """Whether the run ended before a worker registered it; None for one that has no start here."""
+    query = select(run_starts.c.ended_at.is_not(None)).where(run_starts.c.run_id == run_id)
+    found: bool | None = (await connection.execute(query)).scalar_one_or_none()
+    return found
 
 
 async def unfinished_runs(connection: AsyncConnection) -> int:

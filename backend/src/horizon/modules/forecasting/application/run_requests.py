@@ -1,9 +1,11 @@
-"""Asking for a forecast run through the API (#152). Light: the API checks the snapshot, then records the request
-and starts the workflow; the worker resolves the request into the run's manifest and registers the run."""
+"""Asking for a forecast run through the API (#152), and asking it to stop (#636). Light: the API checks the snapshot,
+then records the request and starts the workflow; the worker resolves the request into the run's manifest and registers
+the run. To stop it, the API records the request and cancels the workflow, which alone marks the run."""
 
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
+from datetime import UTC, datetime
 from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncConnection
@@ -13,11 +15,13 @@ from horizon.core.unit_of_work import UnitOfWork
 from horizon.modules.audit import api as audit
 from horizon.modules.forecasting.application.run_places import start_in_place
 from horizon.modules.forecasting.domain.run_places import RunCaps, RunPlace
-from horizon.modules.forecasting.domain.runs import RUN, RunRequest
+from horizon.modules.forecasting.domain.runs import RUN, RunNotFound, RunNotRunning, RunRequest, RunStatus
+from horizon.modules.forecasting.infrastructure import run_starts_table, runs_table
 from horizon.modules.ingestion import api as ingestion
 
 # The last argument is the user who asks, None for an API key.
 StartRun = Callable[[TenantContext, RunRequest, RunPlace, str | None], Awaitable[UUID]]
+CancelRun = Callable[[TenantContext, UUID], Awaitable[None]]
 
 
 async def check_snapshot(
@@ -58,3 +62,26 @@ async def request_run(
         await start(context, request, place, actor.user_id)
 
     await start_in_place(connection, context, run_id, caps, recorded, snapshot=snapshot)
+
+
+async def cancel_run(
+    connection: AsyncConnection, cancel: CancelRun, context: TenantContext, run_id: UUID, *, actor: audit.Actor
+) -> None:
+    """Ask the run to stop and record who asked, in `connection`'s transaction. Raises `RunNotFound` for a run that the
+    tenant does not have, and `RunNotRunning` for one that has ended. A run that no worker registered yet has only its
+    start.
+
+    The run can still complete before the request reaches it: then the request changes nothing, and it is published."""
+    run = await runs_table.get_run(connection, run_id)
+    if run is not None:
+        status = run.seen_at(datetime.now(UTC)).status
+        if status is not RunStatus.RUNNING:
+            raise RunNotRunning(f"the run is {status.value}")
+    else:
+        ended = await run_starts_table.start_ended(connection, run_id)
+        if ended is None:
+            raise RunNotFound("no such forecast run")
+        if ended:
+            raise RunNotRunning("the run ended before it began")
+    await audit.record(connection, context.tenant_id, actor, "forecast_run.cancel_requested", target=(RUN, run_id))
+    await cancel(context, run_id)

@@ -70,7 +70,7 @@ from horizon.modules.forecasting.domain.runs import (
     stability_of,
     supersedes,
 )
-from horizon.modules.forecasting.infrastructure import accuracy_table, runs_table
+from horizon.modules.forecasting.infrastructure import accuracy_table, run_starts_table, runs_table
 from horizon.modules.ingestion import api as ingestion
 
 COMPLETED_TOPIC = "forecasting.run_completed"
@@ -310,8 +310,8 @@ async def register_run(
     requested_by: str | None = None,
 ) -> RunRecord:
     """Record the run with its manifest, as `running`. The same id with the same manifest returns the run as it
-    is; with another, raises `RunInputsChanged`. `code_version` is the worker's that records it;
-    `requested_by` is the user to tell how it ended."""
+    is; with another, raises `RunInputsChanged`. One that ended before it was registered raises `RunNotRunning`.
+    `code_version` is the worker's that records it; `requested_by` is the user to tell how it ended."""
     settings = RunSettings.from_configuration(manifest.configuration)  # refuse what this code cannot run, first
     if settings.pretrained and max(manifest.horizon, settings.backtest.horizon) > MAX_HORIZON:
         raise ForecastingError(f"a run with a pretrained model forecasts at most {MAX_HORIZON} periods")
@@ -346,6 +346,9 @@ async def register_run(
             "code_version": code_version,
             "requested_by": requested_by,
         }
+        await run_starts_table.lock_run(connection, context.tenant_id, run_id)
+        if await run_starts_table.start_ended(connection, run_id):
+            raise RunNotRunning("the run ended before it was registered")
         inserted = await runs_table.insert_run(connection, context.tenant_id, run_id, values)
         if inserted:
             details = {"snapshot_id": str(manifest.snapshot_id), "configuration_sha256": manifest.configuration_sha256}
@@ -561,25 +564,32 @@ async def end_run(
     failure: RunFailure | None = None,
 ) -> RunStatus:
     """Mark a running run `failed`, with why, or `cancelled`, and return its status: a completed one stays completed. A
-    failed one writes its `forecasting.run_failed` event in the same transaction."""
+    failed one writes its `forecasting.run_failed` event in the same transaction.
+
+    A run that nobody registered raises `RunNotFound`. Its start is marked as ended first: that frees its place, and the
+    run is not registered any more."""
     if status not in (RunStatus.FAILED, RunStatus.CANCELLED):
         raise ValueError("a run ends failed or cancelled")
     if failure is not None and status is not RunStatus.FAILED:
         raise ValueError("only a failed run has a failure")
     code = None if failure is None else failure.value
     async with unit_of_work.transaction(context) as connection:
+        await run_starts_table.lock_run(connection, context.tenant_id, run_id)
         run = await runs_table.get_run(connection, run_id, lock=True)
         if run is None:
-            raise RunNotFound("no such forecast run")
-        if run.status is not RunStatus.RUNNING:
+            await run_starts_table.end_start(connection, context.tenant_id, run_id)
+        elif run.status is not RunStatus.RUNNING:
             return run.status
-        await runs_table.finish_run(connection, run_id, status, error_code=code)
-        action = "forecast_run.cancelled" if status is RunStatus.CANCELLED else "forecast_run.failed"
-        if status is RunStatus.FAILED:
-            payload = {"run_id": str(run_id), "scope": run.scope, "requested_by": run.requested_by}
-            await write_event(connection, context, _event_id(FAILED_TOPIC, run_id), FAILED_TOPIC, payload)
-        details: dict[str, str | int | None] = {} if code is None else {"error_code": code}
-        await audit.record(connection, context.tenant_id, actor, action, target=(RUN, run_id), details=details)
+        else:
+            await runs_table.finish_run(connection, run_id, status, error_code=code)
+            action = "forecast_run.cancelled" if status is RunStatus.CANCELLED else "forecast_run.failed"
+            if status is RunStatus.FAILED:
+                payload = {"run_id": str(run_id), "scope": run.scope, "requested_by": run.requested_by}
+                await write_event(connection, context, _event_id(FAILED_TOPIC, run_id), FAILED_TOPIC, payload)
+            details: dict[str, str | int | None] = {} if code is None else {"error_code": code}
+            await audit.record(connection, context.tenant_id, actor, action, target=(RUN, run_id), details=details)
+    if run is None:  # raised here, after the commit that freed its place
+        raise RunNotFound("no such forecast run")
     logger.info("forecast run ended", extra={"run_id": str(run_id), "status": status.value, "error_code": code})
     return status
 

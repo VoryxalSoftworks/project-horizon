@@ -65,7 +65,8 @@ class RunNotFound(ForecastingError):
 
 
 class RunNotRunning(ForecastingError):
-    """The run failed or was cancelled: it never completes, and a new run is needed."""
+    """The run has ended, so there is nothing to cancel. One that failed or was cancelled never completes: a new run is
+    needed."""
 
     code = "run_not_running"
     status = 409

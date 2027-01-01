@@ -6,16 +6,18 @@ id names the run (`t-<tenant>:forecast-run:<run id>`), so a run starts once, and
 run id. Activities take the tenant from the verified grant (`current_tenant()`), never from the input.
 
 Cancelling the workflow marks the run `cancelled`; an activity that fails for good marks it `failed`. Either way
-the run never completes and the scope's published run stays as it was.
+the run never completes and the scope's published run stays as it was. The run's row decides between a cancellation and
+the completion: when the run completed first, cancelling changes nothing and the run is published.
 """
 
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Coroutine, Sequence
 from dataclasses import dataclass
 from datetime import timedelta
 from pathlib import Path
+from typing import Any
 from uuid import UUID
 
 from temporalio import activity, workflow
@@ -37,9 +39,9 @@ with workflow.unsafe.imports_passed_through():
         PROJECTION_TASK_QUEUE,
     )
     from horizon.modules.audit.api import Actor
-    from horizon.modules.forecasting.application import export_files, run_places, runs
+    from horizon.modules.forecasting.application import export_files, runs
     from horizon.modules.forecasting.domain.errors import ForecastingError
-    from horizon.modules.forecasting.domain.runs import RunFailure, RunNotFound, RunStatus
+    from horizon.modules.forecasting.domain.runs import RunFailure, RunStatus
     from horizon.modules.forecasting.workflows.run_input import (
         COMPUTE_ATTEMPT,
         COMPUTE_WINDOW,
@@ -241,12 +243,18 @@ class ForecastActivities:
             status = await runs.end_run(
                 self._unit_of_work, _tenant(), UUID(arg.run_id), RunStatus(arg.status), actor=_actor(), failure=failure
             )
-        except RunNotFound as error:
-            await run_places.free_place(self._unit_of_work, _tenant(), UUID(arg.run_id))
-            raise _final(error) from None
         except ForecastingError as error:
             raise _final(error) from None
         return status.value
+
+
+async def _to_the_end[Result](work: Coroutine[Any, Any, Result]) -> Result:
+    """Do `work` to its end though the workflow is cancelled meanwhile. Temporal cancels a workflow once."""
+    doing = asyncio.ensure_future(work)
+    try:
+        return await asyncio.shield(doing)
+    except asyncio.CancelledError:
+        return await doing
 
 
 @workflow.defn(name=RUN_KIND)
@@ -282,16 +290,18 @@ class ForecastRunWorkflow:
             done = CompleteInput(grant=arg.grant, run_id=arg.run_id, output_manifest_sha256=digest)
             await self._step(ForecastActivities.complete, done)
         except asyncio.CancelledError:  # cancelled between activities
-            await self._end(arg, RunStatus.CANCELLED)
-            raise
+            if await self._end(arg, RunStatus.CANCELLED) is not RunStatus.COMPLETED:
+                raise
         except ActivityError as error:  # an activity cancelled with the workflow, or failed for good
-            cancelled = isinstance(error.cause, CancelledError)
-            if cancelled:
-                await self._end(arg, RunStatus.CANCELLED)
-            else:
+            if not isinstance(error.cause, CancelledError):
                 await self._end(arg, RunStatus.FAILED, failure_of(error))
-            raise
-        # Completed: cancelling from here on, or a failed load, leaves a completed run that is not published.
+                raise
+            if await self._end(arg, RunStatus.CANCELLED) is not RunStatus.COMPLETED:
+                raise
+        # Completed: cancelling changes nothing from here on, and a failed load leaves a run that is not published.
+        return await _to_the_end(self._publish(arg))
+
+    async def _publish(self, arg: RunInput) -> bool:
         if workflow.patched(_PROJECTIONS) and await self._step(ForecastActivities.projections, arg):
             await workflow.execute_activity(
                 PROJECT,
@@ -322,17 +332,22 @@ class ForecastRunWorkflow:
             retry_policy=RETRY_POLICY,
         )
 
-    async def _end(self, arg: RunInput, status: RunStatus, failure: RunFailure | None = None) -> None:
-        """Mark the run. If that fails too (the run was never registered, say), the step's own error is what the
-        workflow fails with: the caller re-raises it."""
+    async def _end(self, arg: RunInput, status: RunStatus, failure: RunFailure | None = None) -> RunStatus | None:
+        """Mark the run, and say how it ended: `completed` when it completed first. If that fails too (the run was never
+        registered, say), None, and the step's own error is what the workflow fails with: the caller re-raises it."""
         try:
             ended = EndInput(grant=arg.grant, run_id=arg.run_id, status=status.value, failure=failure)
-            await workflow.execute_activity_method(
-                ForecastActivities.end,
-                ended,
-                start_to_close_timeout=ACTIVITY_TIMEOUT,
-                schedule_to_close_timeout=END_WINDOW,
-                retry_policy=END_RETRY,
+            return RunStatus(
+                await _to_the_end(
+                    workflow.execute_activity_method(
+                        ForecastActivities.end,
+                        ended,
+                        start_to_close_timeout=ACTIVITY_TIMEOUT,
+                        schedule_to_close_timeout=END_WINDOW,
+                        retry_policy=END_RETRY,
+                    )
+                )
             )
         except ActivityError:
             workflow.logger.warning("the run could not be marked", extra={"status": status.value})
+            return None

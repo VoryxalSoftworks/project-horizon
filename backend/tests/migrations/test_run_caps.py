@@ -117,6 +117,12 @@ async def counted(work: UnitOfWork, tenant: TenantContext, snapshot_id: uuid.UUI
         return await ingestion.series_count(connection, snapshot_id)
 
 
+async def ended_unregistered(work: UnitOfWork, tenant: TenantContext, run_id: uuid.UUID) -> None:
+    """The last step of a run that could not be registered."""
+    with pytest.raises(forecasting.RunNotFound):
+        await runs.end_run(work, tenant, run_id, RunStatus.FAILED, actor=ACTOR)
+
+
 def world(tenants: list[TenantContext], scenario: Callable[[World], Awaitable[None]]) -> None:
     async def main() -> None:
         acme = await new_tenant(tenants, "acme")
@@ -243,7 +249,7 @@ def test_a_second_start_is_refused_while_one_runs(
 
         answers = [await post(acme, snapshot, "a"), await post(acme, snapshot, "b"), await post(globex, theirs, "a")]
         async with runtime(WORKER) as (work, _):
-            await run_places.free_place(work, acme, uuid.UUID(answers[0].json()["id"]))
+            await ended_unregistered(work, acme, uuid.UUID(answers[0].json()["id"]))
         return [*answers, await post(acme, snapshot, "b")]  # a refusal is not kept for its key
 
     first, second, theirs, again = with_api(scenario)
@@ -280,7 +286,7 @@ def test_a_place_is_free_once_the_run_ends(migrated: str, tenants: list[TenantCo
         if how == "completed":
             await runs.complete_run(w.worker, w.acme, run_id, "0" * 64, actor=ACTOR)
         elif how == "never registered":
-            await run_places.free_place(w.worker, w.acme, run_id)
+            await ended_unregistered(w.worker, w.acme, run_id)
         else:
             await runs.end_run(w.worker, w.acme, run_id, RunStatus(how), actor=ACTOR)
         await w.ask()
@@ -419,7 +425,7 @@ def test_the_end_of_a_run_waits_for_the_start_that_has_not_committed(
         ended: list[asyncio.Task[None]] = []
 
         async def ends_at_once() -> None:
-            ended.append(asyncio.create_task(run_places.free_place(w.worker, w.acme, run_id)))
+            ended.append(asyncio.create_task(ended_unregistered(w.worker, w.acme, run_id)))
             await asyncio.sleep(0.3)
             assert not ended[0].done()  # it waits for this transaction
 
@@ -453,7 +459,7 @@ def test_another_tenants_runs_do_not_count(migrated: str, tenants: list[TenantCo
         await w.ask(tenant=globex)
         with pytest.raises(RunLimitReached, match="1 forecast runs"):
             await w.ask(tenant=globex)
-        await run_places.free_place(w.worker, globex, run_id)  # acme's run, under globex: a row of globex's own
+        await ended_unregistered(w.worker, globex, run_id)  # acme's run, under globex: a row of globex's own
         with pytest.raises(RunLimitReached):
             await w.ask()
 
@@ -652,7 +658,7 @@ def test_the_sample_waits_for_a_place(
 
         await load()
         assert started == []
-        await run_places.free_place(w.worker, w.acme, running)
+        await ended_unregistered(w.worker, w.acme, running)
         await load()
         assert started == [run_id]
 

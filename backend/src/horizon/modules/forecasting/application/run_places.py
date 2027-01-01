@@ -2,8 +2,8 @@
 §5.3). Light: the API and the scheduler run it.
 
 - `start_in_place` counts the tenant's runs that did not end, takes a place for one more and starts it, in one
-  transaction. A run's place is free once its row in `forecasting.runs` says that it ended. `free_place` is for a run
-  that failed before it had a row.
+  transaction. A run's place is free once its row in `forecasting.runs` says that it ended, or its start does for a run
+  that ended before it had a row (`runs.end_run`).
 - `check_series` compares a snapshot's series with the cap, from numbers in PostgreSQL. It refuses a run asked for, and
   the worker asks again before it computes any run.
 """
@@ -18,7 +18,6 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 from horizon.core.http.errors import WorkflowsUnavailable
 from horizon.core.settings import Limits
 from horizon.core.tenancy import TenantContext
-from horizon.core.unit_of_work import UnitOfWork
 from horizon.modules.forecasting.domain.errors import RunLimitReached, TooManySeries
 from horizon.modules.forecasting.domain.run_places import LOCK_WAIT, STARTS_KEPT, RunCaps, RunIsOver, RunPlace
 from horizon.modules.forecasting.infrastructure import run_starts_table
@@ -70,9 +69,3 @@ async def start_in_place(
         await start(RunPlace(run_id, caps.series_per_run))
     except RunIsOver:
         await run_starts_table.drop_start(connection, run_id)
-
-
-async def free_place(unit_of_work: UnitOfWork, context: TenantContext, run_id: UUID) -> None:
-    """The run ended before it was registered, so it has no row that says so."""
-    async with unit_of_work.transaction(context) as connection:
-        await run_starts_table.end_start(connection, context.tenant_id, run_id)
