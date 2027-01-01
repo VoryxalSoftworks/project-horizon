@@ -1,0 +1,50 @@
+{
+  "name": "@horizon/portal",
+  "private": true,
+  "version": "0.0.0",
+  "description": "The supplier portal: what a customer sent to its suppliers, for their people (ADR-0036)",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "generate": "openapi-typescript ../../api/portal.openapi.yaml -o src/api/schema.ts",
+    "lint": "eslint . && prettier --check .",
+    "format": "prettier --write .",
+    "typecheck": "tsc -b",
+    "test": "vitest run",
+    "e2e": "playwright test"
+  },
+  "dependencies": {
+    "@horizon/web-kit": "workspace:*",
+    "@tailwindcss/vite": "^4.3.5",
+    "@tanstack/react-router": "^1.171.0",
+    "openapi-fetch": "^0.17.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-intl": "^12.2.3",
+    "tailwindcss": "^4.3.5"
+  },
+  "devDependencies": {
+    "@formatjs/icu-messageformat-parser": "^3.5.23",
+    "@playwright/test": "1.66.1",
+    "@testing-library/dom": "^10.4.2",
+    "@testing-library/jest-dom": "^8.0.0",
+    "@testing-library/react": "^16.3.3",
+    "@types/node": "^24.19.5",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "axe-core": "^4.14.1",
+    "eslint": "^10.16.0",
+    "jsdom": "^31.1.0",
+    "openapi-typescript": "^7.13.0",
+    "prettier": "^3.10.2",
+    "typescript": "~6.0.3",
+    "vite": "^8.4.2",
+    "vitest": "^5.1.2"
+  }
+}

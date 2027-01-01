@@ -1,0 +1,15 @@
+# #650
+key = "p3-cpfr-customer-screens"
+milestone = "m3-finance"
+area = "planning"
+title = "planning: a customer sends forecasts to suppliers on a screen (CPFR)"
+outcome = "A customer lets its suppliers in, looks at the numbers and sends a forecast, each on a screen."
+acceptance = [
+  "A tenant admin creates suppliers, invites their people, renews and ends an access on a screen",
+  "A supply planner says what a supplier gets, looks at the numbers exactly as the supplier will see them, and sends one or many; the confirmation repeats supplier, items and periods, and says that what was read cannot be taken back",
+  "The customer sees which copy a supplier reads, who sent it, how many people opened it, and that a newer plan is published",
+  "A test goes through the preview and the confirmation with the keyboard only",
+  "`axe` finds nothing on any of the new screens",
+]
+prereqs = ["p3-cpfr-portal", "p3-cpfr-screens"]
+evidence = "merged-pr"

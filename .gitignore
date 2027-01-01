@@ -21,6 +21,7 @@ dist/
 storybook-static/
 /apps/web/test-results/
 /apps/console/test-results/
+/apps/portal/test-results/
 .pnpm-store/
 
 # Go

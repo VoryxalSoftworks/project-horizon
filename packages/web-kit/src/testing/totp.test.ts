@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { expect, it } from "vitest";
 
-import { totp } from "./totp.ts";
+import { totp } from "./totp";
 
 const DIGITS = "GEZDGNBVGY3TQOJQ".repeat(2); // "12345678901234567890" in base32: RFC 6238, appendix B
 

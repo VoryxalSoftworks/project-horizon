@@ -17,6 +17,7 @@ Horizon is a **monorepo**. Everything that ships together lives together: backen
 ├── apps/
 │   ├── web/                      # React + TypeScript SPA
 │   ├── console/                  # the internal admin console's SPA, for the Horizon team only (ADR-0031)
+│   ├── portal/                   # the supplier portal's SPA, for people of a customer's suppliers (ADR-0036); in no image yet
 │   └── bridge-agent/             # Go: on-premise data agent
 ├── backend/
 │   ├── pyproject.toml            # uv workspace root; dependency groups per role
@@ -68,7 +69,7 @@ Horizon is a **monorepo**. Everything that ships together lives together: backen
 ├── api/
 │   ├── openapi.yaml              # committed contract, diffed in CI
 │   ├── console.openapi.yaml      # the internal admin console's own contract, for its app only
-│   └── portal.openapi.yaml       # the supplier portal's own contract
+│   └── portal.openapi.yaml       # the supplier portal's own contract, for its app only
 ├── tools/
 │   ├── workbot/                  # claims, dependencies, evidence and deployment gates (GitHub Actions)
 │   └── governance/               # applies teams, labels, environments, rulesets and the roadmap backlog; reports roadmap progress

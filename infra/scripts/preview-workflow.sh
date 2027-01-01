@@ -11,13 +11,15 @@
 #   preview-workflow.sh schedule <ns> <api-release>   schedule that workflow's scope (#279), and stop one scheduler;
 #                                after `browser`, whose forecast would compete with the run for the processor (#609)
 #   preview-workflow.sh browser <ns> the same path in a browser, in a tenant of its own (apps/web/e2e, #87), with
-#                                `console-network` and `console` beside it
+#                                `console-network`, `console` and `portal` beside it
 #   preview-workflow.sh console-network <ns>  the console and the provisioner reach the database and not the cache, and no
 #                                other pod reaches the console (#571)
 #   preview-workflow.sh console <ns> the internal admin console (#548, #571): nothing of it at the public entry, then its
 #                                images in a browser with a virtual security key (apps/console/e2e), where it also asks
 #                                for a tenant that the provisioner creates (#589); `browser` runs it, once the public
 #                                entry is there
+#   preview-workflow.sh portal       the supplier portal in a browser, with the keyboard only (apps/portal/e2e, #611), from
+#                                the checkout, as it has no image yet; `browser` runs it
 #   preview-workflow.sh created <ns> <api-release> <slug>  that tenant is whole in every store, and a member of it signs
 #                                in to the API; `console` runs it
 #   preview-workflow.sh scheduled <ns> <api-release>  the scheduler that is left started the run; last, since the
@@ -27,7 +29,7 @@
 #   preview-workflow.sh logs <ns>    the API's and the workers' logs, after a failure
 #   preview-workflow.sh down         delete the cluster, stop the services and drop their data
 # Run from the repository root, with uv and the backend's dev group (the driver and the synthetic generator);
-# `browser` and `console` also with pnpm, the web apps' dependencies and Playwright's Chromium.
+# `browser`, `console` and `portal` also with pnpm, the web apps' dependencies and Playwright's Chromium.
 set -euo pipefail
 project=horizon-preview
 services=(postgres clickhouse valkey minio temporal mailpit keycloak)
@@ -219,6 +221,7 @@ case "${1:-}" in
     # A demand planner too: the browser test changes a plan from Excel, which takes consensus.edit.
     (cd backend/tests/core/http && uv run --project ../../.. --no-sync python keycloak_token.py \
       --tenant "$tenant" --roles planning-admin demand-planner --account-out "$work/account.env")
+    beside portal
     beside console "$ns"  # before the next line, whose settings are for the other browser
     set -a; source "$work/account.env"; set +a
     # The object store's links name it as the cluster sees it (minio:9000); the runner has it on 9900.
@@ -265,6 +268,11 @@ print("no other pod reaches the console")
     echo "memory peak of the provisioner: $((made / 1048576)) MiB"
     echo "the admin console's browser test took ${SECONDS}s, with the tenant it asked for"
     ;;
+  portal)
+    SECONDS=0
+    HORIZON_ENVIRONMENT=ci pnpm --filter @horizon/portal run e2e
+    echo "the supplier portal's browser test took ${SECONDS}s"
+    ;;
   created)
     ns="$2"; release="$3"; slug="$4"
     SECONDS=0
@@ -301,7 +309,7 @@ print("no other pod reaches the console")
     rm -rf "$work"
     ;;
   *)
-    echo "usage: $0 cluster | services | join | network <namespace> | invitation | check <namespace> <api-release> | schedule <namespace> <api-release> | browser <namespace> | console-network <namespace> | console <namespace> | created <namespace> <api-release> <slug> | scheduled <namespace> <api-release> | queues <namespace> | stopped <namespace> <release> | logs <namespace> | down" >&2
+    echo "usage: $0 cluster | services | join | network <namespace> | invitation | check <namespace> <api-release> | schedule <namespace> <api-release> | browser <namespace> | console-network <namespace> | console <namespace> | portal | created <namespace> <api-release> <slug> | scheduled <namespace> <api-release> | queues <namespace> | stopped <namespace> <release> | logs <namespace> | down" >&2
     exit 2
     ;;
 esac

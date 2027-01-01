@@ -104,11 +104,11 @@ key = "p3-cpfr-screens"
 milestone = "m3-finance"
 area = "planning"
 title = "planning: the screens of the supplier portal (CPFR)"
-outcome = "A planner sends a forecast and a supplier reads it, each on a screen, without a file sent by mail."
+outcome = "A supplier reads the forecast that was sent to them on a screen, without a file sent by mail."
 acceptance = [
-  "A supplier's person signs in, accepts and reads the forecast on a screen",
-  "A customer invites people, shares, looks at the numbers and sends them on a screen",
-  "Both go through axe and the keyboard in the three languages",
+  "A supplier's person signs in with a second factor, accepts and reads the forecast on a screen",
+  "Every page says that the numbers are expected demand and not an order",
+  "It goes through axe and the keyboard in the three languages",
 ]
 prereqs = ["p3-cpfr-portal"]
 
@@ -119,7 +119,7 @@ area = "planning"
 title = "planning: suppliers commit or flag capacity (CPFR)"
 outcome = "A supplier answers a shared forecast with what they can deliver, and the planner decides on every shortage before the deadline."
 acceptance = ["Commit and exception workflow", "Notices to both sides", "A supplier sees only their own answers"]
-prereqs = ["p3-cpfr-screens"]
+prereqs = ["p3-cpfr-screens", "p3-cpfr-customer-screens"]
 
 [[issue]]
 key = "p3-cpfr-portal-deploy"

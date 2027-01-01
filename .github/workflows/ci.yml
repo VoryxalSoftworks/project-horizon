@@ -572,7 +572,7 @@ jobs:
       - run: bash infra/scripts/smoke.sh horizon horizon preview ${{ github.sha }}
       - name: The workflow through the API, with a webhook, an invited member and the webhooks worker's network (#152, #510)
         run: bash infra/scripts/preview-workflow.sh check horizon horizon-api
-      - name: The Phase 0 path and the internal admin console in two browsers, and the console's network (#87, #571, #589)
+      - name: The Phase 0 path, the admin console and the supplier portal in three browsers, and the console's network (#87, #571, #589, #611)
         run: bash infra/scripts/preview-workflow.sh browser horizon
       - name: Schedule a forecast run, and stop one of the two schedulers (#279)
         run: bash infra/scripts/preview-workflow.sh schedule horizon horizon-api
@@ -591,6 +591,7 @@ jobs:
           path: |
             apps/web/test-results
             apps/console/test-results
+            apps/portal/test-results
           if-no-files-found: ignore  # it failed before the browser started
           overwrite: true
           retention-days: 7
