@@ -29,10 +29,11 @@ import workbot  # noqa: E402
 
 ROBOT = "github-actions[bot]"
 LABEL = "bug"
-EVENTS = ("push", "dynamic")  # CodeQL's default setup starts on a push too, and calls its event `dynamic`
+# CodeQL's default setup starts on a push too, and calls its event `dynamic`. A run by hand on `main` proves as much.
+EVENTS = ("push", "dynamic", "workflow_dispatch")
 GREEN = ("success",)
 RED = ("failure", "timed_out", "startup_failure", "cancelled")
-LATEST = 50  # runs looked at
+LATEST = 100  # runs looked at: a page of GitHub's API
 
 
 def plain(text: object) -> str:
@@ -102,8 +103,10 @@ def keep(gh: Any, workflow_id: int, run_id: int) -> str:
             gh.patch(f"{gh.r}/issues/{issue['number']}", {"state": "closed", "state_reason": "completed"})
         return f"green; closed {[issue['number'] for issue in found]}"
     if not found:
-        name = plain(red[0]["name"])
+        name = plain(gh.get(f"{gh.r}/actions/workflows/{workflow_id}")["name"])  # a CodeQL run is called "Push on main"
         since = f"\n\nIt is red since {where(red[-1])}." if len(red) > 1 else ""
+        if len(red) > 1 and len(red) == len(runs):
+            since = f"\n\nIts last {len(red)} runs on `main` were all red. The oldest of them: {where(red[-1])}."
         body = (
             f"{report(gh, red[0])}{since}\n\n"
             "Later failures of this workflow are added here as comments. This issue closes by itself when the workflow "

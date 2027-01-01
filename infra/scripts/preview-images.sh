@@ -104,7 +104,7 @@ start() {
   wait "$process" || code=$?
   kill -TERM -- "-$guard" 2>/dev/null || true
   if [ -e "$state/$1.late" ]; then kill -KILL -- "-$process" 2>/dev/null || true; fi  # what ignored the first signal
-  if [ "$code" = 0 ]; then
+  if [ "$code" = 0 ] && [ ! -e "$state/$1.late" ]; then
     echo "$1 $((SECONDS - begun))" >>"$state/times"
     touch "$state/$1.done"
   else

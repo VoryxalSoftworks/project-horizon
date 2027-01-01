@@ -57,7 +57,7 @@ Implemented today in `.github/workflows/ci.yml`: `backend` (ruff, format, mypy, 
 
 Nobody waits for the checks of a push to `main`, so a failure there opens an issue (`.github/workflows/red-main.yml`, [`tools/red_main.py`](../../tools/red_main.py)). It is called "main is red: `<workflow>`", has the label `bug`, and names the failed jobs, the commit and the run. Whoever watches the repository gets GitHub's notification for it.
 
-- It watches `ci`, `quickstart` and CodeQL, with one open issue for each. Later failures are added to that issue as comments, and it closes by itself when the workflow passes on `main`.
+- It watches `ci`, `quickstart` and CodeQL, with one open issue for each. Later failures are added to that issue as comments, and it closes by itself when the workflow passes on `main`, also in a run by hand: `gh workflow run quickstart.yml`.
 - A cancelled run counts as red, because a job over its time limit ends that way.
 - The issue reports a state and is no work item, so it has no milestone or roadmap entry. The fix gets a work item of its own.
 - `deploy` is not watched: its gate stops it on purpose while the prerequisites of an environment are open. Look at its runs in the Actions tab.

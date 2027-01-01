@@ -17,7 +17,8 @@ sys.path.insert(0, str(ROOT / "tools"))
 import red_main  # noqa: E402
 
 WORKFLOW = (ROOT / ".github/workflows/red-main.yml").read_text(encoding="utf-8")
-CI, QUICKSTART = 11, 22
+CI, QUICKSTART, CODEQL = 11, 22, 33
+NAMES = {CI: "ci", QUICKSTART: "quickstart", CODEQL: "CodeQL"}
 
 
 class Fake:
@@ -34,7 +35,7 @@ class Fake:
         """A run ends, and the workflow `red-main` runs after it."""
         rid = workflow * 1000 + number
         self.runs[rid] = {
-            "id": rid, "run_number": number, "workflow_id": workflow, "name": {CI: "ci", QUICKSTART: "quickstart"}[workflow],
+            "id": rid, "run_number": number, "workflow_id": workflow, "name": NAMES[workflow],
             "head_branch": "main", "event": "push", "head_repository": {"full_name": "o/r"}, "conclusion": conclusion,
             "head_sha": f"{number:040x}", "html_url": f"https://github.com/o/r/actions/runs/{rid}", **other,
         }
@@ -44,7 +45,9 @@ class Fake:
     def get(self, path: str) -> dict:
         if one := re.fullmatch(r"/repos/o/r/actions/runs/(\d+)", path):
             return self.runs[int(one[1])]
-        listed = re.fullmatch(r"/repos/o/r/actions/workflows/(\d+)/runs\?branch=main&status=completed&per_page=50", path)
+        if named := re.fullmatch(r"/repos/o/r/actions/workflows/(\d+)", path):
+            return {"name": NAMES[int(named[1])]}
+        listed = re.fullmatch(r"/repos/o/r/actions/workflows/(\d+)/runs\?branch=main&status=completed&per_page=100", path)
         assert listed, path
         return {"workflow_runs": [run for run in self.runs.values()
                                   if run["workflow_id"] == int(listed[1]) and run["id"] not in self.unlisted]}
@@ -125,7 +128,7 @@ def test_a_pass_says_so_and_closes_it_and_the_next_failure_opens_another(gh: Fak
     assert gh.issues[1]["state"] == "closed"
     assert "Green again" in gh.said[1][-1]["body"] and "/runs/22002" in gh.said[1][-1]["body"]
     gh.ends(3, "failure", MACOS)
-    assert gh.issues[2]["state"] == "open" and "red since" not in gh.issues[2]["body"]
+    assert gh.issues[2]["state"] == "open" and "since" not in gh.issues[2]["body"]
 
 
 def test_a_green_main_without_an_issue_stays_silent(gh: Fake) -> None:
@@ -153,7 +156,10 @@ def test_a_failure_whose_event_was_lost_is_added_with_the_next(gh: Fake) -> None
     assert ["/runs/22002" in gh.said[1][0]["body"], "/runs/22003" in gh.said[1][1]["body"]] == [True, True]
 
 
-def test_an_issue_opened_late_says_since_when(gh: Fake) -> None:
+@pytest.mark.parametrize("before", ["success", None])
+def test_an_issue_opened_late_says_since_when(gh: Fake, before: str | None) -> None:
+    if before:
+        gh.ends(0, before)
     for number in (1, 2):
         gh.runs[number] = {"id": number, "run_number": number, "workflow_id": QUICKSTART, "name": "quickstart",
                            "head_branch": "main", "event": "push", "head_repository": {"full_name": "o/r"},
@@ -161,7 +167,8 @@ def test_an_issue_opened_late_says_since_when(gh: Fake) -> None:
     gh.ends(3, "failure", MACOS)
     gh.ends(4, "failure", MACOS)
 
-    assert "red since" in gh.issues[1]["body"] and "https://x/1" in gh.issues[1]["body"]
+    assert ("red since" if before else "last 3 runs on `main` were all red") in gh.issues[1]["body"]
+    assert "https://x/1" in gh.issues[1]["body"]
     assert len(gh.said[1]) == 1
 
 
@@ -187,18 +194,25 @@ def test_the_run_that_has_just_ended_counts_before_github_lists_it(gh: Fake) -> 
 @pytest.mark.parametrize("other", [
     {"event": "pull_request", "head_repository": {"full_name": "somebody/r"}},
     {"event": "dynamic", "head_repository": {"full_name": "somebody/r"}},
-    {"event": "workflow_dispatch"}, {"head_branch": "fix/1-x"}, {"head_repository": None},
+    {"event": "workflow_dispatch", "head_branch": "fix/1-x"}, {"head_repository": None},
 ])
-def test_only_what_ran_for_a_push_to_main_counts(gh: Fake, other: dict) -> None:
+def test_only_a_run_of_this_repositorys_main_counts(gh: Fake, other: dict) -> None:
     gh.ends(1, "failure", MACOS, **other)
 
     assert not gh.issues
 
 
 def test_codeql_counts_although_its_event_has_another_name(gh: Fake) -> None:
-    gh.ends(1, "failure", ("Analyze (python)", "failure"), event="dynamic")
+    gh.ends(1, "failure", ("Analyze (python)", "failure"), workflow=CODEQL, event="dynamic", name="Push on main")
 
-    assert len(gh.issues) == 1
+    assert gh.issues[1]["title"] == "main is red: CodeQL"
+
+
+def test_a_run_by_hand_on_main_closes_it(gh: Fake) -> None:
+    gh.ends(1, "failure", MACOS)
+    gh.ends(2, "success", event="workflow_dispatch")
+
+    assert gh.issues[1]["state"] == "closed"
 
 
 def test_somebody_elses_issue_is_never_the_alert(gh: Fake) -> None:
@@ -228,6 +242,12 @@ def test_the_workflow_writes_issues_and_nothing_else() -> None:
     block = re.search(r"^permissions:\n((?:  .+\n)+)", WORKFLOW, re.MULTILINE)
     assert block and block[1].split("\n")[:-1] == ["  contents: read", "  actions: read", "  issues: write"]
     assert WORKFLOW.count("permissions:") == 1
+
+
+def test_a_run_that_is_skipped_takes_no_turn() -> None:
+    """A fork's `main` would otherwise replace a failure that waits for its turn."""
+    assert not re.search(r"^concurrency:", WORKFLOW, re.MULTILINE) and re.search(r"^    concurrency:", WORKFLOW, re.MULTILINE)
+    assert all(f'"{event}"' in WORKFLOW for event in red_main.EVENTS)
 
 
 def test_nothing_of_the_run_is_in_a_shell_line() -> None:

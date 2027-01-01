@@ -15,18 +15,18 @@ permissions:
   actions: read
   issues: write
 
-# One at a time for each workflow, so that two failures at once open one issue. A waiting run may be replaced by a newer
-# one: each looks at all the latest runs.
-concurrency:
-  group: red-main-${{ github.event.workflow_run.workflow_id }}
-  cancel-in-progress: false
-
 jobs:
   issue:
     # A pull request from a fork's `main` has that branch name too. `dynamic` is CodeQL's event for a push.
+    # A run by hand on `main` counts too: `quickstart` runs by itself only when some files change.
     if: >-
       github.event.workflow_run.head_repository.full_name == github.repository &&
-      (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'dynamic')
+      contains(fromJSON('["push", "dynamic", "workflow_dispatch"]'), github.event.workflow_run.event)
+    # One at a time for each workflow, so that two failures at once open one issue. A waiting run may be replaced by a newer
+    # one: each looks at all the latest runs. It is the job's, as a run that the `if` skips must not replace one that waits.
+    concurrency:
+      group: red-main-${{ github.event.workflow_run.workflow_id }}
+      cancel-in-progress: false
     runs-on: ${{ github.event.repository.private && (vars.HORIZON_RUNNER_LIGHT || vars.HORIZON_RUNNER) || 'ubuntu-latest' }}
     timeout-minutes: 5
     steps:
