@@ -26,7 +26,10 @@ export function ForecastTable({ forecast, lines }: { forecast: Forecast; lines: 
       aria-labelledby={caption}
       // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- a wide table scrolls by keyboard
       tabIndex={0}
-      className={cx("max-h-[70vh] overflow-auto rounded-card border border-line bg-surface", focusRing)}
+      className={cx(
+        "max-h-[70vh] overflow-auto rounded-card border border-line bg-surface",
+        focusRing,
+      )}
     >
       <table className="border-separate border-spacing-0 text-sm">
         <caption id={caption} className="px-3 py-2 text-left text-fg-muted">
